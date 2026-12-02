@@ -141,14 +141,10 @@ public final class ACPClient: @unchecked Sendable {
     private func handleRequest(_ method: String, _ params: [String: Any]) async -> Result<Any, JSONRPCError> {
         switch method {
         case "session/request_permission":
-            let tc = ToolCallInfo(json: params["toolCall"] as? [String: Any] ?? [:])
-            let opts = (params["options"] as? [[String: Any]] ?? []).compactMap { o -> PermissionOption? in
-                guard let id = o["optionId"] as? String else { return nil }
-                return PermissionOption(id: id, name: o["name"] as? String ?? id, kind: o["kind"] as? String ?? "")
-            }
+            let req = PermissionRequest.parse(params)
             let handler = onPermission
             let choice: String? = await MainActor.run { () -> Task<String?, Never> in
-                Task { @MainActor in await handler?(PermissionRequest(toolCall: tc, options: opts)) }
+                Task { @MainActor in await handler?(req) }
             }.value
             if let choice { return .success(["outcome": ["outcome": "selected", "optionId": choice]]) }
             return .success(["outcome": ["outcome": "cancelled"]])

@@ -26,6 +26,26 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(t.items[0].id, "t1")
     }
 
+    func testUpdateBeforeCallMerges() {
+        var t = Transcript()
+        t.apply(.toolCallUpdate(id: "t1", patch: ["toolCallId": "t1", "status": "completed"]))
+        t.apply(.toolCall(ToolCallInfo(id: "t1", title: "Run", kind: .execute, status: .pending)))
+        XCTAssertEqual(t.items.count, 1)
+        guard case .tool(let info) = t.items[0] else { return XCTFail() }
+        XCTAssertEqual(info.title, "Run")
+        XCTAssertEqual(info.kind, .execute)
+        XCTAssertEqual(info.status, .completed)
+    }
+
+    func testChunkStress() {
+        var t = Transcript()
+        let chunk = String(repeating: "x", count: 50)
+        let start = Date()
+        for _ in 0..<20000 { t.apply(.agentMessage(chunk)) }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        XCTAssertEqual(t.items.count, 1)
+    }
+
     func testPlanReplaced() {
         var t = Transcript()
         t.apply(.plan([("a", "pending")]))

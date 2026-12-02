@@ -44,9 +44,28 @@ public struct Transcript {
                 items.append(.thought(id: UUID(), text: s))
             }
         case .toolCall(let info):
-            if let i = toolIndex(info.id) { items[i] = .tool(info) } else { items.append(.tool(info)) }
+            if let i = toolIndex(info.id), case .tool(var old) = items[i] {
+                // An update may have arrived first: keep what only it provided, let the call's fields win.
+                if !info.title.isEmpty { old.title = info.title }
+                if info.kind != .other { old.kind = info.kind }
+                if info.status != .pending { old.status = info.status }
+                if !info.locations.isEmpty { old.locations = info.locations }
+                if !info.diffs.isEmpty { old.diffs = info.diffs }
+                if !info.text.isEmpty { old.text = info.text }
+                items[i] = .tool(old)
+            } else {
+                items.append(.tool(info))
+            }
         case .toolCallUpdate(let id, let patch):
-            guard let i = toolIndex(id), case .tool(var info) = items[i] else { return }
+            var info: ToolCallInfo
+            let idx = toolIndex(id)
+            if let idx, case .tool(let existing) = items[idx] {
+                info = existing
+            } else {
+                var seed = patch
+                seed["toolCallId"] = id
+                info = ToolCallInfo(json: seed)  // placeholder until the tool_call arrives
+            }
             if let t = patch["title"] as? String { info.title = t }
             if let k = (patch["kind"] as? String).flatMap(ToolKind.init(rawValue:)) { info.kind = k }
             if let s = (patch["status"] as? String).flatMap(ToolStatus.init(rawValue:)) { info.status = s }
@@ -55,7 +74,7 @@ public struct Transcript {
                 if patch["locations"] != nil { info.locations = parsed.locations }
                 if patch["content"] != nil { info.diffs = parsed.diffs; info.text = parsed.text }
             }
-            items[i] = .tool(info)
+            if let idx { items[idx] = .tool(info) } else { items.append(.tool(info)) }
         case .plan(let entries):
             if let i = items.firstIndex(where: { if case .plan = $0 { return true } else { return false } }),
                case .plan(let id, _) = items[i] {
