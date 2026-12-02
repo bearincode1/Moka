@@ -17,6 +17,7 @@ cp "$BIN/IDEm" "$APP/Contents/MacOS/IDEm"
 for b in "$BIN"/*.bundle(N); do cp -R "$b" "$APP/Contents/Resources/"; done
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 [[ -d Resources/Fonts ]] && cp -R Resources/Fonts "$APP/Contents/Resources/"
+[[ -d Resources/Web ]] && cp -R Resources/Web "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

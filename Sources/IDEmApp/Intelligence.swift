@@ -62,6 +62,7 @@ extension ProjectWindowController {
 
     func documentReloaded(_ doc: Document) {
         documentTextChanged(doc)
+        doc.markdownView?.refresh()
     }
 
     func documentTextChanged(_ doc: Document) {
@@ -166,6 +167,7 @@ extension ProjectWindowController: CodeEditorDelegate {
         guard let (doc, _) = document(for: editor) else { return }
         doc.markDirty()
         documentTextChanged(doc)
+        doc.markdownView?.refresh()
         scheduleIdleSave(doc)
     }
 

@@ -119,6 +119,10 @@ It is off unless that variable is set. See `Sources/IDEmApp/AutomationHarness.sw
 
 ## Editor extras
 
+- **Markdown:** `.md` files open with **Editor | Split | Preview** (top-right of the editor). The live preview has
+  GitHub-flavoured Markdown (tables, task lists, highlighted code, relative images) and **Mermaid diagrams**, rendered offline
+  from bundled markdown-it, Mermaid and highlight.js. Local links open in IDEm; web links open in the browser.
+
 - **Code folding:** click the ▾/▸ markers in the gutter, or use ⌘- (toggle), ⌘⇧- (fold all) and ⌘⇧= (unfold all).
 - **Multiple cursors:** ⌥-click adds a caret, ⌃G adds the next occurrence, ⌃⌘G selects all occurrences, Esc returns to one caret.
 - **Split editor:** ⌥⌘\\ shows the same file in both panes (shared text, separate scroll and folds), ⌘\\ moves the

@@ -22,6 +22,17 @@ final class Document {
     /// Second view on the same text, shown in the other split pane.
     var clone: CodeEditorView?
     var allEditors: [CodeEditorView] { [editor] + (clone.map { [$0] } ?? []) }
+    /// Editor | Split | Preview wrapper, created on first display of a Markdown file.
+    private(set) var markdownView: MarkdownDocumentView?
+    @MainActor func markdownContainer(onOpen: @escaping (String) -> Void) -> MarkdownDocumentView? {
+        guard language == .markdown else { return nil }
+        if markdownView == nil {
+            let v = MarkdownDocumentView(editor: editor, path: path)
+            v.onOpenLocalFile = onOpen
+            markdownView = v
+        }
+        return markdownView
+    }
 
     var name: String { (path as NSString).lastPathComponent }
 

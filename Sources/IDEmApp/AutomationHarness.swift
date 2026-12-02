@@ -79,6 +79,15 @@ final class AutomationHarness {
                 walk(v, 0)
                 try? out.write(to: dir.appendingPathComponent("\(arg).txt"), atomically: true, encoding: .utf8)
             }
+        case "md-scroll":
+            NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first?
+                .current.activeDocument?.markdownView?.preview.scroll(toFraction: CGFloat(Double(arg) ?? 1))
+        case "md-snapshot":
+            if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first,
+               let mv = c.current.activeDocument?.markdownView {
+                let url = dir.appendingPathComponent("\(arg).png")
+                mv.preview.snapshotPNG { data in try? data?.write(to: url) }
+            }
         case "geom":
             var out = ""
             if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first, let d = c.current.activeDocument {

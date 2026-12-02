@@ -480,7 +480,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             let docs = current.documents(inPane: p)
             let active = docs.firstIndex { $0.path == current.paneActive[p] } ?? (docs.isEmpty ? -1 : 0)
             let ctx = current!
-            area.show(documents: docs, active: active, editorFor: { ctx.view(of: $0, inPane: p) })
+            area.show(documents: docs, active: active, editorFor: { [weak self] d in
+                let v = ctx.view(of: d, inPane: p)
+                // Markdown files get the Editor | Split | Preview container (primary view only).
+                if v === d.editor, let md = d.markdownContainer(onOpen: { path in self?.openFile(path) }) { return md }
+                return v
+            })
         }
         let showSecond = !current.documents(inPane: 1).isEmpty
         if editorArea2.isHidden == showSecond {
