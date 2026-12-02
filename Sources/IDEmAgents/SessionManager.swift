@@ -650,14 +650,15 @@ public final class SessionManager {
 
     private func updateReview(_ id: UUID, start: [String: String]?) async {
         guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
-        for _ in 0..<3 {
+        for attempt in 0..<4 {
             guard !isShutDown, runtimes[id] === rt else { return }
             let revision = rt.reviewRevision
             let next: FileReview
             do { next = try await FileReview.scan(rec, previous: rt.review, turnStart: start) }
             catch { record(id, .error(text: "Refreshing review: \(error.localizedDescription)")); return }
             guard !isShutDown, runtimes[id] === rt else { return }
-            if revision != rt.reviewRevision { continue }
+            // Raced by another update three times: this last scan wins instead of leaving the review stale.
+            if revision != rt.reviewRevision, attempt < 3 { continue }
             applyReview(next, id, rt)
             return
         }
@@ -680,6 +681,21 @@ public final class SessionManager {
             }
         }
         if differs { changed(id) }
+    }
+
+    /// Keeps every pending file whose current version is still the pending one, with a single review update.
+    public func keepAll(_ id: UUID) async {
+        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
+        var next = rt.review
+        var stale = false
+        for (path, entry) in rt.review.pending {
+            if let value = try? ReviewSnapshot.read(root: rec.worktreePath, path: path), value.version == entry.version {
+                next.kept[path] = value; next.pending[path] = nil
+            } else { stale = true }
+        }
+        guard runtimes[id] === rt else { return }
+        applyReview(next, id, rt)
+        if stale { await refreshReview(id) }
     }
 
     public func keepFile(_ id: UUID, file: PendingReviewFile) async {

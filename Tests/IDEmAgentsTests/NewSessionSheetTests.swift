@@ -20,6 +20,7 @@ final class NewSessionSheetTests: XCTestCase {
         sheet.chooseCurrentWorktree(true)
         XCTAssertEqual(sheet.request, NewSessionRequest(prompt: "Refactor this", attachments: [sel], profileID: "codex", isolate: false, mode: nil))
         XCTAssertTrue(sheet.isolationWarningVisible)
+        XCTAssertTrue(sheet.isolationCaptionText.contains("current branch"))
         XCTAssertTrue(sheet.isolationWarningText.contains("edit your working copy"))
         XCTAssertTrue(sheet.isolationWarningText.contains("your own edits"))
         sheet.chooseCurrentWorktree(false)

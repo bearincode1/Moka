@@ -217,10 +217,9 @@ extension ProjectWindowController {
         guard let m = ensureAgentManager() else { return nil }
         let p = AgentsPanel(manager: m, settings: settings, hosted: true)
         p.showsTitle = false   // the tool window dock already shows "Agents"
-        p.onActivate = { [weak self] record in
-            guard let self else { return }
-            _ = record   // selecting a session only shows its conversation; "Open Worktree" switches worktrees
-            self.displayConversation(true)
+        p.onActivate = { [weak self] _ in
+            // Selecting a session only shows its conversation; "Open Worktree" switches worktrees.
+            self?.displayConversation(true)
         }
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
         p.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }

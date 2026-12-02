@@ -193,7 +193,7 @@ private final class ReviewButton: NSButton {
 
     public func keep(_ file: PendingReviewFile) async { await manager.keepFile(sessionID, file: file) }
 
-    public func keepAll() async { for file in files { await manager.keepFile(sessionID, file: file) } }
+    public func keepAll() async { await manager.keepAll(sessionID) }
 
     /// The prompt sent for feedback: references a file unless the text already names one.
     static func feedbackPrompt(_ text: String, files: [PendingReviewFile], preferred: String?) -> String? {
@@ -221,11 +221,16 @@ private final class ReviewButton: NSButton {
         onEdit?(URL(fileURLWithPath: rec.worktreePath).appendingPathComponent(file.path).path)
     }
 
+    static func revertMessage(baseBranch: String, inPlace: Bool) -> String {
+        "The file goes back to its state on \(baseBranch). This cannot be undone."
+            + (inPlace ? " This session works in your project folder, so this can also discard your own edits to the file." : "")
+    }
+
     private func confirmRevert(_ c: SessionChange) {
         guard let rec = record, let window else { return }
         let a = NSAlert()
         a.messageText = "Revert \(c.path)?"
-        a.informativeText = "The file goes back to its state on \(rec.baseBranch). This cannot be undone."
+        a.informativeText = Self.revertMessage(baseBranch: rec.baseBranch, inPlace: manager.isInPlace(rec))
         a.addButton(withTitle: "Revert"); a.addButton(withTitle: "Cancel")
         a.beginSheetModal(for: window) { [weak self] r in
             guard r == .alertFirstButtonReturn else { return }

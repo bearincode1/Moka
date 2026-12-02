@@ -18,17 +18,32 @@ struct ReviewSnapshot: Codable, Equatable {
     static let maxBytes = 1 << 20
 
     var mode: Int
-    var size: Int = 0
-    var digest: String = ""
+    var size: Int
+    var digest: String
     var bytes: Data?
     var skip: Skip?
+
+    init(mode: Int, size: Int = 0, digest: String = "", bytes: Data? = nil, skip: Skip? = nil) {
+        self.mode = mode; self.size = size; self.digest = digest; self.bytes = bytes; self.skip = skip
+    }
+
+    /// Reviews written before size/digest existed hold only mode and bytes: derive the digest so kept history survives.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try c.decode(Int.self, forKey: .mode)
+        bytes = try c.decodeIfPresent(Data.self, forKey: .bytes)
+        if mode == 0 { bytes = nil }
+        skip = try c.decodeIfPresent(Skip.self, forKey: .skip)
+        size = try c.decodeIfPresent(Int.self, forKey: .size) ?? (bytes?.count ?? 0)
+        digest = try c.decodeIfPresent(String.self, forKey: .digest) ?? (mode == 0 ? "" : Data(SHA256.hash(data: bytes ?? Data())).base64EncodedString())
+    }
 
     static let missing = Self(mode: 0)
     var version: String { "\(mode):\(digest)" }
 
     private static func unreadable(_ st: stat? = nil) -> Self {
         guard let st else { return Self(mode: 0o100644, digest: "U", skip: .unreadable) }
-        return Self(mode: 0o100644, size: Int(st.st_size), digest: "U\(st.st_mode):\(st.st_size):\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)", skip: .unreadable)
+        return Self(mode: 0o100644, size: Int(st.st_size), digest: "U\(st.st_mode):\(st.st_size):\(st.st_ino)", skip: .unreadable)
     }
 
     private static func digest(_ d: Data) -> String { Data(SHA256.hash(data: d)).base64EncodedString() }

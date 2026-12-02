@@ -53,7 +53,9 @@ public final class FinishSessionSheet: NSObject {
     var mergeOptionEnabled: Bool { mergeRadio.isEnabled }
     var removeOptionEnabled: Bool { removeCheck.isEnabled }
     var discardTitle: String { discardRadio.title }
-    var selectedOption: Option { discardRadio.state == .on ? .discard : (mergeRadio.state == .on ? .merge : .request) }
+    var selectedOption: Option? { discardRadio.state == .on ? .discard : (mergeRadio.state == .on ? .merge : (requestRadio.state == .on ? .request : nil)) }
+    var requestOptionEnabled: Bool { requestRadio.isEnabled }
+    var finishEnabled: Bool { finishButton.isEnabled }
 
     // MARK: Pure helpers
 
@@ -65,7 +67,7 @@ public final class FinishSessionSheet: NSObject {
         return (setting == "merge" || !requestAvailable) ? .merge : .request
     }
 
-    private func select(_ o: Option) {
+    private func select(_ o: Option?) {
         requestRadio.state = o == .request ? .on : .off
         mergeRadio.state = o == .merge ? .on : .off
         discardRadio.state = o == .discard ? .on : .off
@@ -81,6 +83,7 @@ public final class FinishSessionSheet: NSObject {
     /// The action the sheet would run now (nil for an empty request title).
     public var selectedAction: FinishAction? {
         if discardRadio.state == .on { return .discard }
+        if inPlace { return nil }   // nothing but discarding the record is possible
         if mergeRadio.state == .on {
             let all = MergeStrategy.allCases
             return .mergeLocally(strategy: all.indices.contains(strategyPopup.indexOfSelectedItem) ? all[strategyPopup.indexOfSelectedItem] : .merge)
@@ -149,15 +152,17 @@ public final class FinishSessionSheet: NSObject {
         for item in manager.transcript(sessionID).items.reversed() { if case .agent(_, let t) = item { last = t; break } }
         bodyView.string = Self.defaultBody(lastAgentMessage: last, agentName: agent)
         commitField.stringValue = rec.title
-        select(Self.defaultOption(setting: defaultAction, requestAvailable: true, inPlace: inPlace))
+        select(inPlace ? nil : Self.defaultOption(setting: defaultAction, requestAvailable: true))
         commitLabel.isHidden = true; commitField.isHidden = true
         if inPlace {
             mergeRadio.isEnabled = false; strategyPopup.isEnabled = false
             discardRadio.title = "Discard session (keep project folder and branch)"
+            requestRadio.isEnabled = false
         }
         applyOption(resetRemove: true)
         Task {
-            hasUncommitted = !((try? await GitOperations(root: rec.worktreePath).status()) ?? []).isEmpty
+            let dirty = !((try? await GitOperations(root: rec.worktreePath).status()) ?? []).isEmpty
+            hasUncommitted = dirty && !inPlace
             requestAvailable = await finisher.baseIsBranch(rec)
             commitLabel.isHidden = !hasUncommitted; commitField.isHidden = !hasUncommitted
             if !requestAvailable {
@@ -166,10 +171,11 @@ public final class FinishSessionSheet: NSObject {
                 if requestRadio.state == .on, !inPlace { select(.merge) }
             } else {
                 note.stringValue = "Target: \(rec.baseBranch)"
-                if !userChose { select(Self.defaultOption(setting: defaultAction, requestAvailable: true, inPlace: inPlace)) }
+                if !userChose, !inPlace { select(Self.defaultOption(setting: defaultAction, requestAvailable: true)) }
             }
             if inPlace {
-                note.stringValue = "This session works directly in the project, so there is nothing to merge locally. " + note.stringValue
+                requestRadio.isEnabled = false
+                note.stringValue = "This session works directly on '\(rec.branch)' in your project: there is no separate branch to merge or open a pull/merge request from, and IDEm never commits your own changes. Commit and push them yourself; here you can only discard the session record."
             }
             applyOption(resetRemove: !removeTouched)
         }
@@ -194,6 +200,7 @@ public final class FinishSessionSheet: NSObject {
         else if resetRemove && !removeTouched { removeCheck.state = req ? .off : .on }
         removeCheck.isEnabled = discardRadio.state != .on && !inPlace
         if inPlace { removeCheck.state = .off }
+        finishButton.isEnabled = !(inPlace && discardRadio.state != .on)
         finishButton.title = discardRadio.state == .on ? "Discard" : (req ? "Push & Open" : "Merge")
     }
 

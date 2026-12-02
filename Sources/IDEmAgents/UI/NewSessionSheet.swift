@@ -80,6 +80,7 @@ public final class NewSessionSheet: NSObject {
     private let newRadio = NSButton(radioButtonWithTitle: "New worktree (isolated branch)", target: nil, action: nil)
     private let currentRadio = NSButton(radioButtonWithTitle: "Current worktree", target: nil, action: nil)
     private let isolationWarning = NSTextField(wrappingLabelWithString: "")
+    private let isolationCaption = NSTextField(labelWithString: "")
     private let selectionButton: FlatButton
     private let symbolButton: FlatButton
     private let startButton: FlatButton
@@ -169,6 +170,8 @@ public final class NewSessionSheet: NSObject {
         isolationWarning.textColor = NSColor.systemOrange
         isolationWarning.stringValue = Self.currentWorktreeWarning
         isolationWarning.isHidden = true
+        isolationCaption.font = .systemFont(ofSize: 11); isolationCaption.textColor = .secondaryLabelColor
+        isolationCaption.stringValue = Self.newWorktreeCaption
 
         let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
         cancel.keyEquivalent = "\u{1b}"
@@ -179,7 +182,7 @@ public final class NewSessionSheet: NSObject {
         let buttons = NSStackView(views: [NSView(), cancel, startButton])
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [heading, scroll, attachRow, chipStack, agentRow, warning, newRadio, currentRadio, isolationWarning, buttons])
+        let stack = NSStackView(views: [heading, scroll, attachRow, chipStack, agentRow, warning, newRadio, currentRadio, isolationCaption, isolationWarning, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -251,13 +254,17 @@ public final class NewSessionSheet: NSObject {
     @objc private func agentChanged() { refreshAgent() }
 
 
+    static let newWorktreeCaption = "The agent works on its own branch in a new Git worktree; your checkout stays untouched."
+    static let currentWorktreeCaption = "The agent works on your current branch in this project folder."
     static let currentWorktreeWarning = "The agent will edit your working copy directly, and while the session is open your own edits to those files will also appear in its Review Changes list."
 
     @objc private func isolationChanged(_ sender: NSButton) {
         newRadio.state = sender === newRadio ? .on : .off
         currentRadio.state = sender === currentRadio ? .on : .off
         isolationWarning.isHidden = currentRadio.state != .on
+        isolationCaption.stringValue = currentRadio.state == .on ? Self.currentWorktreeCaption : Self.newWorktreeCaption
     }
+    var isolationCaptionText: String { isolationCaption.stringValue }
 
     @objc private func removeAttachment(_ sender: NSButton) {
         guard attachments.indices.contains(sender.tag) else { return }

@@ -476,12 +476,18 @@ import IDEmCore
         }
     }
 
+    static func deleteMessage(branch: String, inPlace: Bool) -> String {
+        inPlace
+            ? "Only the session record is removed. The project folder, its files and the branch \(branch) are kept as they are."
+            : "Its worktree and branch \(branch) will be removed, including uncommitted changes."
+    }
+
     @objc private func menuDelete(_ s: Any?) {
         guard let r = rec(s) else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Delete session “\(r.title)”?"
-        alert.informativeText = "Its worktree and branch \(r.branch) will be removed, including uncommitted changes."
+        alert.informativeText = Self.deleteMessage(branch: r.branch, inPlace: manager.isInPlace(r))
         alert.addButton(withTitle: "Delete")
         alert.addButton(withTitle: "Cancel")
         present(alert) { [weak self] resp in

@@ -86,6 +86,10 @@ public struct Finisher {
     /// Stages and commits all uncommitted changes of the session worktree (no-op when clean).
     public func commitPending(_ id: UUID, message: String) async throws {
         let rec = try record(id)
+        // Never stage-all in the user's own checkout: that would commit their unrelated work in progress.
+        if manager.isInPlace(rec) {
+            throw fail("This session works directly in the project. IDEm will not commit for you there: commit your own changes first.")
+        }
         let ops = GitOperations(root: rec.worktreePath)
         guard !(try await ops.status()).isEmpty else { return }
         try await ops.stageAll()
@@ -154,6 +158,9 @@ public struct Finisher {
     // MARK: Push + request
 
     private func pushAndOpen(_ rec: AgentSessionRecord, title: String, body: String) async throws -> String {
+        if rec.branch == rec.baseBranch || manager.isInPlace(rec) {
+            throw fail("This session works on '\(rec.branch)' itself, so a pull/merge request from it to itself is impossible. Nothing was pushed.")
+        }
         guard await baseIsBranch(rec) else {
             throw fail("The session was started from a commit, not a branch, so there is no target branch for a pull/merge request.")
         }
