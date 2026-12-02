@@ -119,6 +119,16 @@ public struct PermissionRequest {
     public var toolCall: ToolCallInfo
     public var options: [PermissionOption]
     public init(toolCall: ToolCallInfo, options: [PermissionOption]) { self.toolCall = toolCall; self.options = options }
+
+    /// Parses the params of a `session/request_permission` request. Never fails.
+    public static func parse(_ params: [String: Any]) -> PermissionRequest {
+        let tc = ToolCallInfo(json: params["toolCall"] as? [String: Any] ?? [:])
+        let opts = (params["options"] as? [[String: Any]] ?? []).compactMap { o -> PermissionOption? in
+            guard let id = o["optionId"] as? String else { return nil }
+            return PermissionOption(id: id, name: o["name"] as? String ?? id, kind: o["kind"] as? String ?? "")
+        }
+        return PermissionRequest(toolCall: tc, options: opts)
+    }
 }
 
 public enum StopReason: String {
