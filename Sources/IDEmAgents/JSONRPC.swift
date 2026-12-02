@@ -36,6 +36,11 @@ public final class JSONRPCConnection: @unchecked Sendable {
         process.standardInput = inPipe
         process.standardOutput = outPipe
         process.standardError = errPipe
+        // Real agents run behind npx/node wrappers whose grandchildren may keep stdout open after the
+        // direct child exits; don't wait for EOF forever.
+        process.terminationHandler = { [weak self] _ in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { self?.finish() }
+        }
         try process.run()
 
         let group = DispatchGroup()
@@ -71,6 +76,11 @@ public final class JSONRPCConnection: @unchecked Sendable {
 
     // MARK: Public API
 
+    public var stderrText: String {
+        lock.lock(); defer { lock.unlock() }
+        return String(decoding: stderrTail, as: UTF8.self)
+    }
+
     public func request(_ method: String, _ params: [String: Any]) async throws -> Any {
         try await withCheckedThrowingContinuation { cont in
             lock.lock()
@@ -97,7 +107,14 @@ public final class JSONRPCConnection: @unchecked Sendable {
     }
 
     public func terminate() {
-        if process.isRunning { process.terminate() }
+        if process.isRunning {
+            let pid = process.processIdentifier
+            let all = [pid] + Self.descendants(of: pid)
+            for p in all { kill(p, SIGTERM) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+                for p in all where kill(p, 0) == 0 { kill(p, SIGKILL) }
+            }
+        }
         writeQueue.async { [stdinHandle] in try? stdinHandle.close() }
     }
 
@@ -167,9 +184,25 @@ public final class JSONRPCConnection: @unchecked Sendable {
         }
     }
 
+    /// Recursively collects child pids via `pgrep -P`.
+    static func descendants(of pid: Int32) -> [Int32] {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        p.arguments = ["-P", String(pid)]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return [] }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let kids = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).compactMap { Int32($0) }
+        return kids + kids.flatMap { descendants(of: $0) }
+    }
+
     private func finish() {
         process.waitUntilExit()
         lock.lock()
+        if exited { lock.unlock(); return }
         exited = true
         let waiting = pending
         pending.removeAll()

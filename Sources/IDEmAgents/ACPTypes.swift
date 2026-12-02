@@ -1,0 +1,126 @@
+import Foundation
+
+public enum ContentBlock {
+    case text(String)
+    case resourceLink(uri: String, name: String)
+    case resource(uri: String, text: String, mimeType: String?)
+
+    public var json: [String: Any] {
+        switch self {
+        case .text(let t):
+            return ["type": "text", "text": t]
+        case .resourceLink(let uri, let name):
+            return ["type": "resource_link", "uri": uri, "name": name]
+        case .resource(let uri, let text, let mime):
+            var r: [String: Any] = ["uri": uri, "text": text]
+            if let mime { r["mimeType"] = mime }
+            return ["type": "resource", "resource": r]
+        }
+    }
+}
+
+public enum ToolKind: String {
+    case read, edit, delete, move, search, execute, think, fetch, switch_mode, other
+}
+
+public enum ToolStatus: String {
+    case pending, in_progress, completed, failed
+}
+
+public struct ToolCallInfo {
+    public var id: String
+    public var title: String
+    public var kind: ToolKind
+    public var status: ToolStatus
+    public var locations: [(path: String, line: Int?)]
+    public var diffs: [(path: String, oldText: String?, newText: String)]
+    public var text: String
+
+    public init(id: String, title: String = "", kind: ToolKind = .other, status: ToolStatus = .pending,
+                locations: [(path: String, line: Int?)] = [],
+                diffs: [(path: String, oldText: String?, newText: String)] = [], text: String = "") {
+        self.id = id; self.title = title; self.kind = kind; self.status = status
+        self.locations = locations; self.diffs = diffs; self.text = text
+    }
+
+    /// Parses a `tool_call` update or the `toolCall` of a permission request. Lenient: missing fields get defaults.
+    public init(json: [String: Any]) {
+        self.init(id: json["toolCallId"] as? String ?? "")
+        title = json["title"] as? String ?? ""
+        kind = (json["kind"] as? String).flatMap(ToolKind.init(rawValue:)) ?? .other
+        status = (json["status"] as? String).flatMap(ToolStatus.init(rawValue:)) ?? .pending
+        locations = (json["locations"] as? [[String: Any]] ?? []).compactMap { l in
+            guard let p = l["path"] as? String else { return nil }
+            return (p, (l["line"] as? NSNumber)?.intValue)
+        }
+        var texts: [String] = []
+        for item in json["content"] as? [[String: Any]] ?? [] {
+            switch item["type"] as? String {
+            case "diff":
+                if let p = item["path"] as? String, let n = item["newText"] as? String {
+                    diffs.append((p, item["oldText"] as? String, n))
+                }
+            case "content":
+                if let t = (item["content"] as? [String: Any])?["text"] as? String { texts.append(t) }
+            default: break
+            }
+        }
+        text = texts.joined(separator: "\n")
+    }
+}
+
+public enum SessionUpdate {
+    case agentMessage(String)
+    case agentThought(String)
+    case userMessage(String)
+    case toolCall(ToolCallInfo)
+    case toolCallUpdate(id: String, patch: [String: Any])
+    case plan([(content: String, status: String)])
+    case currentMode(String)
+    case usage(cost: Double?, currency: String?)
+    case other(String)
+
+    /// Parses the `update` object of a `session/update` notification. Never fails.
+    public static func parse(_ u: [String: Any]) -> SessionUpdate {
+        let kind = u["sessionUpdate"] as? String ?? ""
+        let text = (u["content"] as? [String: Any])?["text"] as? String ?? ""
+        switch kind {
+        case "agent_message_chunk": return .agentMessage(text)
+        case "agent_thought_chunk": return .agentThought(text)
+        case "user_message_chunk": return .userMessage(text)
+        case "tool_call": return .toolCall(ToolCallInfo(json: u))
+        case "tool_call_update":
+            var patch = u
+            patch.removeValue(forKey: "sessionUpdate")
+            return .toolCallUpdate(id: u["toolCallId"] as? String ?? "", patch: patch)
+        case "plan":
+            let entries = (u["entries"] as? [[String: Any]] ?? []).map {
+                (content: $0["content"] as? String ?? "", status: $0["status"] as? String ?? "pending")
+            }
+            return .plan(entries)
+        case "current_mode_update":
+            return .currentMode(u["currentModeId"] as? String ?? "")
+        case "usage_update":
+            let cost = u["cost"] as? [String: Any]
+            return .usage(cost: (cost?["amount"] as? NSNumber)?.doubleValue, currency: cost?["currency"] as? String)
+        default: return .other(kind)
+        }
+    }
+}
+
+public struct PermissionOption {
+    public var id: String
+    public var name: String
+    public var kind: String  // allow_once | allow_always | reject_once | reject_always
+    public init(id: String, name: String, kind: String) { self.id = id; self.name = name; self.kind = kind }
+}
+
+public struct PermissionRequest {
+    public var toolCall: ToolCallInfo
+    public var options: [PermissionOption]
+    public init(toolCall: ToolCallInfo, options: [PermissionOption]) { self.toolCall = toolCall; self.options = options }
+}
+
+public enum StopReason: String {
+    case end_turn, max_tokens, max_turn_requests, refusal, cancelled
+}

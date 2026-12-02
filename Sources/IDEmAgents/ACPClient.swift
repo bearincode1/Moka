@@ -1,0 +1,217 @@
+import Foundation
+
+/// Runs `op` but gives up after `seconds`; on timeout `onTimeout` runs and the error is thrown
+/// (the abandoned operation is not awaited, so a hung call cannot block the caller).
+func raceTimeout<T>(_ seconds: Double, onTimeout: @escaping () -> Error,
+                    _ op: @escaping () async throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
+        let lock = NSLock()
+        var done = false
+        func finish(_ r: Result<T, Error>) {
+            lock.lock(); let first = !done; done = true; lock.unlock()
+            guard first else { return }
+            cont.resume(with: r)
+        }
+        Task { do { finish(.success(try await op())) } catch { finish(.failure(error)) } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { finish(.failure(onTimeout())) }
+    }
+}
+
+/// Agent Client Protocol client over a spawned agent process.
+public final class ACPClient: @unchecked Sendable {
+    public var onUpdate: ((SessionUpdate) -> Void)?
+    public var onPermission: ((PermissionRequest) async -> String?)?
+    public var onExit: ((String) -> Void)?
+    public var readFile: ((String) -> String?)?
+    public var writeFile: ((String, String) -> Void)?
+    public private(set) var supportsLoad = false
+    public private(set) var modes: [(id: String, name: String)] = []
+
+    private let profile: AgentProfile
+    private let cwd: String
+    private let lock = NSLock()
+    private var connection: JSONRPCConnection?
+    private var sessionId: String?
+    private var stopped = false
+
+    public init(profile: AgentProfile, cwd: String) {
+        self.profile = profile
+        self.cwd = cwd
+    }
+
+    // MARK: Lifecycle
+
+    public func start() async throws {
+        let conn = try JSONRPCConnection(executable: profile.command, args: profile.args, cwd: cwd, env: profile.env)
+        setConnection(conn)
+        conn.onNotification = { [weak self] method, params in self?.handleNotification(method, params) }
+        conn.onRequest = { [weak self] method, params in
+            await self?.handleRequest(method, params) ?? .failure(JSONRPCError(code: -32601, message: "Method not found"))
+        }
+        conn.onExit = { [weak self] code, stderr in
+            guard let self else { return }
+            self.lock.lock(); let was = self.stopped; self.lock.unlock()
+            if was { return }
+            let tail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            let msg = "Agent exited (code \(code))" + (tail.isEmpty ? "" : ": \(tail)")
+            DispatchQueue.main.async { self.onExit?(msg) }
+        }
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1"
+        let params: [String: Any] = [
+            "protocolVersion": 1,
+            "clientCapabilities": ["fs": ["readTextFile": true, "writeTextFile": true], "terminal": false],
+            "clientInfo": ["name": "IDEm", "version": version],
+        ]
+        do {
+            let r = try await raceTimeout(15, onTimeout: { [weak conn] in
+                let tail = conn?.stderrText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return JSONRPCError(code: -32001, message: "Agent did not respond to initialize within 15 s"
+                                    + (tail.isEmpty ? "" : ": \(tail)"))
+            }) { try await conn.request("initialize", params) }
+            let caps = (r as? [String: Any])?["agentCapabilities"] as? [String: Any]
+            supportsLoad = caps?["loadSession"] as? Bool ?? false
+        } catch {
+            stop()
+            throw error
+        }
+    }
+
+    public func newSession() async throws -> String {
+        let r = try await conn().request("session/new", ["cwd": cwd, "mcpServers": [Any]()]) as? [String: Any]
+        guard let id = r?["sessionId"] as? String else { throw JSONRPCError(code: -32603, message: "session/new returned no sessionId") }
+        setSession(id)
+        let available = (r?["modes"] as? [String: Any])?["availableModes"] as? [[String: Any]] ?? []
+        modes = available.compactMap { m in
+            guard let i = m["id"] as? String else { return nil }
+            return (i, m["name"] as? String ?? i)
+        }
+        return id
+    }
+
+    public func loadSession(_ id: String) async throws {
+        setSession(id)
+        let c = try conn()
+        _ = try await c.request("session/load", ["sessionId": id, "cwd": cwd, "mcpServers": [Any]()])
+        await MainActor.run {}  // flush replayed updates queued on the main thread
+    }
+
+    public func prompt(_ blocks: [ContentBlock]) async throws -> StopReason {
+        let c = try conn()
+        let r = try await c.request("session/prompt", ["sessionId": currentSession(), "prompt": blocks.map(\.json)]) as? [String: Any]
+        await MainActor.run {}  // updates are hopped to main in order; make sure they landed first
+        return (r?["stopReason"] as? String).flatMap(StopReason.init(rawValue:)) ?? .end_turn
+    }
+
+    public func cancel() {
+        lock.lock(); let c = connection; lock.unlock()
+        c?.notify("session/cancel", ["sessionId": currentSession()])
+    }
+
+    public func setMode(_ id: String) async throws {
+        _ = try await conn().request("session/set_mode", ["sessionId": currentSession(), "modeId": id])
+    }
+
+    public func stop() {
+        lock.lock(); stopped = true; let c = connection; lock.unlock()
+        c?.terminate()
+    }
+
+    // MARK: Internals
+
+    private func setConnection(_ c: JSONRPCConnection) { lock.lock(); connection = c; lock.unlock() }
+    private func setSession(_ id: String) { lock.lock(); sessionId = id; lock.unlock() }
+
+    private func conn() throws -> JSONRPCConnection {
+        lock.lock(); defer { lock.unlock() }
+        guard let connection else { throw JSONRPCError(code: -32000, message: "agent not started") }
+        return connection
+    }
+
+    private func currentSession() -> String {
+        lock.lock(); defer { lock.unlock() }
+        return sessionId ?? ""
+    }
+
+    private func handleNotification(_ method: String, _ params: [String: Any]) {
+        guard method == "session/update", let u = params["update"] as? [String: Any] else { return }
+        let update = SessionUpdate.parse(u)
+        DispatchQueue.main.async { [weak self] in self?.onUpdate?(update) }
+    }
+
+    private func handleRequest(_ method: String, _ params: [String: Any]) async -> Result<Any, JSONRPCError> {
+        switch method {
+        case "session/request_permission":
+            let tc = ToolCallInfo(json: params["toolCall"] as? [String: Any] ?? [:])
+            let opts = (params["options"] as? [[String: Any]] ?? []).compactMap { o -> PermissionOption? in
+                guard let id = o["optionId"] as? String else { return nil }
+                return PermissionOption(id: id, name: o["name"] as? String ?? id, kind: o["kind"] as? String ?? "")
+            }
+            let handler = onPermission
+            let choice: String? = await MainActor.run { () -> Task<String?, Never> in
+                Task { @MainActor in await handler?(PermissionRequest(toolCall: tc, options: opts)) }
+            }.value
+            if let choice { return .success(["outcome": ["outcome": "selected", "optionId": choice]]) }
+            return .success(["outcome": ["outcome": "cancelled"]])
+        case "fs/read_text_file":
+            guard let path = params["path"] as? String else { return .failure(Self.invalid("missing path")) }
+            guard let real = resolveInsideWorktree(path) else { return .failure(Self.outside) }
+            let hook = readFile
+            let override: String? = await MainActor.run { hook?(real) ?? hook?(path) }
+            var content: String
+            if let override { content = override }
+            else if let s = try? String(contentsOfFile: real, encoding: .utf8) { content = s }
+            else { return .failure(JSONRPCError(code: -32602, message: "cannot read file")) }
+            let line = (params["line"] as? NSNumber)?.intValue
+            let limit = (params["limit"] as? NSNumber)?.intValue
+            if line != nil || limit != nil {
+                let lines = content.components(separatedBy: "\n")
+                let start = max((line ?? 1) - 1, 0)
+                let slice = lines.dropFirst(start).prefix(limit ?? Int.max)
+                content = slice.joined(separator: "\n")
+            }
+            return .success(["content": content])
+        case "fs/write_text_file":
+            guard let path = params["path"] as? String, let content = params["content"] as? String else {
+                return .failure(Self.invalid("missing path or content"))
+            }
+            guard let real = resolveInsideWorktree(path) else { return .failure(Self.outside) }
+            do {
+                try FileManager.default.createDirectory(atPath: (real as NSString).deletingLastPathComponent,
+                                                        withIntermediateDirectories: true)
+                try content.write(toFile: real, atomically: true, encoding: .utf8)
+            } catch {
+                return .failure(JSONRPCError(code: -32603, message: "write failed: \(error.localizedDescription)"))
+            }
+            let hook = writeFile
+            await MainActor.run { hook?(real, content) }
+            return .success([String: Any]())
+        default:
+            return .failure(JSONRPCError(code: -32601, message: "Method not found: \(method)"))
+        }
+    }
+
+    private static let outside = JSONRPCError(code: -32602, message: "path outside session worktree")
+    private static func invalid(_ m: String) -> JSONRPCError { JSONRPCError(code: -32602, message: m) }
+
+    /// Canonical path of `path` if it lies inside the canonical worktree, else nil. Symlinks are resolved on the
+    /// deepest existing ancestor, so not-yet-existing files are judged by their parent directory.
+    func resolveInsideWorktree(_ path: String) -> String? {
+        guard path.hasPrefix("/") else { return nil }
+        let root = Self.canonical(cwd)
+        var url = URL(fileURLWithPath: path).standardizedFileURL
+        var rest: [String] = []
+        while !FileManager.default.fileExists(atPath: url.path) && url.path != "/" {
+            rest.insert(url.lastPathComponent, at: 0)
+            url.deleteLastPathComponent()
+        }
+        var resolved = Self.canonical(url.path)
+        for c in rest { resolved = (resolved as NSString).appendingPathComponent(c) }
+        return (resolved == root || resolved.hasPrefix(root + "/")) ? resolved : nil
+    }
+
+    private static func canonical(_ p: String) -> String {
+        var buf = [Int8](repeating: 0, count: Int(PATH_MAX))
+        if realpath(p, &buf) != nil { return String(cString: buf) }
+        return URL(fileURLWithPath: p).resolvingSymlinksInPath().path
+    }
+}

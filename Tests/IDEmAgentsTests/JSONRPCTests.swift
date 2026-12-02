@@ -172,3 +172,33 @@ final class JSONRPCTests: XCTestCase {
 private func withLock<R>(_ l: NSLock, _ f: () -> R) -> R { l.lock(); defer { l.unlock() }; return f() }
 
 private final class Box: @unchecked Sendable { var value: (Int32, String)? }
+
+final class JSONRPCGrandchildTests: XCTestCase {
+    func testExitReportedWhenGrandchildHoldsStdout() async throws {
+        let c = try JSONRPCConnection(executable: "/bin/sh", args: ["-c", "sleep 30 & exit 0"],
+                                      cwd: NSTemporaryDirectory(), env: [:])
+        let exited = expectation(description: "exit")
+        c.onExit = { _, _ in exited.fulfill() }
+        await fulfillment(of: [exited], timeout: 3)
+        do {
+            _ = try await c.request("x", [:])
+            XCTFail("expected failure")
+        } catch let e as JSONRPCError { XCTAssertEqual(e.code, -32000) }
+        c.terminate()
+    }
+
+    func testTerminateKillsDescendants() async throws {
+        let c = try JSONRPCConnection(executable: "/bin/sh", args: ["-c", "sleep 31 & sleep 31"],
+                                      cwd: NSTemporaryDirectory(), env: [:])
+        try await Task.sleep(nanoseconds: 500_000_000)
+        func alive() -> Bool {
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+            p.arguments = ["-f", "sleep 31"]; p.standardOutput = FileHandle.nullDevice
+            try? p.run(); p.waitUntilExit(); return p.terminationStatus == 0
+        }
+        XCTAssertTrue(alive())
+        c.terminate()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertFalse(alive())
+    }
+}
