@@ -97,7 +97,7 @@ Auto-save (on tab, window or app switch, and after 15 s idle; can be turned off)
 ## Development
 
 ```sh
-swift build && swift test          # 162 tests
+swift build && swift test          # 176 tests
 swift run IDEm ~/code/project      # debug build
 ```
 
@@ -124,6 +124,14 @@ It is off unless that variable is set. See `Sources/IDEmApp/AutomationHarness.sw
 - **PHPStan / Psalm** (plugin, on by default): when a project has `vendor/bin/phpstan` or `vendor/bin/psalm`, saving a PHP file
   analyses it in the background and shows the findings inline and in Problems. It respects `phpstan.neon` / `psalm.xml`,
   and uses level 5 when there is no PHPStan config.
+
+## Database editing and generators
+
+- **Editable table data (MySQL/MariaDB):** a single-table `SELECT` (or Open Table Data) on a table with a primary key becomes
+  editable. Double-click a cell, use Set NULL or DEFAULT, add rows with ⌘N, delete with ⌘⌫, use Preview SQL, then Submit (⌘↩) in one
+  transaction (rolled back if anything fails). ClickHouse results stay read-only.
+- **File › New Laravel/Symfony Class (⌥⌘N):** pick any `artisan make:*` / `bin/console make:*` generator; the created
+  files open automatically.
 
 ## Tests and code review
 
