@@ -160,6 +160,8 @@ final class AutomationHarness {
             if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first {
                 c.setBottomTool(StatusBar.Tool(rawValue: arg))
             }
+        case "db-new":
+            NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first?.databasePanel?.newDataSource()
         case "worktree":
             NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first?.switchToWorktree(path: canonicalPath(arg))
         case "texts":

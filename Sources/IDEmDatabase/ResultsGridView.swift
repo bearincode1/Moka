@@ -60,11 +60,12 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     private let bar = NSStackView()
     private let noteLabel = NSTextField(labelWithString: "")
-    private let addButton = NSButton(title: "", target: nil, action: nil)
-    private let deleteButton = NSButton(title: "", target: nil, action: nil)
-    private let submitButton = NSButton(title: "Submit (⌘↩)", target: nil, action: nil)
-    private let revertButton = NSButton(title: "Revert", target: nil, action: nil)
-    private let previewButton = NSButton(title: "Preview SQL…", target: nil, action: nil)
+    private let barBox = ThemedView()
+    private lazy var addButton = ToolbarIconButton(symbol: "plus", tip: "Add row (⌘N)", target: self, action: #selector(addRowAction))
+    private lazy var deleteButton = ToolbarIconButton(symbol: "minus", tip: "Mark selected rows for deletion (⌘⌫)", target: self, action: #selector(deleteRowsAction))
+    private lazy var submitButton = FlatButton(title: "Submit (⌘↩)", style: .primary, target: self, action: #selector(submitAction))
+    private lazy var revertButton = FlatButton(title: "Revert", style: .secondary, target: self, action: #selector(revertAction))
+    private lazy var previewButton = FlatButton(title: "Preview SQL…", style: .secondary, target: self, action: #selector(previewAction))
     private var barHeight: NSLayoutConstraint!
 
     var isEditable: Bool { model != nil }
@@ -77,14 +78,21 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         scroll.documentView = table
         scroll.translatesAutoresizingMaskIntoConstraints = false
         bar.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(bar)
+        barBox.bottomBorder = true
+        barBox.translatesAutoresizingMaskIntoConstraints = false
+        barBox.addSubview(bar)
+        addSubview(barBox)
+        scroll.drawsBackground = true
+        scroll.backgroundColor = DBChrome.editor
         addSubview(scroll)
-        barHeight = bar.heightAnchor.constraint(equalToConstant: 0)
+        barHeight = barBox.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: leadingAnchor), bar.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bar.topAnchor.constraint(equalTo: topAnchor), barHeight,
+            bar.leadingAnchor.constraint(equalTo: barBox.leadingAnchor), bar.trailingAnchor.constraint(equalTo: barBox.trailingAnchor),
+            bar.topAnchor.constraint(equalTo: barBox.topAnchor), bar.bottomAnchor.constraint(equalTo: barBox.bottomAnchor),
+            barBox.leadingAnchor.constraint(equalTo: leadingAnchor), barBox.trailingAnchor.constraint(equalTo: trailingAnchor),
+            barBox.topAnchor.constraint(equalTo: topAnchor), barHeight,
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: bar.bottomAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: barBox.bottomAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         setupBar()
         table.dataSource = self
@@ -92,11 +100,15 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         table.allowsMultipleSelection = true
         table.allowsColumnReordering = true
         table.allowsColumnResizing = true
-        table.usesAlternatingRowBackgroundColors = true
+        table.usesAlternatingRowBackgroundColors = false
         table.columnAutoresizingStyle = .noColumnAutoresizing
-        table.gridStyleMask = [.solidVerticalGridLineMask]
-        table.rowHeight = 18
+        table.backgroundColor = DBChrome.editor
+        table.gridColor = DBChrome.gridLine
+        table.gridStyleMask = [.solidVerticalGridLineMask, .solidHorizontalGridLineMask]
+        table.rowHeight = 24
         table.intercellSpacing = NSSize(width: 6, height: 1)
+        table.selectionHighlightStyle = .regular
+        table.headerView = FlatHeaderView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
         table.target = self
         table.doubleAction = #selector(doubleClicked(_:))
         table.onCopy = { [weak self] in self?.copySelection(as: .tsv) }
@@ -111,24 +123,13 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     private func setupBar() {
         bar.orientation = .horizontal
+        bar.alignment = .centerY
         bar.spacing = 6
-        bar.edgeInsets = NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
-        noteLabel.font = .systemFont(ofSize: 11)
-        noteLabel.textColor = .secondaryLabelColor
+        bar.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+        noteLabel.font = .systemFont(ofSize: 12)
+        noteLabel.textColor = DBChrome.secondary
         noteLabel.lineBreakMode = .byTruncatingTail
         noteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for (b, sel) in [(addButton, #selector(addRowAction)), (deleteButton, #selector(deleteRowsAction)),
-                         (submitButton, #selector(submitAction)), (revertButton, #selector(revertAction)),
-                         (previewButton, #selector(previewAction))] {
-            b.target = self; b.action = sel
-            b.bezelStyle = .texturedRounded
-            b.controlSize = .small
-            b.font = .systemFont(ofSize: 11)
-        }
-        addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add row")
-        addButton.toolTip = "Add row (⌘N)"
-        deleteButton.image = NSImage(systemSymbolName: "minus", accessibilityDescription: "Delete rows")
-        deleteButton.toolTip = "Mark selected rows for deletion (⌘⌫)"
         for v in [noteLabel, NSView(), addButton, deleteButton, previewButton, revertButton, submitButton] { bar.addArrangedSubview(v) }
         bar.views[1].setContentHuggingPriority(.init(1), for: .horizontal)
         updateBar()
@@ -136,7 +137,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     func applySettings(_ s: AppSettings) {
         font = NSFont(name: s.fontName, size: max(10, s.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, s.fontSize - 1), weight: .regular)
-        table.rowHeight = ceil(font.boundingRectForFont.height) + 2
+        table.rowHeight = max(24, ceil(font.boundingRectForFont.height) + 6)
         table.reloadData()
     }
 
@@ -152,12 +153,13 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         }
         while let c = table.tableColumns.last { table.removeTableColumn(c) }
         let numbered = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("#"))
-        numbered.title = "#"; numbered.width = 44; numbered.minWidth = 30
+        numbered.title = "#"; numbered.headerCell = FlatHeaderCell(textCell: "#"); numbered.width = 44; numbered.minWidth = 30
         table.addTableColumn(numbered)
         let sample = r.rows.prefix(60)
         for (i, name) in r.columns.enumerated() {
             let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c\(i)"))
             col.title = name
+            col.headerCell = FlatHeaderCell(textCell: name)
             col.minWidth = 40
             var w = CGFloat(name.count) * 8 + 20
             for row in sample where i < row.count {
@@ -178,21 +180,21 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private func updateBar() {
         let editable = model != nil
         let showBar = editable || readOnlyNote != nil
-        barHeight.constant = showBar ? 26 : 0
-        bar.isHidden = !showBar
+        barHeight.constant = showBar ? 36 : 0
+        barBox.isHidden = !showBar
         for b in [addButton, deleteButton, submitButton, revertButton, previewButton] { b.isHidden = !editable }
         if let m = model {
             let n = m.changeCount
             noteLabel.stringValue = n == 0 ? "Editable: \(m.table.qualifiedName) · key (\(m.table.keyColumns.joined(separator: ", ")))"
                 : "\(n) pending change\(n == 1 ? "" : "s")"
-            noteLabel.textColor = n == 0 ? .secondaryLabelColor : .systemBlue
+            noteLabel.textColor = n == 0 ? DBChrome.secondary : .systemBlue
             submitButton.isEnabled = n > 0 && !submitting
             revertButton.isEnabled = n > 0 && !submitting
             previewButton.isEnabled = n > 0
             deleteButton.isEnabled = !table.selectedRowIndexes.isEmpty
         } else if let why = readOnlyNote {
             noteLabel.stringValue = "read-only: \(why)"
-            noteLabel.textColor = .secondaryLabelColor
+            noteLabel.textColor = DBChrome.secondary
         }
         noteLabel.toolTip = noteLabel.stringValue
     }
@@ -210,10 +212,15 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private func style(_ cell: NSTextField, text: String, look: Look, dim: Bool) {
         switch look {
         case .normal:
-            cell.stringValue = text
-            cell.font = font
-            cell.textColor = dim ? .tertiaryLabelColor : .labelColor
             cell.drawsBackground = false
+            if dim {
+                cell.attributedStringValue = NSAttributedString(string: text, attributes: [
+                    .font: font, .foregroundColor: DBChrome.secondary, .obliqueness: 0.2])
+            } else {
+                cell.stringValue = text
+                cell.font = font
+                cell.textColor = .labelColor
+            }
         case .modified:
             cell.stringValue = text
             cell.font = NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .bold)
@@ -253,7 +260,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             if rowLook == .deleted { style(cell, text: String(row + 1), look: .deleted, dim: false) }
             else {
                 style(cell, text: (model?.isNew(row) ?? false) ? "+" : String(row + 1), look: rowLook == .added ? .added : .normal, dim: rowLook == .normal)
-                if rowLook == .normal { cell.textColor = .tertiaryLabelColor }
+                if rowLook == .normal { cell.textColor = DBChrome.secondary }
             }
             cell.alignment = .right
             return cell

@@ -31,7 +31,8 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 12)
+        titleLabel.textColor = .secondaryLabelColor
         titleLabel.textColor = .secondaryLabelColor
         search.placeholderString = "Find in project"
         search.delegate = self
@@ -40,14 +41,17 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         search.action = #selector(doSearch)
         caseBox.controlSize = .small; regexBox.controlSize = .small
         caseBox.toolTip = "Match case"; regexBox.toolTip = "Regular expression"
-        let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!, target: self, action: #selector(closeTapped))
-        close.isBordered = false
+        let close = ToolbarIconButton(symbol: "xmark", tip: "Close", target: self, action: #selector(closeTapped))
+        close.isHidden = true   // the tool window header has the hide button
 
         let col = NSTableColumn(identifier: .init("c"))
         outline.addTableColumn(col)
         outline.outlineTableColumn = col
         outline.headerView = nil
-        outline.rowSizeStyle = .small
+        outline.rowHeight = 24
+        outline.style = .plain
+        outline.backgroundColor = .clear
+        outline.indentationPerLevel = 14
         outline.dataSource = self
         outline.delegate = self
         outline.target = self
@@ -141,6 +145,7 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         return groupObjs[index]
     }
     func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { item is Group }
+    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
 
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let tf = NSTextField(labelWithString: "")
@@ -149,7 +154,7 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             let p = groups[g.index].path
             let rel = p.hasPrefix(root + "/") ? String(p.dropFirst(root.count + 1)) : p
             let s = NSMutableAttributedString(string: (rel as NSString).lastPathComponent,
-                                              attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium)])
+                                              attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)])
             s.append(NSAttributedString(string: "  \((rel as NSString).deletingLastPathComponent)  (\(groups[g.index].lines.count))",
                                         attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
             tf.attributedStringValue = s
@@ -159,10 +164,10 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             let lead = (r.text as NSString).length - (trimmed as NSString).length
             let s = NSMutableAttributedString(string: "\(r.line + 1)  ", attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor])
-            let body = NSMutableAttributedString(string: String(trimmed.prefix(300)), attributes: [.font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)])
+            let body = NSMutableAttributedString(string: String(trimmed.prefix(300)), attributes: [.font: NSFont(name: "JetBrainsMono-Regular", size: 12) ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)])
             let hl = NSRange(location: r.column - lead, length: r.length)
             if hl.location >= 0, NSMaxRange(hl) <= body.length {
-                body.addAttributes([.backgroundColor: NSColor.findHighlightColor.withAlphaComponent(0.55)], range: hl)
+                body.addAttributes([.backgroundColor: ChromeTheme.hex(0x3574F0).withAlphaComponent(0.35)], range: hl)
             }
             s.append(body)
             tf.attributedStringValue = s

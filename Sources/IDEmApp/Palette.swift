@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 
 struct PaletteItem {
     var title: String

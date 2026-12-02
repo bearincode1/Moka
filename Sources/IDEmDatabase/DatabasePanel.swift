@@ -6,16 +6,33 @@ import IDEmCore
 @MainActor
 public final class DatabasePanel: NSView, ConnectionTreeDelegate {
     private let store: ConnectionStore
-    private let projectRoot: String
+    private let projectRoot: String?
     private var settings: AppSettings
     private let service: DatabaseService
     private let tree: ConnectionTreeView
-    private let tabs = NSTabView()
-    private let split = NSSplitView()
+    private let tabBar = ConsoleTabBar()
+    private let consoleHost = ThemedView()
+    private let emptyLabel = NSTextField(labelWithString: "No console open.\nDouble-click a table or choose New Query Console.")
+    private let split = ThemedSplitView()
     private var consoles: [ConsoleView] = []
+    private var consoleIDs: [ObjectIdentifier: UUID] = [:]
     private var editorWindow: NSWindow?
+    private var chooserWindow: NSWindow?
+    private var observerToken: UUID?
 
-    public init(store: ConnectionStore, projectRoot: String, settings: AppSettings) {
+    private lazy var plusButton = ToolbarIconButton(symbol: "plus", tip: "New", target: self, action: #selector(showAddMenu(_:)))
+    private lazy var refreshButton = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshTree))
+    private lazy var disconnectButton = ToolbarIconButton(symbol: "bolt.slash", tip: "Disconnect", target: self, action: #selector(disconnectSelected))
+    private lazy var consoleButton = ToolbarIconButton(symbol: "terminal", tip: "New Query Console", target: self, action: #selector(newConsoleAction))
+    private lazy var windowButton = ToolbarIconButton(symbol: "macwindow", tip: "Open in New Window", target: self, action: #selector(openInNewWindowAction))
+    private lazy var collapseButton = ToolbarIconButton(symbol: "rectangle.compress.vertical", tip: "Collapse All", target: self, action: #selector(collapseAll))
+
+    /// Shown as the "Open in New Window" toolbar button; hidden while nil.
+    public var onOpenInNewWindow: (() -> Void)? { didSet { windowButton.isHidden = onOpenInNewWindow == nil } }
+    /// Width of the connections tree when the panel is laid out side by side.
+    public var sidebarWidth: CGFloat = 240
+
+    public init(store: ConnectionStore, projectRoot: String?, settings: AppSettings) {
         self.store = store
         self.projectRoot = projectRoot
         self.settings = settings
@@ -26,7 +43,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
         service.onStateChange = { [weak self] id in
             self?.tree.connectionStateChanged(id)
         }
-        store.onChange = { [weak self] in
+        observerToken = store.addObserver { [weak self] in
             DispatchQueue.main.async { self?.storeChanged() }
         }
         buildLayout()
@@ -39,47 +56,53 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
         let toolbar = NSStackView()
         toolbar.orientation = .horizontal
         toolbar.spacing = 2
-        toolbar.edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
-        func button(_ symbol: String, _ tip: String, _ action: Selector) -> NSButton {
-            let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: action)
-            b.bezelStyle = .texturedRounded; b.isBordered = false; b.toolTip = tip
-            return b
-        }
-        let plus = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "Add")!, target: self, action: #selector(showAddMenu(_:)))
-        plus.bezelStyle = .texturedRounded; plus.isBordered = false; plus.toolTip = "New connection"
-        toolbar.addArrangedSubview(plus)
-        toolbar.addArrangedSubview(button("arrow.clockwise", "Refresh", #selector(refreshTree)))
-        toolbar.addArrangedSubview(button("bolt.slash", "Disconnect", #selector(disconnectSelected)))
-        toolbar.addArrangedSubview(button("terminal", "New Console", #selector(newConsoleAction)))
-        toolbar.addArrangedSubview(NSView())
+        toolbar.edgeInsets = NSEdgeInsets(top: 3, left: 6, bottom: 3, right: 6)
+        let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        for v in [plusButton, refreshButton, disconnectButton, consoleButton, collapseButton, spacer, windowButton] as [NSView] { toolbar.addArrangedSubview(v) }
+        windowButton.isHidden = true
         toolbar.translatesAutoresizingMaskIntoConstraints = false
+        let toolbarBox = ThemedView()
+        toolbarBox.bottomBorder = true
+        toolbarBox.translatesAutoresizingMaskIntoConstraints = false
+        toolbarBox.addSubview(toolbar)
 
-        let left = NSView()
+        let left = ThemedView()
+        left.fill = { $0.panel }
         tree.translatesAutoresizingMaskIntoConstraints = false
-        left.addSubview(toolbar); left.addSubview(tree)
+        left.addSubview(toolbarBox); left.addSubview(tree)
         NSLayoutConstraint.activate([
-            toolbar.topAnchor.constraint(equalTo: left.topAnchor), toolbar.leadingAnchor.constraint(equalTo: left.leadingAnchor),
-            toolbar.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            tree.topAnchor.constraint(equalTo: toolbar.bottomAnchor), tree.leadingAnchor.constraint(equalTo: left.leadingAnchor),
+            toolbar.topAnchor.constraint(equalTo: toolbarBox.topAnchor), toolbar.bottomAnchor.constraint(equalTo: toolbarBox.bottomAnchor),
+            toolbar.leadingAnchor.constraint(equalTo: toolbarBox.leadingAnchor), toolbar.trailingAnchor.constraint(equalTo: toolbarBox.trailingAnchor),
+            toolbarBox.topAnchor.constraint(equalTo: left.topAnchor), toolbarBox.leadingAnchor.constraint(equalTo: left.leadingAnchor),
+            toolbarBox.trailingAnchor.constraint(equalTo: left.trailingAnchor),
+            tree.topAnchor.constraint(equalTo: toolbarBox.bottomAnchor, constant: 2), tree.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             tree.trailingAnchor.constraint(equalTo: left.trailingAnchor), tree.bottomAnchor.constraint(equalTo: left.bottomAnchor),
         ])
         let lw = left.widthAnchor.constraint(greaterThanOrEqualToConstant: 180); lw.priority = .defaultHigh; lw.isActive = true
 
-        let right = NSView()
-        tabs.translatesAutoresizingMaskIntoConstraints = false
-        let closeBtn = NSButton(image: NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: "Close console")!, target: self, action: #selector(closeConsole))
-        closeBtn.isBordered = false; closeBtn.toolTip = "Close console"
-        closeBtn.translatesAutoresizingMaskIntoConstraints = false
-        right.addSubview(tabs); right.addSubview(closeBtn)
+        let right = ThemedView()
+        right.fill = { $0.editor }
+        tabBar.onSelect = { [weak self] id in self?.showConsole(id: id) }
+        tabBar.onClose = { [weak self] id in self?.closeConsole(id: id) }
+        consoleHost.fill = { $0.editor }
+        consoleHost.translatesAutoresizingMaskIntoConstraints = false
+        emptyLabel.alignment = .center
+        emptyLabel.textColor = DBChrome.secondary
+        emptyLabel.font = .systemFont(ofSize: 13)
+        emptyLabel.maximumNumberOfLines = 3
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        consoleHost.addSubview(emptyLabel)
+        right.addSubview(tabBar); right.addSubview(consoleHost)
         NSLayoutConstraint.activate([
-            tabs.topAnchor.constraint(equalTo: right.topAnchor), tabs.bottomAnchor.constraint(equalTo: right.bottomAnchor),
-            tabs.leadingAnchor.constraint(equalTo: right.leadingAnchor), tabs.trailingAnchor.constraint(equalTo: right.trailingAnchor),
-            closeBtn.topAnchor.constraint(equalTo: right.topAnchor, constant: 2), closeBtn.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -6),
+            tabBar.topAnchor.constraint(equalTo: right.topAnchor), tabBar.leadingAnchor.constraint(equalTo: right.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: right.trailingAnchor),
+            consoleHost.topAnchor.constraint(equalTo: tabBar.bottomAnchor), consoleHost.leadingAnchor.constraint(equalTo: right.leadingAnchor),
+            consoleHost.trailingAnchor.constraint(equalTo: right.trailingAnchor), consoleHost.bottomAnchor.constraint(equalTo: right.bottomAnchor),
+            emptyLabel.centerXAnchor.constraint(equalTo: consoleHost.centerXAnchor), emptyLabel.centerYAnchor.constraint(equalTo: consoleHost.centerYAnchor),
         ])
         let rw = right.widthAnchor.constraint(greaterThanOrEqualToConstant: 320); rw.priority = .defaultHigh; rw.isActive = true
 
         split.isVertical = true
-        split.dividerStyle = .thin
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(left)
         split.addArrangedSubview(right)
@@ -91,7 +114,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
         split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
     }
 
-    /// Side by side when wide (bottom dock); stacked tree-over-console when narrow (right dock, like PhpStorm).
+    /// Side by side when wide (bottom dock / standalone window); stacked tree-over-console when narrow (right dock, like PhpStorm).
     public override func layout() {
         super.layout()
         let wantVertical = bounds.width >= 700
@@ -99,7 +122,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
             split.isVertical = wantVertical
             split.adjustSubviews()
             didPosition = true
-            if wantVertical { split.setPosition(240, ofDividerAt: 0) } else { split.setPosition(max(160, bounds.height * 0.38), ofDividerAt: 0) }
+            if wantVertical { split.setPosition(sidebarWidth, ofDividerAt: 0) } else { split.setPosition(max(160, bounds.height * 0.38), ofDividerAt: 0) }
         }
     }
     private var didPosition = false
@@ -112,6 +135,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
     }
 
     public func shutdown() async {
+        if let t = observerToken { store.removeObserver(t); observerToken = nil }
         for c in consoles { c.removeFromSuperview() }
         await service.shutdown()
     }
@@ -120,16 +144,47 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
 
     @objc private func showAddMenu(_ sender: NSButton) {
         let menu = NSMenu()
-        let items: [(String, Selector)] = [("New MySQL Connection…", #selector(newMySQL)), ("New ClickHouse Connection…", #selector(newClickHouse)),
-                                           ("Import from .env", #selector(importEnv))]
-        for (t, a) in items { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; menu.addItem(i) }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+        func add(_ t: String, _ a: Selector) { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; menu.addItem(i) }
+        add("Data Source…", #selector(newDataSource))
+        add("Import from .env", #selector(importEnv))
+        if tree.selectedConnectionID != nil { add("Duplicate", #selector(duplicateSelected)) }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 2), in: sender)
     }
 
-    @objc private func newMySQL() { presentEditor(ConnectionConfig(name: "MySQL", kind: .mysql, host: "127.0.0.1", port: 3306, user: "root"), password: nil, isNew: true) }
-    @objc private func newClickHouse() { presentEditor(ConnectionConfig(name: "ClickHouse", kind: .clickhouse, host: "127.0.0.1", port: 8123, user: "default"), password: nil, isNew: true) }
+    /// Opens the "New Data Source" chooser (also used by the standalone window's toolbar).
+    @objc public func newDataSource() {
+        if chooserWindow != nil || editorWindow != nil { return }
+        chooserWindow = DataSourceChooser.present(from: window) { [weak self] tech in
+            self?.chooserWindow = nil
+            self?.openEditor(for: tech)
+        }
+        if let w = chooserWindow {
+            NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if self?.chooserWindow === w, !w.isVisible { self?.chooserWindow = nil } }
+            }
+        }
+    }
+
+    /// Opens the connection editor prefilled for a technology (what picking an item in the chooser does).
+    func openEditor(for tech: DataSourceTechnology) {
+        guard let cfg = tech.makeConfig() else { return }
+        presentEditor(cfg, password: nil, isNew: true, technology: tech)
+    }
+
+    @objc private func duplicateSelected() { if let id = tree.selectedConnectionID { self.tree(tree, duplicate: id) } }
+    @objc private func collapseAll() { tree.collapseAll() }
+    @objc private func openInNewWindowAction() { onOpenInNewWindow?() }
 
     @objc private func importEnv() {
+        var root = projectRoot
+        if root == nil {
+            let open = NSOpenPanel()
+            open.canChooseDirectories = true; open.canChooseFiles = false
+            open.message = "Choose a project folder containing a .env file"
+            guard open.runModal() == .OK, let url = open.url else { return }
+            root = url.path
+        }
+        guard let projectRoot = root else { return }
         let found = store.importFromDotEnv(root: projectRoot)
         let alert = NSAlert()
         if found.isEmpty {
@@ -162,12 +217,6 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
         openConsole(connection: store.connections.first(where: { service.isConnected($0.id) })?.id ?? first.id, database: nil, sql: nil, run: false)
     }
 
-    @objc private func closeConsole() {
-        guard let item = tabs.selectedTabViewItem, let c = item.view as? ConsoleView else { return }
-        tabs.removeTabViewItem(item)
-        consoles.removeAll { $0 === c }
-    }
-
     // MARK: Consoles
 
     /// Connections configured for this project.
@@ -176,13 +225,18 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
     /// Opens a SQL console for a connection, optionally pre-filled and executed.
     public func openConsole(connection id: UUID, database: String? = nil, sql: String? = nil, run: Bool = false) {
         let console = ConsoleView(service: service, settings: settings, connectionID: id, database: database, initialSQL: sql ?? "")
-        let item = NSTabViewItem(identifier: UUID().uuidString)
-        item.view = console
-        item.label = console.title
-        console.onTitleChange = { [weak item] t in item?.label = t }
-        tabs.addTabViewItem(item)
-        tabs.selectTabViewItem(item)
+        let tabID = UUID()
+        console.translatesAutoresizingMaskIntoConstraints = false
+        consoleHost.addSubview(console)
+        NSLayoutConstraint.activate([
+            console.topAnchor.constraint(equalTo: consoleHost.topAnchor), console.bottomAnchor.constraint(equalTo: consoleHost.bottomAnchor),
+            console.leadingAnchor.constraint(equalTo: consoleHost.leadingAnchor), console.trailingAnchor.constraint(equalTo: consoleHost.trailingAnchor),
+        ])
         consoles.append(console)
+        consoleIDs[ObjectIdentifier(console)] = tabID
+        tabBar.add(.init(id: tabID, title: console.title))
+        console.onTitleChange = { [weak self] t in self?.tabBar.setTitle(t, for: tabID) }
+        showConsole(id: tabID)
         Task {
             do {
                 _ = try await service.connection(for: id)
@@ -192,6 +246,24 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
                 if run { console.run(script: true) } // surfaces the error in the status line
             }
         }
+    }
+
+    private func console(for id: UUID) -> ConsoleView? { consoles.first { consoleIDs[ObjectIdentifier($0)] == id } }
+
+    private func showConsole(id: UUID) {
+        tabBar.select(id, notify: false)
+        for c in consoles { c.isHidden = consoleIDs[ObjectIdentifier(c)] != id }
+        emptyLabel.isHidden = !consoles.isEmpty
+        if let c = console(for: id) { c.focusEditor() }
+    }
+
+    private func closeConsole(id: UUID) {
+        guard let c = console(for: id) else { return }
+        c.removeFromSuperview()
+        consoles.removeAll { $0 === c }
+        consoleIDs[ObjectIdentifier(c)] = nil
+        tabBar.remove(id)
+        if let sel = tabBar.selectedID { showConsole(id: sel) } else { emptyLabel.isHidden = false }
     }
 
     // MARK: Tree delegate
@@ -234,14 +306,14 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
 
     // MARK: Editor sheet
 
-    private func presentEditor(_ config: ConnectionConfig, password: String?, isNew: Bool) {
-        let model = ConnectionEditorModel(config: config, password: password)
-        var hosting: NSHostingController<ConnectionEditorView>!
+    private func presentEditor(_ config: ConnectionConfig, password: String?, isNew: Bool, technology: DataSourceTechnology? = nil) {
+        let model = ConnectionEditorModel(config: config, password: password, technology: technology)
         let close: () -> Void = { [weak self] in
-            if let w = self?.editorWindow, let parent = w.sheetParent { parent.endSheet(w) } else { self?.editorWindow?.close() }
+            if let w = self?.editorWindow, let parent = w.sheetParent { parent.endSheet(w) }
+            self?.editorWindow?.orderOut(nil)
             self?.editorWindow = nil
         }
-        let view = ConnectionEditorView(model: model, onSave: { [weak self] in
+        let vc = ConnectionEditorController(model: model, onSave: { [weak self] in
             guard let self else { return }
             let cfg = model.config
             if model.passwordDidChange || isNew {
@@ -252,10 +324,10 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
             close()
             if wasConnected { Task { await self.service.disconnect(cfg.id) } }
         }, onCancel: close)
-        hosting = NSHostingController(rootView: view)
-        let w = NSWindow(contentViewController: hosting)
+        let w = NSWindow(contentViewController: vc)
         w.styleMask = [.titled]
-        w.title = isNew ? "New Connection" : "Edit Connection"
+        w.title = isNew ? "New Data Source" : "Edit Data Source"
+        w.isReleasedWhenClosed = false
         editorWindow = w
         if let parent = window { parent.beginSheet(w) } else { w.center(); w.makeKeyAndOrderFront(nil) }
     }

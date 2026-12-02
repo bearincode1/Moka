@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared

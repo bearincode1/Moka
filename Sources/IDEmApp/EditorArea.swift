@@ -108,6 +108,7 @@ final class TabItemView: NSView {
 /// Tab strip + editor container + empty state.
 @MainActor
 final class EditorArea: ThemedView {
+    convenience init() { self.init(frame: .zero) }
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
     var onCloseOthers: ((Int) -> Void)?

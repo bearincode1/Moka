@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 
 @MainActor
 final class DBNode: NSObject {
@@ -56,7 +57,11 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         outline.headerView = nil
         outline.dataSource = self
         outline.delegate = self
-        outline.rowSizeStyle = .small
+        UIStyle.styleTable(outline)
+        outline.rowSizeStyle = .custom
+        outline.indentationPerLevel = 14
+        outline.floatsGroupRows = false
+        scroll.drawsBackground = false
         outline.target = self
         outline.doubleAction = #selector(doubleClicked)
         let menu = NSMenu(); menu.delegate = self
@@ -75,13 +80,34 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
     // MARK: Data
 
+    var selectedConnectionID: UUID? {
+        let row = outline.selectedRow
+        return row >= 0 ? (outline.item(atRow: row) as? DBNode)?.connectionID : nil
+    }
+    func collapseAll() { for r in roots { outline.collapseItem(r, collapseChildren: true) } }
+
     func reload() {
         let expanded = Set(roots.filter { outline.isItemExpanded($0) }.compactMap { $0.connectionID })
         let old = Dictionary(roots.compactMap { n in n.connectionID.map { ($0, n) } }, uniquingKeysWith: { a, _ in a })
         roots = service.store.connections.map { cfg in old[cfg.id] ?? DBNode(.connection(cfg.id)) }
         outline.reloadData()
         for r in roots where expanded.contains(r.connectionID!) { outline.expandItem(r) }
+        updateEmptyState()
     }
+
+    private lazy var emptyLabel: NSTextField = {
+        let l = NSTextField(wrappingLabelWithString: "No data sources\nClick + to add one, or import from .env")
+        l.alignment = .center
+        l.textColor = .secondaryLabelColor
+        l.font = .systemFont(ofSize: 12)
+        l.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(l)
+        NSLayoutConstraint.activate([l.centerXAnchor.constraint(equalTo: centerXAnchor), l.topAnchor.constraint(equalTo: topAnchor, constant: 40),
+                                     l.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24)])
+        return l
+    }()
+
+    private func updateEmptyState() { emptyLabel.isHidden = !roots.isEmpty }
 
     func connectionStateChanged(_ id: UUID) {
         guard let node = roots.first(where: { $0.connectionID == id }) else { return }
@@ -157,6 +183,9 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     }
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? DBNode)?.isExpandable ?? false }
 
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat { 24 }
+
     func outlineViewItemWillExpand(_ notification: Notification) {
         guard let n = notification.userInfo?["NSObject"] as? DBNode else { return }
         load(n)
@@ -185,6 +214,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             let img = NSImageView(); img.translatesAutoresizingMaskIntoConstraints = false
             let tf = NSTextField(labelWithString: ""); tf.translatesAutoresizingMaskIntoConstraints = false
             tf.lineBreakMode = .byTruncatingTail
+            tf.font = .systemFont(ofSize: 13)
             cell.addSubview(img); cell.addSubview(tf)
             cell.imageView = img; cell.textField = tf
             NSLayoutConstraint.activate([
@@ -196,37 +226,40 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
                 tf.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             ])
         }
-        var symbol = "circle", title = "", sub: String? = nil
-        var tint: NSColor = .secondaryLabelColor
+        var title = "", sub: String? = nil
+        var image: NSImage?
         var dot: NSColor?
+        func symbol(_ name: String, _ tint: NSColor) -> NSImage? {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular).applying(.init(paletteColors: [tint]))
+            return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
+        }
         switch n.kind {
         case .connection(let cid):
             let cfg = service.store.connection(id: cid)
             title = cfg?.name ?? "?"
-            symbol = "externaldrive.connected.to.line.below"
-            let connected = service.isConnected(cid)
-            tint = connected ? .systemGreen : .secondaryLabelColor
+            let tech = cfg.map { DataSourceTechnology.forKind($0.kind) } ?? .mysql
+            image = tech.icon(size: 16, connected: service.isConnected(cid))
             dot = ConnectionTreeView.colorFor(cfg?.color)
             if cfg?.readOnly == true { sub = "read-only" }
-        case .database(_, let db): title = db; symbol = "cylinder.split.1x2"
+        case .database(_, let db): title = db; image = symbol("cylinder", DBChrome.secondary)
         case .table(_, _, let t):
-            title = t.name; symbol = t.kind == .view ? "eye" : "tablecells"
+            title = t.name
+            image = t.kind == .view ? symbol("eye", DBChrome.secondary) : symbol("tablecells", DBChrome.secondary)
             if let r = t.rowsEstimate, t.kind == .table { sub = "~\(r)" }
         case .column(_, _, _, let c):
-            title = c.name; symbol = c.key == "PRI" ? "key.fill" : "circle.fill"
-            tint = c.key == "PRI" ? .systemYellow : .tertiaryLabelColor
+            title = c.name
+            image = c.key == "PRI" ? symbol("key.fill", DBChrome.gold) : symbol("list.bullet", DBChrome.secondary)
             sub = c.type
-        case .info(let s): title = s; symbol = "info.circle"
+        case .info(let s): title = s; image = symbol("info.circle", DBChrome.secondary)
         }
         let attr = NSMutableAttributedString()
-        if let dot {
-            attr.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: dot]))
-        }
-        attr.append(NSAttributedString(string: title))
-        if let sub { attr.append(NSAttributedString(string: "  \(sub)", attributes: [.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 10)])) }
+        if let dot { attr.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: dot, .font: NSFont.systemFont(ofSize: 13)])) }
+        let isInfo: Bool = { if case .info = n.kind { return true }; return false }()
+        attr.append(NSAttributedString(string: title, attributes: [.foregroundColor: isInfo ? DBChrome.secondary : DBChrome.text, .font: NSFont.systemFont(ofSize: 13)]))
+        if let sub { attr.append(NSAttributedString(string: "  \(sub)", attributes: [.foregroundColor: DBChrome.secondary, .font: NSFont.systemFont(ofSize: 12)])) }
         cell.textField?.attributedStringValue = attr
-        cell.imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        cell.imageView?.contentTintColor = tint
+        cell.imageView?.image = image
+        cell.imageView?.contentTintColor = nil
         return cell
     }
 

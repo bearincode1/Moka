@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 
 /// Actions implemented by ProjectWindowController (sent via the responder chain).
 @objc protocol ProjectActions {
@@ -259,6 +260,8 @@ enum MainMenu {
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        window.addItem(.separator())
+        window.addItem(item("Database Explorer", #selector(AppDelegate.openDatabaseExplorer(_:)), "d", [.command, .option]))
         add(main, "Window", window)
         NSApp.windowsMenu = window
 

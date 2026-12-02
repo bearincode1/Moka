@@ -1,18 +1,25 @@
 import AppKit
+import IDEmCore
 import IDEmGit
 
 /// PhpStorm-style Commit / Log / Branches tool window.
-@MainActor public final class GitToolWindow: NSView, NSTabViewDelegate {
+@MainActor public final class GitToolWindow: NSView {
     public var onOpenFile: ((String, Int) -> Void)? { didSet { ctx.onOpenFile = onOpenFile } }
     public var onRepositoryChanged: (() -> Void)? { didSet { ctx.onRepositoryChanged = onRepositoryChanged } }
 
     private let ctx: GitContext
-    private let tabs = NSTabView()
+    private let tabBar = FlatTabBar(titles: ["Commit", "Log", "Branches"])
     private let commitPanel: CommitPanel
     private let logPanel: LogPanel
     private let branchesPanel: BranchesPanel
+    private let status = ThemedView()
     private let spinner = NSProgressIndicator()
-    private let statusLabel = UI.label("")
+    private let statusLabel = ThemedLabel("", size: 12, role: .secondary)
+    private let detailsLink = LinkButton(title: "Details…", target: nil, action: nil)
+    private let dismissButton = ToolbarIconButton(symbol: "xmark", tip: "Dismiss", target: nil, action: nil)
+    private var statusHeight: NSLayoutConstraint!
+    private var errorTitle = "", errorText = ""
+    private var currentTab = 0
 
     public init(worktreePath: String, settings: AppSettings) {
         ctx = GitContext(root: worktreePath, settings: settings)
@@ -20,38 +27,103 @@ import IDEmGit
         logPanel = LogPanel(ctx: ctx)
         branchesPanel = BranchesPanel(ctx: ctx)
         super.init(frame: NSRect(x: 0, y: 0, width: 700, height: 420))
-        for (title, v) in [("Commit", commitPanel as NSView), ("Log", logPanel), ("Branches", branchesPanel)] {
-            let item = NSTabViewItem(identifier: title)
-            item.label = title
-            item.view = v
-            tabs.addTabViewItem(item)
-        }
-        tabs.delegate = self
+
+        let content = NSView()
+        let panels: [NSView] = [commitPanel, logPanel, branchesPanel]
+        for p in panels { UI.fill(p, in: content) }
+
+        status.topBorder = true
+        status.isHidden = true
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
-        let status = NSStackView(views: [spinner, statusLabel])
-        status.spacing = 6
-        status.edgeInsets = NSEdgeInsets(top: 2, left: 8, bottom: 4, right: 8)
-        let root = NSStackView(views: [tabs, status])
-        root.orientation = .vertical; root.spacing = 0; root.alignment = .leading
-        root.distribution = .fill
-        tabs.setContentHuggingPriority(.defaultLow, for: .vertical)
-        tabs.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        status.setContentHuggingPriority(.required, for: .vertical)
-        UI.fill(root, in: self)
-        tabs.translatesAutoresizingMaskIntoConstraints = false
-        tabs.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        detailsLink.target = self; detailsLink.action = #selector(showDetails)
+        detailsLink.isHidden = true
+        dismissButton.target = self; dismissButton.action = #selector(dismissStatus)
+        dismissButton.isHidden = true
+        let row = NSStackView(views: [spinner, statusLabel, detailsLink])
+        row.spacing = 6; row.alignment = .centerY
+        row.translatesAutoresizingMaskIntoConstraints = false
+        dismissButton.translatesAutoresizingMaskIntoConstraints = false
+        status.addSubview(row); status.addSubview(dismissButton)
+        statusHeight = status.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: status.leadingAnchor, constant: 10),
+            row.centerYAnchor.constraint(equalTo: status.centerYAnchor, constant: 0.5),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: dismissButton.leadingAnchor, constant: -6),
+            dismissButton.trailingAnchor.constraint(equalTo: status.trailingAnchor, constant: -4),
+            dismissButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            statusHeight,
+        ])
+
+        for v in [tabBar, content, status] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            tabBar.topAnchor.constraint(equalTo: topAnchor),
+            tabBar.leadingAnchor.constraint(equalTo: leadingAnchor), tabBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: status.topAnchor),
+            status.leadingAnchor.constraint(equalTo: leadingAnchor), status.trailingAnchor.constraint(equalTo: trailingAnchor),
+            status.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+
+        tabBar.onSelect = { [weak self] i in self?.showTab(i) }
+        showTab(0)
 
         ctx.onBusy = { [weak self] busy, text in
             guard let self else { return }
-            if busy { self.spinner.startAnimation(nil); self.statusLabel.stringValue = text + "…" }
-            else { self.spinner.stopAnimation(nil); self.statusLabel.stringValue = "" }
+            if busy {
+                self.setStatus(text + "…", error: false, spinning: true)
+            } else if !self.detailsLink.isHidden || self.statusLabel.role == .error {
+                self.spinner.stopAnimation(nil)   // keep a failure message visible
+            } else {
+                self.hideStatus()
+            }
+        }
+        ctx.onError = { [weak self] title, text in
+            guard let self else { return }
+            self.errorTitle = title; self.errorText = text
+            let first = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? text
+            self.setStatus("\(title) failed: \(first)", error: true, spinning: false)
         }
         ctx.onChanged = { [weak self] in self?.reloadVisible(includeCommit: true) }
         commitPanel.reload()
     }
     public required init?(coder: NSCoder) { fatalError() }
+
+    private func setStatus(_ text: String, error: Bool, spinning: Bool) {
+        statusLabel.role = error ? .error : .secondary
+        statusLabel.stringValue = text
+        statusLabel.toolTip = error ? text : nil
+        detailsLink.isHidden = !error
+        dismissButton.isHidden = !error
+        if spinning { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        status.isHidden = false
+        statusHeight.constant = 26
+    }
+
+    private func hideStatus() {
+        spinner.stopAnimation(nil)
+        statusLabel.stringValue = ""
+        status.isHidden = true
+        statusHeight.constant = 0
+    }
+
+    @objc private func showDetails() { ctx.showDetails(title: errorTitle, text: errorText) }
+    @objc private func dismissStatus() { statusLabel.role = .secondary; detailsLink.isHidden = true; hideStatus() }
+
+    private func showTab(_ i: Int) {
+        currentTab = i
+        commitPanel.isHidden = i != 0
+        logPanel.isHidden = i != 1
+        branchesPanel.isHidden = i != 2
+        if tabBar.selectedIndex != i { tabBar.select(i, notify: false) }
+        reloadVisible(includeCommit: false)
+    }
 
     public func setWorktree(_ path: String) {
         guard path != ctx.root else { return }
@@ -60,9 +132,9 @@ import IDEmGit
     }
 
     public func refresh() { reloadVisible(includeCommit: true) }
-    public func showCommitTab() { tabs.selectTabViewItem(at: 0) }
-    public func showLogTab() { tabs.selectTabViewItem(at: 1) }
-    public func showBranchesTab() { tabs.selectTabViewItem(at: 2) }
+    public func showCommitTab() { showTab(0) }
+    public func showLogTab() { showTab(1) }
+    public func showBranchesTab() { showTab(2) }
 
     public func apply(settings: AppSettings) {
         ctx.settings = settings
@@ -71,14 +143,10 @@ import IDEmGit
 
     private func reloadVisible(includeCommit: Bool) {
         if includeCommit { commitPanel.reload() }
-        switch tabs.indexOfTabViewItem(tabs.selectedTabViewItem ?? NSTabViewItem()) {
+        switch currentTab {
         case 1: logPanel.reload()
         case 2: branchesPanel.reload()
         default: break
         }
-    }
-
-    public func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-        reloadVisible(includeCommit: false)
     }
 }

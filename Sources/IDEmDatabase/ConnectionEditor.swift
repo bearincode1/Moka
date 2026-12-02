@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import IDEmCore
 
 @MainActor
 final class ConnectionEditorModel: ObservableObject {
@@ -22,6 +23,9 @@ final class ConnectionEditorModel: ObservableObject {
     @Published var testing = false
     @Published var testResult: String?
     @Published var testOK = false
+    @Published var serverVersion: String?
+    /// Technology chosen in the New Data Source chooser (nil when editing an existing connection).
+    let technology: DataSourceTechnology?
 
     let id: UUID
     let passwordChanged: () -> Bool = { true }
@@ -29,7 +33,8 @@ final class ConnectionEditorModel: ObservableObject {
 
     static let colors = ["none", "red", "orange", "yellow", "green", "blue", "purple", "gray"]
 
-    init(config: ConnectionConfig, password: String?) {
+    init(config: ConnectionConfig, password: String?, technology: DataSourceTechnology? = nil) {
+        self.technology = technology
         id = config.id; name = config.name; kind = config.kind; host = config.host; port = String(config.port)
         user = config.user; self.password = password ?? ""; initialPassword = password ?? ""
         database = config.database ?? ""; useTLS = config.useTLS; tlsVerify = config.tlsVerify
@@ -54,7 +59,7 @@ final class ConnectionEditorModel: ObservableObject {
     var passwordDidChange: Bool { password != initialPassword }
 
     func test() {
-        testing = true; testResult = nil
+        testing = true; testResult = nil; serverVersion = nil
         let cfg = config, pw = password
         Task {
             do {
@@ -62,7 +67,8 @@ final class ConnectionEditorModel: ObservableObject {
                 let r = try? await c.execute(cfg.kind == .mysql ? "SELECT VERSION()" : "SELECT version()", maxRows: 1)
                 await c.close()
                 testOK = true
-                testResult = "Connection successful" + (r?.rows.first?.first.flatMap { $0 }.map { " (server \($0))" } ?? "")
+                serverVersion = r?.rows.first?.first.flatMap { $0 }
+                testResult = "Succeeded" + (serverVersion.map { ", server version \($0)" } ?? "")
             } catch {
                 testOK = false
                 testResult = error.localizedDescription
@@ -72,58 +78,148 @@ final class ConnectionEditorModel: ObservableObject {
     }
 }
 
-struct ConnectionEditorView: View {
+/// New UI style connection form: grouped sections, link-style "Test Connection", flat OK / Cancel.
+struct ConnectionEditorForm: View {
     @ObservedObject var model: ConnectionEditorModel
-    var onSave: () -> Void
-    var onCancel: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    private var theme: ChromeTheme { scheme == .dark ? .dark : .light }
+
+    private func field(_ placeholder: String, _ text: Binding<String>, secure: Bool = false) -> some View {
+        Group {
+            if secure { SecureField(placeholder, text: text) } else { TextField(placeholder, text: text) }
+        }
+        .textFieldStyle(.plain)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: theme.editor)))
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(nsColor: theme.selected), lineWidth: 1))
+    }
+
+    private func row<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(label).foregroundColor(Color(nsColor: theme.secondaryText)).frame(width: 92, alignment: .leading)
+            content()
+        }
+    }
+
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                Rectangle().fill(Color(nsColor: theme.border == theme.editor ? theme.selected : theme.border)).frame(height: 1)
+            }
+            content()
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Form {
-                Section {
-                    TextField("Name", text: $model.name)
-                    Picker("Type", selection: $model.kind) {
-                        ForEach(DatabaseKind.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                    }
-                    HStack {
-                        TextField("Host", text: $model.host)
-                        TextField("Port", text: $model.port).frame(width: 70)
-                    }
-                    TextField("User", text: $model.user)
-                    SecureField("Password", text: $model.password)
-                    TextField("Database", text: $model.database)
-                    Picker("Color", selection: $model.color) {
-                        ForEach(ConnectionEditorModel.colors, id: \.self) { Text($0.capitalized).tag($0) }
-                    }
-                    Toggle("Read-only (refuse writes)", isOn: $model.readOnly)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 8) {
+                    Image(nsImage: (model.technology ?? DataSourceTechnology.forKind(model.kind)).icon(size: 20))
+                    Text(model.technology?.name ?? model.kind.displayName).font(.system(size: 15, weight: .semibold))
+                    Spacer()
                 }
-                Section("Security") {
-                    Toggle(model.kind == .mysql ? "Use TLS" : "Use HTTPS", isOn: $model.useTLS)
-                    Toggle("Verify certificate", isOn: $model.tlsVerify).disabled(!model.useTLS)
-                    Toggle("Connect through SSH tunnel", isOn: $model.useSSH)
+                section("General") {
+                    row("Name") { field("Name", $model.name) }
+                    row("Host") {
+                        field("Host", $model.host)
+                        Text("Port").foregroundColor(Color(nsColor: theme.secondaryText))
+                        field("Port", $model.port).frame(width: 72)
+                    }
+                    row("User") { field("User", $model.user) }
+                    row("Password") { field("Password", $model.password, secure: true) }
+                    row("Database") { field("Database (optional)", $model.database) }
+                    row("") {
+                        Toggle("Read-only (refuse writes)", isOn: $model.readOnly).toggleStyle(.checkbox)
+                        Spacer()
+                    }
+                    row("") { testRow }
+                }
+                section("SSH Tunnel") {
+                    row("") { Toggle("Connect through SSH tunnel", isOn: $model.useSSH).toggleStyle(.checkbox); Spacer() }
                     if model.useSSH {
-                        HStack {
-                            TextField("SSH host", text: $model.sshHost)
-                            TextField("Port", text: $model.sshPort).frame(width: 70)
+                        row("SSH host") {
+                            field("Host", $model.sshHost)
+                            Text("Port").foregroundColor(Color(nsColor: theme.secondaryText))
+                            field("Port", $model.sshPort).frame(width: 72)
                         }
-                        TextField("SSH user", text: $model.sshUser)
-                        TextField("Identity file (optional)", text: $model.sshKey)
+                        row("SSH user") { field("User", $model.sshUser) }
+                        row("Key file") { field("Identity file (optional)", $model.sshKey) }
+                    }
+                }
+                section("Options") {
+                    row("") { Toggle(model.kind == .mysql ? "Use TLS" : "Use HTTPS", isOn: $model.useTLS).toggleStyle(.checkbox); Spacer() }
+                    row("") { Toggle("Verify certificate", isOn: $model.tlsVerify).toggleStyle(.checkbox).disabled(!model.useTLS); Spacer() }
+                    row("Color") {
+                        Menu {
+                            ForEach(ConnectionEditorModel.colors, id: \.self) { c in Button(c.capitalized) { model.color = c } }
+                        } label: { Text(model.color.capitalized) }
+                        .menuStyle(.borderlessButton).fixedSize()
+                        Spacer()
                     }
                 }
             }
-            .formStyle(.grouped)
-            HStack {
-                Button("Test Connection") { model.test() }.disabled(model.testing)
-                if model.testing { ProgressView().controlSize(.small) }
-                if let r = model.testResult {
-                    Text(r).foregroundStyle(model.testOK ? Color.green : Color.red).lineLimit(3).font(.callout)
-                }
-                Spacer()
-                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
-                Button("Save", action: onSave).keyboardShortcut(.defaultAction)
-            }
-            .padding([.horizontal, .bottom])
+            .font(.system(size: 13))
+            .padding(20)
         }
-        .frame(width: 480, height: model.useSSH ? 640 : 560)
+        .background(Color(nsColor: theme.panel))
     }
+
+    private var testRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button { model.test() } label: { Text("Test Connection").foregroundColor(Color(nsColor: theme.accent)) }
+                    .buttonStyle(.plain).disabled(model.testing)
+                if model.testing { ProgressView().controlSize(.small) }
+                Spacer()
+            }
+            if let r = model.testResult {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: model.testOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                        .foregroundColor(model.testOK ? Color(nsColor: ChromeTheme.hex(0x4CAF50)) : Color(nsColor: .systemRed))
+                    Text(r).font(.system(size: 12))
+                        .foregroundColor(model.testOK ? Color(nsColor: ChromeTheme.hex(0x4CAF50)) : Color(nsColor: .systemRed))
+                        .lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
+/// AppKit container: SwiftUI form + flat Cancel / OK buttons bottom-right.
+@MainActor
+final class ConnectionEditorController: NSViewController {
+    let model: ConnectionEditorModel
+    private let onSave: () -> Void
+    private let onCancel: () -> Void
+    private lazy var okButton = FlatButton(title: "OK", style: .primary, target: self, action: #selector(save))
+    private lazy var cancelButton = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancel))
+
+    init(model: ConnectionEditorModel, onSave: @escaping () -> Void, onCancel: @escaping () -> Void) {
+        self.model = model; self.onSave = onSave; self.onCancel = onCancel
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let root = ThemedView()
+        let form = NSHostingView(rootView: ConnectionEditorForm(model: model))
+        let bar = ThemedView(); bar.topBorder = true
+        okButton.keyEquivalent = "\r"; cancelButton.keyEquivalent = "\u{1b}"
+        for v in [form, bar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
+        for v in [cancelButton, okButton] as [NSView] { bar.addSubview(v) }
+        NSLayoutConstraint.activate([
+            root.widthAnchor.constraint(equalToConstant: 520), root.heightAnchor.constraint(equalToConstant: 640),
+            form.topAnchor.constraint(equalTo: root.topAnchor), form.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            form.trailingAnchor.constraint(equalTo: root.trailingAnchor), form.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor), bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bar.bottomAnchor.constraint(equalTo: root.bottomAnchor), bar.heightAnchor.constraint(equalToConstant: 52),
+            okButton.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -16), okButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            cancelButton.trailingAnchor.constraint(equalTo: okButton.leadingAnchor, constant: -8), cancelButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+        ])
+        view = root
+    }
+
+    @objc private func save() { onSave() }
+    @objc private func cancel() { onCancel() }
 }

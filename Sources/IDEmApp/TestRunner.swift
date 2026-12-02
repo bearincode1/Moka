@@ -171,16 +171,15 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     override init(frame: NSRect) {
         super.init(frame: frame)
         func button(_ symbol: String, _ tip: String, _ sel: Selector) -> NSButton {
-            let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: sel)
-            b.isBordered = false; b.toolTip = tip
-            return b
+            ToolbarIconButton(symbol: symbol, tip: tip, target: self, action: sel)
         }
         let rr = button("arrow.clockwise", "Rerun", #selector(rerunAll)); rerunButton.image = rr.image
         let rf = button("arrow.uturn.backward.circle", "Rerun Failed Tests", #selector(rerunFailed))
         let st = button("stop.fill", "Stop", #selector(stop))
         let close = button("xmark", "Close", #selector(closeTapped))
         progress.style = .spinning; progress.controlSize = .small; progress.isDisplayedWhenStopped = false
-        summary.font = .systemFont(ofSize: 11, weight: .semibold)
+        summary.font = .systemFont(ofSize: 12, weight: .medium)
+        close.isHidden = true   // the tool window header has the hide button
         let bar = NSStackView(views: [rr, rf, st, progress, summary])
         bar.spacing = 10
         bar.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
@@ -189,7 +188,9 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         outline.addTableColumn(col)
         outline.outlineTableColumn = col
         outline.headerView = nil
-        outline.rowSizeStyle = .small
+        outline.rowHeight = 24
+        outline.style = .plain
+        outline.backgroundColor = .clear
         outline.dataSource = self
         outline.delegate = self
         outline.target = self
@@ -198,7 +199,7 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let treeScroll = NSScrollView(); treeScroll.documentView = outline; treeScroll.hasVerticalScroller = true
 
         output.isEditable = false
-        output.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        output.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
         output.textContainerInset = NSSize(width: 6, height: 6)
         let outScroll = NSTextView.scrollableTextView()
         outScroll.documentView = output
@@ -297,6 +298,7 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     func outlineView(_ o: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { (item as? TestNode)?.children.count ?? roots.count }
     func outlineView(_ o: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { (item as? TestNode)?.children[index] ?? roots[index] }
     func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? TestNode)?.isSuite ?? false }
+    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
 
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? TestNode else { return nil }

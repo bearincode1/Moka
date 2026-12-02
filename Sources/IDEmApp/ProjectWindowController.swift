@@ -640,8 +640,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             return gitPanel ?? NSView()
         case .database:
             if databasePanel == nil {
-                let storeURL = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects/\(project.id.uuidString)-databases.json")
-                databasePanel = DatabasePanel(store: ConnectionStore(fileURL: storeURL), projectRoot: project.rootPath, settings: settings)
+                let p = DatabasePanel(store: ConnectionStore(fileURL: databaseStoreURL), projectRoot: project.rootPath, settings: settings)
+                p.onOpenInNewWindow = { [weak self] in self?.openProjectDatabaseWindow() }
+                databasePanel = p
             }
             return databasePanel ?? NSView()
         case .debug:

@@ -31,6 +31,9 @@ struct WelcomeView: View {
                 Button { browse() } label: { Label("Open Folder…", systemImage: "folder") }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut("o", modifiers: [.command])
+                Button { NSApp.sendAction(#selector(AppDelegate.openDatabaseExplorer(_:)), to: nil, from: nil) } label: {
+                    Label("Database Explorer", systemImage: "cylinder.split.1x2")
+                }
                 Button { NSApp.sendAction(#selector(AppDelegate.showSettings(_:)), to: nil, from: nil) } label: {
                     Label("Settings & Plugins", systemImage: "gearshape")
                 }

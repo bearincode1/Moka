@@ -1,70 +1,6 @@
 import AppKit
 import IDEmCore
 
-// MARK: - Chrome theme (PhpStorm New UI colours)
-
-/// Colours for the IDE chrome (panels, stripes, borders), matching PhpStorm's New UI "Dark" and "Light" themes.
-struct ChromeTheme {
-    let panel: NSColor        // tool windows, stripes, toolbar, status bar
-    let editor: NSColor       // editor + tab strip
-    let border: NSColor       // 1px separators
-    let hover: NSColor
-    let selected: NSColor     // selected stripe button / tab hover
-    let treeSelection: NSColor
-    let accent: NSColor
-    let text: NSColor
-    let secondaryText: NSColor
-
-    static func hex(_ v: UInt32) -> NSColor {
-        NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
-    }
-
-    static let dark = ChromeTheme(panel: hex(0x2B2D30), editor: hex(0x1E1F22), border: hex(0x1E1F22), hover: hex(0x393B40),
-                                  selected: hex(0x43454A), treeSelection: hex(0x2E436E), accent: hex(0x3574F0),
-                                  text: hex(0xDFE1E5), secondaryText: hex(0x868A91))
-    static let light = ChromeTheme(panel: hex(0xF7F8FA), editor: hex(0xFFFFFF), border: hex(0xEBECF0), hover: hex(0xEBECF0),
-                                   selected: hex(0xDFE1E5), treeSelection: hex(0xD5E1FF), accent: hex(0x3574F0),
-                                   text: hex(0x000000), secondaryText: hex(0x6C707E))
-
-    static func current(for view: NSView? = nil) -> ChromeTheme {
-        let app = view?.effectiveAppearance ?? NSApp.effectiveAppearance
-        return app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
-    }
-
-    /// Applies the user's theme choice (system / light / dark) to the whole app.
-    @MainActor static func applyAppearanceSetting(_ setting: String) {
-        switch setting {
-        case "light": NSApp.appearance = NSAppearance(named: .aqua)
-        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-        default: NSApp.appearance = nil
-        }
-    }
-}
-
-/// A plain view filled with a theme colour that follows light/dark changes.
-class ThemedView: NSView {
-    var fill: (ChromeTheme) -> NSColor = { $0.panel } { didSet { needsDisplay = true } }
-    var bottomBorder = false, topBorder = false, rightBorder = false, leftBorder = false
-    override var isOpaque: Bool { true }
-    override func draw(_ dirtyRect: NSRect) {
-        let t = ChromeTheme.current(for: self)
-        fill(t).setFill(); bounds.fill()
-        t.border.setFill()
-        if bottomBorder { NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill() }
-        if topBorder { NSRect(x: 0, y: isFlipped ? 0 : bounds.maxY - 1, width: bounds.width, height: 1).fill() }
-        if rightBorder { NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill() }
-        if leftBorder { NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill() }
-    }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
-}
-
-/// Split view with New UI 1px dividers.
-final class ThemedSplitView: NSSplitView {
-    override var dividerColor: NSColor { ChromeTheme.current(for: self).border }
-    override var dividerThickness: CGFloat { 1 }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
-}
-
 // MARK: - Tool window identity
 
 enum ToolAnchor { case left, bottom, right }
@@ -353,17 +289,6 @@ final class StructurePanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
     func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
 }
 
-/// Row view with New UI selection colours (instead of the system accent highlight).
-final class FlatRowView: NSTableRowView {
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none else { return }
-        let t = ChromeTheme.current(for: self)
-        let focused = (window?.firstResponder as? NSView)?.isDescendant(of: superview ?? self) ?? false
-        (focused ? t.treeSelection : t.selected).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 4, yRadius: 4).fill()
-    }
-    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
-}
 
 extension ProjectWindowController {
     @objc func showStructureTool(_ sender: Any?) { toggleTool(.structure) }
@@ -379,3 +304,5 @@ extension ProjectWindowController {
         for a in [ToolAnchor.left, .right, .bottom] where visibleTool(at: a) != nil { hideDock(a) }
     }
 }
+
+

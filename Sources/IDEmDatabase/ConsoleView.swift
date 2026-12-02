@@ -11,17 +11,18 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     private let editor: SQLEditorHost
     private let grid = ResultsGridView()
-    private let connPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let dbPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let runButton = NSButton(title: "Run", target: nil, action: nil)
-    private let runAllButton = NSButton(title: "Run Script", target: nil, action: nil)
-    private let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
-    private let historyButton = NSButton(title: "History", target: nil, action: nil)
-    private let limitField = NSTextField(string: "500")
+    private let connPopup = FlatMenuButton(tip: "Connection")
+    private let dbPopup = FlatMenuButton(tip: "Database")
+    private lazy var runButton = ToolbarIconButton(symbol: "play.fill", tip: "Run statement (⌘↩)", target: self, action: #selector(runStatement))
+    private lazy var runAllButton = ToolbarIconButton(symbol: "forward.fill", tip: "Run script (⌘⇧↩)", target: self, action: #selector(runScript))
+    private lazy var cancelButton = ToolbarIconButton(symbol: "stop.fill", tip: "Cancel", target: self, action: #selector(cancel))
+    private lazy var historyButton = ToolbarIconButton(symbol: "clock.arrow.circlepath", tip: "History", target: self, action: #selector(showHistory(_:)))
+    private let limitBox = FlatTextBox(placeholder: "500")
+    private var limitField: NSTextField { limitBox.field }
     private let statusLabel = NSTextField(labelWithString: "")
-    private let split = NSSplitView()
+    private let split = ThemedSplitView()
     private var runTask: Task<Void, Never>?
-    private var running = false { didSet { runButton.isEnabled = !running; runAllButton.isEnabled = !running; cancelButton.isEnabled = running } }
+    private var running = false { didSet { updateRunButtons() } }
     var onTitleChange: ((String) -> Void)?
 
     var title: String {
@@ -43,34 +44,59 @@ final class ConsoleView: NSView, NSMenuDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private func setup() {
-        runButton.target = self; runButton.action = #selector(runStatement)
-        runButton.keyEquivalent = "\r"; runButton.keyEquivalentModifierMask = [.command]
-        runButton.bezelStyle = .rounded
-        runButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Run"); runButton.imagePosition = .imageLeading
-        runAllButton.target = self; runAllButton.action = #selector(runScript)
-        runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .shift]
-        runAllButton.bezelStyle = .rounded
-        cancelButton.target = self; cancelButton.action = #selector(cancel); cancelButton.bezelStyle = .rounded; cancelButton.isEnabled = false
-        historyButton.bezelStyle = .rounded; historyButton.target = self; historyButton.action = #selector(showHistory(_:))
-        historyButton.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "History"); historyButton.imagePosition = .imageLeading
-        connPopup.target = self; connPopup.action = #selector(connectionChanged)
-        dbPopup.target = self; dbPopup.action = #selector(databaseChanged)
-        limitField.alignment = .right
-        limitField.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        let limitLabel = NSTextField(labelWithString: "Limit")
-        limitLabel.textColor = .secondaryLabelColor
+    private func updateRunButtons() {
+        runButton.isEnabled = !running; runAllButton.isEnabled = !running; cancelButton.isEnabled = running
+        runButton.image = running ? DBChrome.coloredSymbol("play.fill", DBChrome.secondary, tip: "Run") : DBChrome.coloredSymbol("play.fill", DBChrome.green, tip: "Run")
+        runAllButton.image = running ? DBChrome.coloredSymbol("forward.fill", DBChrome.secondary, tip: "Run script")
+                                     : DBChrome.coloredSymbol("forward.fill", DBChrome.green, tip: "Run script")
+        cancelButton.image = running ? DBChrome.coloredSymbol("stop.fill", .systemRed, tip: "Cancel") : DBChrome.coloredSymbol("stop.fill", DBChrome.secondary, tip: "Cancel")
+    }
 
-        let header = NSStackView(views: [connPopup, dbPopup, runButton, runAllButton, cancelButton, historyButton, NSView(), limitLabel, limitField])
+    private func setup() {
+        runButton.keyEquivalent = "\r"; runButton.keyEquivalentModifierMask = [.command]
+        runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .shift]
+        updateRunButtons()
+        connPopup.onSelect = { [weak self] _ in self?.connectionChanged() }
+        dbPopup.onSelect = { [weak self] _ in self?.databaseChanged() }
+        limitField.alignment = .right
+        limitField.stringValue = "500"
+        limitBox.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        let limitLabel = NSTextField(labelWithString: "Limit")
+        limitLabel.font = .systemFont(ofSize: 12)
+        limitLabel.textColor = DBChrome.secondary
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let header = NSStackView(views: [connPopup, dbPopup, runButton, runAllButton, cancelButton, historyButton, spacer, limitLabel, limitBox])
         header.orientation = .horizontal
-        header.spacing = 6
-        header.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        header.spacing = 4
+        header.setCustomSpacing(10, after: dbPopup)
+        header.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
         header.translatesAutoresizingMaskIntoConstraints = false
+        let headerBox = ThemedView()
+        headerBox.bottomBorder = true
+        headerBox.translatesAutoresizingMaskIntoConstraints = false
+        headerBox.addSubview(header)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: headerBox.topAnchor), header.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor),
+            header.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor), header.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor),
+            headerBox.heightAnchor.constraint(equalToConstant: 34),
+        ])
 
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.font = .systemFont(ofSize: 11)
-        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.textColor = DBChrome.secondary
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        let statusBox = ThemedView()
+        statusBox.topBorder = true
+        statusBox.translatesAutoresizingMaskIntoConstraints = false
+        statusBox.addSubview(statusLabel)
+        NSLayoutConstraint.activate([
+            statusLabel.leadingAnchor.constraint(equalTo: statusBox.leadingAnchor, constant: 10),
+            statusLabel.trailingAnchor.constraint(equalTo: statusBox.trailingAnchor, constant: -10),
+            statusLabel.centerYAnchor.constraint(equalTo: statusBox.centerYAnchor),
+            statusBox.heightAnchor.constraint(equalToConstant: 24),
+        ])
 
         split.isVertical = false
         split.dividerStyle = .thin
@@ -81,16 +107,14 @@ final class ConsoleView: NSView, NSMenuDelegate {
         split.addArrangedSubview(grid)
         editor.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
         grid.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
-        addSubview(header); addSubview(split); addSubview(statusLabel)
+        addSubview(headerBox); addSubview(split); addSubview(statusBox)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            split.topAnchor.constraint(equalTo: header.bottomAnchor), split.leadingAnchor.constraint(equalTo: leadingAnchor),
-            split.trailingAnchor.constraint(equalTo: trailingAnchor),
-            statusLabel.topAnchor.constraint(equalTo: split.bottomAnchor, constant: 3),
-            statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            statusLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            headerBox.topAnchor.constraint(equalTo: topAnchor), headerBox.leadingAnchor.constraint(equalTo: leadingAnchor),
+            headerBox.trailingAnchor.constraint(equalTo: trailingAnchor),
+            split.topAnchor.constraint(equalTo: headerBox.bottomAnchor), split.leadingAnchor.constraint(equalTo: leadingAnchor),
+            split.trailingAnchor.constraint(equalTo: trailingAnchor), split.bottomAnchor.constraint(equalTo: statusBox.topAnchor),
+            statusBox.leadingAnchor.constraint(equalTo: leadingAnchor), statusBox.trailingAnchor.constraint(equalTo: trailingAnchor),
+            statusBox.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         grid.applySettings(settings)
         grid.submitHandler = { [weak self] statements in
@@ -129,11 +153,11 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     func reloadConnections() {
         let conns = service.store.connections
-        connPopup.removeAllItems()
-        for c in conns { connPopup.addItem(withTitle: c.name); connPopup.lastItem?.representedObject = c.id }
-        if conns.isEmpty { connPopup.addItem(withTitle: "No connections") }
-        if let id = connectionID, let i = conns.firstIndex(where: { $0.id == id }) { connPopup.selectItem(at: i) }
-        else if let first = conns.first { connectionID = first.id; connPopup.selectItem(at: 0) }
+        var items: [(title: String, object: Any?)] = conns.map { ($0.name, $0.id) }
+        if conns.isEmpty { items = [("No connections", nil)] }
+        connPopup.setItems(items)
+        if let id = connectionID, let i = conns.firstIndex(where: { $0.id == id }) { connPopup.select(i) }
+        else if let first = conns.first { connectionID = first.id; connPopup.select(0) }
         else { connectionID = nil }
         reloadDatabases()
     }
@@ -151,14 +175,13 @@ final class ConsoleView: NSView, NSMenuDelegate {
     }
 
     private func reloadDatabases() {
-        dbPopup.removeAllItems()
         let def = connectionID.flatMap { service.store.connection(id: $0)?.database } ?? ""
-        dbPopup.addItem(withTitle: def.isEmpty ? "(no database)" : def)
-        dbPopup.lastItem?.representedObject = def.isEmpty ? nil : def
-        guard let id = connectionID else { return }
+        var items: [(title: String, object: Any?)] = [(def.isEmpty ? "(no database)" : def, def.isEmpty ? nil : def)]
+        guard let id = connectionID else { dbPopup.setItems(items); dbPopup.select(0); return }
         let cached = service.schema(for: id).databases
-        for d in cached where d != def { dbPopup.addItem(withTitle: d); dbPopup.lastItem?.representedObject = d }
-        if let db = database, let i = dbPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == db }) { dbPopup.selectItem(at: i) }
+        for d in cached where d != def { items.append((d, d)) }
+        dbPopup.setItems(items)
+        if let db = database, let i = items.firstIndex(where: { ($0.object as? String) == db }) { dbPopup.select(i) } else { dbPopup.select(0) }
         if cached.isEmpty, service.isConnected(id) { refreshSchema() }
     }
 
@@ -181,8 +204,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
         database ?? connectionID.flatMap { service.store.connection(id: $0)?.database }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    @objc private func connectionChanged() {
-        guard let id = connPopup.selectedItem?.representedObject as? UUID else { return }
+    private func connectionChanged() {
+        guard let id = connPopup.selectedObject as? UUID else { return }
         connectionID = id
         database = nil
         reloadDatabases()
@@ -194,8 +217,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
         }
     }
 
-    @objc private func databaseChanged() {
-        database = dbPopup.selectedItem?.representedObject as? String
+    private func databaseChanged() {
+        database = dbPopup.selectedObject as? String
         onTitleChange?(title)
         refreshSchema()
     }
@@ -346,13 +369,13 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     private func setStatus(_ s: String, error: Bool) {
         statusLabel.stringValue = s
-        statusLabel.textColor = error ? .systemRed : .secondaryLabelColor
+        statusLabel.textColor = error ? .systemRed : DBChrome.secondary
         statusLabel.toolTip = s
     }
 
     // MARK: History
 
-    @objc private func showHistory(_ sender: NSButton) {
+    @objc private func showHistory(_ sender: Any?) {
         let menu = NSMenu()
         menu.delegate = self
         if let id = connectionID {
@@ -372,7 +395,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
                 clear.target = self; menu.addItem(clear)
             }
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+        if let v = sender as? NSView { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: v.bounds.height), in: v) }
     }
 
     @objc private func pickHistory(_ item: NSMenuItem) {

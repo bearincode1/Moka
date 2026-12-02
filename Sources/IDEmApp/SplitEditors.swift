@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 import IDEmEditor
 
 /// Two editor panes side by side (PhpStorm "Split and Move Right").

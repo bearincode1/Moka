@@ -13,7 +13,8 @@ import IDEmCore
         try "x\n".write(toFile: base + "/f.txt", atomically: true, encoding: .utf8)
         _ = NSApplication.shared
         let w = GitToolWindow(worktreePath: base, settings: AppSettings())
-        w.frame = NSRect(x: 0, y: 0, width: 700, height: 420)
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 520), styleMask: [.titled], backing: .buffered, defer: false)
+        win.contentView = w
         w.layoutSubtreeIfNeeded()
         w.showLogTab(); w.showBranchesTab(); w.showCommitTab()
         w.refresh()

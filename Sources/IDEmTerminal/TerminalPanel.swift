@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 import SwiftTerm
 
 /// One shell process rendered by SwiftTerm.
@@ -102,7 +103,7 @@ public final class TerminalPanel: NSView {
         container.translatesAutoresizingMaskIntoConstraints = false
         tabBar.translatesAutoresizingMaskIntoConstraints = false
         tabBar.orientation = .horizontal
-        tabBar.spacing = 2
+        tabBar.spacing = 14
         addSubview(header)
         addSubview(container)
         header.addSubview(tabBar)
@@ -265,11 +266,21 @@ public final class TerminalPanel: NSView {
         for (i, s) in list.enumerated() {
             let b = NSButton(title: s.title + (s.isRunning ? "" : " (exited)"), target: self, action: #selector(tabTapped(_:)))
             b.tag = i
-            b.bezelStyle = .recessed
-            b.setButtonType(.pushOnPushOff)
-            b.state = i == active ? .on : .off
-            b.controlSize = .small
-            b.font = .systemFont(ofSize: 11)
+            // New UI flat tabs: text only, active one bold with an accent underline.
+            b.isBordered = false
+            let theme = ChromeTheme.current(for: self)
+            b.attributedTitle = NSAttributedString(string: b.title, attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: i == active ? .semibold : .regular),
+                .foregroundColor: i == active ? theme.text : theme.secondaryText])
+            if i == active {
+                let line = NSView()
+                line.wantsLayer = true
+                line.layer?.backgroundColor = theme.accent.cgColor
+                line.translatesAutoresizingMaskIntoConstraints = false
+                b.addSubview(line)
+                NSLayoutConstraint.activate([line.leadingAnchor.constraint(equalTo: b.leadingAnchor), line.trailingAnchor.constraint(equalTo: b.trailingAnchor),
+                                             line.bottomAnchor.constraint(equalTo: b.bottomAnchor, constant: 5), line.heightAnchor.constraint(equalToConstant: 2)])
+            }
             let menu = NSMenu()
             let close = NSMenuItem(title: "Close Tab", action: #selector(closeTab(_:)), keyEquivalent: "")
             close.tag = i; close.target = self

@@ -4,15 +4,41 @@ import IDEmGit
 @MainActor final class BranchNode: NSObject {
     let title: String
     let branch: BranchInfo?
+    var ahead = 0, behind = 0
     var children: [BranchNode] = []
     init(title: String, branch: BranchInfo? = nil) { self.title = title; self.branch = branch }
 }
 
-@MainActor final class BranchesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+final class BranchCell: NSTableCellView {
+    let icon = NSImageView()
+    let name = NSTextField(labelWithString: "")
+    let secondary = ThemedLabel("", size: 11, role: .secondary)
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        identifier = NSUserInterfaceItemIdentifier("bcell")
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        name.lineBreakMode = .byTruncatingTail
+        secondary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let st = NSStackView(views: [icon, name, secondary])
+        st.spacing = 5
+        st.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(st)
+        NSLayoutConstraint.activate([
+            st.leadingAnchor.constraint(equalTo: leadingAnchor),
+            st.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            st.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+@MainActor final class BranchesPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     private let ctx: GitContext
     private let outline = NSOutlineView()
     private var groups: [BranchNode] = []
     private var compareWindows: [NSWindow] = []
+    private var reloadToken = 0
 
     init(ctx: GitContext) {
         self.ctx = ctx
@@ -27,65 +53,103 @@ import IDEmGit
         outline.outlineTableColumn = col
         outline.headerView = nil
         outline.dataSource = self; outline.delegate = self
-        outline.rowHeight = 20
-        outline.style = .plain
+        UI.themeTable(outline)
+        outline.indentationPerLevel = 14
         outline.target = self
         outline.doubleAction = #selector(checkoutClicked)
         let menu = NSMenu(); menu.delegate = self
         outline.menu = menu
 
-        let items: [(String, Selector)] = [("Checkout", #selector(checkoutClicked)), ("New Branch from…", #selector(newBranchClicked)),
-                                           ("Merge into Current", #selector(mergeClicked)), ("Delete", #selector(deleteClicked)),
-                                           ("Compare with Current", #selector(compareClicked))]
-        let bar = NSStackView(views: items.map { UI.button($0.0, target: self, action: $0.1) })
-        bar.spacing = 6
-        bar.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
-        let root = NSStackView(views: [bar, UI.scroll(outline)])
-        root.orientation = .vertical; root.spacing = 0; root.alignment = .leading
-        root.distribution = .fill
-        root.arrangedSubviews.last?.setContentHuggingPriority(.defaultLow, for: .vertical)
-        root.arrangedSubviews.last?.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        root.arrangedSubviews.dropLast().forEach { $0.setContentHuggingPriority(.required, for: .vertical) }
-        UI.fill(root, in: self)
-        let sv = root.views[1]
-        sv.translatesAutoresizingMaskIntoConstraints = false
-        sv.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+        func b(_ sym: String, _ tip: String, _ sel: Selector) -> ToolbarIconButton { ToolbarIconButton(symbol: sym, tip: tip, target: self, action: sel) }
+        let bar = ToolbarRow(left: [
+            b("plus", "New Branch…", #selector(newBranchClicked)),
+            b("checkmark.circle", "Checkout", #selector(checkoutClicked)),
+            b("arrow.triangle.merge", "Merge into Current", #selector(mergeClicked)),
+            b("trash", "Delete", #selector(deleteClicked)),
+            ToolbarSeparator(),
+            b("arrow.clockwise", "Refresh", #selector(refreshClicked)),
+        ])
+        let scroll = UI.scroll(outline)
+        for v in [bar, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: topAnchor),
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor), bar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if outline.numberOfRows > 0 { outline.reloadData(forRowIndexes: IndexSet(0..<outline.numberOfRows), columnIndexes: IndexSet(integer: 0)) }
+    }
+
+    @objc private func refreshClicked() { reload() }
+
     func reload() {
+        reloadToken += 1
+        let token = reloadToken
         let ops = ctx.ops
         Task {
             let b = (try? await ops.branches()) ?? []
+            // Ahead/behind for every local branch with an upstream, in one git call.
+            var tracking: [String: (ahead: Int, behind: Int)] = [:]
+            if let out = try? await ops.git(["for-each-ref", "--format=%(refname:short)%09%(upstream:track,nobracket)", "refs/heads"]) {
+                for line in out.split(separator: "\n") {
+                    let f = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+                    if f.count == 2 { tracking[String(f[0])] = GitStyle.parseTrack(String(f[1])) }
+                }
+            }
+            guard token == reloadToken else { return }
+            @MainActor func node(_ info: BranchInfo) -> BranchNode {
+                let n = BranchNode(title: info.name, branch: info)
+                if let t = tracking[info.name] { n.ahead = t.ahead; n.behind = t.behind }
+                return n
+            }
             let local = BranchNode(title: "Local")
-            local.children = b.filter { !$0.isRemote }.map { BranchNode(title: $0.name, branch: $0) }
+            local.children = b.filter { !$0.isRemote }.map(node)
             let remote = BranchNode(title: "Remote")
-            remote.children = b.filter { $0.isRemote }.map { BranchNode(title: $0.name, branch: $0) }
+            remote.children = b.filter { $0.isRemote }.map(node)
+            let selectedName = selected?.name
             groups = [local, remote]
             outline.reloadData()
             outline.expandItem(nil, expandChildren: true)
+            if let selectedName {
+                for r in 0..<outline.numberOfRows where (outline.item(atRow: r) as? BranchNode)?.branch?.name == selectedName {
+                    outline.selectRowIndexes([r], byExtendingSelection: false)
+                }
+            }
         }
     }
 
     func outlineView(_ o: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { (item as? BranchNode)?.children.count ?? groups.count }
     func outlineView(_ o: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { (item as? BranchNode)?.children[index] ?? groups[index] }
     func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { !((item as? BranchNode)?.children.isEmpty ?? true) }
-    func outlineView(_ o: NSOutlineView, isGroupItem item: Any) -> Bool { (item as? BranchNode)?.branch == nil }
+    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { UI.rowView(o) }
 
     func outlineView(_ o: NSOutlineView, viewFor col: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? BranchNode else { return nil }
-        let id = NSUserInterfaceItemIdentifier("bcell")
-        let cell = (o.makeView(withIdentifier: id, owner: self) as? NSTextField) ?? {
-            let t = NSTextField(labelWithString: ""); t.identifier = id; return t
-        }()
+        let cell = (o.makeView(withIdentifier: NSUserInterfaceItemIdentifier("bcell"), owner: self) as? BranchCell) ?? BranchCell()
+        let t = ChromeTheme.current(for: o)
+        func cfg(_ sym: String, _ c: NSColor) -> NSImage? {
+            NSImage(systemSymbolName: sym, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .regular).applying(.init(paletteColors: [c])))
+        }
         guard let b = n.branch else {
-            cell.attributedStringValue = NSAttributedString(string: n.title.uppercased(), attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor])
+            cell.icon.image = cfg("folder", t.secondaryText)
+            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: t.text])
+            cell.secondary.stringValue = n.children.isEmpty ? "" : "\(n.children.count)"
             return cell
         }
-        let s = NSMutableAttributedString()
-        if b.isCurrent { s.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: NSColor.systemGreen])) }
-        s.append(NSAttributedString(string: b.name, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: b.isCurrent ? .bold : .regular), .foregroundColor: NSColor.labelColor]))
-        if let u = b.upstream { s.append(NSAttributedString(string: "   → \(u)", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])) }
-        cell.attributedStringValue = s
+        cell.icon.image = b.isCurrent ? cfg("star.fill", t.accent) : cfg("arrow.triangle.branch", t.secondaryText)
+        cell.name.attributedStringValue = NSAttributedString(string: b.name, attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: b.isCurrent ? .bold : .regular), .foregroundColor: t.text])
+        var sec = ""
+        if n.ahead > 0 { sec += "↑\(n.ahead) " }
+        if n.behind > 0 { sec += "↓\(n.behind) " }
+        if let u = b.upstream { sec += "→ \(u)" }
+        cell.secondary.stringValue = sec.trimmingCharacters(in: .whitespaces)
         return cell
     }
 

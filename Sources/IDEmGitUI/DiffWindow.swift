@@ -2,6 +2,7 @@ import AppKit
 import IDEmSyntax
 import IDEmEditor
 import IDEmGit
+import IDEmCore
 
 /// Side-by-side diff window with synchronized scrolling and change navigation.
 @MainActor public enum DiffWindow {
@@ -18,6 +19,11 @@ import IDEmGit
     }
 }
 
+final class DiffRoot: ThemedView {
+    var onAppearanceChange: (() -> Void)?
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); onAppearanceChange?() }
+}
+
 @MainActor final class DiffWindowController: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
     private let leftView = NSTextView(), rightView = NSTextView()
@@ -26,12 +32,16 @@ import IDEmGit
     private var rowStarts: [Int] = []
     private var current = -1
     private var syncing = false
-    private let countLabel = NSTextField(labelWithString: "")
+    private let countLabel = ThemedLabel("", size: 11, role: .secondary)
+    private var sideLabels: [ThemedLabel] = []
+    private var sourceLeft = "", sourceRight = ""
+    private var settings: AppSettings
     private var observers: [NSObjectProtocol] = []
     private var language: Language = .plain
 
     init(title: String, leftTitle: String, left: String, rightTitle: String, right: String,
          language: Language, settings: AppSettings) {
+        self.settings = settings
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700),
                            styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         win.title = title
@@ -40,7 +50,8 @@ import IDEmGit
         super.init(window: win)
         win.delegate = self
         self.language = language
-        build(window: win, leftTitle: leftTitle, rightTitle: rightTitle, settings: settings)
+        sourceLeft = left; sourceRight = right
+        build(window: win, title: title, leftTitle: leftTitle, rightTitle: rightTitle, settings: settings)
         fill(left: left, right: right, settings: settings)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -57,8 +68,6 @@ import IDEmGit
         tv.textContainer?.containerSize = NSSize(width: 1e7, height: 1e7)
         tv.textContainerInset = NSSize(width: 4, height: 4)
         tv.drawsBackground = true
-        tv.backgroundColor = .textBackgroundColor
-        tv.textColor = .textColor
         scroll.documentView = tv
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -66,58 +75,69 @@ import IDEmGit
         scroll.contentView.postsBoundsChangedNotifications = true
     }
 
-    private func build(window: NSWindow, leftTitle: String, rightTitle: String, settings: AppSettings) {
+    private func build(window: NSWindow, title: String, leftTitle: String, rightTitle: String, settings: AppSettings) {
         let font = NSFont(name: settings.fontName, size: settings.fontSize) ?? .monospacedSystemFont(ofSize: settings.fontSize, weight: .regular)
         configure(leftView, scroll: leftScroll, font: font)
         configure(rightView, scroll: rightScroll, font: font)
 
-        func header(_ t: String) -> NSTextField {
-            let l = NSTextField(labelWithString: t)
-            l.font = .systemFont(ofSize: 11, weight: .medium)
-            l.textColor = .secondaryLabelColor
+        func header(_ t: String) -> ThemedView {
+            let l = ThemedLabel(t, size: 11, weight: .medium, role: .secondary)
             l.lineBreakMode = .byTruncatingMiddle
-            return l
+            sideLabels.append(l)
+            let h = ThemedView()
+            h.bottomBorder = true
+            l.translatesAutoresizingMaskIntoConstraints = false
+            h.addSubview(l)
+            NSLayoutConstraint.activate([
+                h.heightAnchor.constraint(equalToConstant: 24),
+                l.leadingAnchor.constraint(equalTo: h.leadingAnchor, constant: 10),
+                l.trailingAnchor.constraint(equalTo: h.trailingAnchor, constant: -10),
+                l.centerYAnchor.constraint(equalTo: h.centerYAnchor),
+            ])
+            return h
         }
-        func pane(_ h: NSTextField, _ s: NSScrollView) -> NSView {
-            let st = NSStackView(views: [h, s])
-            st.orientation = .vertical; st.spacing = 2; st.alignment = .leading
-            h.setContentHuggingPriority(.required, for: .vertical)
-            s.translatesAutoresizingMaskIntoConstraints = false
-            s.widthAnchor.constraint(equalTo: st.widthAnchor).isActive = true
-            return st
+        func pane(_ h: NSView, _ s: NSScrollView) -> NSView {
+            let v = NSView()
+            for c in [h, s] { c.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(c) }
+            NSLayoutConstraint.activate([
+                h.topAnchor.constraint(equalTo: v.topAnchor), h.leadingAnchor.constraint(equalTo: v.leadingAnchor), h.trailingAnchor.constraint(equalTo: v.trailingAnchor),
+                s.topAnchor.constraint(equalTo: h.bottomAnchor), s.leadingAnchor.constraint(equalTo: v.leadingAnchor),
+                s.trailingAnchor.constraint(equalTo: v.trailingAnchor), s.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+            ])
+            return v
         }
-        let split = NSSplitView()
+        let split = ThemedSplitView()
         split.isVertical = true
-        split.dividerStyle = .thin
         split.addArrangedSubview(pane(header(leftTitle), leftScroll))
         split.addArrangedSubview(pane(header(rightTitle), rightScroll))
         // Equal halves.
-        if split.arrangedSubviews.count == 2 {
-            split.arrangedSubviews[0].widthAnchor.constraint(equalTo: split.arrangedSubviews[1].widthAnchor).isActive = true
-        }
+        split.arrangedSubviews[0].widthAnchor.constraint(equalTo: split.arrangedSubviews[1].widthAnchor).isActive = true
 
-        let prev = NSButton(title: "Previous Change", target: self, action: #selector(previousChange))
+        let prev = ToolbarIconButton(symbol: "chevron.up", tip: "Previous Difference (⇧F7)", target: self, action: #selector(previousChange))
         prev.keyEquivalent = String(UnicodeScalar(NSF7FunctionKey)!)
         prev.keyEquivalentModifierMask = [.shift]
-        let next = NSButton(title: "Next Change", target: self, action: #selector(nextChange))
+        let next = ToolbarIconButton(symbol: "chevron.down", tip: "Next Difference (F7)", target: self, action: #selector(nextChange))
         next.keyEquivalent = String(UnicodeScalar(NSF7FunctionKey)!)
         next.keyEquivalentModifierMask = []
-        for b in [prev, next] { b.bezelStyle = .rounded; b.controlSize = .small }
-        countLabel.font = .systemFont(ofSize: 11)
-        countLabel.textColor = .secondaryLabelColor
-        let bar = NSStackView(views: [prev, next, countLabel])
-        bar.orientation = .horizontal; bar.spacing = 8
-        bar.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        let fileTitle = ThemedLabel(title, size: 12, weight: .medium, role: .secondary)
+        fileTitle.lineBreakMode = .byTruncatingMiddle
+        let bar = ToolbarRow(left: [prev, next, countLabel], right: [fileTitle], border: true)
 
-        let root = NSStackView(views: [bar, split])
-        root.orientation = .vertical; root.spacing = 0; root.alignment = .leading
-        root.distribution = .fill
-        root.arrangedSubviews.last?.setContentHuggingPriority(.defaultLow, for: .vertical)
-        root.arrangedSubviews.last?.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        root.arrangedSubviews.dropLast().forEach { $0.setContentHuggingPriority(.required, for: .vertical) }
+        let root = DiffRoot()
+        root.fill = { $0.editor }
+        for v in [bar, split] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: root.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor), bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            split.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            split.leadingAnchor.constraint(equalTo: root.leadingAnchor), split.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            split.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        root.onAppearanceChange = { [weak self] in
+            guard let self else { return }
+            self.fill(left: self.sourceLeft, right: self.sourceRight, settings: self.settings)
+        }
         window.contentView = root
-        split.translatesAutoresizingMaskIntoConstraints = false
-        split.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
 
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: leftScroll.contentView, queue: .main) { [weak self] _ in
@@ -137,13 +157,14 @@ import IDEmGit
         syncing = false
     }
 
-    private func color(_ k: DiffRowKind, left: Bool) -> NSColor? {
+    /// New UI diff tints: added green, modified blue, deleted grey/red.
+    private func color(_ k: DiffRowKind, dark: Bool) -> NSColor? {
         switch k {
         case .same: return nil
-        case .added: return NSColor.systemGreen.withAlphaComponent(0.28)
-        case .modified: return NSColor.systemBlue.withAlphaComponent(0.25)
-        case .removed: return NSColor.systemRed.withAlphaComponent(0.25)
-        case .filler: return NSColor.gray.withAlphaComponent(0.12)
+        case .added: return ChromeTheme.hex(dark ? 0x294436 : 0xE9F5E6)
+        case .modified: return ChromeTheme.hex(dark ? 0x2B3C55 : 0xE5EEFF)
+        case .removed: return ChromeTheme.hex(dark ? 0x484A4A : 0xF5E5E5)
+        case .filler: return dark ? ChromeTheme.hex(0x2B2D30) : ChromeTheme.hex(0xF3F4F6)
         }
     }
 
@@ -158,7 +179,7 @@ import IDEmGit
             rt += (r.rightLine.map { b[$0] } ?? "") + "\n"
         }
         let font = leftView.font ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
-        let theme = EditorTheme.current(for: NSApp.effectiveAppearance)
+        let theme = EditorTheme.current(for: window?.contentView?.effectiveAppearance ?? NSApp.effectiveAppearance)
         let la = NSMutableAttributedString(string: lt, attributes: [.font: font, .foregroundColor: theme.foreground])
         let ra = NSMutableAttributedString(string: rt, attributes: [.font: font, .foregroundColor: theme.foreground])
         for (attr, text) in [(la, lt), (ra, rt)] where language != .plain && (text as NSString).length < 3_000_000 {
@@ -174,14 +195,14 @@ import IDEmGit
         for r in rows {
             let lr = lns.lineRange(for: NSRange(location: pos, length: 0))
             let rr = rns.lineRange(for: NSRange(location: pos, length: 0))
-            if let c = color(r.left, left: true) { la.addAttribute(.backgroundColor, value: c, range: lr) }
-            if let c = color(r.right, left: false) { ra.addAttribute(.backgroundColor, value: c, range: rr) }
+            if let c = color(r.left, dark: theme.isDark) { la.addAttribute(.backgroundColor, value: c, range: lr) }
+            if let c = color(r.right, dark: theme.isDark) { ra.addAttribute(.backgroundColor, value: c, range: rr) }
             pos = NSMaxRange(lr)
         }
         leftView.textStorage?.setAttributedString(la)
         rightView.textStorage?.setAttributedString(ra)
 
-        hunkRows = []
+        hunkRows = []; current = -1
         var start: Int?
         for (i, r) in rows.enumerated() {
             let changed = !(r.left == .same && r.right == .same)

@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 import WebKit
 import IDEmEditor
 

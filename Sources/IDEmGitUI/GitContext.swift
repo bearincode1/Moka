@@ -36,11 +36,31 @@ import IDEmGit
         }
     }
 
+    /// Set by the tool window to show errors in its status row; falls back to an alert.
+    var onError: ((String, String) -> Void)?
+
     func showError(_ error: Error, title: String) {
+        if let onError { onError(title, error.localizedDescription); return }
         let a = NSAlert()
         a.alertStyle = .warning
         a.messageText = "\(title) failed"
         a.informativeText = error.localizedDescription
+        a.runModal()
+    }
+
+    /// Full error text (git's stderr) in a scrollable alert.
+    func showDetails(title: String, text: String) {
+        let a = NSAlert()
+        a.messageText = "\(title) failed"
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 220))
+        tv.isEditable = false
+        tv.string = text
+        tv.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        tv.autoresizingMask = [.width]
+        let sc = UI.scroll(tv)
+        sc.frame = NSRect(x: 0, y: 0, width: 520, height: 220)
+        sc.hasVerticalScroller = true
+        a.accessoryView = sc
         a.runModal()
     }
 
@@ -83,42 +103,15 @@ import IDEmGit
 
 // MARK: - small AppKit helpers
 
-enum UI {
-    static func button(_ title: String, symbol: String? = nil, target: AnyObject?, action: Selector) -> NSButton {
-        let b = NSButton(title: title, target: target, action: action)
-        b.bezelStyle = .rounded
-        b.controlSize = .small
-        if let s = symbol, let img = NSImage(systemSymbolName: s, accessibilityDescription: title) {
-            b.image = img
-            b.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
-        }
-        return b
-    }
-
+@MainActor enum UI {
     static func scroll(_ v: NSView) -> NSScrollView {
         let s = NSScrollView()
         s.documentView = v
         s.hasVerticalScroller = true
+        s.autohidesScrollers = true
         s.drawsBackground = false
         s.borderType = .noBorder
         return s
-    }
-
-    static func label(_ s: String = "", size: CGFloat = 11, color: NSColor = .secondaryLabelColor) -> NSTextField {
-        let l = NSTextField(labelWithString: s)
-        l.font = .systemFont(ofSize: size)
-        l.textColor = color
-        l.lineBreakMode = .byTruncatingTail
-        return l
-    }
-
-    static func statusColor(_ k: ChangedFile.Kind) -> NSColor {
-        switch k {
-        case .added, .copied: return .systemGreen
-        case .deleted: return .systemRed
-        case .modified, .renamed, .typeChanged: return .systemBlue
-        case .other: return .labelColor
-        }
     }
 
     static func fill(_ child: NSView, in parent: NSView, insets: NSEdgeInsets = NSEdgeInsets()) {
@@ -130,5 +123,18 @@ enum UI {
             child.topAnchor.constraint(equalTo: parent.topAnchor, constant: insets.top),
             child.bottomAnchor.constraint(equalTo: parent.bottomAnchor, constant: -insets.bottom),
         ])
+    }
+
+    /// Reusable flat row view for outline/table delegates.
+    static func rowView(_ tv: NSTableView) -> NSTableRowView {
+        let id = NSUserInterfaceItemIdentifier("flatRow")
+        if let r = tv.makeView(withIdentifier: id, owner: nil) as? FlatRowView { return r }
+        let r = FlatRowView(); r.identifier = id; return r
+    }
+
+    static func themeTable(_ t: NSTableView) {
+        UIStyle.styleTable(t)
+        t.selectionHighlightStyle = .regular
+        t.backgroundColor = .clear
     }
 }

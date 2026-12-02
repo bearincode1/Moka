@@ -19,18 +19,101 @@ public final class ConnectionStore: @unchecked Sendable {
     private var _connections: [ConnectionConfig] = []
     private var _history: [UUID: [QueryHistoryEntry]] = [:]
     public static let historyLimit = 200
-    /// Called (on the calling thread) after connections change.
+    /// Called (on the calling thread, or the main queue for external changes) after connections change.
     public var onChange: (() -> Void)?
+    private var observers: [UUID: () -> Void] = [:]
+
+    // External-change tracking: the signature of the file as we last read or wrote it.
+    private var connectionsSignature: FileSignature?
+    private var historySignature: FileSignature?
+    private var lastCheck = Date.distantPast
+    private var monitor: DispatchSourceFileSystemObject?
+
+    struct FileSignature: Equatable { var mtime: Date?; var size: Int? }
+    private static func signature(of url: URL) -> FileSignature {
+        let a = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return FileSignature(mtime: a?[.modificationDate] as? Date, size: (a?[.size] as? NSNumber)?.intValue)
+    }
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
+        connectionsSignature = Self.signature(of: fileURL)
+        historySignature = Self.signature(of: historyURL)
         if let d = try? Data(contentsOf: fileURL), let c = try? JSONDecoder().decode([ConnectionConfig].self, from: d) { _connections = c }
-        if let d = try? Data(contentsOf: historyURL) {
-            let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-            if let h = try? dec.decode([String: [QueryHistoryEntry]].self, from: d) {
-                for (k, v) in h { if let id = UUID(uuidString: k) { _history[id] = v } }
+        _history = Self.readHistory(historyURL) ?? [:]
+        startMonitoring()
+    }
+
+    deinit { monitor?.cancel() }
+
+    private static func readHistory(_ url: URL) -> [UUID: [QueryHistoryEntry]]? {
+        guard let d = try? Data(contentsOf: url) else { return nil }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        guard let h = try? dec.decode([String: [QueryHistoryEntry]].self, from: d) else { return nil }
+        var out: [UUID: [QueryHistoryEntry]] = [:]
+        for (k, v) in h { if let id = UUID(uuidString: k) { out[id] = v } }
+        return out
+    }
+
+    /// Watches the containing directory (files are written atomically, i.e. replaced) so that writes made by
+    /// another store instance on the same file (e.g. docked panel and standalone window) are picked up.
+    private func startMonitoring() {
+        let dir = fileURL.deletingLastPathComponent()
+        let fd = open(dir.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+        src.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.reloadIfChanged(force: true)
+        }
+        src.setCancelHandler { close(fd) }
+        src.resume()
+        monitor = src
+    }
+
+    /// Re-reads the connections (and history) when the files changed on disk since we last read or wrote them.
+    /// Returns true when the connection list changed.
+    @discardableResult
+    public func reloadIfChanged(force: Bool = false) -> Bool {
+        let changed = reloadLocked(force: force)
+        if changed { DispatchQueue.main.async { [weak self] in self?.notify() } }
+        return changed
+    }
+
+    private func reloadLocked(force: Bool) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let now = Date()
+        if !force, now.timeIntervalSince(lastCheck) < 0.15 { return false }
+        lastCheck = now
+        var changed = false
+        let sig = Self.signature(of: fileURL)
+        if sig != connectionsSignature {
+            connectionsSignature = sig
+            if sig.mtime != nil, let d = try? Data(contentsOf: fileURL), let c = try? JSONDecoder().decode([ConnectionConfig].self, from: d) {
+                if c != _connections { _connections = c; changed = true }
             }
         }
+        let hsig = Self.signature(of: historyURL)
+        if hsig != historySignature {
+            historySignature = hsig
+            if let h = Self.readHistory(historyURL) { _history = h }
+        }
+        return changed
+    }
+
+    /// Registers an additional change listener (several panels may share one store). Returns a token for `removeObserver`.
+    @discardableResult
+    public func addObserver(_ f: @escaping () -> Void) -> UUID {
+        let id = UUID()
+        lock.lock(); observers[id] = f; lock.unlock()
+        return id
+    }
+    public func removeObserver(_ token: UUID) { lock.lock(); observers[token] = nil; lock.unlock() }
+
+    private func notify() {
+        lock.lock(); let obs = Array(observers.values); lock.unlock()
+        onChange?()
+        obs.forEach { $0() }
     }
 
     var historyURL: URL {
@@ -38,27 +121,29 @@ public final class ConnectionStore: @unchecked Sendable {
         return fileURL.deletingLastPathComponent().appendingPathComponent(base + "-history.json")
     }
 
-    public var connections: [ConnectionConfig] { lock.lock(); defer { lock.unlock() }; return _connections }
+    public var connections: [ConnectionConfig] { reloadIfChanged(); lock.lock(); defer { lock.unlock() }; return _connections }
 
     public func connection(id: UUID) -> ConnectionConfig? { connections.first { $0.id == id } }
 
     /// Adds or replaces (by id).
     public func upsert(_ config: ConnectionConfig) {
+        reloadIfChanged(force: true)
         lock.lock()
         if let i = _connections.firstIndex(where: { $0.id == config.id }) { _connections[i] = config } else { _connections.append(config) }
         lock.unlock()
         save()
-        onChange?()
+        notify()
     }
 
     public func remove(id: UUID) {
+        reloadIfChanged(force: true)
         lock.lock()
         _connections.removeAll { $0.id == id }
         _history[id] = nil
         lock.unlock()
         PasswordStore.delete(for: id)
         save(); saveHistory()
-        onChange?()
+        notify()
     }
 
     public func save() {
@@ -66,13 +151,16 @@ public final class ConnectionStore: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let d = try? enc.encode(c) { try? d.write(to: fileURL, options: .atomic) }
+        lock.lock(); connectionsSignature = Self.signature(of: fileURL); lock.unlock()
+        if monitor == nil { startMonitoring() }
     }
 
     // MARK: History
 
-    public func history(for id: UUID) -> [QueryHistoryEntry] { lock.lock(); defer { lock.unlock() }; return _history[id] ?? [] }
+    public func history(for id: UUID) -> [QueryHistoryEntry] { reloadIfChanged(); lock.lock(); defer { lock.unlock() }; return _history[id] ?? [] }
 
     public func addHistory(_ entry: QueryHistoryEntry, for id: UUID) {
+        reloadIfChanged(force: true)
         lock.lock()
         var h = _history[id] ?? []
         if let first = h.first, first.sql == entry.sql, first.database == entry.database { h.removeFirst() }
@@ -96,6 +184,7 @@ public final class ConnectionStore: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
         if let d = try? enc.encode(out) { try? d.write(to: historyURL, options: .atomic) }
+        lock.lock(); historySignature = Self.signature(of: historyURL); lock.unlock()
     }
 
     // MARK: .env import

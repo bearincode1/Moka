@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 import CoreText
 
 /// Registers the bundled JetBrains Mono (OFL) so the editor looks like PhpStorm out of the box.

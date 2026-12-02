@@ -1,5 +1,6 @@
 import AppKit
 import IDEmCore
+import IDEmDatabase
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -42,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(projectWindows.map { $0.project.rootPath }, forKey: openLastKey)
         for w in projectWindows where !w.confirmCloseAll() { return .terminateCancel }
         for w in projectWindows { w.shutdown() }
+        Task { await DatabaseWindowController.closeAll() }
         return .terminateNow
     }
 

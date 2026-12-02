@@ -1,9 +1,11 @@
 import AppKit
+import IDEmCore
 
 /// PhpStorm New UI status bar: navigation breadcrumbs on the left, editor info widgets on the right.
 /// (Tool window buttons live on the stripes; branch/worktree lives in the main toolbar.)
 @MainActor
 final class StatusBar: ThemedView {
+    convenience init() { self.init(frame: .zero) }
     /// Tool windows. The raw value is the title shown in headers and tooltips.
     enum Tool: String, CaseIterable {
         case project = "Project", git = "Commit", review = "Pull Requests", structure = "Structure"
