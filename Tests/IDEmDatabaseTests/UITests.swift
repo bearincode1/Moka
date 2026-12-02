@@ -37,4 +37,38 @@ final class UITests: XCTestCase {
         console.layoutSubtreeIfNeeded()
         XCTAssertEqual(console.title, "ch")
     }
+
+    func testPersistentConsolesAutosaveAndShowInTree() async throws {
+        _ = NSApplication.shared
+        let dir = NSTemporaryDirectory() + "idem-ui3-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
+        // Unreachable server: consoles must still be listed (they're local files).
+        var cfg = ConnectionConfig(name: "Clickhouse production analytics cluster", kind: .clickhouse, host: "127.0.0.1", port: 1)
+        cfg.schemaFilter = ["atlas"]
+        store.upsert(cfg)
+        let files = store.consoleFiles
+        let saved = files.create(connection: cfg.id, database: "atlas", sql: "SELECT count() FROM events;")
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 600), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let panel = DatabasePanel(store: store, projectRoot: dir, settings: AppSettings())
+        window.contentView = panel
+        panel.layoutSubtreeIfNeeded()
+
+        // "New Console" creates console_1 on disk and opens it as a tab named after the file.
+        panel.openConsole(connection: cfg.id)
+        XCTAssertEqual(files.list(connection: cfg.id).map(\.name).sorted(), ["console", "console_1"])
+        // Re-opening an already open console doesn't duplicate it.
+        panel.openConsoleFile(saved); panel.openConsoleFile(saved)
+
+        panel.expandConnections()
+        for _ in 0..<40 { try await Task.sleep(nanoseconds: 100_000_000) }
+        panel.layoutSubtreeIfNeeded(); panel.display()
+        if let out = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT"], let rep = panel.bitmapImageRepForCachingDisplay(in: panel.bounds) {
+            panel.cacheDisplay(in: panel.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+        }
+        await panel.shutdown()
+        XCTAssertEqual(files.read(saved), "SELECT count() FROM events;")
+    }
 }

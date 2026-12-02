@@ -8,6 +8,8 @@ final class DBNode: NSObject {
         case database(UUID, String)
         case table(UUID, String, TableInfo)
         case column(UUID, String, String, ColumnInfo)
+        case consoles(UUID)
+        case consoleFile(ConsoleFile)
         case info(String)
     }
     let kind: Kind
@@ -15,17 +17,31 @@ final class DBNode: NSObject {
     var loaded = false
     var loading = false
     weak var parent: DBNode?
+    var totalSchemas: Int?
     init(_ kind: Kind) { self.kind = kind }
+
+    var name: String {
+        switch kind {
+        case .connection: return ""
+        case .database(_, let d): return d
+        case .table(_, _, let t): return t.name
+        case .column(_, _, _, let c): return c.name
+        case .consoles: return "Query Consoles"
+        case .consoleFile(let f): return f.name
+        case .info(let s): return s
+        }
+    }
 
     var connectionID: UUID? {
         switch kind {
-        case .connection(let id), .database(let id, _), .table(let id, _, _), .column(let id, _, _, _): return id
+        case .connection(let id), .database(let id, _), .table(let id, _, _), .column(let id, _, _, _), .consoles(let id): return id
+        case .consoleFile(let f): return f.connectionID
         case .info: return nil
         }
     }
     var isExpandable: Bool {
         switch kind {
-        case .connection, .database, .table: return true
+        case .connection, .database, .table, .consoles: return true
         default: return false
         }
     }
@@ -37,6 +53,9 @@ protocol ConnectionTreeDelegate: AnyObject {
     func tree(_ tree: ConnectionTreeView, edit connection: UUID)
     func tree(_ tree: ConnectionTreeView, duplicate connection: UUID)
     func tree(_ tree: ConnectionTreeView, delete connection: UUID)
+    func tree(_ tree: ConnectionTreeView, openConsoleFile file: ConsoleFile)
+    func tree(_ tree: ConnectionTreeView, didRename file: ConsoleFile, to newFile: ConsoleFile)
+    func tree(_ tree: ConnectionTreeView, didDelete file: ConsoleFile)
     func treeConnectionLoaded(_ id: UUID)
 }
 
@@ -47,6 +66,26 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private let scroll = NSScrollView()
     private var roots: [DBNode] = []
     weak var delegate: ConnectionTreeDelegate?
+    /// Persistent query consoles shown under each connection.
+    var consoleFiles: ConsoleFileStore?
+
+    private func consolesNode(for id: UUID) -> DBNode? {
+        guard let files = consoleFiles?.list(connection: id), !files.isEmpty else { return nil }
+        let n = DBNode(.consoles(id))
+        n.children = files.map { let c = DBNode(.consoleFile($0)); c.parent = n; return c }
+        n.loaded = true
+        return n
+    }
+
+    /// Re-reads the console list of a connection (after create / rename / delete).
+    func reloadConsoles(for id: UUID) {
+        guard let conn = roots.first(where: { $0.connectionID == id }), conn.loaded else { return }
+        let wasExpanded = conn.children.first.map { outline.isItemExpanded($0) } ?? true
+        conn.children.removeAll { if case .consoles = $0.kind { return true }; return false }
+        if let cn = consolesNode(for: id) { cn.parent = conn; conn.children.insert(cn, at: 0) }
+        outline.reloadItem(conn, reloadChildren: true)
+        if wasExpanded, let first = conn.children.first, case .consoles = first.kind { outline.expandItem(first) }
+    }
 
     init(service: DatabaseService) {
         self.service = service
@@ -84,6 +123,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         let row = outline.selectedRow
         return row >= 0 ? (outline.item(atRow: row) as? DBNode)?.connectionID : nil
     }
+    func expandRoots() { for r in roots { outline.expandItem(r) } }
     func collapseAll() { for r in roots { outline.collapseItem(r, collapseChildren: true) } }
 
     func reload() {
@@ -135,6 +175,8 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         guard !node.loaded, !node.loading, let id = node.connectionID else { return }
         node.loading = true
         node.children = [DBNode(.info("Loading…"))]
+        // Saved consoles are local: list them right away, without waiting for the server.
+        if case .connection(let cid) = node.kind, let cn = consolesNode(for: cid) { cn.parent = node; node.children.insert(cn, at: 0) }
         outline.reloadItem(node, reloadChildren: true)
         Task { [weak self] in
             guard let self else { return }
@@ -146,7 +188,11 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
                 case .connection:
                     let dbs = try await conn.databases()
                     schema.setDatabases(dbs)
-                    kids = dbs.map { DBNode(.database(id, $0)) }
+                    node.totalSchemas = dbs.count
+                    let cfg = self.service.store.connection(id: id)
+                    kids = dbs.filter { cfg?.showsSchema($0) ?? true }.map { DBNode(.database(id, $0)) }
+                    if kids.isEmpty && !dbs.isEmpty { kids = [DBNode(.info("All schemas hidden — right-click › Schemas…"))] }
+                    if let cn = self.consolesNode(for: id) { kids.insert(cn, at: 0) }
                 case .database(_, let db):
                     let ts = try await conn.tables(in: db)
                     schema.setTables(ts, in: db)
@@ -161,6 +207,8 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
                 node.loaded = true
             } catch {
                 kids = [DBNode(.info("Error: \(error.localizedDescription)"))]
+                // Consoles are local files: still reachable when the server is down.
+                if case .connection(let cid) = node.kind, let cn = self.consolesNode(for: cid) { kids.insert(cn, at: 0) }
             }
             node.loading = false
             kids.forEach { $0.parent = node }
@@ -173,13 +221,42 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
     // MARK: Outline
 
+    /// Speed search: filters schemas and tables by name (case-insensitive) in the loaded tree.
+    var filterText = "" {
+        didSet {
+            guard filterText != oldValue else { return }
+            outline.reloadData()
+            if !filterText.isEmpty { for r in roots { outline.expandItem(r, expandChildren: false) }; expandMatches() }
+        }
+    }
+
+    private func matches(_ n: DBNode) -> Bool {
+        guard !filterText.isEmpty else { return true }
+        switch n.kind {
+        case .database:
+            return n.name.localizedCaseInsensitiveContains(filterText) || n.children.contains { matches($0) }
+        case .table: return n.name.localizedCaseInsensitiveContains(filterText)
+        default: return true
+        }
+    }
+
+    private func visibleChildren(_ n: DBNode) -> [DBNode] {
+        guard !filterText.isEmpty else { return n.children }
+        if case .database = n.kind, n.name.localizedCaseInsensitiveContains(filterText) { return n.children }
+        return n.children.filter { matches($0) }
+    }
+
+    private func expandMatches() {
+        for r in roots { for d in visibleChildren(r) where d.loaded && d.children.contains(where: { matches($0) }) { outline.expandItem(d) } }
+    }
+
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         guard let n = item as? DBNode else { return roots.count }
-        return n.children.count
+        return visibleChildren(n).count
     }
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         guard let n = item as? DBNode else { return roots[index] }
-        return n.children[index]
+        return visibleChildren(n)[index]
     }
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? DBNode)?.isExpandable ?? false }
 
@@ -241,6 +318,9 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             image = tech.icon(size: 16, connected: service.isConnected(cid))
             dot = ConnectionTreeView.colorFor(cfg?.color)
             if cfg?.readOnly == true { sub = "read-only" }
+            if let f = cfg?.schemaFilter, let total = n.totalSchemas {
+                sub = [sub, "\(f.count) of \(total) schemas"].compactMap { $0 }.joined(separator: " · ")
+            }
         case .database(_, let db): title = db; image = symbol("cylinder", DBChrome.secondary)
         case .table(_, _, let t):
             title = t.name
@@ -250,6 +330,11 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             title = c.name
             image = c.key == "PRI" ? symbol("key.fill", DBChrome.gold) : symbol("list.bullet", DBChrome.secondary)
             sub = c.type
+        case .consoles: title = "Query Consoles"; image = symbol("folder", DBChrome.secondary); sub = "\(n.children.count)"
+        case .consoleFile(let f):
+            title = f.name
+            image = symbol("terminal", DBChrome.secondary)
+            sub = f.database
         case .info(let s): title = s; image = symbol("info.circle", DBChrome.secondary)
         }
         let attr = NSMutableAttributedString()
@@ -257,7 +342,14 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         let isInfo: Bool = { if case .info = n.kind { return true }; return false }()
         attr.append(NSAttributedString(string: title, attributes: [.foregroundColor: isInfo ? DBChrome.secondary : DBChrome.text, .font: NSFont.systemFont(ofSize: 13)]))
         if let sub { attr.append(NSAttributedString(string: "  \(sub)", attributes: [.foregroundColor: DBChrome.secondary, .font: NSFont.systemFont(ofSize: 12)])) }
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byTruncatingTail
+        attr.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: attr.length))
         cell.textField?.attributedStringValue = attr
+        cell.textField?.maximumNumberOfLines = 1
+        cell.textField?.cell?.wraps = false
+        cell.textField?.cell?.truncatesLastVisibleLine = true
+        cell.toolTip = title
         cell.imageView?.image = image
         cell.imageView?.contentTintColor = nil
         return cell
@@ -274,7 +366,8 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         guard let n = clickedNode() else { return }
         switch n.kind {
         case .table: openTableData(n)
-        case .connection, .database:
+        case .consoleFile(let f): delegate?.tree(self, openConsoleFile: f)
+        case .connection, .database, .consoles:
             if outline.isItemExpanded(n) { outline.collapseItem(n) } else { outline.expandItem(n) }
         default: break
         }
@@ -290,6 +383,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             add("Refresh", #selector(refreshAction(_:)))
             menu.addItem(.separator())
             add("New Console", #selector(newConsole(_:)))
+            add("Schemas…", #selector(schemasAction(_:)))
             menu.addItem(.separator())
             add("Edit…", #selector(editAction(_:)))
             add("Duplicate", #selector(duplicateAction(_:)))
@@ -297,6 +391,8 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         case .database:
             add("New Console", #selector(newConsole(_:)))
             add("Refresh", #selector(refreshAction(_:)))
+            add("Hide Schema", #selector(hideSchemaAction(_:)))
+            add("Schemas…", #selector(schemasAction(_:)))
             menu.addItem(.separator())
             add("Copy Name", #selector(copyName(_:)))
         case .table:
@@ -308,6 +404,14 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             add("Copy Name", #selector(copyName(_:)))
         case .column:
             add("Copy Name", #selector(copyName(_:)))
+        case .consoles:
+            add("New Console", #selector(newConsole(_:)))
+        case .consoleFile:
+            add("Open", #selector(openConsoleFileAction(_:)))
+            add("Rename…", #selector(renameConsoleAction(_:)))
+            add("Reveal in Finder", #selector(revealConsoleAction(_:)))
+            menu.addItem(.separator())
+            add("Delete", #selector(deleteConsoleAction(_:)))
         case .info: break
         }
     }
@@ -327,6 +431,85 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     @objc private func editAction(_ s: Any?) { if let id = node(s)?.connectionID { delegate?.tree(self, edit: id) } }
     @objc private func duplicateAction(_ s: Any?) { if let id = node(s)?.connectionID { delegate?.tree(self, duplicate: id) } }
     @objc private func deleteAction(_ s: Any?) { if let id = node(s)?.connectionID { delegate?.tree(self, delete: id) } }
+
+    // MARK: Console files
+
+    @objc private func openConsoleFileAction(_ s: Any?) {
+        if let n = node(s), case .consoleFile(let f) = n.kind { delegate?.tree(self, openConsoleFile: f) }
+    }
+    @objc private func revealConsoleAction(_ s: Any?) {
+        if let n = node(s), case .consoleFile(let f) = n.kind { NSWorkspace.shared.activateFileViewerSelecting([f.url]) }
+    }
+    @objc private func renameConsoleAction(_ s: Any?) {
+        guard let n = node(s), case .consoleFile(let f) = n.kind, let store = consoleFiles else { return }
+        let a = NSAlert()
+        a.messageText = "Rename console"
+        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        tf.stringValue = f.name
+        a.accessoryView = tf
+        a.addButton(withTitle: "Rename"); a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = tf
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        if let renamed = store.rename(f, to: tf.stringValue) {
+            delegate?.tree(self, didRename: f, to: renamed)
+            reloadConsoles(for: f.connectionID)
+        } else { NSSound.beep() }
+    }
+    @objc private func deleteConsoleAction(_ s: Any?) {
+        guard let n = node(s), case .consoleFile(let f) = n.kind, let store = consoleFiles else { return }
+        let a = NSAlert()
+        a.messageText = "Delete console “\(f.name)”?"
+        a.informativeText = "The query text is deleted."
+        a.addButton(withTitle: "Delete"); a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        delegate?.tree(self, didDelete: f)
+        store.delete(f)
+        reloadConsoles(for: f.connectionID)
+    }
+
+    // MARK: Schema filter
+
+    @objc private func schemasAction(_ s: Any?) { if let id = node(s)?.connectionID { chooseSchemas(for: id) } }
+
+    @objc private func hideSchemaAction(_ s: Any?) {
+        guard let n = node(s), case .database(let id, let db) = n.kind, var cfg = service.store.connection(id: id) else { return }
+        let all = service.schema(for: id).databases
+        var shown = cfg.schemaFilter ?? all
+        shown.removeAll { $0 == db }
+        cfg.schemaFilter = shown
+        service.store.upsert(cfg)
+        reloadConnection(id)
+    }
+
+
+    /// Opens the Schemas sheet (PhpStorm Data Source › Schemas): pick which schemas the tree shows.
+    func chooseSchemas(for id: UUID) {
+        guard let window, let cfg = service.store.connection(id: id) else { return }
+        Task {
+            do {
+                let conn = try await service.connection(for: id)
+                let dbs = try await conn.databases()
+                service.schema(for: id).setDatabases(dbs)
+                let sheet = SchemaFilterSheet(connectionName: cfg.name, schemas: dbs, selected: cfg.schemaFilter)
+                sheet.onDone = { [weak self] selection in
+                    guard let self, var c = self.service.store.connection(id: id) else { return }
+                    c.schemaFilter = selection
+                    self.service.store.upsert(c)
+                    self.reloadConnection(id)
+                }
+                sheet.present(in: window)
+            } catch {
+                let a = NSAlert(); a.messageText = "Can't load schemas"; a.informativeText = error.localizedDescription
+                a.beginSheetModal(for: window, completionHandler: nil)
+            }
+        }
+    }
+
+    private func reloadConnection(_ id: UUID) {
+        guard let n = roots.first(where: { $0.connectionID == id }) else { return }
+        resetNode(n)
+        outline.expandItem(n)
+    }
 
     @objc private func newConsole(_ s: Any?) {
         guard let n = node(s), let id = n.connectionID else { return }
@@ -351,7 +534,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         case .database(_, let d): name = d
         case .table(_, _, let t): name = t.name
         case .column(_, _, _, let c): name = c.name
-        case .info(let s): name = s
+        case .consoles, .consoleFile, .info: name = n.name
         }
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(name, forType: .string)
     }

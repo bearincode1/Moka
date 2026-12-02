@@ -41,6 +41,10 @@ public struct ConnectionConfig: Codable, Hashable, Identifiable, Sendable {
     public var readOnly: Bool
     /// e.g. "red" for production.
     public var color: String?
+    /// Schemas shown in the tree (PhpStorm "Schemas" tab). nil = all schemas.
+    public var schemaFilter: [String]? = nil
+
+    public func showsSchema(_ name: String) -> Bool { schemaFilter.map { $0.contains(name) } ?? true }
 
     public init(id: UUID = UUID(), name: String, kind: DatabaseKind, host: String = "127.0.0.1", port: Int? = nil,
                 user: String = "root", database: String? = nil, useTLS: Bool = false, tlsVerify: Bool = true,

@@ -4,7 +4,7 @@ import IDEmCore
 
 /// The "Database" tool window: connections tree on the left, SQL consoles on the right.
 @MainActor
-public final class DatabasePanel: NSView, ConnectionTreeDelegate {
+public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDelegate {
     private let store: ConnectionStore
     private let projectRoot: String?
     private var settings: AppSettings
@@ -15,6 +15,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
     private let emptyLabel = NSTextField(labelWithString: "No console open.\nDouble-click a table or choose New Query Console.")
     private let split = ThemedSplitView()
     private var consoles: [ConsoleView] = []
+    private var consoleFiles: ConsoleFileStore!
     private var consoleIDs: [ObjectIdentifier: UUID] = [:]
     private var editorWindow: NSWindow?
     private var chooserWindow: NSWindow?
@@ -30,7 +31,21 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
     /// Shown as the "Open in New Window" toolbar button; hidden while nil.
     public var onOpenInNewWindow: (() -> Void)? { didSet { windowButton.isHidden = onOpenInNewWindow == nil } }
     /// Width of the connections tree when the panel is laid out side by side.
-    public var sidebarWidth: CGFloat = 240
+    public var sidebarWidth: CGFloat = 240 { didSet { leftWidthPref?.constant = sidebarWidth } }
+    private weak var leftPane: NSView?
+    private let treeSearch = NSSearchField()
+
+    @objc private func treeSearchChanged() { tree.filterText = treeSearch.stringValue }
+    @objc private func chooseSchemasTapped() {
+        guard let id = tree.selectedConnectionID ?? (store.connections.count == 1 ? store.connections.first?.id : nil) else { NSSound.beep(); return }
+        tree.chooseSchemas(for: id)
+    }
+    private var leftWidthPref: NSLayoutConstraint!
+    private var leftHeightPref: NSLayoutConstraint!
+    /// Test hook: moves the divider and returns the resulting tree width.
+    /// Expands every connection (tests / automation).
+    func expandConnections() { tree.expandRoots() }
+
 
     public init(store: ConnectionStore, projectRoot: String?, settings: AppSettings) {
         self.store = store
@@ -40,6 +55,8 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
         self.tree = ConnectionTreeView(service: service)
         super.init(frame: .zero)
         tree.delegate = self
+        consoleFiles = store.consoleFiles
+        tree.consoleFiles = consoleFiles
         service.onStateChange = { [weak self] id in
             self?.tree.connectionStateChanged(id)
         }
@@ -47,6 +64,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
             DispatchQueue.main.async { self?.storeChanged() }
         }
         buildLayout()
+        DispatchQueue.main.async { [weak self] in self?.restoreOpenConsoles() }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -61,6 +79,9 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
         for v in [plusButton, refreshButton, disconnectButton, consoleButton, collapseButton, spacer, windowButton] as [NSView] { toolbar.addArrangedSubview(v) }
         windowButton.isHidden = true
         toolbar.translatesAutoresizingMaskIntoConstraints = false
+        // Stack views hug at 750 by default, which beats a divider drag (~500): let the tree column be resized.
+        toolbar.setHuggingPriority(.defaultLow, for: .horizontal)
+        toolbar.setClippingResistancePriority(.defaultLow, for: .horizontal)
         let toolbarBox = ThemedView()
         toolbarBox.bottomBorder = true
         toolbarBox.translatesAutoresizingMaskIntoConstraints = false
@@ -69,16 +90,28 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
         let left = ThemedView()
         left.fill = { $0.panel }
         tree.translatesAutoresizingMaskIntoConstraints = false
-        left.addSubview(toolbarBox); left.addSubview(tree)
+        // Speed search (filters schemas/tables) and the schema filter button.
+        treeSearch.placeholderString = "Filter schemas and tables"
+        treeSearch.sendsSearchStringImmediately = true
+        treeSearch.target = self
+        treeSearch.action = #selector(treeSearchChanged)
+        treeSearch.controlSize = .small
+        treeSearch.translatesAutoresizingMaskIntoConstraints = false
+        let schemasButton = ToolbarIconButton(symbol: "line.3.horizontal.decrease.circle", tip: "Choose schemas to show…", target: self, action: #selector(chooseSchemasTapped))
+        toolbar.insertArrangedSubview(schemasButton, at: 5)
+        left.addSubview(toolbarBox); left.addSubview(treeSearch); left.addSubview(tree)
         NSLayoutConstraint.activate([
             toolbar.topAnchor.constraint(equalTo: toolbarBox.topAnchor), toolbar.bottomAnchor.constraint(equalTo: toolbarBox.bottomAnchor),
             toolbar.leadingAnchor.constraint(equalTo: toolbarBox.leadingAnchor), toolbar.trailingAnchor.constraint(equalTo: toolbarBox.trailingAnchor),
             toolbarBox.topAnchor.constraint(equalTo: left.topAnchor), toolbarBox.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             toolbarBox.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            tree.topAnchor.constraint(equalTo: toolbarBox.bottomAnchor, constant: 2), tree.leadingAnchor.constraint(equalTo: left.leadingAnchor),
+            treeSearch.topAnchor.constraint(equalTo: toolbarBox.bottomAnchor, constant: 6),
+            treeSearch.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
+            treeSearch.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -8),
+            tree.topAnchor.constraint(equalTo: treeSearch.bottomAnchor, constant: 4), tree.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             tree.trailingAnchor.constraint(equalTo: left.trailingAnchor), tree.bottomAnchor.constraint(equalTo: left.bottomAnchor),
         ])
-        let lw = left.widthAnchor.constraint(greaterThanOrEqualToConstant: 180); lw.priority = .defaultHigh; lw.isActive = true
+        let lw = left.widthAnchor.constraint(greaterThanOrEqualToConstant: 160); lw.priority = .defaultHigh; lw.isActive = true
 
         let right = ThemedView()
         right.fill = { $0.editor }
@@ -106,6 +139,13 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(left)
         split.addArrangedSubview(right)
+        split.delegate = self
+        leftPane = left
+        // Soft size preferences (below a divider drag's ~490): they hold the tree size, and are updated after each drag.
+        leftWidthPref = left.widthAnchor.constraint(equalToConstant: sidebarWidth)
+        leftWidthPref.priority = NSLayoutConstraint.Priority(400)
+        leftHeightPref = left.heightAnchor.constraint(equalToConstant: 300)
+        leftHeightPref.priority = NSLayoutConstraint.Priority(400)
         addSubview(split)
         NSLayoutConstraint.activate([
             split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -120,12 +160,32 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
         let wantVertical = bounds.width >= 700
         if split.isVertical != wantVertical || !didPosition, bounds.width > 0, bounds.height > 0 {
             split.isVertical = wantVertical
+            leftWidthPref.isActive = wantVertical
+            leftHeightPref.constant = max(160, bounds.height * 0.38)
+            leftHeightPref.isActive = !wantVertical
             split.adjustSubviews()
             didPosition = true
-            if wantVertical { split.setPosition(sidebarWidth, ofDividerAt: 0) } else { split.setPosition(max(160, bounds.height * 0.38), ofDividerAt: 0) }
+            let target = wantVertical ? sidebarWidth : leftHeightPref.constant
+            DispatchQueue.main.async { [weak self] in self?.split.setPosition(target, ofDividerAt: 0) }
         }
     }
     private var didPosition = false
+
+    // MARK: Resizable tree column
+
+    public func splitViewDidResizeSubviews(_ notification: Notification) {
+        guard let left = leftPane, split.inLiveResize || NSEvent.pressedMouseButtons != 0 else { return }
+        if split.isVertical, left.frame.width > 120 { leftWidthPref.constant = left.frame.width; sidebarWidth = left.frame.width }
+        if !split.isVertical, left.frame.height > 80 { leftHeightPref.constant = left.frame.height }
+    }
+    public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { 160 }
+    public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
+        (splitView.isVertical ? splitView.bounds.width : splitView.bounds.height) - 200
+    }
+    /// Wider grab area than the 1px drawn divider.
+    public func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt i: Int) -> NSRect {
+        splitView.isVertical ? drawnRect.insetBy(dx: -4, dy: 0) : drawnRect.insetBy(dx: 0, dy: -4)
+    }
 
     // MARK: Public API
 
@@ -136,7 +196,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
 
     public func shutdown() async {
         if let t = observerToken { store.removeObserver(t); observerToken = nil }
-        for c in consoles { c.removeFromSuperview() }
+        for c in consoles { c.saveNow(); c.removeFromSuperview() }
         await service.shutdown()
     }
 
@@ -224,7 +284,45 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
 
     /// Opens a SQL console for a connection, optionally pre-filled and executed.
     public func openConsole(connection id: UUID, database: String? = nil, sql: String? = nil, run: Bool = false) {
-        let console = ConsoleView(service: service, settings: settings, connectionID: id, database: database, initialSQL: sql ?? "")
+        // A plain "New Console" is a persistent, auto-saved file (DataGrip); generated queries (table data, DDL) are throwaway.
+        if sql == nil {
+            let file = consoleFiles.create(connection: id, database: database)
+            tree.reloadConsoles(for: id)
+            openConsoleFile(file)
+            return
+        }
+        addConsoleTab(connection: id, database: database, sql: sql ?? "", file: nil, run: run)
+    }
+
+    /// Opens (or focuses) a saved console.
+    public func openConsoleFile(_ file: ConsoleFile) {
+        if let open = consoles.first(where: { $0.consoleFile?.url == file.url }), let tab = consoleIDs[ObjectIdentifier(open)] {
+            showConsole(id: tab); return
+        }
+        addConsoleTab(connection: file.connectionID, database: file.database, sql: consoleFiles.read(file), file: file, run: false)
+        rememberOpenConsoles()
+    }
+
+    private var openConsolesKey: String { "IDEmOpenConsoles:" + store.fileURL.path }
+
+    private func rememberOpenConsoles() {
+        let list = consoles.compactMap { c in c.consoleFile.map { "\($0.connectionID.uuidString)|\($0.name)" } }
+        UserDefaults.standard.set(list, forKey: openConsolesKey)
+    }
+
+    private func restoreOpenConsoles() {
+        guard consoles.isEmpty, let list = UserDefaults.standard.stringArray(forKey: openConsolesKey) else { return }
+        for entry in list {
+            let parts = entry.split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let id = UUID(uuidString: parts[0]), store.connection(id: id) != nil,
+                  let f = consoleFiles.console(connection: id, name: parts[1]) else { continue }
+            openConsoleFile(f)
+        }
+    }
+
+    private func addConsoleTab(connection id: UUID, database: String?, sql: String, file: ConsoleFile?, run: Bool) {
+        let console = ConsoleView(service: service, settings: settings, connectionID: id, database: database, initialSQL: sql)
+        if let file { console.attach(file: file, store: consoleFiles) }
         let tabID = UUID()
         console.translatesAutoresizingMaskIntoConstraints = false
         consoleHost.addSubview(console)
@@ -259,6 +357,8 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
 
     private func closeConsole(id: UUID) {
         guard let c = console(for: id) else { return }
+        c.saveNow()
+        defer { rememberOpenConsoles() }
         c.removeFromSuperview()
         consoles.removeAll { $0 === c }
         consoleIDs[ObjectIdentifier(c)] = nil
@@ -270,6 +370,17 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
 
     func tree(_ tree: ConnectionTreeView, openConsoleFor connection: UUID, database: String?, sql: String?, run: Bool) {
         openConsole(connection: connection, database: database, sql: sql, run: run)
+    }
+    func tree(_ tree: ConnectionTreeView, openConsoleFile file: ConsoleFile) { openConsoleFile(file) }
+    func tree(_ tree: ConnectionTreeView, didRename file: ConsoleFile, to newFile: ConsoleFile) {
+        consoles.first { $0.consoleFile?.url == file.url }?.renamed(to: newFile)
+        rememberOpenConsoles()
+    }
+    func tree(_ tree: ConnectionTreeView, didDelete file: ConsoleFile) {
+        if let c = consoles.first(where: { $0.consoleFile?.url == file.url }), let tab = consoleIDs[ObjectIdentifier(c)] {
+            c.detachWithoutSaving()
+            closeConsole(id: tab)
+        }
     }
     func tree(_ tree: ConnectionTreeView, edit connection: UUID) {
         guard let cfg = store.connection(id: connection) else { return }

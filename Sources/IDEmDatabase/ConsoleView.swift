@@ -24,10 +24,45 @@ final class ConsoleView: NSView, NSMenuDelegate {
     private var runTask: Task<Void, Never>?
     private var running = false { didSet { updateRunButtons() } }
     var onTitleChange: ((String) -> Void)?
+    /// Persistent console file (DataGrip-style). nil for throwaway consoles (e.g. "Open Table Data").
+    private(set) var consoleFile: ConsoleFile?
+    private var fileStore: ConsoleFileStore?
+    private var saveTask: Task<Void, Never>?
 
     var title: String {
+        if let f = consoleFile { return database.map { "\(f.name) · \($0)" } ?? f.name }
         let name = connectionID.flatMap { service.store.connection(id: $0)?.name } ?? "Console"
         return database.map { "\(name) · \($0)" } ?? name
+    }
+
+    /// Binds this console to a file: its text is auto-saved (debounced) together with the selected schema.
+    func attach(file: ConsoleFile, store: ConsoleFileStore) {
+        consoleFile = file
+        fileStore = store
+        NotificationCenter.default.addObserver(self, selector: #selector(sqlChanged), name: NSText.didChangeNotification, object: editor.sqlTextView)
+        onTitleChange?(title)
+    }
+
+    func renamed(to file: ConsoleFile) { consoleFile = file; onTitleChange?(title) }
+    /// The file is being deleted: stop auto-saving into it.
+    func detachWithoutSaving() { saveTask?.cancel(); consoleFile = nil; fileStore = nil }
+
+    @objc private func sqlChanged() { scheduleSave() }
+
+    private func scheduleSave() {
+        guard consoleFile != nil else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveNow()
+        }
+    }
+
+    /// Writes the console to disk immediately (also called on close/quit).
+    func saveNow() {
+        guard let f = consoleFile, let store = fileStore else { return }
+        store.save(f, sql: editor.sqlText, database: database)
     }
 
     init(service: DatabaseService, settings: AppSettings, connectionID: UUID?, database: String?, initialSQL: String = "") {
@@ -180,6 +215,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
         guard let id = connectionID else { dbPopup.setItems(items); dbPopup.select(0); return }
         let cached = service.schema(for: id).databases
         for d in cached where d != def { items.append((d, d)) }
+        // A saved console remembers its schema even before the server's list is loaded.
+        if let db = database, !items.contains(where: { ($0.object as? String) == db }) { items.append((db, db)) }
         dbPopup.setItems(items)
         if let db = database, let i = items.firstIndex(where: { ($0.object as? String) == db }) { dbPopup.select(i) } else { dbPopup.select(0) }
         if cached.isEmpty, service.isConnected(id) { refreshSchema() }
@@ -197,7 +234,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     private func reloadDatabasesIfNeeded() {
         guard let id = connectionID else { return }
-        if dbPopup.numberOfItems <= 1, !service.schema(for: id).databases.isEmpty { reloadDatabases() }
+        let cached = service.schema(for: id).databases
+        if !cached.isEmpty, dbPopup.numberOfItems < cached.count { reloadDatabases() }
     }
 
     private var effectiveDatabase: String? {
@@ -221,6 +259,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         database = dbPopup.selectedObject as? String
         onTitleChange?(title)
         refreshSchema()
+        saveNow()
     }
 
     // MARK: Running
