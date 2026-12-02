@@ -1,0 +1,271 @@
+import AppKit
+import IDEmCore
+
+/// Multi-line composer: ⌘↩ sends, ⎋ cancels the running turn.
+@MainActor final class ComposerTextView: NSTextView {
+    var onSend: (() -> Void)?
+    var onEscape: (() -> Void)?
+    var placeholder = "" { didSet { needsDisplay = true } }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 36 || event.keyCode == 76, event.modifierFlags.contains(.command) { onSend?(); return }
+        if event.keyCode == 53 { onEscape?(); return }
+        super.keyDown(with: event)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !placeholder.isEmpty else { return }
+        placeholder.draw(at: NSPoint(x: textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0), y: textContainerInset.height),
+                         withAttributes: [.font: font ?? .systemFont(ofSize: 13), .foregroundColor: NSColor.placeholderTextColor])
+    }
+    override func didChangeText() { super.didChangeText(); needsDisplay = true }
+}
+
+/// Header + transcript + composer for one session. Used in the panel and in detached windows.
+@MainActor public final class SessionDetailView: NSView, NSTextViewDelegate {
+    public private(set) var sessionID: UUID?
+    var onOpenFile: ((String, Int) -> Void)?
+    var onOpenWorktree: ((String) -> Void)?
+    var onFinish: ((UUID) -> Void)?
+    var onReview: ((UUID) -> Void)?
+    var onOpenInWindow: ((UUID) -> Void)?
+
+    private let manager: SessionManager
+    private let settings: AppSettings
+    private let titleLabel = oneLineLabel(size: 14, weight: .semibold)
+    private let subtitleLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
+    private let reviewButton = FlatButton(title: "Review Changes", style: .secondary, target: nil, action: nil)
+    private let finishButton = FlatButton(title: "Finish…", style: .primary, target: nil, action: nil)
+    private let worktreeButton: ToolbarIconButton
+    private let stopButton: ToolbarIconButton
+    private let windowButton: ToolbarIconButton
+    private let placeholder = oneLineLabel(size: 13, color: .secondaryLabelColor)
+    private let headerBox = ThemedView()
+    private let content = NSView()
+    private let composerBox = ThemedView()
+    private let composerScroll = NSScrollView()
+    private let composer = ComposerTextView()
+    private let modePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let sendButton = FlatButton(title: "Send", style: .primary, target: nil, action: nil)
+    private let cancelButton = FlatButton(title: "Cancel", style: .secondary, target: nil, action: nil)
+    private var transcriptView: TranscriptView!
+    private var modeIDs: [String] = []
+    private var shownModes: [String] = []
+
+    public init(manager: SessionManager, settings: AppSettings) {
+        self.manager = manager
+        self.settings = settings
+        worktreeButton = ToolbarIconButton(symbol: "folder", tip: "Open Worktree", target: nil, action: nil)
+        stopButton = ToolbarIconButton(symbol: "stop.fill", tip: "Stop", target: nil, action: nil)
+        windowButton = ToolbarIconButton(symbol: "macwindow.badge.plus", tip: "Open in Window", target: nil, action: nil)
+        super.init(frame: .zero)
+        build()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var editorFont: NSFont {
+        NSFont(name: settings.fontName, size: max(10, settings.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, settings.fontSize - 1), weight: .regular)
+    }
+
+    private func build() {
+        headerBox.fill = { $0.editor }
+        headerBox.bottomBorder = true
+        composerBox.fill = { $0.editor }
+        composerBox.topBorder = true
+        for v in [headerBox, content, composerBox, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        placeholder.stringValue = "Select a session"
+        placeholder.alignment = .center
+
+        reviewButton.target = self; reviewButton.action = #selector(review)
+        finishButton.target = self; finishButton.action = #selector(finish)
+        for b in [worktreeButton, stopButton, windowButton] { b.target = self }
+        worktreeButton.action = #selector(openWorktree); stopButton.action = #selector(stop); windowButton.action = #selector(openWindow)
+        let titles = NSStackView(views: [titleLabel, subtitleLabel])
+        titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 1
+        titles.translatesAutoresizingMaskIntoConstraints = false
+        let spacer = NSView(); spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let buttons = NSStackView(views: [reviewButton, finishButton, spacer, worktreeButton, stopButton, windowButton])
+        buttons.orientation = .horizontal; buttons.spacing = 6; buttons.alignment = .centerY
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        headerBox.addSubview(titles); headerBox.addSubview(buttons)
+        titleLabel.setContentCompressionResistancePriority(.init(100), for: .horizontal)
+        NSLayoutConstraint.activate([
+            titles.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), titles.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -14),
+            titles.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 10),
+            buttons.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), buttons.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -10),
+            buttons.topAnchor.constraint(equalTo: titles.bottomAnchor, constant: 8), buttons.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -10),
+            titleLabel.trailingAnchor.constraint(equalTo: titles.trailingAnchor), subtitleLabel.trailingAnchor.constraint(equalTo: titles.trailingAnchor),
+        ])
+
+        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: 13), codeFont: .monospacedSystemFont(ofSize: 12, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
+        transcriptView.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(transcriptView)
+
+        composer.delegate = self
+        composer.isRichText = false
+        composer.font = .systemFont(ofSize: 13)
+        composer.textColor = .labelColor
+        composer.drawsBackground = false
+        composer.isAutomaticQuoteSubstitutionEnabled = false
+        composer.isAutomaticDashSubstitutionEnabled = false
+        composer.allowsUndo = true
+        composer.isVerticallyResizable = true
+        composer.isHorizontallyResizable = false
+        composer.autoresizingMask = [.width]
+        composer.textContainer?.widthTracksTextView = true
+        composer.textContainerInset = NSSize(width: 6, height: 6)
+        composer.placeholder = "Message the agent — ⌘↩ to send, ⎋ to cancel"
+        composer.onSend = { [weak self] in self?.send() }
+        composer.onEscape = { [weak self] in self?.cancelTurn() }
+        composerScroll.documentView = composer
+        composerScroll.hasVerticalScroller = true
+        composerScroll.autohidesScrollers = true
+        composerScroll.drawsBackground = false
+        composerScroll.wantsLayer = true
+        composerScroll.layer?.cornerRadius = 6
+        composerScroll.layer?.borderWidth = 1
+        composerScroll.translatesAutoresizingMaskIntoConstraints = false
+        sendButton.target = self; sendButton.action = #selector(sendTapped)
+        cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
+        modePopup.controlSize = .small
+        modePopup.font = .systemFont(ofSize: 11)
+        modePopup.target = self; modePopup.action = #selector(modeChanged)
+        modePopup.translatesAutoresizingMaskIntoConstraints = false
+        let bar = NSStackView(views: [modePopup, NSView(), cancelButton, sendButton])
+        bar.orientation = .horizontal; bar.spacing = 6; bar.alignment = .centerY
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        composerBox.addSubview(composerScroll); composerBox.addSubview(bar)
+
+        NSLayoutConstraint.activate([
+            headerBox.leadingAnchor.constraint(equalTo: leadingAnchor), headerBox.trailingAnchor.constraint(equalTo: trailingAnchor),
+            headerBox.topAnchor.constraint(equalTo: topAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: headerBox.bottomAnchor), content.bottomAnchor.constraint(equalTo: composerBox.topAnchor),
+            transcriptView.leadingAnchor.constraint(equalTo: content.leadingAnchor), transcriptView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            transcriptView.topAnchor.constraint(equalTo: content.topAnchor), transcriptView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            composerBox.leadingAnchor.constraint(equalTo: leadingAnchor), composerBox.trailingAnchor.constraint(equalTo: trailingAnchor),
+            composerScroll.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor, constant: 12), composerScroll.trailingAnchor.constraint(equalTo: composerBox.trailingAnchor, constant: -12),
+            composerScroll.topAnchor.constraint(equalTo: composerBox.topAnchor, constant: 10), composerScroll.heightAnchor.constraint(equalToConstant: 64),
+            bar.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor, constant: 12), bar.trailingAnchor.constraint(equalTo: composerBox.trailingAnchor, constant: -12),
+            bar.topAnchor.constraint(equalTo: composerScroll.bottomAnchor, constant: 8), bar.bottomAnchor.constraint(equalTo: composerBox.bottomAnchor, constant: -10),
+            placeholder.centerXAnchor.constraint(equalTo: centerXAnchor), placeholder.centerYAnchor.constraint(equalTo: centerYAnchor),
+            placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+        ])
+        // The split hands the pane a zero-height frame before its first layout; let the edge pin give way then.
+        let bottomPin = composerBox.bottomAnchor.constraint(equalTo: bottomAnchor)
+        bottomPin.priority = .init(750)
+        bottomPin.isActive = true
+        refreshComposerBorder()
+        show(nil)
+    }
+
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refreshComposerBorder() }
+    private func refreshComposerBorder() {
+        composerScroll.layer?.borderColor = ChromeTheme.current(for: self).selected.cgColor
+    }
+
+    private func makeContext() -> TranscriptContext {
+        let rec = record
+        var queued: Set<String> = []
+        if let id = sessionID {
+            let n = manager.queuedCount(id)
+            if n > 0 {
+                let users = manager.transcript(id).items.filter { if case .user = $0 { return true }; return false }
+                for u in users.suffix(n) { queued.insert(u.id) }
+            }
+        }
+        return TranscriptContext(font: .systemFont(ofSize: 13), codeFont: editorFont, worktree: rec?.worktreePath ?? "",
+                                 queuedUserIDs: queued,
+                                 onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
+                                 onAnswer: { [weak self] pid, opt in
+                                     guard let self, let id = self.sessionID else { return }
+                                     self.manager.answer(id, permission: pid, optionId: opt)
+                                 })
+    }
+
+    private var record: AgentSessionRecord? { sessionID.flatMap { id in manager.sessions.first { $0.id == id } } }
+
+    /// Shows a session (nil clears the view).
+    public func show(_ id: UUID?) {
+        let changed = id != sessionID
+        sessionID = id
+        let has = record != nil
+        for v in [headerBox, content, composerBox] as [NSView] { v.isHidden = !has }
+        placeholder.isHidden = has
+        if changed { transcriptView.reset(); composer.string = "" }
+        refresh(forceBottom: changed)
+    }
+
+    /// Re-reads the record and transcript; cheap when nothing changed.
+    func refresh(forceBottom: Bool = false) {
+        guard let rec = record else {
+            if sessionID != nil { show(nil) }
+            return
+        }
+        titleLabel.stringValue = rec.title
+        let agent = manager.profile(rec.profileID)?.name ?? rec.profileID
+        subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status)) · \(rec.branch)"
+        if let d = rec.diffStat, d.added + d.removed > 0 {
+            reviewButton.title = "Review Changes (\(SessionFormat.diffText(d)))"
+        } else {
+            reviewButton.title = "Review Changes"
+        }
+        reviewButton.invalidateIntrinsicContentSize()
+        reviewButton.needsDisplay = true
+        reviewButton.isEnabled = rec.diffStat.map { $0.files > 0 } ?? true
+        stopButton.isEnabled = rec.status.isActive
+        finishButton.isEnabled = rec.finish == .none || rec.status != .done
+        let active = rec.status.isActive
+        cancelButton.isHidden = !active
+        sendButton.title = active ? "Queue" : "Send"
+        sendButton.invalidateIntrinsicContentSize()
+        sendButton.needsDisplay = true
+        refreshModes()
+        transcriptView.update(manager.transcript(rec.id).items, forceBottom: forceBottom)
+    }
+
+    private func refreshModes() {
+        guard let id = sessionID else { return }
+        let modes = manager.modes(id)
+        let ids = modes.map(\.id)
+        modePopup.isHidden = modes.isEmpty
+        guard ids != shownModes else { return }
+        shownModes = ids
+        modeIDs = ids
+        modePopup.removeAllItems()
+        modePopup.addItems(withTitles: modes.map(\.name))
+    }
+
+    // MARK: Actions
+
+    @objc private func review() { if let id = sessionID { onReview?(id) } }
+    @objc private func finish() { if let id = sessionID { onFinish?(id) } }
+    @objc private func openWorktree() { if let r = record { onOpenWorktree?(r.worktreePath) } }
+    @objc private func stop() { if let id = sessionID { manager.stop(id) } }
+    @objc private func openWindow() { if let id = sessionID { onOpenInWindow?(id) } }
+    @objc private func sendTapped() { send() }
+    @objc private func cancelTapped() { cancelTurn() }
+    @objc private func modeChanged() {
+        guard let id = sessionID, modeIDs.indices.contains(modePopup.indexOfSelectedItem) else { return }
+        let m = modeIDs[modePopup.indexOfSelectedItem]
+        Task { await manager.setMode(id, m) }
+    }
+
+    func send() {
+        guard let id = sessionID else { return }
+        let text = composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        composer.string = ""
+        composer.needsDisplay = true
+        Task { await manager.send(id, prompt: text, attachments: []) }
+    }
+
+    func cancelTurn() {
+        guard let id = sessionID, record?.status.isActive == true else { return }
+        manager.cancel(id)
+    }
+
+    /// Test hook.
+    var composerText: String { get { composer.string } set { composer.string = newValue } }
+}

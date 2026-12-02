@@ -1,0 +1,234 @@
+import XCTest
+import AppKit
+import IDEmCore
+import IDEmGit
+@testable import IDEmAgents
+
+@MainActor
+final class AgentsUITests: XCTestCase {
+    private var tempRoot = ""
+    private var repo = ""
+    private var storeDir = ""
+    private var managers: [SessionManager] = []
+    private var windows: [NSWindow] = []
+
+    override func setUp() async throws {
+        tempRoot = canonicalPath(NSTemporaryDirectory() + "ui-\(UUID().uuidString)")
+        repo = tempRoot + "/proj"
+        storeDir = tempRoot + "/store"
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: storeDir, withIntermediateDirectories: true)
+        for args in [["init", "-b", "main"], ["config", "user.name", "T"], ["config", "user.email", "t@example.com"],
+                     ["config", "commit.gpgsign", "false"]] {
+            _ = try await Shell.output("git", args, cwd: repo)
+        }
+        try "hello".write(toFile: repo + "/README.md", atomically: true, encoding: .utf8)
+        _ = try await Shell.output("git", ["add", "-A"], cwd: repo)
+        _ = try await Shell.output("git", ["commit", "-m", "init"], cwd: repo)
+    }
+
+    override func tearDown() async throws {
+        for m in managers { m.shutdown() }
+        managers = []
+        for w in windows { w.orderOut(nil) }
+        windows = []
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        try? FileManager.default.removeItem(atPath: tempRoot)
+    }
+
+    private func fakeProfile(_ id: String, _ scenario: String) throws -> AgentProfile {
+        let path = try XCTUnwrap(Bundle.module.path(forResource: "fake_acp_agent", ofType: "py", inDirectory: "Fixtures"))
+        return AgentProfile(id: id, name: "Fake \(id)", icon: "sparkles", command: "/usr/bin/env", args: ["python3", path, scenario])
+    }
+
+    private func makeManager(seed: [AgentSessionRecord] = [], transcripts: [UUID: [TranscriptEvent]] = [:],
+                             profiles: [AgentProfile]? = nil) throws -> SessionManager {
+        let store = SessionStore(directory: URL(fileURLWithPath: storeDir))
+        if !seed.isEmpty { store.save(seed) }
+        for (id, evs) in transcripts { for e in evs { store.appendTranscript(e.data(), session: id) } }
+        let m = SessionManager(projectRoot: repo, store: store, settings: AppSettings(), projectSettings: ProjectSettings(),
+                               profiles: try profiles ?? [fakeProfile("perm", "permission"), fakeProfile("silent", "silent")])
+        managers.append(m)
+        return m
+    }
+
+    private func record(_ title: String, _ status: SessionStatus, profile: String = "perm", ago: TimeInterval = 120,
+                        stat: DiffStat? = nil, unread: Bool = false) -> AgentSessionRecord {
+        var r = AgentSessionRecord(title: title, profileID: profile, worktreePath: tempRoot + "/wt-" + title.prefix(6),
+                                   branch: "agent/x", baseBranch: "main", status: status, unread: unread, diffStat: stat)
+        r.lastActivity = Date().addingTimeInterval(-ago)
+        return r
+    }
+
+    private func host(_ panel: AgentsPanel, _ w: CGFloat, _ h: CGFloat) -> NSWindow {
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        win.contentView = panel
+        panel.frame = NSRect(x: 0, y: 0, width: w, height: h)
+        windows.append(win)
+        settle(panel)
+        return win
+    }
+
+    private func settle(_ v: NSView) {
+        for _ in 0..<4 {
+            v.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.06))
+        }
+        v.layoutSubtreeIfNeeded()
+    }
+
+    private func allViews(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(allViews) }
+    private func button(_ v: NSView, titled t: String) -> NSButton? { allViews(v).compactMap { $0 as? NSButton }.first { $0.title == t } }
+
+    private func waitFor(_ what: String, timeout: Double = 15, _ cond: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(timeout)
+        while !cond() {
+            if Date() > end { XCTFail("timeout waiting for \(what)"); throw CancellationError() }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+    }
+
+    private func seedSet() -> ([AgentSessionRecord], [UUID: [TranscriptEvent]]) {
+        let a = record("Fix the login redirect when the session expires and the user is sent to a very long URL", .doneUnreviewed,
+                       ago: 130, stat: DiffStat(added: 42, removed: 7, files: 3), unread: true)
+        let b = record("Refactor invoice export", .idle, profile: "silent", ago: 3600)
+        let c = record("Old spike", .done, ago: 86400 * 2)
+        let d = record("Crashed run", .failed, ago: 600)
+        let wt = a.worktreePath
+        let ev: [TranscriptEvent] = [
+            .user(text: "Fix the login redirect.\nIt loops when the session cookie is stale.", attachments: ["LoginController.php"]),
+            .update(["sessionUpdate": "agent_thought_chunk", "content": ["type": "text", "text": "Looking at the middleware first."]]),
+            .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text":
+                "I found the **root cause** in `AuthMiddleware`.\n\nThe redirect used the stale URL:\n\n```php\nreturn redirect($request->fullUrl());\n```\n\nPlan:\n- clear the cookie\n- redirect to `/login`\n1. add a test\n2. run the suite"]]),
+            .update(["sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit src/Auth/AuthMiddleware.php", "kind": "edit",
+                     "status": "completed", "locations": [["path": "src/a.php", "line": 12]],
+                     "content": [["type": "diff", "path": wt + "/src/a.php", "oldText": "return redirect($request->fullUrl());\n", "newText": "return redirect('/login');\n"]]]),
+            .update(["sessionUpdate": "plan", "entries": [["content": "Reproduce the loop", "status": "completed"],
+                                                           ["content": "Fix the redirect", "status": "in_progress"],
+                                                           ["content": "Add regression test", "status": "pending"]]]),
+            .permission(id: UUID(), params: ["toolCall": ["toolCallId": "t2", "title": "Run php artisan test", "kind": "execute", "status": "pending"],
+                                             "options": [["optionId": "allow", "name": "Allow once", "kind": "allow_once"],
+                                                         ["optionId": "reject", "name": "Reject", "kind": "reject_once"]]]),
+            .error(text: "Something went wrong while running the tests"),
+        ]
+        return ([a, b, c, d], [a.id: ev])
+    }
+
+    // MARK: Tests
+
+    func testNarrowAndWideLayoutsDoNotOverlap() throws {
+        let (recs, tr) = seedSet()
+        let m = try makeManager(seed: recs, transcripts: tr)
+        let panel = AgentsPanel(manager: m, settings: AppSettings())
+        panel.select(recs[0].id)
+
+        let narrow = host(panel, 400, 800)
+        XCTAssertFalse(panel.isSideBySide)
+        var l = panel.listPane.convert(panel.listPane.bounds, to: panel)
+        var d = panel.detailPane.convert(panel.detailPane.bounds, to: panel)
+        XCTAssertFalse(l.intersects(d), "narrow: \(l) vs \(d)")
+        XCTAssertGreaterThan(l.height, 80); XCTAssertGreaterThan(d.height, 150)
+        XCTAssertLessThanOrEqual(l.width, 401); XCTAssertEqual(l.width, d.width, accuracy: 1)
+        snapshot(panel, "agents-narrow", dark: false)
+        snapshot(panel, "agents-narrow", dark: true)
+
+        panel.frame = NSRect(x: 0, y: 0, width: 1200, height: 500)
+        narrow.setContentSize(NSSize(width: 1200, height: 500))
+        settle(panel)
+        XCTAssertTrue(panel.isSideBySide)
+        l = panel.listPane.convert(panel.listPane.bounds, to: panel)
+        d = panel.detailPane.convert(panel.detailPane.bounds, to: panel)
+        XCTAssertFalse(l.intersects(d), "wide: \(l) vs \(d)")
+        XCTAssertGreaterThan(l.width, 150); XCTAssertGreaterThan(d.width, 300)
+        XCTAssertEqual(l.height, d.height, accuracy: 1)
+        snapshot(panel, "agents-wide", dark: false)
+        snapshot(panel, "agents-wide", dark: true)
+    }
+
+    private func snapshot(_ v: NSView, _ name: String, dark: Bool) {
+        guard let dir = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"] else { return }
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        v.window?.appearance = appearance
+        v.appearance = appearance
+        settle(v)
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        if let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: dir + "/\(name)\(dark ? "-dark" : "").png"))
+        }
+        v.window?.appearance = nil
+        v.appearance = nil
+    }
+
+    func testRowsGroupedAndCounters() async throws {
+        let (recs, _) = seedSet()
+        let m = try makeManager(seed: recs)
+        let panel = AgentsPanel(manager: m, settings: AppSettings())
+        _ = host(panel, 400, 800)
+        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle"], "default filter is Active")
+        XCTAssertEqual(panel.rowTitles.first, recs[0].title)
+        panel.filter = .all
+        settle(panel)
+        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle", "Done"])
+        panel.filter = .done
+        settle(panel)
+        XCTAssertEqual(panel.sectionTitles, ["Done"])
+        panel.filter = .active
+        settle(panel)
+
+        let p1 = try await m.start(title: "perm one", prompt: "go", attachments: [], profileID: "perm", isolate: true)
+        let p2 = try await m.start(title: "perm two", prompt: "go", attachments: [], profileID: "perm", isolate: true)
+        _ = try await m.start(title: "silent one", prompt: "go", attachments: [], profileID: "silent", isolate: true)
+        try await waitFor("two need approval") { m.counts.needsUser == 2 && m.counts.working == 1 }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        settle(panel)
+        XCTAssertEqual(panel.headerText, "1 working · 2 need you")
+        XCTAssertEqual(panel.sectionTitles, ["Needs you", "Working", "Ready for review", "Idle"])
+        XCTAssertNotNil(button(panel, titled: "Allow"))
+        _ = (p1, p2)
+    }
+
+    func testInlineAllowAnswersPermission() async throws {
+        let m = try makeManager()
+        let panel = AgentsPanel(manager: m, settings: AppSettings())
+        _ = host(panel, 400, 800)
+        let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "perm", isolate: true)
+        try await waitFor("needsApproval") { m.sessions.first { $0.id == id }?.status == .needsApproval }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        settle(panel)
+        let allow = try XCTUnwrap(button(panel, titled: "Allow"))
+        XCTAssertNotNil(button(panel, titled: "Deny"))
+        allow.performClick(nil)
+        try await waitFor("doneUnreviewed") { m.sessions.first { $0.id == id }?.status == .doneUnreviewed }
+        let answered = m.transcript(id).items.contains { if case .permission(_, _, "allow") = $0 { return true }; return false }
+        XCTAssertTrue(answered)
+    }
+
+    func testToolCardLinkOpensFile() throws {
+        let (recs, tr) = seedSet()
+        let m = try makeManager(seed: recs, transcripts: tr)
+        let panel = AgentsPanel(manager: m, settings: AppSettings())
+        var opened: [(String, Int)] = []
+        panel.onOpenFile = { opened.append(($0, $1)) }
+        _ = host(panel, 400, 900)
+        panel.select(recs[0].id)
+        settle(panel)
+        let link = try XCTUnwrap(button(panel, titled: "src/a.php:12"))
+        link.performClick(nil)
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertEqual(opened.first?.0, recs[0].worktreePath + "/src/a.php")
+        XCTAssertEqual(opened.first?.1, 12)
+    }
+
+    func testMarkdownSubset() {
+        let f = NSFont.systemFont(ofSize: 13), c = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let s = MarkdownRenderer.render("Hi **bold** and `code`\n\n```\nlet x = 1\n```\n- one\n1. two", font: f, codeFont: c)
+        XCTAssertEqual(s.string, "Hi bold and code\nlet x = 1\n•\tone\n1.\ttwo")
+        let boldAt = (s.string as NSString).range(of: "bold").location
+        XCTAssertTrue((s.attribute(.font, at: boldAt, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) ?? false)
+        let codeAt = (s.string as NSString).range(of: "let").location
+        XCTAssertEqual((s.attribute(.font, at: codeAt, effectiveRange: nil) as? NSFont)?.isFixedPitch, true)
+        XCTAssertNotNil(s.attribute(.backgroundColor, at: codeAt, effectiveRange: nil))
+    }
+}

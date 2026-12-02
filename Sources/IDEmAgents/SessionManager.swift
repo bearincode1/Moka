@@ -94,6 +94,21 @@ public final class SessionManager {
 
     public func transcript(_ id: UUID) -> Transcript { runtimes[id]?.transcript ?? Transcript() }
 
+    /// Number of prompts waiting behind the running turn (the last that many user items of the transcript).
+    public func queuedCount(_ id: UUID) -> Int { runtimes[id]?.queued.count ?? 0 }
+
+    /// The agent's profile for a profile id (nil when it is no longer configured).
+    public func profile(_ id: String) -> AgentProfile? { profiles.first { $0.id == id } }
+
+    /// Modes the connected agent offers; empty while not connected.
+    public func modes(_ id: UUID) -> [(id: String, name: String)] { runtimes[id]?.client?.modes ?? [] }
+
+    /// Switches the agent's mode; a no-op when not connected.
+    public func setMode(_ id: UUID, _ modeId: String) async {
+        guard let c = runtimes[id]?.client else { return }
+        try? await c.setMode(modeId)
+    }
+
     // MARK: Start
 
     public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
