@@ -47,7 +47,14 @@ public final class JSONRPCConnection: @unchecked Sendable {
         defer { posix_spawnattr_destroy(&attr) }
         posix_spawnattr_setpgroup(&attr, 0)
         // CLOEXEC_DEFAULT: the child inherits only fds 0-2, none of the IDE's other descriptors.
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        // Reset inherited signal dispositions (e.g. SIGPIPE ignored process-wide) and mask, as NSTask does.
+        var allSignals = sigset_t(), noSignals = sigset_t()
+        sigfillset(&allSignals)
+        sigemptyset(&noSignals)
+        posix_spawnattr_setsigdefault(&attr, &allSignals)
+        posix_spawnattr_setsigmask(&attr, &noSignals)
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT
+                                              | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
 
         let argv = ([exe] + args).map { strdup($0) } + [nil]
         let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -103,7 +110,7 @@ public final class JSONRPCConnection: @unchecked Sendable {
         }
     }
 
-    deinit { kill(-pid, SIGKILL) }
+    deinit { if kill(-pid, 0) == 0 { kill(-pid, SIGKILL) } }
 
     // MARK: Public API
 
@@ -139,6 +146,7 @@ public final class JSONRPCConnection: @unchecked Sendable {
 
     public func terminate() {
         let pgid = pid
+        guard kill(-pgid, 0) == 0 else { return }  // group already gone: pid may have been reused
         kill(-pgid, SIGTERM)
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
             if kill(-pgid, 0) == 0 { kill(-pgid, SIGKILL) }

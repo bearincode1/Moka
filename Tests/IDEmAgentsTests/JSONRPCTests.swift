@@ -173,6 +173,24 @@ private func withLock<R>(_ l: NSLock, _ f: () -> R) -> R { l.lock(); defer { l.u
 
 private final class Box: @unchecked Sendable { var value: (Int32, String)? }
 
+final class JSONRPCSignalTests: XCTestCase {
+    func testChildDoesNotInheritIgnoredSIGPIPE() async throws {
+        let old = signal(SIGPIPE, SIG_IGN)
+        defer { signal(SIGPIPE, old) }
+        // perl leaves SIGPIPE alone: $SIG{PIPE} is "IGNORE" only if the inherited disposition is ignore.
+        let c = try JSONRPCConnection(executable: "/usr/bin/perl",
+                                      args: ["-e", "print STDERR (defined $SIG{PIPE} ? $SIG{PIPE} : 'DEFAULT')"],
+                                      cwd: NSTemporaryDirectory(), env: [:])
+        let exited = expectation(description: "exit")
+        let box = StderrBox()
+        c.onExit = { _, err in box.value = err; exited.fulfill() }
+        await fulfillment(of: [exited], timeout: 10)
+        XCTAssertEqual(box.value, "DEFAULT")
+    }
+}
+
+private final class StderrBox: @unchecked Sendable { var value = "" }
+
 final class JSONRPCGrandchildTests: XCTestCase {
     private func pidFile() -> String {
         NSTemporaryDirectory() + "grandchild-\(UUID().uuidString).pid"
