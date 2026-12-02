@@ -184,21 +184,86 @@ extension ProjectWindowController {
         return m
     }
 
+    func displayConversation(_ visible: Bool) {
+        sessionInspector.removeFromSuperview()
+        workspace.isHidden = false
+        agentReview?.removeFromSuperview()
+        agentReview = nil
+        guard let pane = agentsPanel?.detailPane else { return }
+        if visible && pane.superview == nil {
+            pane.translatesAutoresizingMaskIntoConstraints = true
+            pane.frame = workspace.bounds
+            pane.autoresizingMask = [.width, .height]
+            workspace.addSubview(pane)
+        }
+        pane.isHidden = !visible
+        editorSplit.isHidden = visible
+        if visible, conversationReviewSplit.bounds.width >= 720, let id = agentsPanel?.selectedSessionID {
+            updateInspector(id)
+            sessionInspector.onChanges = { [weak self] in self?.showAgentReview(id) }
+            conversationReviewSplit.isVertical = true
+            conversationReviewSplit.addArrangedSubview(sessionInspector)
+            conversationReviewSplit.adjustSubviews()
+            conversationReviewSplit.setPosition(conversationReviewSplit.bounds.width - 230, ofDividerAt: 0)
+        }
+    }
+
+    private func updateInspector(_ id: UUID) {
+        guard let manager = agentManager, let r = manager.sessions.first(where: { $0.id == id }) else { return }
+        sessionInspector.update(r, project: project.name, agent: manager.profile(r.profileID)?.name ?? r.profileID, pending: manager.pendingFiles(id).count)
+    }
+
     func makeAgentsPanel() -> AgentsPanel? {
         if let p = agentsPanel { return p }
         guard let m = ensureAgentManager() else { return nil }
-        let p = AgentsPanel(manager: m, settings: settings)
+        let p = AgentsPanel(manager: m, settings: settings, hosted: true)
         p.showsTitle = false   // the tool window dock already shows "Agents"
-        p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
-        p.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
-        p.onNewSession = { [weak self] in self?.presentNewSession() }
-        p.onReview = { [weak self] id in
-            guard let self, let m = self.agentManager else { return }
-            ReviewChangesWindow.show(manager: m, sessionID: id, settings: self.settings)
+        p.onActivate = { [weak self] record in
+            guard let self else { return }
+            if !record.worktreeRemoved, FileManager.default.fileExists(atPath: record.worktreePath) {
+                self.switchToWorktree(path: canonicalPath(record.worktreePath))
+            }
+            self.displayConversation(true)
         }
+        p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
+        p.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
+        p.onNewSession = { [weak self] in self?.presentNewSession() }
+        p.onReview = { [weak self] id in self?.showAgentReview(id) }
+        p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         agentsPanel = p
         return p
+    }
+
+    private func showAgentReview(_ id: UUID, file: PendingReviewFile? = nil) {
+        guard let manager = agentManager else { return }
+        let review: ReviewChangesView
+        if let current = agentReview, current.sessionID == id {
+            review = current
+        } else {
+            if agentsPanel?.selectedSessionID != id { agentsPanel?.select(id) }
+            displayConversation(true)
+            sessionInspector.removeFromSuperview()
+            review = ReviewChangesView(manager: manager, sessionID: id, settings: settings)
+            review.onEdit = { [weak self] path in self?.openAgentFile(path, line: 1) }
+            review.onClose = { [weak self] in self?.displayConversation(true) }
+            let split = conversationReviewSplit
+            split.isVertical = split.bounds.width >= 780
+            var previousPosition: CGFloat = 0
+            review.onFocusChange = { [weak self, weak split] focused in
+                guard let self, let split else { return }
+                if focused { previousPosition = split.isVertical ? self.workspace.frame.width : self.workspace.frame.height }
+                self.workspace.isHidden = focused
+                split.adjustSubviews()
+                if !focused { split.setPosition(previousPosition, ofDividerAt: 0) }
+            }
+            split.addArrangedSubview(review)
+            split.adjustSubviews()
+            split.setPosition((split.isVertical ? split.bounds.width : split.bounds.height) * (split.isVertical ? 0.40 : 0.48), ofDividerAt: 0)
+            agentReview = review
+        }
+        if let file { Task { await review.open(file) } }
+
     }
 
     func shutdownAgents() {
@@ -211,7 +276,8 @@ extension ProjectWindowController {
     /// Plugin toggled or profiles edited in Settings.
     func agentSettingsChanged() {
         if !agentsEnabled, agentManager != nil {
-            if rightTool == .agents { hideDock(.right) }
+            if leftTool == .agents { showTool(.project) }
+            agentsPanel?.detailPane.removeFromSuperview()
             shutdownAgents()
             agentManager = nil
             agentsPanel = nil
@@ -223,9 +289,9 @@ extension ProjectWindowController {
     }
 
     func updateAgentsStripe() {
-        rightStripe.setHidden(.agents, !agentsEnabled)
+        leftStripe.setHidden(.agents, !agentsEnabled)
         let n = agentManager?.counts.needsUser ?? 0
-        rightStripe.setBadge(.agents, n)
+        leftStripe.setBadge(.agents, n)
         AgentCenter.shared.report(project: project.id, needsUser: n)
     }
 
@@ -272,10 +338,11 @@ extension ProjectWindowController {
         guard let m = agentManager else { return }
         updateAgentsStripe()
         guard let rec = m.sessions.first(where: { $0.id == id }) else { agentStatuses[id] = nil; return }
+        if sessionInspector.superview != nil, agentsPanel?.selectedSessionID == id { updateInspector(id) }
         let previous = agentStatuses[id]
         agentStatuses[id] = rec.status
         guard previous != rec.status else { return }
-        let showing = rightTool == .agents && (window?.isKeyWindow ?? false) && agentsPanel?.selectedSessionID == id
+        let showing = leftTool == .agents && editorSplit.isHidden && (window?.isKeyWindow ?? false) && agentsPanel?.selectedSessionID == id
         guard AgentCenter.shouldNotify(rec.status, appActive: NSApp.isActive, showingSession: showing, enabled: settings.agentNotifications) else { return }
         var approval: (id: UUID, allow: String?, reject: String?)?
         if rec.status == .needsApproval {
@@ -341,7 +408,7 @@ extension ProjectWindowController {
         Task { @MainActor in
             do {
                 let id = try await m.start(title: nil, prompt: req.prompt, attachments: req.attachments.map(\.block),
-                                           profileID: req.profileID, isolate: req.isolate)
+                                           profileID: req.profileID)
                 if let repo = repository { worktrees = (await loadWorktrees(repo)) ?? worktrees }
                 showTool(.agents)
                 agentsPanel?.select(id)
@@ -400,14 +467,70 @@ extension ProjectWindowController {
             m.addProfile(AgentProfile(id: id, name: "Fake (\(scenario))", icon: "sparkles", command: "python3", args: [fixture, scenario]))
             if rightTool != .agents { showTool(.agents) }
             Task { @MainActor in
-                if let sid = try? await m.start(title: nil, prompt: "Fake agent task (\(scenario))", attachments: [], profileID: id, isolate: true) {
+                if let sid = try? await m.start(title: nil, prompt: "Fake agent task (\(scenario))", attachments: [], profileID: id) {
                     if let repo = self.repository { self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
                     self.agentsPanel?.select(sid)
                 }
             }
+        case "new":
+            // new <profileID> <prompt…>: starts a real session with a built-in/configured profile (automation only).
+            let rest = parts.count > 1 ? parts[1].split(separator: " ", maxSplits: 1).map(String.init) : []
+            guard rest.count == 2, let m = ensureAgentManager() else { return }
+            if rightTool != .agents { showTool(.agents) }
+            Task { @MainActor in
+                do {
+                    let sid = try await m.start(title: nil, prompt: rest[1], attachments: [], profileID: rest[0])
+                    if let repo = self.repository { self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
+                    self.agentsPanel?.select(sid)
+                } catch {
+                    try? "error: \(error.localizedDescription)".write(to: dir.appendingPathComponent("agents-new-error.txt"), atomically: true, encoding: .utf8)
+                }
+            }
+        case "watch":
+            // watch [allow]: records status changes to agents-timeline.txt; with "allow" answers permissions with allow_once.
+            guard let m = agentManager else { return }
+            let allow = parts.count > 1 && parts[1] == "allow"
+            let url = dir.appendingPathComponent("agents-timeline.txt")
+            var last: [UUID: String] = [:]
+            let t0 = Date()
+            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    for r in m.sessions {
+                        let st = "\(r.status)"
+                        if last[r.id] != st {
+                            last[r.id] = st
+                            let line = String(format: "%6.1fs %@ %@\n", Date().timeIntervalSince(t0), String(r.id.uuidString.prefix(8)), st)
+                            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+                            else { try? line.write(to: url, atomically: true, encoding: .utf8) }
+                        }
+                        guard allow else { continue }
+                        for case .permission(let pid, let req, nil) in m.transcript(r.id).items {
+                            if let o = req.options.first(where: { $0.kind == "allow_once" }) { m.answer(r.id, permission: pid, optionId: o.id) }
+                        }
+                    }
+                }
+            }
+        case "dump":
+            guard let m = agentManager else { return }
+            var out = ""
+            for r in m.sessions {
+                out += "session \(r.id) profile=\(r.profileID) status=\(r.status) branch=\(r.branch) worktree=\(r.worktreePath)\n"
+                for item in m.transcript(r.id).items {
+                    switch item {
+                    case .user(_, let t, _): out += "  user: \(t.prefix(200))\n"
+                    case .agent(_, let t): out += "  agent: \(t.prefix(300))\n"
+                    case .thought(_, let t): out += "  thought: \(t.prefix(80))\n"
+                    case .tool(let i): out += "  tool[\(i.kind.rawValue)/\(i.status.rawValue)]: \(i.title)\n"
+                    case .plan(_, let e): out += "  plan: \(e.count) entries\n"
+                    case .permission(_, let q, let a): out += "  permission: \(q.toolCall.title) options=\(q.options.map { $0.kind }) answer=\(a ?? "-")\n"
+                    case .error(_, let t): out += "  error: \(t)\n"
+                    }
+                }
+            }
+            try? out.write(to: dir.appendingPathComponent("agents-dump.txt"), atomically: true, encoding: .utf8)
         case "review":
             if let m = agentManager, let id = agentsPanel?.selectedSessionID ?? m.sessions.first?.id {
-                ReviewChangesWindow.show(manager: m, sessionID: id, settings: settings)
+                showAgentReview(id)
             }
         case "finish-sheet":
             if let id = agentsPanel?.selectedSessionID ?? agentManager?.sessions.first?.id { presentFinishSession(id) }
@@ -424,7 +547,10 @@ extension ProjectWindowController {
                 if let repo = self.repository { self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
             }
         case "snapshot-sheets":
-            try? ReviewChangesWindow.snapshotPNG()?.write(to: dir.appendingPathComponent("review.png"))
+            if let v = agentReview, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("review.png"))
+            }
             try? FinishSessionSheet.snapshotPNG()?.write(to: dir.appendingPathComponent("finish.png"))
         case "snapshot":
             guard let v = agentsPanel, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }

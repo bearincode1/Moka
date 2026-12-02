@@ -31,6 +31,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let fileTree = FileTreeView()
     let editorArea = EditorArea()
     let editorArea2 = EditorArea()
+    let workspace = NSView()
+    let conversationReviewSplit = ThemedSplitView()
     let editorSplit = ThemedSplitView()
     let statusBar = StatusBar()
     /// leftDock | center | rightDock
@@ -41,8 +43,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let rightDock = ToolDock(anchor: .right)
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
-    let leftStripe = ToolStripe(top: [.project, .git, .review, .structure], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
-    let rightStripe = ToolStripe(top: [.database, .agents], bottom: [], edge: .maxX)
+    let leftStripe = ToolStripe(top: [.agents, .project, .git, .review, .structure], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
+    let rightStripe = ToolStripe(top: [.database], bottom: [], edge: .maxX)
     let structurePanel = StructurePanel()
     var terminalPanel: TerminalPanel!
     let findPanel = ResultsPanel()
@@ -51,6 +53,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var databasePanel: DatabasePanel?
     /// Created lazily the first time the Agents tool or a new session is used (never when the plugin is disabled).
     var agentManager: SessionManager?
+    let sessionInspector = AgentSessionInspector()
+    var agentReview: ReviewChangesView?
     var agentsPanel: AgentsPanel?
     var agentObserver: SessionManager.ObserverToken?
     var agentStatuses: [UUID: SessionStatus] = [:]
@@ -144,7 +148,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         editorSplit.addArrangedSubview(editorArea)
         editorSplit.addArrangedSubview(editorArea2)
         editorArea2.isHidden = true
-        rightSplit.addArrangedSubview(editorSplit)
+        editorSplit.frame = workspace.bounds
+        editorSplit.autoresizingMask = [.width, .height]
+        workspace.addSubview(editorSplit)
+        conversationReviewSplit.isVertical = true
+        conversationReviewSplit.dividerStyle = .thin
+        conversationReviewSplit.addArrangedSubview(workspace)
+        rightSplit.addArrangedSubview(conversationReviewSplit)
         rightSplit.addArrangedSubview(bottomDock)
         mainSplit.addArrangedSubview(leftDock)
         mainSplit.addArrangedSubview(rightSplit)
@@ -214,13 +224,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         guard !didInitialLayout else { return }
         didInitialLayout = true
         window?.layoutIfNeeded()
-        // PhpStorm opens with the Project tool window on the left.
-        showTool(UserDefaults.standard.string(forKey: leftToolKey).flatMap(StatusBar.Tool.init(rawValue:)) ?? .project)
-        if UserDefaults.standard.string(forKey: leftToolKey) == "" { hideDock(.left) }
+        // Restore the sidebar after repository discovery.
         if state.terminalVisible { setBottomTool(.terminal) }
     }
 
-    var leftToolKey: String { "IDEmLeftTool:\(project.id.uuidString)" }
+    var leftToolKey: String { "IDEmWorkspaceLeftTool:\(project.id.uuidString)" }
 
     // MARK: Main toolbar (PhpStorm New UI: project · VCS · … · run configuration ▶ 🐞 ■ · search · settings)
 
@@ -339,6 +347,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if !FileManager.default.fileExists(atPath: target) { target = root }
         if repository != nil, !worktrees.contains(where: { $0.path == target }), target != root { target = root }
         switchToWorktree(path: target, restoring: true)
+        let saved = UserDefaults.standard.string(forKey: leftToolKey)
+        let preferred = saved.flatMap(StatusBar.Tool.init(rawValue:)) ?? (agentsEnabled && repository != nil ? .agents : .project)
+        if saved != "" { showTool(preferred == .agents && (!agentsEnabled || repository == nil) ? .project : preferred) }
         refreshGitStatus()
     }
 
@@ -461,6 +472,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     /// Opens (or focuses) a file in the current worktree, optionally jumping to a position.
     func openFile(_ rawPath: String, line: Int? = nil, column: Int = 0, length: Int = 0, recordHistory: Bool = true) {
+        displayConversation(false)
         let path = canonicalPath(rawPath)
         // A file from another worktree of this repo → switch worktree first.
         if !path.hasPrefix(current.path + "/"), let wt = worktrees.first(where: { path.hasPrefix($0.path + "/") }), wt.path != current.path {
@@ -653,7 +665,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             }
             return databasePanel ?? NSView()
         case .agents:
-            return makeAgentsPanel() ?? NSView()
+            return makeAgentsPanel()?.listPane ?? NSView()
         case .debug:
             _ = ensureDebugSession()
             return debugPanel ?? NSView()
@@ -677,6 +689,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         d.show(tool, view: view(for: tool))
         switch anchor {
         case .left:
+            displayConversation(tool == .agents)
             leftTool = tool
             UserDefaults.standard.set(tool.rawValue, forKey: leftToolKey)
         case .right: rightTool = tool
@@ -704,6 +717,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         d.clear()
         switch anchor {
         case .left:
+            displayConversation(false)
             leftTool = nil
             UserDefaults.standard.set("", forKey: leftToolKey)
         case .right: rightTool = nil

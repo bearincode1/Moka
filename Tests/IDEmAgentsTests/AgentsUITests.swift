@@ -177,9 +177,9 @@ final class AgentsUITests: XCTestCase {
         panel.filter = .active
         settle(panel)
 
-        let p1 = try await m.start(title: "perm one", prompt: "go", attachments: [], profileID: "perm", isolate: true)
-        let p2 = try await m.start(title: "perm two", prompt: "go", attachments: [], profileID: "perm", isolate: true)
-        _ = try await m.start(title: "silent one", prompt: "go", attachments: [], profileID: "silent", isolate: true)
+        let p1 = try await m.start(title: "perm one", prompt: "go", attachments: [], profileID: "perm")
+        let p2 = try await m.start(title: "perm two", prompt: "go", attachments: [], profileID: "perm")
+        _ = try await m.start(title: "silent one", prompt: "go", attachments: [], profileID: "silent")
         try await waitFor("two need approval") { m.counts.needsUser == 2 && m.counts.working == 1 }
         try await Task.sleep(nanoseconds: 150_000_000)
         settle(panel)
@@ -193,7 +193,7 @@ final class AgentsUITests: XCTestCase {
         let m = try makeManager()
         let panel = AgentsPanel(manager: m, settings: AppSettings())
         _ = host(panel, 400, 800)
-        let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "perm", isolate: true)
+        let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "perm")
         try await waitFor("needsApproval") { m.sessions.first { $0.id == id }?.status == .needsApproval }
         try await Task.sleep(nanoseconds: 150_000_000)
         settle(panel)

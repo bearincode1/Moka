@@ -50,6 +50,9 @@ public final class SessionManager {
     }
 
     private final class Runtime {
+        var review = FileReview()
+        var reviewRevision = 0
+        var turnStart: [String: String]?
         var transcript = Transcript()
         var client: ACPClient?
         var connecting: Task<ACPClient, Error>?
@@ -85,12 +88,13 @@ public final class SessionManager {
         var loaded = store.load()
         var repaired = false
         for i in loaded.indices {
+            let rt = Runtime()
+            rt.review = store.review(loaded[i].id)
             if loaded[i].status.isActive {
-                loaded[i].status = .idle
+                loaded[i].status = rt.review.pending.isEmpty ? .idle : .doneUnreviewed
                 loaded[i].interrupted = true
                 repaired = true
             }
-            let rt = Runtime()
             for line in store.transcript(session: loaded[i].id) {
                 if let e = TranscriptEvent(line: line) { rt.transcript.apply(e) }
             }
@@ -141,8 +145,7 @@ public final class SessionManager {
 
     // MARK: Start
 
-    public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
-                      isolate: Bool) async throws -> UUID {
+    public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String) async throws -> UUID {
         guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
         guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
         let resolvedTitle = Self.makeTitle(title, prompt: prompt)
@@ -154,7 +157,7 @@ public final class SessionManager {
         }
         let worktree: String
         let branch: String
-        if isolate {
+        do {
             let local = Set((try? await repo.localBranches()) ?? [])
             // No suspension between computing the name and reserving it, so concurrent starts cannot collide.
             let existing = local.union(sessions.map(\.branch)).union(reservedBranches)
@@ -164,9 +167,6 @@ public final class SessionManager {
             let w = try await repo.createWorktree(WorktreeCreateRequest(mode: .newBranch(name: branch, base: base), path: nil),
                                                   settings: projectSettings)
             worktree = canonicalPath(w.path)
-        } else {
-            worktree = projectRoot
-            branch = base
         }
         guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
         let rec = AgentSessionRecord(title: resolvedTitle, profileID: profileID, worktreePath: worktree,
@@ -175,7 +175,7 @@ public final class SessionManager {
         sessions.append(rec)
         persist()
         changed(rec.id)
-        if isolate { await prepareWorktree(rec.id, repo: repo, path: worktree) }
+        await prepareWorktree(rec.id, repo: repo, path: worktree)
         // Stop, delete or shutdown may have happened while the setup command ran.
         guard let rt = runtimes[rec.id] else { return rec.id }
         guard !isShutDown else {
@@ -277,6 +277,10 @@ public final class SessionManager {
             var text = turn.text
             if let summary = rt.summaryForNextPrompt { text = summary + "\n\n" + text; rt.summaryForNextPrompt = nil }
             blocks.insert(.text(text), at: 0)
+            await refreshReview(id)
+            rt.turnStart = rt.review.pending.mapValues(\.version)
+            guard !isShutDown else { return }
+            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
             let reason = try await client.prompt(blocks)
             guard !isShutDown else { return }
             await finishTurn(id, rt, reason)
@@ -295,15 +299,18 @@ public final class SessionManager {
                 setStatus(id, nextStatus(status(id) ?? .failed, .processExited, hasChanges: false))
                 if status(id) != .failed { setStatus(id, .failed) }
             }
+            await updateReview(id, start: rt.turnStart)
             endTurn(id, rt)
         }
     }
 
     private func finishTurn(_ id: UUID, _ rt: Runtime, _ reason: StopReason) async {
-        let changes = await hasChanges(id)
+        await updateReview(id, start: rt.turnStart)
+        let changes = !rt.review.pending.isEmpty
         answerAllPending(id, rt)
         if let cur = status(id) {
             var next = nextStatus(cur == .needsApproval ? .working : cur, .turnEnded(reason), hasChanges: changes)
+            if changes && next == .idle { next = .doneUnreviewed }
             if cur == .failed || cur == .done { next = cur }
             setStatus(id, next)
         }
@@ -317,6 +324,7 @@ public final class SessionManager {
     }
 
     private func endTurn(_ id: UUID, _ rt: Runtime) {
+        rt.turnStart = nil
         rt.turnActive = false
         rt.stopRequested = false
         rt.turnTask = nil
@@ -517,7 +525,7 @@ public final class SessionManager {
         }
         waiting.removeAll()
         for i in sessions.indices where sessions[i].status.isActive {
-            sessions[i].status = .idle
+            sessions[i].status = pendingFiles(sessions[i].id).isEmpty ? .idle : .doneUnreviewed
             sessions[i].interrupted = true
         }
         persist()
@@ -544,7 +552,7 @@ public final class SessionManager {
 
     /// The user reviewed the session's changes: Ready for review becomes Idle.
     public func markReviewed(_ id: UUID) {
-        guard let s = status(id) else { return }
+        guard pendingFiles(id).isEmpty, let s = status(id) else { return }
         mutate(id, save: true) { r in
             r.unread = false
             if s == .doneUnreviewed { r.reviewed = true }
@@ -616,12 +624,71 @@ public final class SessionManager {
 
     // MARK: Git state
 
-    private func hasChanges(_ id: UUID) async -> Bool {
-        guard let rec = sessions.first(where: { $0.id == id }) else { return false }
-        if let st = try? await GitOperations(root: rec.worktreePath).status(), !st.isEmpty { return true }
-        guard let mb = await mergeBase(rec) else { return false }
-        let out = try? await Shell.output("git", ["rev-list", "--count", "\(mb)..HEAD"], cwd: rec.worktreePath)
-        return (Int(out?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0) > 0
+    public func pendingFiles(_ id: UUID) -> [PendingReviewFile] {
+        runtimes[id]?.review.pending.values.map(\.file).sorted { $0.path < $1.path } ?? []
+    }
+
+    public func refreshReview(_ id: UUID) async { await updateReview(id, start: nil) }
+
+    private func updateReview(_ id: UUID, start: [String: String]?) async {
+        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
+        while !isShutDown, runtimes[id] === rt {
+            let revision = rt.reviewRevision
+            let next: FileReview
+            do { next = try await FileReview.scan(rec, previous: rt.review, turnStart: start) }
+            catch { record(id, .error(text: "Refreshing review: \(error.localizedDescription)")); return }
+            guard !isShutDown, runtimes[id] === rt else { return }
+            if revision != rt.reviewRevision { continue }
+            applyReview(next, id, rt)
+            return
+        }
+    }
+
+    private func applyReview(_ next: FileReview, _ id: UUID, _ rt: Runtime) {
+        let differs = next != rt.review
+        if differs {
+            do { try store.saveReview(next, id) }
+            catch { record(id, .error(text: "Saving review: \(error.localizedDescription)")); return }
+            rt.review = next
+            rt.reviewRevision += 1
+        }
+        if let s = status(id), s == .idle || s == .doneUnreviewed {
+            let desired: SessionStatus = next.pending.isEmpty ? .idle : .doneUnreviewed
+            if s != desired {
+                mutate(id, save: true) { $0.status = desired; $0.reviewed = next.pending.isEmpty }
+                return
+            }
+        }
+        if differs { changed(id) }
+    }
+
+    public func keepFile(_ id: UUID, file: PendingReviewFile) async {
+        guard let rt = runtimes[id], rt.review.pending[file.path]?.version == file.version,
+              let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
+        guard let value = try? ReviewSnapshot.read(root: rec.worktreePath, path: file.path), value.version == file.version else {
+            await refreshReview(id); return
+        }
+        var next = rt.review
+        next.kept[file.path] = value
+        next.pending[file.path] = nil
+        applyReview(next, id, rt)
+    }
+
+    public func reviewSides(_ id: UUID, file: PendingReviewFile) async -> (left: String, right: String)? {
+        guard let rt = runtimes[id], let entry = rt.review.pending[file.path], entry.version == file.version,
+              let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved,
+              let value = try? ReviewSnapshot.read(root: rec.worktreePath, path: file.path), value.version == entry.version,
+              !value.bytes.contains(0), let right = String(data: value.bytes, encoding: .utf8) else { return nil }
+        let left: String
+        if let kept = rt.review.kept[file.path] {
+            guard !kept.bytes.contains(0), let text = String(data: kept.bytes, encoding: .utf8) else { return nil }
+            left = text
+        } else if entry.kind == "added" { left = "" }
+        else {
+            guard let text = try? await Shell.output("git", ["cat-file", "blob", "\(entry.base):\(entry.oldPath ?? entry.path)"], cwd: rec.worktreePath), !text.contains("\0") else { return nil }
+            left = text
+        }
+        return (left, right)
     }
 
     func mergeBase(_ rec: AgentSessionRecord) async -> String? {
@@ -645,15 +712,17 @@ public final class SessionManager {
         if let st = try? await GitOperations(root: rec.worktreePath).status() {
             for e in st where e.isUntracked {
                 files += 1
-                added += Self.lineCount(rec.worktreePath + "/" + e.path)
+                if let snapshot = try? ReviewSnapshot.read(root: rec.worktreePath, path: e.path) {
+                    added += Self.lineCount(snapshot.bytes)
+                }
             }
         }
         mutate(id, save: true) { $0.diffStat = DiffStat(added: added, removed: removed, files: files) }
     }
 
     /// Lines of a new (untracked) text file; 0 for binary or unreadable files.
-    static func lineCount(_ path: String) -> Int {
-        guard let d = FileManager.default.contents(atPath: path), !d.isEmpty, !d.contains(0) else { return 0 }
+    static func lineCount(_ d: Data) -> Int {
+        guard !d.isEmpty, !d.contains(0) else { return 0 }
         let newlines = d.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
         return newlines + (d.last == 10 ? 0 : 1)
     }

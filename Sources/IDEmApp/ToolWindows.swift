@@ -8,8 +8,8 @@ enum ToolAnchor { case left, bottom, right }
 extension StatusBar.Tool {
     var anchor: ToolAnchor {
         switch self {
-        case .project, .git, .review, .structure: return .left
-        case .database, .agents: return .right
+        case .agents, .project, .git, .review, .structure: return .left
+        case .database: return .right
         default: return .bottom
         }
     }

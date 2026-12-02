@@ -145,7 +145,7 @@ final class BadgeView: NSView {
     func configure(_ r: AgentSessionRecord, agentName: String, iconName: String, permission p: (id: UUID, allow: String?, reject: String?)?) {
         title.stringValue = r.title
         subtitle.stringValue = SessionFormat.subtitle(r, agent: agentName)
-        icon.image = SessionFormat.symbol(iconName)
+        icon.image = ProviderArtwork.image(profileID: r.profileID, symbol: iconName)
         let working = r.status == .working || r.status == .starting
         let needs = r.status.needsUser
         if working { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }

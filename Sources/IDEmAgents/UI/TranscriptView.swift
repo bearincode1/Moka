@@ -59,16 +59,17 @@ private func wrappingLabel(_ size: CGFloat = 13) -> NSTextField {
 
 // MARK: Items
 
-@MainActor final class UserItemView: CardView, TranscriptItemView {
+@MainActor final class UserItemView: NSView, TranscriptItemView {
     private let text = wrappingLabel()
     private let meta = oneLineLabel(size: 11, color: .secondaryLabelColor)
     private let stack = NSStackView()
     override init(frame: NSRect) {
         super.init(frame: frame)
-        fillColor = { $0.hover }
+        let bubble = CardView(frame: .zero); bubble.fillColor = { $0.hover }; bubble.translatesAutoresizingMaskIntoConstraints = false; addSubview(bubble)
+        NSLayoutConstraint.activate([bubble.topAnchor.constraint(equalTo: topAnchor), bubble.bottomAnchor.constraint(equalTo: bottomAnchor), bubble.trailingAnchor.constraint(equalTo: trailingAnchor), bubble.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.88)])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 4
         stack.addArrangedSubview(text); stack.addArrangedSubview(meta)
-        pin(stack, in: self, insets: NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10))
+        pin(stack, in: bubble, insets: NSEdgeInsets(top: 9, left: 12, bottom: 9, right: 12))
         text.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -383,7 +384,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         scroll.translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = 18
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -391,12 +392,13 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         scroll.documentView = doc
         addSubview(scroll)
         let clip = scroll.contentView
+        let readingWidth = stack.widthAnchor.constraint(equalTo: doc.widthAnchor); readingWidth.priority = .defaultHigh; readingWidth.isActive = true
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             doc.leadingAnchor.constraint(equalTo: clip.leadingAnchor), doc.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
             doc.topAnchor.constraint(equalTo: clip.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor), stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
+            stack.centerXAnchor.constraint(equalTo: doc.centerXAnchor), stack.widthAnchor.constraint(lessThanOrEqualTo: doc.widthAnchor), stack.widthAnchor.constraint(lessThanOrEqualToConstant: 790),
             stack.topAnchor.constraint(equalTo: doc.topAnchor), stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
         ])
         stack.setHuggingPriority(.init(100), for: .horizontal)

@@ -27,6 +27,8 @@ import IDEmCore
         let c = DiffWindowController(title: "t", leftTitle: "a", left: "1\n2\n3\n", rightTitle: "b", right: "1\nX\n3\n4\n",
                                      language: .plain, settings: AppSettings())
         c.window?.contentView?.layoutSubtreeIfNeeded()
-        c.nextChange(); c.nextChange(); c.previousChange()
+        let diff = c.window?.contentView as? FileDiffView
+        XCTAssertNotNil(diff)
+        diff?.nextChange(); diff?.nextChange(); diff?.previousChange()
     }
 }

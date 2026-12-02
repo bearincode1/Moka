@@ -70,6 +70,21 @@ public final class SessionStore {
         return data.split(separator: 0x0A, omittingEmptySubsequences: true).map { Data($0) }
     }
 
+    private func reviewURL(_ id: UUID) -> URL {
+        transcriptURL(id).deletingLastPathComponent().appendingPathComponent("review.json")
+    }
+
+    func review(_ id: UUID) -> FileReview {
+        guard let data = try? Data(contentsOf: reviewURL(id)) else { return FileReview() }
+        return (try? JSONDecoder().decode(FileReview.self, from: data)) ?? FileReview()
+    }
+
+    func saveReview(_ review: FileReview, _ id: UUID) throws {
+        let url = reviewURL(id)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(review).write(to: url, options: .atomic)
+    }
+
     public func delete(session: UUID) {
         lock.lock(); defer { lock.unlock() }
         let u = directory.appendingPathComponent(session.uuidString)

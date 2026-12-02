@@ -101,6 +101,41 @@ Git & Worktrees. The Database and Git tool windows load only when you open them.
 - **Code › Rename (⇧F6)** uses the language server.
 - **Code › Start Claude Code / Codex in Worktree (⌃⌘C)**, and **Send Selection to AI Agent (⌃⌘K)**, which sends an `@file#L10-20` reference.
 
+## Agent Sessions
+
+Run several coding agents in parallel, each in its own git worktree, and review what they did before it touches your main checkout.
+IDEm speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) to the agent, so you see messages, plans, tool
+calls and diffs natively instead of a terminal.
+
+**Supported agents.** Each one is a profile (Settings › Agents) that IDEm starts as a subprocess:
+
+| Agent | Command | Prerequisites |
+|---|---|---|
+| Claude Code | `npx -y @agentclientprotocol/claude-agent-acp` | Node.js (`npx`), and `claude` logged in (`claude` once, then `/login`) |
+| Codex | `npx -y @agentclientprotocol/codex-acp` | Node.js (`npx`), and Codex logged in (`codex login`) |
+| GitHub Copilot | `copilot --acp` | Copilot CLI installed and logged in (`copilot` then `/login`) |
+| Gemini CLI | `gemini --experimental-acp` | `npm i -g @google/gemini-cli`, logged in (`gemini`) |
+
+Settings › Agents has a **Check** button per profile that tells you whether the command is found. You can edit profiles or add
+your own (any ACP agent: command, arguments, environment).
+
+**Workflow.**
+1. **New Session** (⇧⌃⌘N, or + in the Agents tool window, ⌘9 on the left): pick the agent, write the prompt, optionally attach files or
+   a selection. IDEm creates a worktree and branch `agent/<title>` next to the project and starts the agent in it.
+2. **Follow and approve.** The session list shows Working, Needs approval, Ready for review, Failed. When the agent wants to run a
+   command or edit a file you get a permission card (Allow once, Always allow, Reject). You can send follow-up messages while it works.
+3. **Review Changes.** Expand a session to see files from its last turn and files still awaiting review from earlier turns. Select a file to compare it with its last kept version (or its original version if never kept). **Edit** opens the worktree file without clearing it. **Keep** accepts just that file version; it does not stage or commit it. A later change to the same file brings it back for review.
+4. **Finish...** opens a merge or pull request (GitHub or GitLab), merges locally (merge or squash), or discards the work.
+   Uncommitted changes are committed first. The worktree is removed afterwards.
+5. **History.** Finished sessions stay in the Done tab with their transcript.
+
+**Where things are stored.** Worktrees live in `<project>.worktrees/`. Session records and transcripts are in
+`~/Library/Application Support/IDEm/projects/<project-id>-agents/`. Settings (profiles, concurrency limit, default finish action)
+are in Settings › Agents.
+
+**Privacy.** IDEm stores no credentials and runs no model. Login, API keys and billing stay with the agent's own CLI; IDEm only
+exchanges ACP messages with the subprocess you chose.
+
 ## Everyday PhpStorm habits that carry over
 
 Auto-save (on tab, window or app switch, and after 15 s idle; can be turned off), **Local History** (⌥⌘H), **Recent Files** (⌘E),

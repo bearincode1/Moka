@@ -71,9 +71,67 @@ final class SessionManagerTests: XCTestCase {
         return (u, a, tl, errs, at)
     }
 
+    func testKeepPersistsAndStaleKeepDoesNotApproveLaterEdit() async throws {
+        let m = try manager("basic")
+        let id = try await m.start(title: nil, prompt: "review", attachments: [], profileID: "fake")
+        try await waitFor("pending") { self.status(m, id) == .doneUnreviewed }
+        let file = try XCTUnwrap(m.pendingFiles(id).first { $0.path == "a.php" })
+        XCTAssertTrue(file.isLastTurn)
+        let before = await m.reviewSides(id, file: file)
+        await m.keepFile(id, file: file)
+        XCTAssertTrue(m.pendingFiles(id).isEmpty)
+        XCTAssertEqual(status(m, id), .idle)
+        let restored = try manager("basic")
+        let root = try XCTUnwrap(restored.sessions.first?.worktreePath)
+        try "changed".write(toFile: root + "/a.php", atomically: true, encoding: .utf8)
+        await restored.refreshReview(id)
+        let next = try XCTUnwrap(restored.pendingFiles(id).first)
+        XCTAssertNotEqual(file.version, next.version)
+        let sides = await restored.reviewSides(id, file: next)
+        XCTAssertEqual(sides?.left, before?.right)
+        XCTAssertEqual(sides?.right, "changed")
+        try "newer".write(toFile: root + "/a.php", atomically: true, encoding: .utf8)
+        await restored.keepFile(id, file: next)
+        XCTAssertNotEqual(restored.pendingFiles(id).first?.version, next.version)
+        XCTAssertEqual(status(restored, id), .doneUnreviewed)
+    }
+
+    func testLaterTurnGroupsPreviouslyPendingFilesAndKeepsGitUntouched() async throws {
+        let m = try manager("basic")
+        let id = try await m.start(title: nil, prompt: "first", attachments: [], profileID: "fake")
+        try await waitFor("first turn") { self.status(m, id) == .doneUnreviewed }
+        let root = try XCTUnwrap(m.sessions.first?.worktreePath)
+        try "kept".write(toFile: root + "/a.php", atomically: true, encoding: .utf8)
+        try "earlier".write(toFile: root + "/b", atomically: true, encoding: .utf8)
+        await m.refreshReview(id)
+        let a = try XCTUnwrap(m.pendingFiles(id).first { $0.path == "a.php" })
+        let gitBefore = try await Shell.output("git", ["status", "--porcelain"], cwd: root)
+        await m.keepFile(id, file: a)
+        let gitAfter = try await Shell.output("git", ["status", "--porcelain"], cwd: root)
+        XCTAssertEqual(gitBefore, gitAfter)
+        await m.send(id, prompt: "second", attachments: [])
+        try await waitFor("second turn") { self.status(m, id) == .doneUnreviewed && m.pendingFiles(id).count == 2 }
+        let files = m.pendingFiles(id)
+        XCTAssertEqual(files.map(\.isLastTurn), [true, false])
+        let sides = await m.reviewSides(id, file: files[0])
+        XCTAssertEqual(sides?.left, "kept")
+        m.markReviewed(id)
+        XCTAssertEqual(status(m, id), .doneUnreviewed)
+        for file in files { await m.keepFile(id, file: file) }
+        XCTAssertEqual(status(m, id), .idle)
+    }
+
+    func testSnapshotDoesNotReadThroughSymlinks() throws {
+        try FileManager.default.createSymbolicLink(atPath: repo + "/link", withDestinationPath: storeDir)
+        try "outside".write(toFile: storeDir + "/private", atomically: true, encoding: .utf8)
+        XCTAssertEqual(try ReviewSnapshot.read(root: repo, path: "link/private"), .missing)
+        XCTAssertEqual(try ReviewSnapshot.read(root: repo, path: "link").bytes, Data(storeDir.utf8))
+        XCTAssertThrowsError(try ReviewSnapshot.read(root: repo, path: "../store/private"))
+    }
+
     func testStartCreatesWorktreeAndRunsTurn() async throws {
         let m = try manager("basic")
-        let id = try await m.start(title: nil, prompt: "Add a file\nsecond line", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: nil, prompt: "Add a file\nsecond line", attachments: [], profileID: "fake")
         let rec = try XCTUnwrap(m.sessions.first { $0.id == id })
         XCTAssertEqual(rec.title, "Add a file")
         XCTAssertEqual(rec.branch, "agent/add-a-file")
@@ -101,7 +159,7 @@ final class SessionManagerTests: XCTestCase {
         var s = AppSettings()
         s.maxConcurrentAgents = 6
         m.updateConfiguration(settings: s, profiles: [try profile("permission")])   // edited profile args
-        let id = try await m.start(title: "cfg", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "cfg", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("needsApproval") { status(m, id) == .needsApproval }   // only the permission scenario asks
     }
 
@@ -115,7 +173,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testPermissionFlowStatus() async throws {
         let m = try manager("permission")
-        let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("needsApproval") { status(m, id) == .needsApproval }
         XCTAssertEqual(m.counts.needsUser, 1)
         var pid: UUID?
@@ -130,7 +188,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testStopWhilePendingPermission() async throws {
         let m = try manager("permission")
-        let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("needsApproval") { status(m, id) == .needsApproval }
         m.stop(id)
         XCTAssertNotEqual(status(m, id), .needsApproval)
@@ -144,15 +202,15 @@ final class SessionManagerTests: XCTestCase {
 
     func testCrashMarksFailed() async throws {
         let m = try manager("crash")
-        let id = try await m.start(title: "crash", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "crash", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("failed") { status(m, id) == .failed }
         try await waitFor("boom error") { texts(m.transcript(id)).errors.contains { $0.contains("boom") } }
     }
 
     func testConcurrencyLimit() async throws {
         let m = try manager("permission", limit: 1)
-        let a = try await m.start(title: "first", prompt: "go", attachments: [], profileID: "fake", isolate: true)
-        let b = try await m.start(title: "second", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let a = try await m.start(title: "first", prompt: "go", attachments: [], profileID: "fake")
+        let b = try await m.start(title: "second", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("first needsApproval") { status(m, a) == .needsApproval }
         try await Task.sleep(nanoseconds: 600_000_000)
         XCTAssertEqual(status(m, b), .starting)
@@ -163,7 +221,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testShutdownPersistsInterrupted() async throws {
         let m = try manager("permission")
-        let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("needsApproval") { status(m, id) == .needsApproval }
         m.shutdown()
         let m2 = try manager("permission")
@@ -174,7 +232,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testDeleteRemovesWorktreeAndBranch() async throws {
         let m = try manager("basic")
-        let id = try await m.start(title: "del me", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "del me", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("done") { status(m, id) == .doneUnreviewed }
         let rec = try XCTUnwrap(m.sessions.first { $0.id == id })
         try await m.delete(id, removeWorktree: true)
@@ -187,7 +245,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testRenameAndMarkDone() async throws {
         let m = try manager("basic")
-        let id = try await m.start(title: "orig", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "orig", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("done") { status(m, id) == .doneUnreviewed }
         m.rename(id, to: "Renamed")
         m.markDone(id)
@@ -200,7 +258,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testResumeViaLoadDoesNotDuplicateTranscript() async throws {
         let m = try manager("load")
-        let id = try await m.start(title: "load", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "load", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("done") { status(m, id) == .doneUnreviewed }
         m.stop(id)
         let before = m.transcript(id).items.count
@@ -216,12 +274,12 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertFalse(texts(m2.transcript(id)).agentText.contains("replayed"))
     }
 
-    func testNonIsolatedUsesProjectRoot() async throws {
+    func testNewSessionNeverUsesProjectRoot() async throws {
         let m = try manager("basic")
-        let id = try await m.start(title: nil, prompt: "x", attachments: [], profileID: "fake", isolate: false)
+        let id = try await m.start(title: nil, prompt: "x", attachments: [], profileID: "fake")
         let rec = try XCTUnwrap(m.sessions.first { $0.id == id })
-        XCTAssertEqual(rec.worktreePath, canonicalPath(repo))
-        XCTAssertEqual(rec.branch, "main")
+        XCTAssertNotEqual(rec.worktreePath, canonicalPath(repo))
+        XCTAssertNotEqual(rec.branch, "main")
         try await waitFor("done") { status(m, id) == .doneUnreviewed }
     }
 
@@ -229,7 +287,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testResumeThenImmediateSendWaitsForSession() async throws {
         let m = try manager("load")
-        let id = try await m.start(title: "load", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "load", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("done") { status(m, id) == .doneUnreviewed }
         m.stop(id)
         try await waitFor("stopped") { !(status(m, id)?.isActive ?? true) }
@@ -247,7 +305,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testStopImmediatelyAfterStartNeverPrompts() async throws {
         let m = try manager("basic")
-        let id = try await m.start(title: "quick", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "quick", prompt: "go", attachments: [], profileID: "fake")
         m.stop(id)
         try await waitFor("idle") { status(m, id) == .idle }
         try await Task.sleep(nanoseconds: 1_500_000_000)
@@ -259,7 +317,7 @@ final class SessionManagerTests: XCTestCase {
     func testStopDuringSetupDoesNotLaunch() async throws {
         var ps = ProjectSettings(); ps.worktreeSetupCommand = "sleep 2"
         let m = try manager("basic", project: ps)
-        let t = Task { try await m.start(title: "setup", prompt: "go", attachments: [], profileID: "fake", isolate: true) }
+        let t = Task { try await m.start(title: "setup", prompt: "go", attachments: [], profileID: "fake") }
         try await waitFor("record") { !m.sessions.isEmpty }
         let id = m.sessions[0].id
         m.stop(id)
@@ -272,7 +330,7 @@ final class SessionManagerTests: XCTestCase {
     func testShutdownDuringSetupKeepsInterrupted() async throws {
         var ps = ProjectSettings(); ps.worktreeSetupCommand = "sleep 2"
         let m = try manager("basic", project: ps)
-        let t = Task { try await m.start(title: "setup", prompt: "go", attachments: [], profileID: "fake", isolate: true) }
+        let t = Task { try await m.start(title: "setup", prompt: "go", attachments: [], profileID: "fake") }
         try await waitFor("record") { !m.sessions.isEmpty }
         let id = m.sessions[0].id
         m.shutdown()
@@ -289,7 +347,7 @@ final class SessionManagerTests: XCTestCase {
         let m = try manager("basic")
         m.shutdown()
         do {
-            _ = try await m.start(title: "x", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+            _ = try await m.start(title: "x", prompt: "go", attachments: [], profileID: "fake")
             XCTFail("expected throw")
         } catch {}
         XCTAssertTrue(m.sessions.isEmpty)
@@ -297,7 +355,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testSendAfterStopDuringConnectConnectsFresh() async throws {
         let m = try manager("load")
-        let id = try await m.start(title: "load", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "load", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("done") { status(m, id) == .doneUnreviewed }
         m.stop(id)
         try await waitFor("stopped") { !(status(m, id)?.isActive ?? true) }
@@ -314,7 +372,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testDiffStatIgnoresLaterCommitsOnBase() async throws {
         let m = try manager("basic")
-        let id = try await m.start(title: "stat", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "stat", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("done") { status(m, id) == .doneUnreviewed }
         try "a\nb\nc\n".write(toFile: repo + "/later.txt", atomically: true, encoding: .utf8)
         _ = try await Shell.output("git", ["add", "-A"], cwd: repo)
@@ -327,7 +385,7 @@ final class SessionManagerTests: XCTestCase {
 
     func testDiffStatCountsLinesOfUntrackedFiles() async throws {
         let m = try manager("basic")
-        let id = try await m.start(title: "untracked", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: "untracked", prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("done") { status(m, id) == .doneUnreviewed }
         let wt = try XCTUnwrap(m.sessions.first { $0.id == id }?.worktreePath)
         try "1\n2\n3\n".write(toFile: wt + "/more.txt", atomically: true, encoding: .utf8)
@@ -340,8 +398,8 @@ final class SessionManagerTests: XCTestCase {
 
     func testConcurrentStartsGetDistinctBranches() async throws {
         let m = try manager("basic")
-        async let a = m.start(title: "x", prompt: "go", attachments: [], profileID: "fake", isolate: true)
-        async let b = m.start(title: "x", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        async let a = m.start(title: "x", prompt: "go", attachments: [], profileID: "fake")
+        async let b = m.start(title: "x", prompt: "go", attachments: [], profileID: "fake")
         let (ia, ib) = try await (a, b)
         let branches = Set(m.sessions.filter { $0.id == ia || $0.id == ib }.map(\.branch))
         XCTAssertEqual(branches, ["agent/x", "agent/x-2"])

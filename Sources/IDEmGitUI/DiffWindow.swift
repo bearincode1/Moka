@@ -19,13 +19,26 @@ import IDEmCore
     }
 }
 
-final class DiffRoot: ThemedView {
-    var onAppearanceChange: (() -> Void)?
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); onAppearanceChange?() }
-}
-
 @MainActor final class DiffWindowController: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
+    init(title: String, leftTitle: String, left: String, rightTitle: String, right: String,
+         language: Language, settings: AppSettings) {
+        let diff = FileDiffView(title: title, leftTitle: leftTitle, left: left, rightTitle: rightTitle,
+                                right: right, language: language, settings: settings)
+        let win = NSWindow(contentRect: diff.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        super.init(window: win)
+        win.title = title
+        win.isReleasedWhenClosed = false
+        win.contentView = diff
+        win.center()
+        win.delegate = self
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func windowWillClose(_ notification: Notification) { onClose?() }
+}
+
+/// Shared by standalone Git comparisons and the inline agent review workspace.
+@MainActor public final class FileDiffView: NSView {
     private let leftView = NSTextView(), rightView = NSTextView()
     private let leftScroll = NSScrollView(), rightScroll = NSScrollView()
     private var hunkRows: [Range<Int>] = []
@@ -39,22 +52,16 @@ final class DiffRoot: ThemedView {
     private var observers: [NSObjectProtocol] = []
     private var language: Language = .plain
 
-    init(title: String, leftTitle: String, left: String, rightTitle: String, right: String,
-         language: Language, settings: AppSettings) {
+    public init(title: String, leftTitle: String, left: String, rightTitle: String, right: String,
+                language: Language, settings: AppSettings) {
         self.settings = settings
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700),
-                           styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        win.title = title
-        win.isReleasedWhenClosed = false
-        win.center()
-        super.init(window: win)
-        win.delegate = self
+        super.init(frame: NSRect(x: 0, y: 0, width: 1100, height: 700))
         self.language = language
         sourceLeft = left; sourceRight = right
-        build(window: win, title: title, leftTitle: leftTitle, rightTitle: rightTitle, settings: settings)
+        build(title: title, leftTitle: leftTitle, rightTitle: rightTitle, settings: settings)
         fill(left: left, right: right, settings: settings)
     }
-    required init?(coder: NSCoder) { fatalError() }
+    public required init?(coder: NSCoder) { fatalError() }
 
     private func configure(_ tv: NSTextView, scroll: NSScrollView, font: NSFont) {
         tv.isEditable = false
@@ -75,7 +82,7 @@ final class DiffRoot: ThemedView {
         scroll.contentView.postsBoundsChangedNotifications = true
     }
 
-    private func build(window: NSWindow, title: String, leftTitle: String, rightTitle: String, settings: AppSettings) {
+    private func build(title: String, leftTitle: String, rightTitle: String, settings: AppSettings) {
         let font = NSFont(name: settings.fontName, size: settings.fontSize) ?? .monospacedSystemFont(ofSize: settings.fontSize, weight: .regular)
         configure(leftView, scroll: leftScroll, font: font)
         configure(rightView, scroll: rightScroll, font: font)
@@ -123,8 +130,7 @@ final class DiffRoot: ThemedView {
         fileTitle.lineBreakMode = .byTruncatingMiddle
         let bar = ToolbarRow(left: [prev, next, countLabel], right: [fileTitle], border: true)
 
-        let root = DiffRoot()
-        root.fill = { $0.editor }
+        let root = self
         for v in [bar, split] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: root.topAnchor),
@@ -133,12 +139,6 @@ final class DiffRoot: ThemedView {
             split.leadingAnchor.constraint(equalTo: root.leadingAnchor), split.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             split.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
-        root.onAppearanceChange = { [weak self] in
-            guard let self else { return }
-            self.fill(left: self.sourceLeft, right: self.sourceRight, settings: self.settings)
-        }
-        window.contentView = root
-
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: leftScroll.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.sync(from: self!.leftScroll, to: self!.rightScroll) }
@@ -179,7 +179,7 @@ final class DiffRoot: ThemedView {
             rt += (r.rightLine.map { b[$0] } ?? "") + "\n"
         }
         let font = leftView.font ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
-        let theme = EditorTheme.current(for: window?.contentView?.effectiveAppearance ?? NSApp.effectiveAppearance)
+        let theme = EditorTheme.current(for: effectiveAppearance)
         let la = NSMutableAttributedString(string: lt, attributes: [.font: font, .foregroundColor: theme.foreground])
         let ra = NSMutableAttributedString(string: rt, attributes: [.font: font, .foregroundColor: theme.foreground])
         for (attr, text) in [(la, lt), (ra, rt)] where language != .plain && (text as NSString).length < 3_000_000 {
@@ -191,13 +191,13 @@ final class DiffRoot: ThemedView {
         }
         for v in [leftView, rightView] { v.backgroundColor = theme.background; v.insertionPointColor = theme.foreground }
         let lns = lt as NSString, rns = rt as NSString
-        var pos = 0
+        var pos = 0, rightPos = 0
         for r in rows {
             let lr = lns.lineRange(for: NSRange(location: pos, length: 0))
-            let rr = rns.lineRange(for: NSRange(location: pos, length: 0))
+            let rr = rns.lineRange(for: NSRange(location: rightPos, length: 0))
             if let c = color(r.left, dark: theme.isDark) { la.addAttribute(.backgroundColor, value: c, range: lr) }
             if let c = color(r.right, dark: theme.isDark) { ra.addAttribute(.backgroundColor, value: c, range: rr) }
-            pos = NSMaxRange(lr)
+            pos = NSMaxRange(lr); rightPos = NSMaxRange(rr)
         }
         leftView.textStorage?.setAttributedString(la)
         rightView.textStorage?.setAttributedString(ra)
@@ -228,9 +228,10 @@ final class DiffRoot: ThemedView {
     @objc func nextChange() { goTo(current + 1) }
     @objc func previousChange() { goTo(current < 0 ? hunkRows.count - 1 : current - 1) }
 
-    func windowWillClose(_ notification: Notification) {
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers = []
-        onClose?()
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        fill(left: sourceLeft, right: sourceRight, settings: settings)
     }
+
+    deinit { MainActor.assumeIsolated { observers.forEach(NotificationCenter.default.removeObserver) } }
 }

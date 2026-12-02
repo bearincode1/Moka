@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 import IDEmCore
 import IDEmGit
@@ -73,7 +74,7 @@ final class FinishingTests: XCTestCase {
 
     /// A finished session whose agent created a.php (uncommitted) in its worktree.
     private func session(_ m: SessionManager, title: String = "Add a file") async throws -> UUID {
-        let id = try await m.start(title: title, prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let id = try await m.start(title: title, prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("done") { m.sessions.first { $0.id == id }?.status == .doneUnreviewed }
         return id
     }
@@ -89,6 +90,60 @@ final class FinishingTests: XCTestCase {
         let files = await SessionChanges.files(for: try XCTUnwrap(rec(m, id)))
         XCTAssertEqual(files.map(\.path), ["a.php"])
         XCTAssertEqual(files.first?.kind, .added)
+    }
+
+    func testShortReviewStartsAtTop() async throws {
+        _ = NSApplication.shared
+        let m = try manager(); let id = try await session(m)
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        try "<?php\necho \"Welcome!\";\n".write(toFile: root + "/a.php", atomically: true, encoding: .utf8)
+        await m.refreshReview(id)
+        let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
+        win.contentView = view
+        win.appearance = NSAppearance(named: .darkAqua)
+        await view.open(try XCTUnwrap(view.files.first))
+        func descendants(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(descendants) }
+        for _ in 0..<40 {
+            if descendants(view).contains(where: { $0 is NSTextView }) { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        view.layoutSubtreeIfNeeded()
+        let heading = try XCTUnwrap(descendants(view).compactMap { $0 as? NSTextField }.first { $0.stringValue == "Last turn" })
+        XCTAssertLessThan(view.bounds.maxY - heading.convert(heading.bounds, to: view).maxY, 100)
+        let texts = descendants(view).compactMap { $0 as? NSTextView }
+        XCTAssertEqual(texts.count, 1, "A short addition needs one unified diff, not two editors")
+        XCTAssertTrue(texts.first?.string.contains("Welcome!") == true)
+        if let path = ProcessInfo.processInfo.environment["IDEM_REVIEW_SNAPSHOT"], let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
+    }
+
+    func testReviewKeepsOnlyOnExplicitAction() async throws {
+        _ = NSApplication.shared
+        let m = try manager(); let id = try await session(m)
+        let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+        let file = try XCTUnwrap(view.files.first)
+        XCTAssertEqual(file.path, "a.php")
+        let existingWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { NSApp.windows.filter { !existingWindows.contains(ObjectIdentifier($0)) }.forEach { $0.close() } }
+        await view.open(file)
+        XCTAssertTrue(NSApp.windows.allSatisfy { existingWindows.contains(ObjectIdentifier($0)) }, "Review should stay inline")
+        var focusChanges: [Bool] = []
+        view.onFocusChange = { focusChanges.append($0) }
+        await view.focus(file)
+        view.leaveFocus()
+        XCTAssertEqual(focusChanges, [true, false])
+        XCTAssertTrue(NSApp.windows.allSatisfy { existingWindows.contains(ObjectIdentifier($0)) })
+        var edited: String?
+        view.onEdit = { edited = $0 }
+        view.edit(file)
+        XCTAssertEqual(edited, try XCTUnwrap(rec(m, id)).worktreePath + "/a.php")
+        XCTAssertEqual(view.files, [file])
+        XCTAssertEqual(rec(m, id)?.status, .doneUnreviewed)
+        await view.keep(file)
+        XCTAssertTrue(view.files.isEmpty)
     }
 
     func testCommitAndMergeLocally() async throws {

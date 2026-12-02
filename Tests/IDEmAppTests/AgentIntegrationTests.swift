@@ -17,12 +17,12 @@ final class AgentIntegrationTests: XCTestCase {
         app.enabledPlugins.remove(.agents)
         XCTAssertFalse(ProjectWindowController.agentsEnabled(settings: app, projectSettings: project))
 
-        let stripe = ToolStripe(top: [.database, .agents], bottom: [], edge: .maxX)
+        let stripe = ToolStripe(top: [.agents, .project], bottom: [], edge: .minX)
         XCTAssertFalse(stripe.isToolHidden(.agents))
         stripe.setHidden(.agents, true)
         XCTAssertTrue(stripe.isToolHidden(.agents))
-        XCTAssertFalse(stripe.isToolHidden(.database))
-        XCTAssertEqual(StatusBar.Tool.agents.anchor, .right)
+        XCTAssertFalse(stripe.isToolHidden(.project))
+        XCTAssertEqual(StatusBar.Tool.agents.anchor, .left)
         XCTAssertEqual(StatusBar.Tool.agents.shortcutHint, "⌘9")
     }
 

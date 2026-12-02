@@ -6,6 +6,9 @@ import IDEmCore
 @MainActor public final class AgentsPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, NSMenuDelegate {
     public var onOpenFile: ((String, Int) -> Void)? { didSet { detail.onOpenFile = onOpenFile } }
     public var onOpenWorktree: ((String) -> Void)? { didSet { detail.onOpenWorktree = onOpenWorktree } }
+    public var onReviewFile: ((UUID, PendingReviewFile) -> Void)?
+    public var onActivate: ((AgentSessionRecord) -> Void)?
+    private let hosted: Bool
     public var onNewSession: (() -> Void)?
     /// False when a host (the tool window dock) already shows the "Agents" title.
     public var showsTitle = true { didSet { applyTitleVisibility() } }
@@ -17,10 +20,13 @@ import IDEmCore
 
     private enum Row: Equatable {
         case header(String, Int)
+        case reviewGroup(String)
+        case file(UUID, PendingReviewFile)
         case session(AgentSessionRecord, PendingPermission?)
         var height: CGFloat {
             switch self {
             case .header: return 26
+            case .reviewGroup, .file: return 24
             case .session(_, let p): return p != nil ? SessionRowView.approvalHeight : SessionRowView.baseHeight
             }
         }
@@ -55,7 +61,8 @@ import IDEmCore
     private var observer: SessionManager.ObserverToken?
     static let throttle: TimeInterval = 0.05
 
-    public init(manager: SessionManager, settings: AppSettings) {
+    public init(manager: SessionManager, settings: AppSettings, hosted: Bool = false) {
+        self.hosted = hosted
         self.manager = manager
         self.settings = settings
         detail = SessionDetailView(manager: manager, settings: settings)
@@ -81,8 +88,8 @@ import IDEmCore
 
     /// The session whose detail is shown, if any.
     public var selectedSessionID: UUID? { selectedID }
-    var listPane: NSView { leftPane }
-    var detailPane: NSView { rightPane }
+    public var listPane: NSView { leftPane }
+    public var detailPane: NSView { rightPane }
     var isSideBySide: Bool { split.isVertical }
     var headerText: String { countsLabel.stringValue }
     var sectionTitles: [String] { rows.compactMap { if case .header(let t, _) = $0 { return t }; return nil } }
@@ -169,6 +176,11 @@ import IDEmCore
             st.setContentHuggingPriority(.defaultLow, for: .vertical); st.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         }
 
+        if hosted {
+            table.target = self
+            table.action = #selector(activateClickedRow)
+            return
+        }
         split.isVertical = true
         split.delegate = self
         split.translatesAutoresizingMaskIntoConstraints = false
@@ -188,6 +200,7 @@ import IDEmCore
 
     public override func layout() {
         super.layout()
+        guard !hosted else { return }
         let wantVertical = bounds.width >= 760
         guard bounds.width > 0, bounds.height > 0, split.isVertical != wantVertical || !didPositionSplit else { return }
         didPositionSplit = true
@@ -213,12 +226,13 @@ import IDEmCore
     // MARK: Selection
 
     public func select(_ id: UUID) {
-        guard manager.sessions.contains(where: { $0.id == id }) else { return }
+        guard let record = manager.sessions.first(where: { $0.id == id }) else { return }
         if filter == .active, manager.sessions.first(where: { $0.id == id })?.status == .done { filter = .all }
         if filter == .done, manager.sessions.first(where: { $0.id == id })?.status != .done { filter = .all }
         selectedID = id
         manager.markRead(id)
         detail.show(id)
+        onActivate?(record)
         refreshRows(force: true)
     }
 
@@ -277,7 +291,17 @@ import IDEmCore
             let recs = manager.sessions.filter { statuses.contains($0.status) }.sorted { $0.lastActivity > $1.lastActivity }
             if recs.isEmpty { continue }
             out.append(.header(title, recs.count))
-            out.append(contentsOf: recs.map { .session($0, pending($0)) })
+            for record in recs {
+                out.append(.session(record, pending(record)))
+                guard record.id == selectedID else { continue }
+                let files = manager.pendingFiles(record.id)
+                for lastTurn in [true, false] {
+                    let group = files.filter { $0.isLastTurn == lastTurn }
+                    guard !group.isEmpty else { continue }
+                    out.append(.reviewGroup(lastTurn ? "Last turn" : "Earlier · needs review"))
+                    out.append(contentsOf: group.map { .file(record.id, $0) })
+                }
+            }
         }
         return out
     }
@@ -294,6 +318,8 @@ import IDEmCore
         if new == rows, !force { return }
         let sameShape = new.count == rows.count && zip(new, rows).allSatisfy { a, b in
             switch (a, b) {
+            case (.reviewGroup(let x), .reviewGroup(let y)): return x == y
+            case (.file(let x, let f), .file(let y, let g)): return x == y && f.path == g.path
             case (.header(let x, _), .header(let y, _)): return x == y
             case (.session(let x, let p), .session(let y, let q)): return x.id == y.id && (p != nil) == (q != nil)
             default: return false
@@ -338,6 +364,18 @@ import IDEmCore
                 l.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -3),
             ])
             return v
+        case .reviewGroup(let title):
+            let label = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
+            label.stringValue = title
+            return childCell(label, inset: 30)
+        case .file(_, let file):
+            let button = NSButton(title: file.path, target: self, action: #selector(openReviewFile(_:)))
+            button.isBordered = false
+            button.alignment = .left
+            button.font = .systemFont(ofSize: 12)
+            button.cell?.lineBreakMode = .byTruncatingMiddle
+            button.toolTip = file.path
+            return childCell(button, inset: 42)
         case .session(let r, let p):
             let v = (tableView.makeView(withIdentifier: .init("row"), owner: nil) as? SessionRowView) ?? {
                 let n = SessionRowView(); n.identifier = .init("row"); return n
@@ -350,6 +388,29 @@ import IDEmCore
             }
             return v
         }
+    }
+
+    private func childCell(_ content: NSView, inset: CGFloat) -> NSView {
+        let cell = NSTableCellView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: inset),
+            content.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8),
+            content.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
+    }
+
+    @objc private func openReviewFile(_ sender: NSButton) {
+        let i = table.row(for: sender)
+        guard rows.indices.contains(i), case .file(let id, let file) = rows[i] else { return }
+        onReviewFile?(id, file)
+    }
+
+    @objc private func activateClickedRow() {
+        let i = table.clickedRow
+        if rows.indices.contains(i), case .session(let r, _) = rows[i], selectedID == r.id { onActivate?(r) }
     }
 
     public func tableViewSelectionDidChange(_ notification: Notification) {
