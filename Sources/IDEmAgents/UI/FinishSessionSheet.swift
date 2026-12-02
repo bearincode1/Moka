@@ -14,6 +14,9 @@ public final class FinishSessionSheet: NSObject {
     private let manager: SessionManager
     private let sessionID: UUID
     private let finisher: Finisher
+    private let defaultAction: String
+    private var userChose = false
+    private var removeTouched = false
     private let panel: NSPanel
     private let requestRadio = NSButton(radioButtonWithTitle: "Push & open pull/merge request", target: nil, action: nil)
     private let mergeRadio = NSButton(radioButtonWithTitle: "Merge locally", target: nil, action: nil)
@@ -31,8 +34,9 @@ public final class FinishSessionSheet: NSObject {
     public private(set) var hasUncommitted = false
     public private(set) var requestAvailable = true
 
-    public init(manager: SessionManager, sessionID: UUID, mainWorktree: String, backend: ReviewBackend? = nil) {
-        self.manager = manager; self.sessionID = sessionID
+    public init(manager: SessionManager, sessionID: UUID, mainWorktree: String, backend: ReviewBackend? = nil,
+                defaultAction: String = "mr") {
+        self.manager = manager; self.sessionID = sessionID; self.defaultAction = defaultAction
         finisher = Finisher(manager: manager, mainWorktree: mainWorktree, backend: backend)
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 540), styleMask: [.titled], backing: .buffered, defer: false)
         finishButton = FlatButton(title: "Finish", style: .primary, target: nil, action: nil)
@@ -47,6 +51,19 @@ public final class FinishSessionSheet: NSObject {
     private var record: AgentSessionRecord? { manager.sessions.first { $0.id == sessionID } }
 
     // MARK: Pure helpers
+
+    public enum Option: Equatable { case request, merge, discard }
+
+    /// Initial radio: the "default finish action" setting, falling back to merge when no request can be opened.
+    public static func defaultOption(setting: String, requestAvailable: Bool) -> Option {
+        (setting == "merge" || !requestAvailable) ? .merge : .request
+    }
+
+    private func select(_ o: Option) {
+        requestRadio.state = o == .request ? .on : .off
+        mergeRadio.state = o == .merge ? .on : .off
+        discardRadio.state = o == .discard ? .on : .off
+    }
 
     /// Pull/merge request body: the agent's last message plus a signature line.
     public static func defaultBody(lastAgentMessage: String?, agentName: String) -> String {
@@ -87,7 +104,7 @@ public final class FinishSessionSheet: NSObject {
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         errorLabel.font = .systemFont(ofSize: 12); errorLabel.textColor = .systemRed
         errorLabel.isSelectable = true
-        removeCheck.target = self
+        removeCheck.target = self; removeCheck.action = #selector(removeToggled)
         finishButton.target = self; finishButton.action = #selector(finishTapped)
         cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
         finishButton.keyEquivalent = "\r"; cancelButton.keyEquivalent = "\u{1b}"
@@ -126,37 +143,43 @@ public final class FinishSessionSheet: NSObject {
         for item in manager.transcript(sessionID).items.reversed() { if case .agent(_, let t) = item { last = t; break } }
         bodyView.string = Self.defaultBody(lastAgentMessage: last, agentName: agent)
         commitField.stringValue = rec.title
+        select(Self.defaultOption(setting: defaultAction, requestAvailable: true))
+        commitLabel.isHidden = true; commitField.isHidden = true
+        applyOption(resetRemove: true)
         Task {
             hasUncommitted = !((try? await GitOperations(root: rec.worktreePath).status()) ?? []).isEmpty
             requestAvailable = await finisher.baseIsBranch(rec)
             commitLabel.isHidden = !hasUncommitted; commitField.isHidden = !hasUncommitted
             if !requestAvailable {
-                requestRadio.state = .off; discardRadio.state = .off
                 note.stringValue = "The session was started from a commit, not a branch, so a pull/merge request has no target branch."
                 requestRadio.isEnabled = false
-                mergeRadio.state = .on
+                if requestRadio.state == .on { select(.merge) }
             } else {
                 note.stringValue = "Target: \(rec.baseBranch)"
-                requestRadio.state = .on
+                if !userChose { select(Self.defaultOption(setting: defaultAction, requestAvailable: true)) }
             }
-            optionChanged(nil)
+            applyOption(resetRemove: !removeTouched)
         }
-        requestRadio.state = .on
-        commitLabel.isHidden = true; commitField.isHidden = true
-        optionChanged(nil)
     }
+
+    @objc private func removeToggled(_ sender: Any?) { removeTouched = true }
 
     @objc private func optionChanged(_ sender: Any? = nil) {
         // The radios live in different stack views, so AppKit does not group them: keep them exclusive here.
-        if let r = sender as? NSButton, [requestRadio, mergeRadio, discardRadio].contains(r) {
-            for o in [requestRadio, mergeRadio, discardRadio] { o.state = o === r ? .on : .off }
-        } else if sender is NSPopUpButton { requestRadio.state = .off; discardRadio.state = .off; mergeRadio.state = .on }
+        if let r = sender as? NSButton, r === requestRadio { select(.request); userChose = true }
+        else if let r = sender as? NSButton, r === mergeRadio { select(.merge); userChose = true }
+        else if let r = sender as? NSButton, r === discardRadio { select(.discard); userChose = true }
+        else if sender is NSPopUpButton { select(.merge); userChose = true; applyOption(resetRemove: false); return }
+        applyOption(resetRemove: true)
+    }
+
+    private func applyOption(resetRemove: Bool) {
         let req = requestRadio.state == .on
         titleField.isEnabled = req; bodyView.isEditable = req
         strategyPopup.isEnabled = mergeRadio.state == .on
-        removeCheck.state = req ? .off : .on
-        removeCheck.isEnabled = discardRadio.state != .on
         if discardRadio.state == .on { removeCheck.state = .on }
+        else if resetRemove && !removeTouched { removeCheck.state = req ? .off : .on }
+        removeCheck.isEnabled = discardRadio.state != .on
         finishButton.title = discardRadio.state == .on ? "Discard" : (req ? "Push & Open" : "Merge")
     }
 

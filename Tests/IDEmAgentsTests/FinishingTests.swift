@@ -101,7 +101,9 @@ final class FinishingTests: XCTestCase {
         let state = try await f.run(id, .mergeLocally(strategy: .merge), removeWorktree: true)
         XCTAssertEqual(state, .merged)
         XCTAssertTrue(FileManager.default.fileExists(atPath: repo + "/a.php"))
-        XCTAssertNil(rec(m, id))   // removed with its worktree
+        XCTAssertEqual(rec(m, id)?.finish, .merged)   // the record stays as history
+        XCTAssertEqual(rec(m, id)?.status, .done)
+        XCTAssertEqual(rec(m, id)?.worktreeRemoved, true)
         XCTAssertFalse(FileManager.default.fileExists(atPath: wt))
         let v2 = try await git(["branch", "--list", "agent/add-a-file"])
         XCTAssertFalse(v2.contains("agent/"))
@@ -200,16 +202,65 @@ final class FinishingTests: XCTestCase {
         XCTAssertEqual(rec(m, id)?.status, .done)
     }
 
-    func testPushWithRemoveWorktreeKeepsBranch() async throws {
+    func testPushWithRemoveWorktreeKeepsBranchAndRecord() async throws {
         let bare = tempRoot + "/origin.git"
         _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
         _ = try await git(["remote", "add", "origin", bare])
         let m = try manager(); let id = try await session(m)
+        let wt = try XCTUnwrap(rec(m, id)).worktreePath
         let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
         try await f.commitPending(id, message: "x")
         _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: true)
-        let v9 = try await git(["branch", "--list", "agent/add-a-file"])
-        XCTAssertTrue(v9.contains("agent/add-a-file"))
+        let branches = try await git(["branch", "--list", "agent/add-a-file"])
+        XCTAssertTrue(branches.contains("agent/add-a-file"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: wt))
+        XCTAssertEqual(rec(m, id)?.finish, .mrOpened("https://example.com/pr/1"))
+        XCTAssertEqual(rec(m, id)?.worktreeRemoved, true)
+    }
+
+    func testMergeRefusesDetachedProjectRoot() async throws {
+        let m = try manager(); let id = try await session(m)
+        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        try await f.commitPending(id, message: "x")
+        _ = try await git(["checkout", "--detach"])
+        do { _ = try await f.run(id, .mergeLocally(strategy: .merge), removeWorktree: false); XCTFail("should throw") }
+        catch { XCTAssertTrue("\(error.localizedDescription)".contains("detached"), "\(error)") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: repo + "/a.php"))
+    }
+
+    func testMergeWithRemoteBaseComparesAgainstLocalBranch() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        _ = try await git(["push", "-u", "origin", "main"])
+        let m = try manager(); let id = try await session(m)
+        m.setBaseBranchForTesting(id, "origin/main")
+        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        try await f.commitPending(id, message: "x")
+        _ = try await git(["checkout", "-b", "other"])
+        do { _ = try await f.run(id, .mergeLocally(strategy: .merge), removeWorktree: false); XCTFail("should throw") } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: repo + "/a.php"))
+        _ = try await git(["checkout", "main"])
+        let state = try await f.run(id, .mergeLocally(strategy: .merge), removeWorktree: false)
+        XCTAssertEqual(state, .merged)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: repo + "/a.php"))
+    }
+
+    func testMergeWithShaBaseIsRefused() async throws {
+        let m = try manager(); let id = try await session(m)
+        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        try await f.commitPending(id, message: "x")
+        let sha = try await git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        m.setBaseBranchForTesting(id, sha)
+        do { _ = try await f.run(id, .mergeLocally(strategy: .merge), removeWorktree: false); XCTFail("should throw") } catch {}
+        XCTAssertEqual(rec(m, id)?.finish, FinishState.none)
+    }
+
+    func testDefaultOptionSelection() {
+        XCTAssertEqual(FinishSessionSheet.defaultOption(setting: "mr", requestAvailable: true), .request)
+        XCTAssertEqual(FinishSessionSheet.defaultOption(setting: "merge", requestAvailable: true), .merge)
+        XCTAssertEqual(FinishSessionSheet.defaultOption(setting: "mr", requestAvailable: false), .merge)
+        XCTAssertEqual(FinishSessionSheet.defaultOption(setting: "garbage", requestAvailable: true), .request)
     }
 
     func testPushWithShaBaseThrows() async throws {

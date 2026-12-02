@@ -558,23 +558,34 @@ public final class SessionManager {
 
     func setBaseBranchForTesting(_ id: UUID, _ base: String) { mutate(id, save: true) { $0.baseBranch = base } }
 
+    /// Removes the worktree (and per `branch` the session branch) but keeps the record as history.
+    public func removeWorktree(_ id: UUID, branch: BranchDisposal) async throws {
+        guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        stop(id)
+        try await removeWorktreeAndBranch(rec, branch)
+        mutate(id, save: true) { $0.worktreeGone = true }
+    }
+
+    private func removeWorktreeAndBranch(_ rec: AgentSessionRecord, _ branch: BranchDisposal) async throws {
+        guard rec.worktreePath != projectRoot, !rec.worktreeRemoved else { return }
+        if let repo = await GitRepository.discover(path: projectRoot) {
+            try? await repo.removeWorktree(path: rec.worktreePath, force: true)
+            try? await repo.prune()
+        }
+        if FileManager.default.fileExists(atPath: rec.worktreePath) {
+            throw SessionManagerError.failed("Could not remove worktree \(rec.worktreePath)")
+        }
+        switch branch {
+        case .keep: break
+        case .deleteIfMerged: try? await GitOperations(root: projectRoot).deleteBranch(name: rec.branch, force: false)
+        case .force: try? await GitOperations(root: projectRoot).deleteBranch(name: rec.branch, force: true)
+        }
+    }
+
     public func delete(_ id: UUID, removeWorktree: Bool, branch: BranchDisposal = .force) async throws {
         guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
         stop(id)
-        if removeWorktree, rec.worktreePath != projectRoot {
-            if let repo = await GitRepository.discover(path: projectRoot) {
-                try? await repo.removeWorktree(path: rec.worktreePath, force: true)
-                try? await repo.prune()
-            }
-            if FileManager.default.fileExists(atPath: rec.worktreePath) {
-                throw SessionManagerError.failed("Could not remove worktree \(rec.worktreePath)")
-            }
-            switch branch {
-            case .keep: break
-            case .deleteIfMerged: try? await GitOperations(root: projectRoot).deleteBranch(name: rec.branch, force: false)
-            case .force: try? await GitOperations(root: projectRoot).deleteBranch(name: rec.branch, force: true)
-            }
-        }
+        if removeWorktree { try await removeWorktreeAndBranch(rec, branch) }
         sessions.removeAll { $0.id == id }
         runtimes[id] = nil
         waiting.removeAll { $0 == id }
@@ -601,7 +612,7 @@ public final class SessionManager {
     }
 
     public func refreshDiffStat(_ id: UUID) async {
-        guard let rec = sessions.first(where: { $0.id == id }) else { return }
+        guard let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
         var added = 0, removed = 0, files = 0
         if let out = try? await Shell.output("git", ["diff", "--numstat", await mergeBase(rec) ?? rec.baseBranch], cwd: rec.worktreePath) {
             for line in out.split(separator: "\n") {

@@ -357,7 +357,8 @@ extension ProjectWindowController {
 
     func presentFinishSession(_ id: UUID) {
         guard let m = agentManager, let window else { return }
-        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: project.rootPath)
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: project.rootPath,
+                                     defaultAction: settings.defaultFinishAction)
         sheet.onFinished = { [weak self] _ in
             guard let self, let repo = self.repository else { return }
             Task { @MainActor in self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }

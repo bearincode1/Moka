@@ -35,6 +35,9 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var reviewed: Bool
     public var interrupted: Bool
     public var diffStat: DiffStat?
+    /// Set once the worktree was removed after finishing (the record stays as history). Optional so older stores decode.
+    var worktreeGone: Bool?
+    public var worktreeRemoved: Bool { worktreeGone ?? false }
 
     public init(id: UUID = UUID(), title: String, profileID: String, worktreePath: String, branch: String,
                 baseBranch: String, createdAt: Date = Date(),

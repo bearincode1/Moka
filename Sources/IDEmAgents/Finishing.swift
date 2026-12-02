@@ -101,19 +101,21 @@ public struct Finisher {
     }
 
     public func run(_ id: UUID, _ action: FinishAction, removeWorktree: Bool) async throws -> FinishState {
-        let rec = try record(id)
+        var rec = try record(id)
+        if case .discard = action {} else { rec = try await stopIfRunning(id) }
         switch action {
         case .pushAndOpenRequest(let title, let body):
             let url = try await pushAndOpen(rec, title: title, body: body)
             manager.markFinished(id, .mrOpened(url))
-            if removeWorktree { try await manager.delete(id, removeWorktree: true, branch: .keep) }
+            if removeWorktree { try await manager.removeWorktree(id, branch: .keep) }   // the branch is pushed and the MR needs it
             return .mrOpened(url)
         case .mergeLocally(let strategy):
             try await merge(rec, strategy)
             manager.markFinished(id, .merged)
             if removeWorktree {
-                // A squash or cherry-pick leaves the branch "unmerged" for git, though its content is in the base.
-                try await manager.delete(id, removeWorktree: true, branch: strategy == .merge ? .deleteIfMerged : .force)
+                // Squash and cherry-pick deliberately force-delete the branch: `git branch -d` always refuses after them
+                // (the commits are not ancestors of the base), yet this only runs after the merge succeeded.
+                try await manager.removeWorktree(id, branch: strategy == .merge ? .deleteIfMerged : .force)
             }
             return .merged
         case .discard:
@@ -121,6 +123,21 @@ public struct Finisher {
             try await manager.delete(id, removeWorktree: true, branch: .force)
             return .discarded
         }
+    }
+
+    /// A turn that is still running would race with finishing: stop the agent first and wait for it to settle.
+    private func stopIfRunning(_ id: UUID) async throws -> AgentSessionRecord {
+        var rec = try record(id)
+        if rec.status.isActive {
+            manager.stop(id)
+            let end = Date().addingTimeInterval(5)
+            while (manager.sessions.first { $0.id == id }?.status.isActive ?? false), Date() < end {
+                try await Task.sleep(nanoseconds: 25_000_000)
+            }
+            rec = try record(id)
+            if rec.status.isActive { throw fail("The agent is still running. Stop it before finishing the session.") }
+        }
+        return rec
     }
 
     // MARK: Push + request
@@ -153,8 +170,14 @@ public struct Finisher {
         if !(try await main.status()).isEmpty {
             throw fail("The project has uncommitted changes. Commit or stash them before merging.")
         }
-        if await main.refExists("refs/heads/\(rec.baseBranch)"), let cur = await main.currentBranch(), cur != rec.baseBranch {
-            throw fail("The project is on '\(cur)', but the session is based on '\(rec.baseBranch)'. Check out '\(rec.baseBranch)' first.")
+        guard let target = await localTargetBranch(rec, main) else {
+            throw fail("The session was started from a commit, not a branch, so there is no branch to merge into.")
+        }
+        guard let cur = await main.currentBranch() else {
+            throw fail("The project has a detached HEAD. Check out '\(target)' before merging.")
+        }
+        if cur != target {
+            throw fail("The project is on '\(cur)', but the session is based on '\(target)'. Check out '\(target)' first.")
         }
         switch strategy {
         case .merge:
@@ -167,5 +190,15 @@ public struct Finisher {
             let n = try await main.run(["rev-list", "--count", "\(base)..\(rec.branch)"]).trimmingCharacters(in: .whitespacesAndNewlines)
             if (Int(n) ?? 0) > 0 { try await main.run(["cherry-pick", "\(base)..\(rec.branch)"]) }
         }
+    }
+
+    /// The local branch a merge must land on: the base itself, or for `remote/X` the local `X`; nil for a SHA.
+    private func localTargetBranch(_ rec: AgentSessionRecord, _ main: GitOperations) async -> String? {
+        let b = rec.baseBranch
+        if await main.refExists("refs/heads/\(b)") { return b }
+        if await main.refExists("refs/remotes/\(b)"), let slash = b.firstIndex(of: "/") {
+            return String(b[b.index(after: slash)...])
+        }
+        return nil
     }
 }

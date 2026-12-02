@@ -213,7 +213,8 @@ import IDEmCore
         }
         reviewButton.invalidateIntrinsicContentSize()
         reviewButton.needsDisplay = true
-        reviewButton.isEnabled = rec.diffStat.map { $0.files > 0 } ?? true
+        reviewButton.isEnabled = !rec.worktreeRemoved && (rec.diffStat.map { $0.files > 0 } ?? true)
+        worktreeButton.isEnabled = !rec.worktreeRemoved
         stopButton.isEnabled = rec.status.isActive
         finishButton.isEnabled = rec.finish == .none || rec.status != .done
         let active = rec.status.isActive
