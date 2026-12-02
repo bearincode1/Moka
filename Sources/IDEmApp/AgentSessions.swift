@@ -178,7 +178,7 @@ extension ProjectWindowController {
         AgentCenter.shared.register(self)
         for r in m.sessions { agentStatuses[r.id] = r.status }
         if settings.resumeAgentsOnOpen {
-            for r in m.sessions where r.interrupted { Task { try? await m.resume(r.id) } }
+            for r in m.sessions where r.interrupted && !r.worktreeRemoved { Task { try? await m.resume(r.id) } }
         }
         updateAgentsStripe()
         return m

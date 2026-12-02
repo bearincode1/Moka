@@ -256,6 +256,38 @@ final class FinishingTests: XCTestCase {
         XCTAssertEqual(rec(m, id)?.finish, FinishState.none)
     }
 
+    func testSendAndResumeOnRemovedWorktreeDoNotLaunchAgent() async throws {
+        let m = try manager(); let id = try await session(m)
+        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        try await f.commitPending(id, message: "x")
+        _ = try await f.run(id, .mergeLocally(strategy: .merge), removeWorktree: true)
+        let before = m.transcript(id).items.count
+        await m.send(id, prompt: "more", attachments: [])
+        XCTAssertEqual(rec(m, id)?.status, .done)
+        XCTAssertEqual(m.queuedCount(id), 0)
+        XCTAssertFalse(m.isConnecting(id))
+        let items = m.transcript(id).items
+        XCTAssertEqual(items.count, before + 1)
+        if case .error(_, let t)? = items.last { XCTAssertTrue(t.contains("worktree was removed")) } else { XCTFail("expected error item") }
+        do { try await m.resume(id); XCTFail("should throw") } catch {}
+        XCTAssertFalse(m.isConnecting(id))
+        XCTAssertEqual(rec(m, id)?.status, .done)
+    }
+
+    func testDiscardOfRemovedSessionStillDeletesBranch() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        let m = try manager(); let id = try await session(m)
+        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        try await f.commitPending(id, message: "x")
+        _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: true)   // keeps the branch
+        _ = try await f.run(id, .discard, removeWorktree: true)
+        let b = try await git(["branch", "--list", "agent/add-a-file"])
+        XCTAssertFalse(b.contains("agent/"))
+        XCTAssertNil(rec(m, id))
+    }
+
     func testDefaultOptionSelection() {
         XCTAssertEqual(FinishSessionSheet.defaultOption(setting: "mr", requestAvailable: true), .request)
         XCTAssertEqual(FinishSessionSheet.defaultOption(setting: "merge", requestAvailable: true), .merge)

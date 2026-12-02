@@ -216,12 +216,16 @@ public final class SessionManager {
     // MARK: Turns and queue
 
     public func send(_ id: UUID, prompt: String, attachments: [ContentBlock]) async {
-        guard sessions.contains(where: { $0.id == id }), !isShutDown else { return }
+        guard let rec = sessions.first(where: { $0.id == id }), !isShutDown else { return }
+        if rec.worktreeRemoved {
+            record(id, .error(text: "This session's worktree was removed; start a new session to continue."))
+            return
+        }
         enqueue(id, prompt: prompt, attachments: attachments)
     }
 
     private func enqueue(_ id: UUID, prompt: String, attachments: [ContentBlock]) {
-        guard let rt = runtimes[id] else { return }
+        guard let rt = runtimes[id], sessions.first(where: { $0.id == id })?.worktreeRemoved != true else { return }
         let names = attachments.map(Self.attachmentName)
         record(id, .user(text: prompt, attachments: names))
         rt.queued.append(PendingTurn(text: prompt, attachments: attachments))
@@ -405,6 +409,7 @@ public final class SessionManager {
 
     public func resume(_ id: UUID) async throws {
         guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        if rec.worktreeRemoved { throw SessionManagerError.failed("This session's worktree was removed; start a new session to continue.") }
         mutate(id, save: true) { $0.interrupted = false }
         if rt.client != nil || rt.turnActive { return }
         let hadSession = rec.agentSessionID != nil
@@ -567,19 +572,21 @@ public final class SessionManager {
     }
 
     private func removeWorktreeAndBranch(_ rec: AgentSessionRecord, _ branch: BranchDisposal) async throws {
-        guard rec.worktreePath != projectRoot, !rec.worktreeRemoved else { return }
-        if let repo = await GitRepository.discover(path: projectRoot) {
-            try? await repo.removeWorktree(path: rec.worktreePath, force: true)
-            try? await repo.prune()
+        guard rec.worktreePath != projectRoot else { return }
+        if !rec.worktreeRemoved {
+            if let repo = await GitRepository.discover(path: projectRoot) {
+                try? await repo.removeWorktree(path: rec.worktreePath, force: true)
+                try? await repo.prune()
+            }
+            if FileManager.default.fileExists(atPath: rec.worktreePath) {
+                throw SessionManagerError.failed("Could not remove worktree \(rec.worktreePath)")
+            }
         }
-        if FileManager.default.fileExists(atPath: rec.worktreePath) {
-            throw SessionManagerError.failed("Could not remove worktree \(rec.worktreePath)")
-        }
-        switch branch {
-        case .keep: break
-        case .deleteIfMerged: try? await GitOperations(root: projectRoot).deleteBranch(name: rec.branch, force: false)
-        case .force: try? await GitOperations(root: projectRoot).deleteBranch(name: rec.branch, force: true)
-        }
+        // The worktree is gone by now: a failing branch deletion is reported in the transcript, not thrown.
+        let ops = GitOperations(root: projectRoot)
+        guard branch != .keep, await ops.refExists("refs/heads/\(rec.branch)") else { return }
+        do { try await ops.deleteBranch(name: rec.branch, force: branch == .force) }
+        catch { record(rec.id, .error(text: "Could not delete branch \(rec.branch): \(error.localizedDescription)")) }
     }
 
     public func delete(_ id: UUID, removeWorktree: Bool, branch: BranchDisposal = .force) async throws {

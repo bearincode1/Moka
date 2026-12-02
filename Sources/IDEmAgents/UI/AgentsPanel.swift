@@ -383,7 +383,7 @@ import IDEmCore
         menu.addItem(.separator())
         add("Stop", #selector(menuStop(_:)), enabled: r.status.isActive)
         add("Mark as Done", #selector(menuDone(_:)), enabled: r.status != .done)
-        add("Finish…", #selector(menuFinish(_:)))
+        add("Finish…", #selector(menuFinish(_:)), enabled: !r.worktreeRemoved)
         menu.addItem(.separator())
         add("Delete", #selector(menuDelete(_:)))
     }
