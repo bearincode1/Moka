@@ -248,38 +248,6 @@ extension ProjectWindowController {
         }
         refreshEditorArea()
     }
-
-    // MARK: AI agents in the worktree terminal
-
-    @objc func launchClaudeCode(_ sender: Any?) { launchAgent("claude", install: "npm install -g @anthropic-ai/claude-code") }
-    @objc func launchCodex(_ sender: Any?) { launchAgent("codex", install: "npm install -g @openai/codex") }
-
-    private func launchAgent(_ exe: String, install: String) {
-        setBottomTool(.terminal)
-        terminalPanel.show(worktreePath: current.path)
-        if Shell.which(exe) == nil {
-            terminalPanel.runInDedicatedTab(named: exe, command: "echo '\(exe) is not installed. Install with: \(install)'")
-            return
-        }
-        terminalPanel.runInDedicatedTab(named: exe, command: exe, reuse: false)
-    }
-
-    /// Sends the current selection (or file reference) to the AI agent running in the terminal.
-    @objc func sendSelectionToAgent(_ sender: Any?) {
-        guard let doc = current.activeDocument else { return }
-        let r = doc.editor.selectedRange
-        let ref: String
-        if r.length > 0 {
-            let start = doc.text.position(ofUTF16Offset: r.location).line + 1
-            let end = doc.text.position(ofUTF16Offset: NSMaxRange(r)).line + 1
-            ref = "@\(relativePath(doc.path))#L\(start)-\(end) "
-        } else {
-            ref = "@\(relativePath(doc.path)) "
-        }
-        setBottomTool(.terminal)
-        terminalPanel.send(ref)
-        terminalPanel.focusActive()
-    }
 }
 
 extension ProjectWindowController {

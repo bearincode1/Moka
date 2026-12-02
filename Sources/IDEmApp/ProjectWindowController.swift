@@ -9,6 +9,7 @@ import IDEmTerminal
 import IDEmDatabase
 import IDEmDebug
 import IDEmReview
+import IDEmAgents
 
 /// One window per project. A project is a folder; if it is a git repository, all of its worktrees
 /// are views inside this same window (switch with ⌃⌘T or the title bar button).
@@ -41,13 +42,18 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
     let leftStripe = ToolStripe(top: [.project, .git, .review, .structure], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
-    let rightStripe = ToolStripe(top: [.database], bottom: [], edge: .maxX)
+    let rightStripe = ToolStripe(top: [.database, .agents], bottom: [], edge: .maxX)
     let structurePanel = StructurePanel()
     var terminalPanel: TerminalPanel!
     let findPanel = ResultsPanel()
     let problemsPanel = ResultsPanel()
     var gitPanel: GitToolWindow?
     var databasePanel: DatabasePanel?
+    /// Created lazily the first time the Agents tool or a new session is used (never when the plugin is disabled).
+    var agentManager: SessionManager?
+    var agentsPanel: AgentsPanel?
+    var agentObserver: SessionManager.ObserverToken?
+    var agentStatuses: [UUID: SessionStatus] = [:]
     var debugSession: DebugSession?
     var debugPanel: DebugPanel?
     /// Tool shown in the bottom dock (left/right docks have their own).
@@ -96,6 +102,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         super.init(window: window)
         window.delegate = self
         buildLayout()
+        updateAgentsStripe()
         if let frame = state.windowFrame { window.setFrame(NSRectFromString(frame), display: false) } else { window.center() }
         window.setFrameAutosaveName("")
         installMonitors()
@@ -645,6 +652,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 databasePanel = p
             }
             return databasePanel ?? NSView()
+        case .agents:
+            return makeAgentsPanel() ?? NSView()
         case .debug:
             _ = ensureDebugSession()
             return debugPanel ?? NSView()
@@ -943,6 +952,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         gitPanel?.apply(settings: s)
         databasePanel?.apply(settings: s)
         reviewPanel?.apply(settings: s)
+        agentSettingsChanged()
         updateStatusBar()
     }
 
@@ -999,6 +1009,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let ctxs = Array(contexts.values)
         let db = databasePanel
         debugSession?.stopListening()
+        shutdownAgents()
         Task {
             for c in ctxs { await c.shutdown() }
             await db?.shutdown()
@@ -1025,6 +1036,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             #selector(fileStructure(_:)), #selector(saveDocument(_:)), #selector(closeTab(_:)), #selector(compareWithWorktree(_:)),
         ]
         if let a = item.action, editorActions.contains(a) { return current?.activeDocument != nil }
+        if let enabled = agentMenuEnabled(item.action) { return enabled }
         if item.action == #selector(newWorktree(_:)) || item.action == #selector(showWorktreeSwitcher(_:)) { return repository != nil }
         if item.action == #selector(navigateBack(_:)) { return !(current?.backStack.isEmpty ?? true) }
         if item.action == #selector(navigateForward(_:)) { return !(current?.forwardStack.isEmpty ?? true) }

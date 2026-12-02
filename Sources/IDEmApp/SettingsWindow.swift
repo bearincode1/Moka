@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import IDEmCore
+import IDEmAgents
 
 @MainActor
 final class SettingsModel: ObservableObject {
@@ -15,6 +16,31 @@ final class SettingsModel: ObservableObject {
             m[exe] = Shell.which(exe) != nil
         }
         installed = m
+    }
+
+    // MARK: Agent profiles
+
+    /// Edits the profile list (copy-on-write from the built-ins).
+    func updateProfile(_ id: String, _ change: (inout AgentProfile) -> Void) {
+        var list = settings.effectiveAgentProfiles
+        guard let i = list.firstIndex(where: { $0.id == id }) else { return }
+        change(&list[i])
+        settings.agentProfiles = list
+    }
+
+    func resetProfiles() { settings.agentProfiles = nil }
+
+    /// Launches the agent and runs ACP `initialize` (15 s timeout), then stops it. Returns nil on success, else the error.
+    nonisolated static func checkProfile(_ p: AgentProfile) async -> String? {
+        let client = ACPClient(profile: p, cwd: NSHomeDirectory())
+        do {
+            try await client.start()
+            client.stop()
+            return nil
+        } catch {
+            client.stop()
+            return (error as? JSONRPCError)?.message ?? error.localizedDescription
+        }
     }
 
     func binding(_ p: PluginID) -> Binding<Bool> {
@@ -33,6 +59,7 @@ struct SettingsView: View {
             editorTab.tabItem { Label("Editor", systemImage: "textformat") }
             pluginsTab.tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
             serversTab.tabItem { Label("Language Servers", systemImage: "server.rack") }
+            AgentsSettingsView(model: model).tabItem { Label("Agents", systemImage: "sparkles") }
         }
         .padding(16)
         .frame(width: 620, height: 520)
@@ -126,6 +153,85 @@ struct SettingsView: View {
             } else {
                 Text("installed").foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+/// Settings › Agents: defaults, behaviour and the editable agent profiles.
+struct AgentsSettingsView: View {
+    @ObservedObject var model: SettingsModel
+    @State private var checking: Set<String> = []
+    @State private var results: [String: String] = [:]
+
+    var body: some View {
+        Form {
+            Section("Defaults") {
+                Picker("Default agent", selection: $model.settings.defaultAgentProfileID) {
+                    ForEach(model.settings.effectiveAgentProfiles) { Text($0.name).tag($0.id) }
+                }
+                Stepper("Run at most \(model.settings.maxConcurrentAgents) agents at once", value: $model.settings.maxConcurrentAgents, in: 1...32)
+                Toggle("Notify when a session needs me or finishes", isOn: $model.settings.agentNotifications)
+                Toggle("Resume interrupted sessions when a project opens", isOn: $model.settings.resumeAgentsOnOpen)
+                Picker("Default finish action", selection: $model.settings.defaultFinishAction) {
+                    Text("Open merge request").tag("mr")
+                    Text("Merge locally").tag("merge")
+                }
+            }
+            Section("Agent profiles") {
+                ForEach(model.settings.effectiveAgentProfiles) { p in
+                    profileEditor(p)
+                }
+                Button("Reset to built-in profiles") { model.resetProfiles() }
+                    .disabled(model.settings.agentProfiles == nil)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private func profileEditor(_ p: AgentProfile) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Name", text: Binding(get: { p.name }, set: { v in model.updateProfile(p.id) { $0.name = v } }))
+                .font(.system(size: 13, weight: .semibold))
+            TextField("Command", text: Binding(get: { p.command }, set: { v in model.updateProfile(p.id) { $0.command = v } }))
+                .font(.system(.body, design: .monospaced))
+            TextField("Arguments (space separated)", text: Binding(
+                get: { p.args.joined(separator: " ") },
+                set: { v in model.updateProfile(p.id) { $0.args = v.split(whereSeparator: \.isWhitespace).map(String.init) } }))
+                .font(.system(.body, design: .monospaced))
+            TextField("Environment (KEY=value, comma separated)", text: Binding(
+                get: { p.env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ") },
+                set: { v in
+                    model.updateProfile(p.id) { prof in
+                        var env: [String: String] = [:]
+                        for pair in v.split(separator: ",") {
+                            let kv = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                            if kv.count == 2, !kv[0].isEmpty { env[kv[0]] = kv[1] }
+                        }
+                        prof.env = env
+                    }
+                }))
+                .font(.system(.body, design: .monospaced))
+            HStack {
+                Button(checking.contains(p.id) ? "Checking…" : "Check") { check(p) }
+                    .disabled(checking.contains(p.id))
+                if let r = results[p.id] {
+                    Image(systemName: r == "OK" ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                        .foregroundStyle(r == "OK" ? .green : .red)
+                    Text(r).font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func check(_ p: AgentProfile) {
+        checking.insert(p.id)
+        results[p.id] = nil
+        Task {
+            let err = await SettingsModel.checkProfile(p)
+            results[p.id] = err ?? "OK"
+            checking.remove(p.id)
         }
     }
 }

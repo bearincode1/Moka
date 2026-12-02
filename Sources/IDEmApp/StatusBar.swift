@@ -10,7 +10,7 @@ final class StatusBar: ThemedView {
     enum Tool: String, CaseIterable {
         case project = "Project", git = "Commit", review = "Pull Requests", structure = "Structure"
         case terminal = "Terminal", find = "Find", problems = "Problems", tests = "Run", debug = "Debug"
-        case database = "Database"
+        case database = "Database", agents = "Agents"
     }
 
     var onTool: ((Tool) -> Void)?

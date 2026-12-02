@@ -69,7 +69,7 @@ public final class SessionManager {
     private let store: SessionStore
     private let settings: AppSettings
     private let projectSettings: ProjectSettings
-    private let profiles: [AgentProfile]
+    private var profiles: [AgentProfile]
     private var runtimes: [UUID: Runtime] = [:]
     private var waiting: [UUID] = []
     private var isShutDown = false
@@ -109,6 +109,11 @@ public final class SessionManager {
 
     /// Number of prompts waiting behind the running turn (the last that many user items of the transcript).
     public func queuedCount(_ id: UUID) -> Int { runtimes[id]?.queued.count ?? 0 }
+
+    /// Registers an extra profile after creation (automation harness / tests).
+    public func addProfile(_ p: AgentProfile) {
+        if let i = profiles.firstIndex(where: { $0.id == p.id }) { profiles[i] = p } else { profiles.append(p) }
+    }
 
     /// The agent's profile for a profile id (nil when it is no longer configured).
     public func profile(_ id: String) -> AgentProfile? { profiles.first { $0.id == id } }

@@ -75,6 +75,8 @@ import IDEmCore
 
     // MARK: Test / host accessors
 
+    /// The session whose detail is shown, if any.
+    public var selectedSessionID: UUID? { selectedID }
     var listPane: NSView { leftPane }
     var detailPane: NSView { rightPane }
     var isSideBySide: Bool { split.isVertical }

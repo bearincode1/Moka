@@ -10,6 +10,7 @@ import IDEmCore
 ///   type <text>                insert text in the focused text view
 ///   key <chars> [cmd,shift,…]  synthesize a key press in the key window
 ///   eval-state <name>          dump a JSON-ish state summary to <name>.txt
+///   agents open | new-fake <scenario> | snapshot   Agents tool (new-fake needs env IDEM_FAKE_AGENT)
 @MainActor
 final class AutomationHarness {
     static var shared: AutomationHarness?
@@ -149,6 +150,8 @@ final class AutomationHarness {
             }
         case "eval-state": dumpState(name: arg)
         case "quit": NSApp.terminate(nil)
+        case "agents":
+            NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first?.runAgentsAutomation(arg, dir: dir)
         case "db":
             if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first,
                let panel = c.databasePanel, let id = panel.connectionIDs.first {

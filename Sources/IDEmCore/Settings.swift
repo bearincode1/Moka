@@ -95,6 +95,16 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var resumeAgentsOnOpen: Bool = false
     public var agentNotifications: Bool = true
     public var defaultFinishAction: String = "mr"
+    /// User-edited agent profiles; nil means the built-ins.
+    public var agentProfiles: [AgentProfile]? = nil
+    /// Set once the Agents plugin has been switched on by default for a settings file that predates it.
+    public var agentsPluginMigrated: Bool = true
+
+    /// Profiles in effect: the edited list, or the built-ins.
+    public var effectiveAgentProfiles: [AgentProfile] {
+        if let p = agentProfiles, !p.isEmpty { return p }
+        return AgentProfile.builtIns
+    }
 
     public init() {}
 
@@ -125,6 +135,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         resumeAgentsOnOpen = (try? c.decode(Bool.self, forKey: .resumeAgentsOnOpen)) ?? d.resumeAgentsOnOpen
         agentNotifications = (try? c.decode(Bool.self, forKey: .agentNotifications)) ?? d.agentNotifications
         defaultFinishAction = (try? c.decode(String.self, forKey: .defaultFinishAction)) ?? d.defaultFinishAction
+        agentProfiles = try? c.decode([AgentProfile].self, forKey: .agentProfiles)
+        agentsPluginMigrated = (try? c.decode(Bool.self, forKey: .agentsPluginMigrated)) ?? false
+        if !agentsPluginMigrated { enabledPlugins.insert(.agents); agentsPluginMigrated = true }   // new default-on plugin
     }
     private static func makeDefault() -> AppSettings { AppSettings() }
 }

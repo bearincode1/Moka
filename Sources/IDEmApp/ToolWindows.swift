@@ -9,7 +9,7 @@ extension StatusBar.Tool {
     var anchor: ToolAnchor {
         switch self {
         case .project, .git, .review, .structure: return .left
-        case .database: return .right
+        case .database, .agents: return .right
         default: return .bottom
         }
     }
@@ -26,6 +26,7 @@ extension StatusBar.Tool {
         case .tests: return "play.circle"
         case .debug: return "ladybug"
         case .database: return "cylinder"
+        case .agents: return "sparkles"
         }
     }
 
@@ -41,6 +42,7 @@ extension StatusBar.Tool {
         case .tests: return "⌘4"
         case .debug: return "⌘5"
         case .database: return "⌘8"
+        case .agents: return "⌘9"
         }
     }
 }
@@ -50,6 +52,8 @@ extension StatusBar.Tool {
 final class StripeButton: NSButton {
     let tool: StatusBar.Tool
     var isActiveTool = false { didSet { needsDisplay = true } }
+    /// Count shown as a small red badge (e.g. agent sessions waiting for the user); 0 hides it.
+    var badge = 0 { didSet { needsDisplay = true } }
     private var hovering = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
 
@@ -84,6 +88,16 @@ final class StripeButton: NSButton {
         }
         contentTintColor = isActiveTool ? t.text : t.secondaryText
         super.draw(dirtyRect)
+        if badge > 0 {
+            let text = badge > 9 ? "9+" : "\(badge)"
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: NSColor.white]
+            let size = (text as NSString).size(withAttributes: attrs)
+            let w = max(13, size.width + 7)
+            let r = NSRect(x: bounds.maxX - w - 1, y: bounds.maxY - 14, width: w, height: 13)
+            NSColor.systemRed.setFill()
+            NSBezierPath(roundedRect: r, xRadius: 6.5, yRadius: 6.5).fill()
+            (text as NSString).draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), withAttributes: attrs)
+        }
     }
 }
 
@@ -125,6 +139,10 @@ final class ToolStripe: ThemedView {
     func setActive(_ active: Set<StatusBar.Tool>) {
         for (t, b) in buttons { b.isActiveTool = active.contains(t) }
     }
+
+    func setHidden(_ tool: StatusBar.Tool, _ hidden: Bool) { buttons[tool]?.isHidden = hidden }
+    func isToolHidden(_ tool: StatusBar.Tool) -> Bool { buttons[tool]?.isHidden ?? true }
+    func setBadge(_ tool: StatusBar.Tool, _ n: Int) { buttons[tool]?.badge = n }
 }
 
 // MARK: - Dock (tool window frame with header)

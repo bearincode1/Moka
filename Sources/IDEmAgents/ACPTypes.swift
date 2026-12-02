@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ContentBlock {
+public enum ContentBlock: Hashable {
     case text(String)
     case resourceLink(uri: String, name: String)
     case resource(uri: String, text: String, mimeType: String?)

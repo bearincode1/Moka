@@ -1,0 +1,87 @@
+import XCTest
+import AppKit
+@testable import IDEmApp
+import IDEmCore
+import IDEmAgents
+
+@MainActor
+final class AgentIntegrationTests: XCTestCase {
+    func testPluginDisabledHidesAgents() {
+        var app = AppSettings()
+        var project = ProjectSettings()
+        XCTAssertTrue(ProjectWindowController.agentsEnabled(settings: app, projectSettings: project))
+
+        project.disabledPlugins = [.agents]
+        XCTAssertFalse(ProjectWindowController.agentsEnabled(settings: app, projectSettings: project))
+        project.disabledPlugins = []
+        app.enabledPlugins.remove(.agents)
+        XCTAssertFalse(ProjectWindowController.agentsEnabled(settings: app, projectSettings: project))
+
+        let stripe = ToolStripe(top: [.database, .agents], bottom: [], edge: .maxX)
+        XCTAssertFalse(stripe.isToolHidden(.agents))
+        stripe.setHidden(.agents, true)
+        XCTAssertTrue(stripe.isToolHidden(.agents))
+        XCTAssertFalse(stripe.isToolHidden(.database))
+        XCTAssertEqual(StatusBar.Tool.agents.anchor, .right)
+        XCTAssertEqual(StatusBar.Tool.agents.shortcutHint, "⌘9")
+    }
+
+    func testDockBadgeReflectsNeedsUser() {
+        let center = AgentCenter.shared
+        let a = UUID(), b = UUID()
+        center.report(project: a, needsUser: 2)
+        center.report(project: b, needsUser: 1)
+        XCTAssertEqual(NSApplication.shared.dockTile.badgeLabel, "3")
+        center.report(project: a, needsUser: 0)
+        XCTAssertEqual(NSApplication.shared.dockTile.badgeLabel, "1")
+        center.forget(project: b)
+        XCTAssertEqual(NSApplication.shared.dockTile.badgeLabel ?? "", "")
+        XCTAssertEqual(AgentCenter.badgeLabel(total: 0), "")
+    }
+
+    func testNotificationPolicy() {
+        XCTAssertTrue(AgentCenter.shouldNotify(.needsApproval, appActive: false, showingSession: true, enabled: true))
+        XCTAssertTrue(AgentCenter.shouldNotify(.failed, appActive: true, showingSession: false, enabled: true))
+        XCTAssertFalse(AgentCenter.shouldNotify(.doneUnreviewed, appActive: true, showingSession: true, enabled: true))
+        XCTAssertFalse(AgentCenter.shouldNotify(.working, appActive: false, showingSession: false, enabled: true))
+        XCTAssertFalse(AgentCenter.shouldNotify(.needsInput, appActive: false, showingSession: false, enabled: false))
+    }
+
+    func testOldSettingsJSONDecodesAgentProfilesToNil() throws {
+        let s = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"fontSize": 14}"#.utf8))
+        XCTAssertNil(s.agentProfiles)
+        XCTAssertEqual(s.effectiveAgentProfiles, AgentProfile.builtIns)
+        var edited = s
+        edited.agentProfiles = [AgentProfile(id: "x", name: "X", icon: "star", command: "x", args: ["--acp"], env: ["A": "1"])]
+        let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(edited))
+        XCTAssertEqual(back.agentProfiles, edited.agentProfiles)
+    }
+
+    func testOldSettingsGetAgentsPluginOnceThenRespectDisable() throws {
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"enabledPlugins":["symbolIndex"]}"#.utf8))
+        XCTAssertTrue(old.isEnabled(.agents))
+        var off = old
+        off.enabledPlugins.remove(.agents)
+        let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off))
+        XCTAssertFalse(back.isEnabled(.agents))
+    }
+
+    func testCanonicalPathMatching() {
+        let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("idem-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let file = dir + "/a.php"
+        FileManager.default.createFile(atPath: file, contents: Data())
+        let real = (file as NSString).resolvingSymlinksInPath          // /var/... vs /private/var/...
+        let viaPrivate = file.hasPrefix("/private") ? String(file.dropFirst(8)) : "/private" + file
+        XCTAssertTrue(ProjectWindowController.samePath(file, viaPrivate))
+        XCTAssertTrue(ProjectWindowController.samePath(dir + "/../" + (dir as NSString).lastPathComponent + "/a.php", real))
+        XCTAssertFalse(ProjectWindowController.samePath(file, dir + "/b.php"))
+    }
+
+    func testApprovalOptionPicking() {
+        let opts = [PermissionOption(id: "r", name: "No", kind: "reject_once"), PermissionOption(id: "a", name: "Yes", kind: "allow_once")]
+        XCTAssertEqual(AgentCenter.option(in: opts, allow: true), "a")
+        XCTAssertEqual(AgentCenter.option(in: opts, allow: false), "r")
+    }
+}

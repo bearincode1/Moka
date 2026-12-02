@@ -1,4 +1,5 @@
 import Foundation
+import IDEmCore
 
 /// Runs `op` but gives up after `seconds`; on timeout `onTimeout` runs and the error is thrown
 /// (the abandoned operation is not awaited, so a hung call cannot block the caller).

@@ -1,0 +1,62 @@
+import XCTest
+import AppKit
+@testable import IDEmAgents
+import IDEmCore
+
+@MainActor
+final class NewSessionSheetTests: XCTestCase {
+    private let claude = AgentProfile(id: "claude", name: "Claude Code", icon: "sparkles", command: "npx", args: ["-y", "x"])
+    private let codex = AgentProfile(id: "codex", name: "Codex", icon: "terminal", command: "codex-acp", args: [])
+
+    func testSheetBuildsRequest() {
+        let sel = Attachment.selection(path: "/p/app/User.php", root: "/p", text: "class User {}", startLine: 3, endLine: 9)
+        XCTAssertEqual(sel.label, "@app/User.php#L3-9")
+        let sheet = NewSessionSheet(profiles: [claude, codex], defaultProfileID: "claude", initialAttachments: [sel])
+        sheet.isInstalled = { _ in true }
+        sheet.promptText = "  Refactor this  "
+        sheet.selectProfile("codex")
+        sheet.chooseCurrentWorktree(true)
+        XCTAssertEqual(sheet.request, NewSessionRequest(prompt: "Refactor this", attachments: [sel], profileID: "codex", isolate: false, mode: nil))
+        XCTAssertTrue(sheet.isolationWarningVisible)
+        sheet.chooseCurrentWorktree(false)
+        XCTAssertEqual(sheet.request?.isolate, true)
+        XCTAssertFalse(sheet.isolationWarningVisible)
+        if case .resource(let uri, let text, _) = sel.block {
+            XCTAssertEqual(uri, "file:///p/app/User.php"); XCTAssertEqual(text, "class User {}")
+        } else { XCTFail("selection must be a resource block") }
+        if case .resourceLink(let uri, _) = Attachment.symbol(name: "save", path: "/p/a.php", line: 12).block {
+            XCTAssertEqual(uri, "file:///p/a.php#L12")
+        } else { XCTFail("symbol must be a resource_link") }
+    }
+
+    func testMissingExecutableDisablesStart() {
+        let sheet = NewSessionSheet(profiles: [claude, codex], defaultProfileID: "codex", initialAttachments: [])
+        sheet.isInstalled = { $0.id != "codex" }
+        sheet.promptText = "do it"
+        XCTAssertFalse(sheet.isStartEnabled)
+        XCTAssertTrue(sheet.warningText.contains("codex-acp"), sheet.warningText)
+        sheet.selectProfile("claude")
+        XCTAssertTrue(sheet.isStartEnabled)
+        sheet.promptText = "   "
+        XCTAssertFalse(sheet.isStartEnabled, "an empty prompt cannot start")
+    }
+
+    func testSheetSurvivesDroppedReference() {
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        var got: NewSessionRequest?
+        weak var weakSheet: NewSessionSheet?
+        do {
+            let sheet = NewSessionSheet(profiles: [claude], defaultProfileID: "claude", initialAttachments: [])
+            sheet.isInstalled = { _ in true }
+            sheet.onStart = { got = $0 }
+            sheet.promptText = "go"
+            sheet.present(in: win)
+            weakSheet = sheet
+        }
+        XCTAssertNotNil(weakSheet, "presented sheet must be retained")
+        NewSessionSheet.presentedSheets.last?.clickStart()
+        XCTAssertEqual(got?.prompt, "go")
+        XCTAssertEqual(got?.profileID, "claude")
+    }
+}
