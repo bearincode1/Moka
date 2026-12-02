@@ -485,19 +485,26 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     /// Opens the Schemas sheet (PhpStorm Data Source › Schemas): pick which schemas the tree shows.
     func chooseSchemas(for id: UUID) {
         guard let window, let cfg = service.store.connection(id: id) else { return }
-        Task {
+        func show(_ dbs: [String]) {
+            let sheet = SchemaFilterSheet(connectionName: cfg.name, schemas: dbs, selected: cfg.schemaFilter)
+            sheet.onDone = { [weak self] selection in
+                guard let self, var c = self.service.store.connection(id: id) else { return }
+                c.schemaFilter = selection
+                self.service.store.upsert(c)
+                self.reloadConnection(id)
+            }
+            sheet.present(in: window)
+        }
+        // Use the schema list we already have; only go to the server when nothing is loaded yet.
+        let cached = service.schema(for: id).databases
+        if !cached.isEmpty { show(cached); return }
+        Task { [weak self] in
+            guard let self else { return }
             do {
-                let conn = try await service.connection(for: id)
+                let conn = try await self.service.connection(for: id)
                 let dbs = try await conn.databases()
-                service.schema(for: id).setDatabases(dbs)
-                let sheet = SchemaFilterSheet(connectionName: cfg.name, schemas: dbs, selected: cfg.schemaFilter)
-                sheet.onDone = { [weak self] selection in
-                    guard let self, var c = self.service.store.connection(id: id) else { return }
-                    c.schemaFilter = selection
-                    self.service.store.upsert(c)
-                    self.reloadConnection(id)
-                }
-                sheet.present(in: window)
+                self.service.schema(for: id).setDatabases(dbs)
+                show(dbs)
             } catch {
                 let a = NSAlert(); a.messageText = "Can't load schemas"; a.informativeText = error.localizedDescription
                 a.beginSheetModal(for: window, completionHandler: nil)

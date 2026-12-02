@@ -14,6 +14,8 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
     private let search = NSSearchField()
     private let allBox = NSButton(checkboxWithTitle: "All schemas", target: nil, action: nil)
     private let countLabel = NSTextField(labelWithString: "")
+    /// Controls only hold weak references to their target/delegate: keep the sheet alive while it's on screen.
+    private static var presented: [SchemaFilterSheet] = []
 
     init(connectionName: String, schemas: [String], selected: [String]?) {
         all = schemas
@@ -22,6 +24,7 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         visible = schemas
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
         super.init()
+        panel.isReleasedWhenClosed = false
         panel.title = "Schemas — \(connectionName)"
         build(title: "Schemas — \(connectionName)")
     }
@@ -125,14 +128,24 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
 
     func present(in window: NSWindow) {
-        window.beginSheet(panel, completionHandler: nil)
+        Self.presented.append(self)
+        window.beginSheet(panel) { [weak self] _ in
+            guard let self else { return }
+            Self.presented.removeAll { $0 === self }
+        }
         panel.makeFirstResponder(search)
     }
 
-    private func updateCount() {
+    private func close() {
+        search.delegate = nil
+        panel.sheetParent?.endSheet(panel)
+    }
+
+    /// `reload`: refresh the checkboxes too (bulk changes). A single toggle only updates the counter.
+    private func updateCount(reload: Bool = true) {
         let n = allSchemas ? all.count : checked.intersection(all).count
         countLabel.stringValue = "\(n) of \(all.count) schemas shown"
-        table.reloadData()
+        if reload { table.reloadData() }
     }
 
     @objc private func allToggled() {
@@ -142,10 +155,11 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     @objc private func selectAllTapped() { checked.formUnion(visible); allSchemas = checked.isSuperset(of: all); allBox.state = allSchemas ? .on : .off; updateCount() }
     @objc private func selectNoneTapped() { checked.subtract(visible); allSchemas = false; allBox.state = .off; updateCount() }
-    @objc private func cancelTapped() { panel.sheetParent?.endSheet(panel) }
+    @objc private func cancelTapped() { close() }
     @objc private func okTapped() {
-        onDone?(Self.result(all: all, checked: checked, allSchemas: allSchemas))
-        panel.sheetParent?.endSheet(panel)
+        let result = Self.result(all: all, checked: checked, allSchemas: allSchemas)
+        close()
+        onDone?(result)
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -156,18 +170,29 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
     func numberOfRows(in tableView: NSTableView) -> Int { visible.count }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FlatRowView() }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard row < visible.count else { return nil }
         let name = visible[row]
-        let b = NSButton(checkboxWithTitle: name, target: self, action: #selector(rowToggled(_:)))
+        let id = NSUserInterfaceItemIdentifier("schemaCheck")
+        let b = (tableView.makeView(withIdentifier: id, owner: nil) as? NSButton) ?? {
+            let b = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+            b.identifier = id
+            b.font = .systemFont(ofSize: 13)
+            b.lineBreakMode = .byTruncatingTail
+            return b
+        }()
+        b.title = name
+        b.target = self
+        b.action = #selector(rowToggled(_:))
         b.state = (allSchemas || checked.contains(name)) ? .on : .off
-        b.tag = row
-        b.font = .systemFont(ofSize: 13)
         return b
     }
     @objc private func rowToggled(_ sender: NSButton) {
-        let name = visible[sender.tag]
+        // Resolve by title, not row index: the list may have been filtered since the view was made.
+        let name = sender.title
+        guard all.contains(name) else { return }
         if allSchemas { allSchemas = false; allBox.state = .off; checked = Set(all) }
         if sender.state == .on { checked.insert(name) } else { checked.remove(name) }
         if checked.isSuperset(of: all) { allSchemas = true; allBox.state = .on }
-        updateCount()
+        updateCount(reload: false)
     }
 }

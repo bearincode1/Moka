@@ -83,3 +83,61 @@ final class SchemaFilterTests: XCTestCase {
         XCTAssertEqual(SchemaFilterSheet.filter(["bida_crm", "atlas", "BIDA_x"], query: "bida"), ["bida_crm", "BIDA_x"])
     }
 }
+
+@MainActor
+final class SchemaFilterSheetUITests: XCTestCase {
+    private func views<T: NSView>(_ type: T.Type, in v: NSView) -> [T] {
+        (v as? T).map { [$0] } ?? [] + v.subviews.flatMap { views(type, in: $0) }
+    }
+    private func spin(_ s: Double = 0.2) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+
+    /// Reproduces the reported crash: the sheet must survive after the caller drops it, and search /
+    /// Select None / toggling / OK must work through the real controls.
+    func testSheetSurvivesAndHandlesSearchSelectNoneToggle() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        let schemas = (0..<300).map { $0 % 3 == 0 ? "bida_\($0)" : "atlas_\($0)" }
+        var result: [String]?? = .none
+        do {
+            let sheet = SchemaFilterSheet(connectionName: "ch", schemas: schemas, selected: nil)
+            sheet.onDone = { result = .some($0) }
+            sheet.present(in: window)
+        } // caller's reference is gone here
+        spin()
+        let panel = try XCTUnwrap(window.attachedSheet)
+        let root = try XCTUnwrap(panel.contentView)
+
+        let search = try XCTUnwrap(views(NSSearchField.self, in: root).first)
+        for q in ["b", "bi", "bida", "bida_1", "", "bida"] {
+            search.stringValue = q
+            NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: search)
+            spin(0.05)
+        }
+        let table = try XCTUnwrap(views(NSTableView.self, in: root).first)
+        XCTAssertEqual(table.numberOfRows, 100)
+
+        let buttons = views(NSButton.self, in: root)
+        func button(_ title: String) throws -> NSButton { try XCTUnwrap(buttons.first { $0.title == title }) }
+        try button("Select None").performClick(nil)   // deselect the 100 visible "bida_" schemas
+        spin(0.05)
+        search.stringValue = ""
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: search)
+        spin(0.05)
+        // Re-check one row through its checkbox.
+        let first = try XCTUnwrap(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSButton)
+        XCTAssertEqual(first.title, "bida_0")
+        XCTAssertEqual(first.state, .off)
+        first.performClick(nil)
+        spin(0.05)
+        try button("OK").performClick(nil)
+        spin()
+        XCTAssertNil(window.attachedSheet)
+        let chosen = try XCTUnwrap(result ?? nil)
+        XCTAssertEqual(chosen.count, 201)
+        XCTAssertTrue(chosen.contains("bida_0"))
+        XCTAssertFalse(chosen.contains("bida_3"))
+        window.close()
+    }
+}
