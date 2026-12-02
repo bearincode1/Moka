@@ -547,7 +547,18 @@ public final class SessionManager {
         if s == .doneUnreviewed { setStatus(id, nextStatus(s, .reviewed, hasChanges: false)) }
     }
 
-    public func delete(_ id: UUID, removeWorktree: Bool) async throws {
+    /// What happens to the session branch when its worktree is removed.
+    public enum BranchDisposal: Sendable { case keep, deleteIfMerged, force }
+
+    /// Records how the session was finished (merge request opened, merged, discarded).
+    public func markFinished(_ id: UUID, _ state: FinishState) {
+        mutate(id, save: true) { $0.finish = state }
+        if state != .discarded { markDone(id) }
+    }
+
+    func setBaseBranchForTesting(_ id: UUID, _ base: String) { mutate(id, save: true) { $0.baseBranch = base } }
+
+    public func delete(_ id: UUID, removeWorktree: Bool, branch: BranchDisposal = .force) async throws {
         guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
         stop(id)
         if removeWorktree, rec.worktreePath != projectRoot {
@@ -558,7 +569,11 @@ public final class SessionManager {
             if FileManager.default.fileExists(atPath: rec.worktreePath) {
                 throw SessionManagerError.failed("Could not remove worktree \(rec.worktreePath)")
             }
-            try? await GitOperations(root: projectRoot).deleteBranch(name: rec.branch, force: true)
+            switch branch {
+            case .keep: break
+            case .deleteIfMerged: try? await GitOperations(root: projectRoot).deleteBranch(name: rec.branch, force: false)
+            case .force: try? await GitOperations(root: projectRoot).deleteBranch(name: rec.branch, force: true)
+            }
         }
         sessions.removeAll { $0.id == id }
         runtimes[id] = nil
@@ -579,7 +594,7 @@ public final class SessionManager {
         return (Int(out?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0) > 0
     }
 
-    private func mergeBase(_ rec: AgentSessionRecord) async -> String? {
+    func mergeBase(_ rec: AgentSessionRecord) async -> String? {
         guard let out = try? await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: rec.worktreePath) else { return nil }
         let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
@@ -598,9 +613,19 @@ public final class SessionManager {
             }
         }
         if let st = try? await GitOperations(root: rec.worktreePath).status() {
-            files += st.filter(\.isUntracked).count
+            for e in st where e.isUntracked {
+                files += 1
+                added += Self.lineCount(rec.worktreePath + "/" + e.path)
+            }
         }
         mutate(id, save: true) { $0.diffStat = DiffStat(added: added, removed: removed, files: files) }
+    }
+
+    /// Lines of a new (untracked) text file; 0 for binary or unreadable files.
+    static func lineCount(_ path: String) -> Int {
+        guard let d = FileManager.default.contents(atPath: path), !d.isEmpty, !d.contains(0) else { return 0 }
+        let newlines = d.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
+        return newlines + (d.last == 10 ? 0 : 1)
     }
 
     // MARK: Plumbing

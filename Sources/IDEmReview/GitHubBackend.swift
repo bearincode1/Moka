@@ -25,6 +25,12 @@ public struct GitHubBackend: ReviewBackend {
     static func commentArguments(_ n: Int, body: String) -> [String] { ["pr", "comment", String(n), "--body", body] }
     static func approveArguments(_ n: Int) -> [String] { ["pr", "review", String(n), "--approve"] }
     static func mergeArguments(_ n: Int, method: MergeMethod) -> [String] { ["pr", "merge", String(n), "--\(method.rawValue)"] }
+    static func createArguments(title: String, body: String, source: String, target: String) -> [String] {
+        ["pr", "create", "--title", title, "--body", body, "--head", source, "--base", target]
+    }
+    static func createdURL(_ out: String) -> String? {
+        out.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
+    }
     static func checkoutArguments(_ n: Int) -> [String] { ["pr", "checkout", String(n)] }
     static func reviewCommentsArguments(_ n: Int) -> [String] { ["api", "repos/{owner}/{repo}/pulls/\(n)/comments", "--paginate"] }
     static func headShaArguments(_ n: Int) -> [String] { ["pr", "view", String(n), "--json", "headRefOid", "-q", ".headRefOid"] }
@@ -153,5 +159,11 @@ public struct GitHubBackend: ReviewBackend {
     public func lineComment(number: Int, path: String, line: Int, body: String) async throws {
         let sha = try await cli.run(Self.headShaArguments(number)).trimmingCharacters(in: .whitespacesAndNewlines)
         _ = try await cli.run(Self.lineCommentArguments(number, sha: sha, path: path, line: line, body: body))
+    }
+
+    public func createRequest(title: String, body: String, source: String, target: String) async throws -> String {
+        let out = try await cli.run(Self.createArguments(title: title, body: body, source: source, target: target))
+        guard let url = Self.createdURL(out) else { throw ReviewError.parse(String(out.prefix(200))) }
+        return url
     }
 }

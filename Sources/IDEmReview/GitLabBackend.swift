@@ -22,6 +22,13 @@ public struct GitLabBackend: ReviewBackend {
     static func notesArguments(_ n: Int) -> [String] { ["api", "projects/:id/merge_requests/\(n)/notes?per_page=100&sort=asc"] }
     static func diffArguments(_ n: Int) -> [String] { ["mr", "diff", String(n), "--raw"] }
     static func commentArguments(_ n: Int, body: String) -> [String] { ["mr", "note", String(n), "-m", body] }
+    static func createArguments(title: String, body: String, source: String, target: String) -> [String] {
+        ["mr", "create", "--title", title, "--description", body, "--source-branch", source, "--target-branch", target, "--yes"]
+    }
+    static func createdURL(_ out: String) -> String? {
+        let l = out.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.last { $0.contains("http") }
+        return l.flatMap { line in line.split(separator: " ").map(String.init).last { $0.hasPrefix("http") } }
+    }
     static func approveArguments(_ n: Int) -> [String] { ["mr", "approve", String(n)] }
     static func mergeArguments(_ n: Int, method: MergeMethod) -> [String] {
         var a = ["mr", "merge", String(n), "--yes"]
@@ -135,6 +142,12 @@ public struct GitLabBackend: ReviewBackend {
         let start = (refs["start_sha"] as? String) ?? base
         _ = try await cli.run(Self.lineCommentArguments(number, base: base, start: start, head: head,
                                                         path: path, line: line, body: body))
+    }
+
+    public func createRequest(title: String, body: String, source: String, target: String) async throws -> String {
+        let out = try await cli.run(Self.createArguments(title: title, body: body, source: source, target: target))
+        guard let url = Self.createdURL(out) else { throw ReviewError.parse(String(out.prefix(200))) }
+        return url
     }
 }
 

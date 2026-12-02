@@ -1,0 +1,171 @@
+import Foundation
+import IDEmCore
+import IDEmGit
+import IDEmGitUI
+import IDEmReview
+
+public enum MergeStrategy: String, CaseIterable, Sendable {
+    case merge, squash, cherryPick
+
+    public var title: String {
+        switch self {
+        case .merge: return "Merge commit"
+        case .squash: return "Squash"
+        case .cherryPick: return "Cherry-pick"
+        }
+    }
+}
+
+public enum FinishAction: Sendable {
+    case pushAndOpenRequest(title: String, body: String)
+    case mergeLocally(strategy: MergeStrategy)
+    case discard
+}
+
+/// One changed file of a session relative to its base.
+public struct SessionChange: Hashable, Sendable {
+    public var path: String
+    public var oldPath: String?
+    public var kind: ChangedFile.Kind
+}
+
+public enum SessionChanges {
+    /// Files changed by the session: everything since the merge base (commits and uncommitted) plus untracked files.
+    @MainActor
+    public static func files(for rec: AgentSessionRecord) async -> [SessionChange] {
+        let base = (try? await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: rec.worktreePath))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let out = (try? await Shell.output("git", ["diff", "--name-status", "-M", base?.isEmpty == false ? base! : rec.baseBranch],
+                                           cwd: rec.worktreePath)) ?? ""
+        var result = parseNameStatus(out)
+        if let st = try? await GitOperations(root: rec.worktreePath).status() {
+            for e in st where e.isUntracked && !result.contains(where: { $0.path == e.path }) {
+                result.append(SessionChange(path: e.path, oldPath: nil, kind: .added))
+            }
+        }
+        return result.sorted { $0.path < $1.path }
+    }
+
+    static func parseNameStatus(_ out: String) -> [SessionChange] {
+        var r: [SessionChange] = []
+        for line in out.split(separator: "\n") {
+            let f = line.split(separator: "\t").map(String.init)
+            guard f.count >= 2 else { continue }
+            switch f[0].first {
+            case "A": r.append(SessionChange(path: f[1], oldPath: nil, kind: .added))
+            case "D": r.append(SessionChange(path: f[1], oldPath: nil, kind: .deleted))
+            case "R" where f.count >= 3: r.append(SessionChange(path: f[2], oldPath: f[1], kind: .renamed))
+            case "C" where f.count >= 3: r.append(SessionChange(path: f[2], oldPath: f[1], kind: .copied))
+            case "M": r.append(SessionChange(path: f[1], oldPath: nil, kind: .modified))
+            default: r.append(SessionChange(path: f[1], oldPath: nil, kind: .other))
+            }
+        }
+        return r
+    }
+}
+
+/// Finishes an agent session: commit pending work, push + open a PR/MR, merge into the project, or discard.
+@MainActor
+public struct Finisher {
+    let manager: SessionManager
+    let mainWorktree: String
+    let backend: ReviewBackend?
+
+    /// `backend == nil` detects GitHub/GitLab from the session worktree's `origin` when needed.
+    public init(manager: SessionManager, mainWorktree: String, backend: ReviewBackend? = nil) {
+        self.manager = manager; self.mainWorktree = mainWorktree; self.backend = backend
+    }
+
+    private func record(_ id: UUID) throws -> AgentSessionRecord {
+        guard let r = manager.sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        return r
+    }
+
+    private func fail(_ m: String) -> Error { SessionManagerError.failed(m) }
+
+    /// Stages and commits all uncommitted changes of the session worktree (no-op when clean).
+    public func commitPending(_ id: UUID, message: String) async throws {
+        let rec = try record(id)
+        let ops = GitOperations(root: rec.worktreePath)
+        guard !(try await ops.status()).isEmpty else { return }
+        try await ops.stageAll()
+        try await ops.commit(message: message)
+    }
+
+    /// True when the session's base is a real branch (not a detached SHA), so a PR/MR target exists.
+    public func baseIsBranch(_ rec: AgentSessionRecord) async -> Bool {
+        let ops = GitOperations(root: mainWorktree)
+        let b = rec.baseBranch
+        if await ops.refExists("refs/heads/\(b)") { return true }
+        return await ops.refExists("refs/remotes/\(b)")
+    }
+
+    public func run(_ id: UUID, _ action: FinishAction, removeWorktree: Bool) async throws -> FinishState {
+        let rec = try record(id)
+        switch action {
+        case .pushAndOpenRequest(let title, let body):
+            let url = try await pushAndOpen(rec, title: title, body: body)
+            manager.markFinished(id, .mrOpened(url))
+            if removeWorktree { try await manager.delete(id, removeWorktree: true, branch: .keep) }
+            return .mrOpened(url)
+        case .mergeLocally(let strategy):
+            try await merge(rec, strategy)
+            manager.markFinished(id, .merged)
+            if removeWorktree {
+                // A squash or cherry-pick leaves the branch "unmerged" for git, though its content is in the base.
+                try await manager.delete(id, removeWorktree: true, branch: strategy == .merge ? .deleteIfMerged : .force)
+            }
+            return .merged
+        case .discard:
+            manager.markFinished(id, .discarded)
+            try await manager.delete(id, removeWorktree: true, branch: .force)
+            return .discarded
+        }
+    }
+
+    // MARK: Push + request
+
+    private func pushAndOpen(_ rec: AgentSessionRecord, title: String, body: String) async throws -> String {
+        guard await baseIsBranch(rec) else {
+            throw fail("The session was started from a commit, not a branch, so there is no target branch for a pull/merge request.")
+        }
+        let wt = GitOperations(root: rec.worktreePath)
+        if !(try await wt.status()).isEmpty { throw fail("Commit the pending changes before pushing.") }
+        try await wt.run(["push", "-u", "origin", rec.branch])
+        var target = rec.baseBranch
+        if target.hasPrefix("origin/") { target.removeFirst("origin/".count) }
+        let b: ReviewBackend
+        if let given = backend { b = given }
+        else if let detected = await ReviewBackendFactory.detect(worktree: rec.worktreePath) { b = detected }
+        else { throw fail("Could not detect a GitHub or GitLab remote for origin. The branch was pushed.") }
+        return try await b.createRequest(title: title, body: body, source: rec.branch, target: target)
+    }
+
+    // MARK: Local merge
+
+    private func merge(_ rec: AgentSessionRecord, _ strategy: MergeStrategy) async throws {
+        if canonicalPath(rec.worktreePath) == canonicalPath(mainWorktree) {
+            throw fail("This session works directly in the project; there is nothing to merge.")
+        }
+        let session = GitOperations(root: rec.worktreePath)
+        if !(try await session.status()).isEmpty { throw fail("Commit the pending changes before merging.") }
+        let main = GitOperations(root: mainWorktree)
+        if !(try await main.status()).isEmpty {
+            throw fail("The project has uncommitted changes. Commit or stash them before merging.")
+        }
+        if await main.refExists("refs/heads/\(rec.baseBranch)"), let cur = await main.currentBranch(), cur != rec.baseBranch {
+            throw fail("The project is on '\(cur)', but the session is based on '\(rec.baseBranch)'. Check out '\(rec.baseBranch)' first.")
+        }
+        switch strategy {
+        case .merge:
+            try await main.run(["merge", "--no-ff", "--no-edit", rec.branch])
+        case .squash:
+            try await main.run(["merge", "--squash", rec.branch])
+            if !(try await main.status()).isEmpty { try await main.commit(message: rec.title) }
+        case .cherryPick:
+            let base = await manager.mergeBase(rec) ?? rec.baseBranch
+            let n = try await main.run(["rev-list", "--count", "\(base)..\(rec.branch)"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if (Int(n) ?? 0) > 0 { try await main.run(["cherry-pick", "\(base)..\(rec.branch)"]) }
+        }
+    }
+}

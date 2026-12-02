@@ -149,6 +149,8 @@ public protocol ReviewBackend: Sendable {
     func approve(number: Int) async throws
     func merge(number: Int, method: MergeMethod) async throws
     func checkout(number: Int) async throws
+    /// Creates a PR/MR from `source` into `target` and returns its URL.
+    func createRequest(title: String, body: String, source: String, target: String) async throws -> String
 }
 
 // MARK: - Shared helpers

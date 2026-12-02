@@ -143,7 +143,11 @@ public struct GitOperations: Sendable {
         return result
     }
 
-    func refExists(_ ref: String) async -> Bool {
+    /// Runs an arbitrary git command in the root; throws `GitError.commandFailed` on a non-zero exit.
+    @discardableResult
+    public func run(_ args: [String]) async throws -> String { try await git(args) }
+
+    public func refExists(_ ref: String) async -> Bool {
         (try? await GitRunner.run(["show-ref", "--verify", "-q", ref], cwd: root))?.succeeded ?? false
     }
 

@@ -192,7 +192,11 @@ extension ProjectWindowController {
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
         p.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
         p.onNewSession = { [weak self] in self?.presentNewSession() }
-        // TODO(Task 8): p.onReview / p.onFinish open the review window and the finish sheet.
+        p.onReview = { [weak self] id in
+            guard let self, let m = self.agentManager else { return }
+            ReviewChangesWindow.show(manager: m, sessionID: id, settings: self.settings)
+        }
+        p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         agentsPanel = p
         return p
     }
@@ -349,6 +353,18 @@ extension ProjectWindowController {
         }
     }
 
+    // MARK: Finish sheet
+
+    func presentFinishSession(_ id: UUID) {
+        guard let m = agentManager, let window else { return }
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: project.rootPath)
+        sheet.onFinished = { [weak self] _ in
+            guard let self, let repo = self.repository else { return }
+            Task { @MainActor in self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
+        }
+        sheet.present(in: window)
+    }
+
     // MARK: Menu actions
 
     @objc func showAgentsTool(_ sender: Any?) {
@@ -388,6 +404,27 @@ extension ProjectWindowController {
                     self.agentsPanel?.select(sid)
                 }
             }
+        case "review":
+            if let m = agentManager, let id = agentsPanel?.selectedSessionID ?? m.sessions.first?.id {
+                ReviewChangesWindow.show(manager: m, sessionID: id, settings: settings)
+            }
+        case "finish-sheet":
+            if let id = agentsPanel?.selectedSessionID ?? agentManager?.sessions.first?.id { presentFinishSession(id) }
+        case "finish-merge":
+            guard let m = agentManager, let id = agentsPanel?.selectedSessionID ?? m.sessions.first?.id else { return }
+            let f = Finisher(manager: m, mainWorktree: project.rootPath)
+            Task { @MainActor in
+                var result = "ok"
+                do {
+                    try await f.commitPending(id, message: m.sessions.first { $0.id == id }?.title ?? "agent")
+                    result = "\(try await f.run(id, .mergeLocally(strategy: .merge), removeWorktree: true))"
+                } catch { result = "error: \(error.localizedDescription)" }
+                try? result.write(to: dir.appendingPathComponent("finish-merge.txt"), atomically: true, encoding: .utf8)
+                if let repo = self.repository { self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
+            }
+        case "snapshot-sheets":
+            try? ReviewChangesWindow.snapshotPNG()?.write(to: dir.appendingPathComponent("review.png"))
+            try? FinishSessionSheet.snapshotPNG()?.write(to: dir.appendingPathComponent("finish.png"))
         case "snapshot":
             guard let v = agentsPanel, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
             v.cacheDisplay(in: v.bounds, to: rep)

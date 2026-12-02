@@ -325,6 +325,19 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(stat.removed, 0)
     }
 
+    func testDiffStatCountsLinesOfUntrackedFiles() async throws {
+        let m = try manager("basic")
+        let id = try await m.start(title: "untracked", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        try await waitFor("done") { status(m, id) == .doneUnreviewed }
+        let wt = try XCTUnwrap(m.sessions.first { $0.id == id }?.worktreePath)
+        try "1\n2\n3\n".write(toFile: wt + "/more.txt", atomically: true, encoding: .utf8)
+        await m.refreshDiffStat(id)
+        let stat = try XCTUnwrap(m.sessions.first { $0.id == id }?.diffStat)
+        XCTAssertEqual(stat.files, 2)       // a.php (1 line, no trailing newline) + more.txt (3 lines)
+        XCTAssertEqual(stat.added, 4)
+        XCTAssertEqual(stat.removed, 0)
+    }
+
     func testConcurrentStartsGetDistinctBranches() async throws {
         let m = try manager("basic")
         async let a = m.start(title: "x", prompt: "go", attachments: [], profileID: "fake", isolate: true)

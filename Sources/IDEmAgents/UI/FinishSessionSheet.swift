@@ -1,0 +1,222 @@
+import AppKit
+import IDEmCore
+import IDEmGit
+import IDEmGitUI
+import IDEmReview
+
+/// "Finish session" sheet: push and open a PR/MR, merge locally, or discard.
+@MainActor
+public final class FinishSessionSheet: NSObject {
+    private static var presented: [FinishSessionSheet] = []
+    static var presentedSheets: [FinishSessionSheet] { presented }
+    public var onFinished: ((FinishState) -> Void)?
+
+    private let manager: SessionManager
+    private let sessionID: UUID
+    private let finisher: Finisher
+    private let panel: NSPanel
+    private let requestRadio = NSButton(radioButtonWithTitle: "Push & open pull/merge request", target: nil, action: nil)
+    private let mergeRadio = NSButton(radioButtonWithTitle: "Merge locally", target: nil, action: nil)
+    private let discardRadio = NSButton(radioButtonWithTitle: "Discard (delete worktree and branch)", target: nil, action: nil)
+    private let strategyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let titleField = NSTextField()
+    private let bodyView = NSTextView()
+    private let commitField = NSTextField()
+    private let commitLabel = NSTextField(labelWithString: "Commit message (uncommitted changes will be committed)")
+    private let removeCheck = NSButton(checkboxWithTitle: "Remove worktree afterwards", target: nil, action: nil)
+    private let note = NSTextField(wrappingLabelWithString: "")
+    private let errorLabel = NSTextField(wrappingLabelWithString: "")
+    private let finishButton: FlatButton
+    private let cancelButton: FlatButton
+    public private(set) var hasUncommitted = false
+    public private(set) var requestAvailable = true
+
+    public init(manager: SessionManager, sessionID: UUID, mainWorktree: String, backend: ReviewBackend? = nil) {
+        self.manager = manager; self.sessionID = sessionID
+        finisher = Finisher(manager: manager, mainWorktree: mainWorktree, backend: backend)
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 540), styleMask: [.titled], backing: .buffered, defer: false)
+        finishButton = FlatButton(title: "Finish", style: .primary, target: nil, action: nil)
+        cancelButton = FlatButton(title: "Cancel", style: .secondary, target: nil, action: nil)
+        super.init()
+        panel.isReleasedWhenClosed = false
+        panel.title = "Finish Session"
+        build()
+        refresh()
+    }
+
+    private var record: AgentSessionRecord? { manager.sessions.first { $0.id == sessionID } }
+
+    // MARK: Pure helpers
+
+    /// Pull/merge request body: the agent's last message plus a signature line.
+    public static func defaultBody(lastAgentMessage: String?, agentName: String) -> String {
+        let sig = "Created with IDEm agent session (\(agentName))"
+        let m = lastAgentMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return m.isEmpty ? sig : m + "\n\n" + sig
+    }
+
+    /// The action the sheet would run now (nil for an empty request title).
+    public var selectedAction: FinishAction? {
+        if discardRadio.state == .on { return .discard }
+        if mergeRadio.state == .on {
+            let all = MergeStrategy.allCases
+            return .mergeLocally(strategy: all.indices.contains(strategyPopup.indexOfSelectedItem) ? all[strategyPopup.indexOfSelectedItem] : .merge)
+        }
+        let t = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : .pushAndOpenRequest(title: t, body: bodyView.string)
+    }
+
+    // MARK: UI
+
+    private func build() {
+        let root = ThemedView(); root.fill = { $0.panel }
+        panel.contentView = root
+        let heading = label("Finish Session", size: 15, weight: .semibold)
+        for (r, a) in [(requestRadio, #selector(optionChanged)), (mergeRadio, #selector(optionChanged)), (discardRadio, #selector(optionChanged))] {
+            r.target = self; r.action = a
+        }
+        for s in MergeStrategy.allCases { strategyPopup.addItem(withTitle: s.title) }
+        strategyPopup.target = self; strategyPopup.action = #selector(optionChanged)
+        titleField.placeholderString = "Title"
+        bodyView.isRichText = false; bodyView.font = .systemFont(ofSize: 12); bodyView.textColor = .labelColor
+        bodyView.isVerticallyResizable = true; bodyView.autoresizingMask = [.width]; bodyView.textContainerInset = NSSize(width: 4, height: 4)
+        let bodyScroll = NSScrollView(); bodyScroll.documentView = bodyView; bodyScroll.hasVerticalScroller = true
+        bodyScroll.borderType = .bezelBorder
+        bodyScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
+        commitLabel.font = .systemFont(ofSize: 11); commitLabel.textColor = .secondaryLabelColor
+        note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
+        errorLabel.font = .systemFont(ofSize: 12); errorLabel.textColor = .systemRed
+        errorLabel.isSelectable = true
+        removeCheck.target = self
+        finishButton.target = self; finishButton.action = #selector(finishTapped)
+        cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
+        finishButton.keyEquivalent = "\r"; cancelButton.keyEquivalent = "\u{1b}"
+
+        let buttons = NSStackView(views: [NSView(), cancelButton, finishButton]); buttons.orientation = .horizontal; buttons.spacing = 8
+        let strategyRow = NSStackView(views: [mergeRadio, strategyPopup]); strategyRow.orientation = .horizontal; strategyRow.spacing = 8
+        let stack = NSStackView(views: [heading, commitLabel, commitField, requestRadio, titleField, bodyScroll, note,
+                                        strategyRow, discardRadio, removeCheck, errorLabel, buttons])
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
+        stack.setCustomSpacing(14, after: commitField); stack.setCustomSpacing(14, after: note)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+            bodyScroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            titleField.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            commitField.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            errorLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            note.widthAnchor.constraint(equalTo: stack.widthAnchor),
+        ])
+    }
+
+    private func label(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSTextField {
+        let l = NSTextField(labelWithString: s); l.font = .systemFont(ofSize: size, weight: weight); return l
+    }
+
+    private func refresh() {
+        guard let rec = record else { return }
+        let agent = manager.profile(rec.profileID)?.name ?? rec.profileID
+        titleField.stringValue = rec.title
+        var last: String?
+        for item in manager.transcript(sessionID).items.reversed() { if case .agent(_, let t) = item { last = t; break } }
+        bodyView.string = Self.defaultBody(lastAgentMessage: last, agentName: agent)
+        commitField.stringValue = rec.title
+        Task {
+            hasUncommitted = !((try? await GitOperations(root: rec.worktreePath).status()) ?? []).isEmpty
+            requestAvailable = await finisher.baseIsBranch(rec)
+            commitLabel.isHidden = !hasUncommitted; commitField.isHidden = !hasUncommitted
+            if !requestAvailable {
+                requestRadio.state = .off; discardRadio.state = .off
+                note.stringValue = "The session was started from a commit, not a branch, so a pull/merge request has no target branch."
+                requestRadio.isEnabled = false
+                mergeRadio.state = .on
+            } else {
+                note.stringValue = "Target: \(rec.baseBranch)"
+                requestRadio.state = .on
+            }
+            optionChanged(nil)
+        }
+        requestRadio.state = .on
+        commitLabel.isHidden = true; commitField.isHidden = true
+        optionChanged(nil)
+    }
+
+    @objc private func optionChanged(_ sender: Any? = nil) {
+        // The radios live in different stack views, so AppKit does not group them: keep them exclusive here.
+        if let r = sender as? NSButton, [requestRadio, mergeRadio, discardRadio].contains(r) {
+            for o in [requestRadio, mergeRadio, discardRadio] { o.state = o === r ? .on : .off }
+        } else if sender is NSPopUpButton { requestRadio.state = .off; discardRadio.state = .off; mergeRadio.state = .on }
+        let req = requestRadio.state == .on
+        titleField.isEnabled = req; bodyView.isEditable = req
+        strategyPopup.isEnabled = mergeRadio.state == .on
+        removeCheck.state = req ? .off : .on
+        removeCheck.isEnabled = discardRadio.state != .on
+        if discardRadio.state == .on { removeCheck.state = .on }
+        finishButton.title = discardRadio.state == .on ? "Discard" : (req ? "Push & Open" : "Merge")
+    }
+
+    // MARK: Actions
+
+    @objc private func cancelTapped() { close() }
+
+    @objc private func finishTapped() {
+        guard finishButton.isEnabled, let action = selectedAction, let rec = record else { return }
+        errorLabel.stringValue = ""
+        if case .discard = action {
+            let a = NSAlert()
+            a.messageText = "Discard \"\(rec.title)\"?"
+            a.informativeText = "The worktree, the branch \(rec.branch) and all of the session's changes will be deleted."
+            a.alertStyle = .critical
+            a.addButton(withTitle: "Discard"); a.addButton(withTitle: "Cancel")
+            a.beginSheetModal(for: panel) { [weak self] r in
+                if r == .alertFirstButtonReturn { self?.execute(action) }
+            }
+            return
+        }
+        execute(action)
+    }
+
+    private func execute(_ action: FinishAction) {
+        let remove = removeCheck.state == .on
+        let commit = hasUncommitted && !commitField.isHidden
+        let msg = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        finishButton.isEnabled = false; cancelButton.isEnabled = false
+        let id = sessionID
+        Task {
+            do {
+                if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg) }
+                let state = try await finisher.run(id, action, removeWorktree: remove)
+                let done = onFinished
+                close()
+                done?(state)
+            } catch {
+                errorLabel.stringValue = error.localizedDescription
+                finishButton.isEnabled = true; cancelButton.isEnabled = true
+            }
+        }
+    }
+
+    private func isDiscard(_ a: FinishAction) -> Bool { if case .discard = a { return true } else { return false } }
+
+    public func present(in window: NSWindow) {
+        Self.presented.append(self)
+        window.beginSheet(panel) { [weak self] _ in
+            guard let self else { return }
+            Self.presented.removeAll { $0 === self }
+        }
+    }
+
+    /// PNG of the sheet contents (automation harness).
+    public static func snapshotPNG() -> Data? {
+        guard let v = presented.last?.panel.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    private func close() { panel.sheetParent?.endSheet(panel) }
+}

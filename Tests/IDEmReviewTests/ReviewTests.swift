@@ -189,6 +189,27 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(s, "Title\nbold and code link (http://x)\n• item")
     }
 
+    func testCreateRequestGitHub() async throws {
+        let r = FakeRunner()
+        r.on(["pr", "create"], stdout: "Creating pull request...\nhttps://github.com/acme/app/pull/9\n")
+        let b = GitHubBackend(worktree: "/wt", runner: r)
+        let url = try await b.createRequest(title: "T", body: "B", source: "agent/x", target: "main")
+        XCTAssertEqual(url, "https://github.com/acme/app/pull/9")
+        XCTAssertEqual(r.calls.first?.args, ["pr", "create", "--title", "T", "--body", "B", "--head", "agent/x", "--base", "main"])
+        XCTAssertEqual(r.calls.first?.exe, "gh")
+    }
+
+    func testCreateRequestGitLab() async throws {
+        let r = FakeRunner()
+        r.on(["mr", "create"], stdout: "Creating merge request for agent/x into main\n\nhttps://gitlab.com/acme/app/-/merge_requests/3\n")
+        let b = GitLabBackend(worktree: "/wt", runner: r)
+        let url = try await b.createRequest(title: "T", body: "B", source: "agent/x", target: "main")
+        XCTAssertEqual(url, "https://gitlab.com/acme/app/-/merge_requests/3")
+        XCTAssertEqual(r.calls.first?.args, ["mr", "create", "--title", "T", "--description", "B", "--source-branch", "agent/x",
+                                             "--target-branch", "main", "--yes"])
+        XCTAssertEqual(r.calls.first?.exe, "glab")
+    }
+
     func testGitHubArguments() async throws {
         XCTAssertEqual(GitHubBackend.listArguments(.mine).first?.suffix(2), ["--author", "@me"])
         XCTAssertEqual(GitHubBackend.listArguments(.closed).count, 2)
