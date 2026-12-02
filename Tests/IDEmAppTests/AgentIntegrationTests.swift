@@ -81,6 +81,11 @@ final class AgentIntegrationTests: XCTestCase {
 
     func testApprovalOptionPicking() {
         let opts = [PermissionOption(id: "r", name: "No", kind: "reject_once"), PermissionOption(id: "a", name: "Yes", kind: "allow_once")]
+        let many = [PermissionOption(id: "always", name: "Always", kind: "allow_always"), PermissionOption(id: "once", name: "Once", kind: "allow_once"),
+                    PermissionOption(id: "ra", name: "Never", kind: "reject_always"), PermissionOption(id: "ro", name: "No", kind: "reject_once")]
+        XCTAssertEqual(AgentCenter.option(in: many, allow: true), "once", "Allow prefers allow_once")
+        XCTAssertEqual(AgentCenter.option(in: many, allow: false), "ro")
+        XCTAssertEqual(AgentCenter.option(in: [many[0]], allow: true), "always", "falls back to the first allow_*")
         XCTAssertEqual(AgentCenter.option(in: opts, allow: true), "a")
         XCTAssertEqual(AgentCenter.option(in: opts, allow: false), "r")
     }

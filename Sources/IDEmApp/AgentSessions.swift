@@ -37,10 +37,16 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
 
     /// The first allow_* (or reject_*) option of a permission request.
     static func option(in options: [PermissionOption], allow: Bool) -> String? {
-        options.first { $0.kind.hasPrefix(allow ? "allow" : "reject") }?.id
+        PermissionOption.preferred(in: options, allow: allow)
     }
 
     // MARK: Dock badge
+
+    /// Route notification clicks even after a relaunch (needs a bundle id; `swift run` binaries have none).
+    func installDelegate() {
+        guard canNotify else { return }
+        UNUserNotificationCenter.current().delegate = self
+    }
 
     func register(_ c: ProjectWindowController) { controllers[c.project.id] = WeakController(c) }
 
@@ -182,6 +188,7 @@ extension ProjectWindowController {
         if let p = agentsPanel { return p }
         guard let m = ensureAgentManager() else { return nil }
         let p = AgentsPanel(manager: m, settings: settings)
+        p.showsTitle = false   // the tool window dock already shows "Agents"
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
         p.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
         p.onNewSession = { [weak self] in self?.presentNewSession() }
@@ -205,6 +212,8 @@ extension ProjectWindowController {
             agentManager = nil
             agentsPanel = nil
             agentStatuses = [:]
+        } else if agentsEnabled {
+            agentManager?.updateConfiguration(settings: settings, profiles: settings.effectiveAgentProfiles)
         }
         updateAgentsStripe()
     }
@@ -238,14 +247,15 @@ extension ProjectWindowController {
     /// Opens a file (1-based line) from an agent, switching to the worktree that contains it.
     func openAgentFile(_ rawPath: String, line: Int) {
         let path = canonicalPath(rawPath)
-        let roots = worktrees.map(\.path) + (agentManager?.sessions.map(\.worktreePath) ?? [])
-        if let wt = roots.filter({ path.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }), wt != current.path {
+        let roots = (worktrees.map(\.path) + (agentManager?.sessions.map(\.worktreePath) ?? [])).map(canonicalPath)
+        if let wt = roots.filter({ path.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }), wt != canonicalPath(current.path) {
             switchToWorktree(path: wt)
         }
         openFile(path, line: max(0, line - 1))
     }
 
     func focusAgentSession(_ id: UUID) {
+        guard agentsEnabled else { return }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         showTool(.agents)

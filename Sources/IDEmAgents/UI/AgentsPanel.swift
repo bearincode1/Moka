@@ -7,6 +7,8 @@ import IDEmCore
     public var onOpenFile: ((String, Int) -> Void)? { didSet { detail.onOpenFile = onOpenFile } }
     public var onOpenWorktree: ((String) -> Void)? { didSet { detail.onOpenWorktree = onOpenWorktree } }
     public var onNewSession: (() -> Void)?
+    /// False when a host (the tool window dock) already shows the "Agents" title.
+    public var showsTitle = true { didSet { applyTitleVisibility() } }
     public var onFinish: ((UUID) -> Void)? { didSet { detail.onFinish = onFinish } }
     public var onReview: ((UUID) -> Void)? { didSet { detail.onReview = onReview } }
 
@@ -30,6 +32,8 @@ import IDEmCore
     private let headerBox = ThemedView()
     private let titleLabel = oneLineLabel(size: 13, weight: .semibold)
     private let countsLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
+    private var countsAfterTitle: NSLayoutConstraint!
+    private var countsAtEdge: NSLayoutConstraint!
     private let filterBar = FlatTabBar(titles: ["Active", "Done", "All"])
     private let table = NSTableView()
     private let tableScroll = NSScrollView()
@@ -84,6 +88,13 @@ import IDEmCore
     var sectionTitles: [String] { rows.compactMap { if case .header(let t, _) = $0 { return t }; return nil } }
     var rowTitles: [String] { rows.compactMap { if case .session(let r, _) = $0 { return r.title }; return nil } }
 
+    private func applyTitleVisibility() {
+        guard countsAfterTitle != nil else { return }
+        titleLabel.isHidden = !showsTitle
+        countsAfterTitle.isActive = showsTitle
+        countsAtEdge.isActive = !showsTitle
+    }
+
     // MARK: Build
 
     private func build() {
@@ -127,7 +138,7 @@ import IDEmCore
             headerBox.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), headerBox.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
             headerBox.topAnchor.constraint(equalTo: leftPane.topAnchor), headerBox.heightAnchor.constraint(equalToConstant: 34),
             titleLabel.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), titleLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
-            countsLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 8), countsLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
+            countsLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: plus.leadingAnchor, constant: -6),
             plus.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -8), plus.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             filterBar.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), filterBar.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
@@ -137,6 +148,9 @@ import IDEmCore
             emptyLabel.centerXAnchor.constraint(equalTo: tableScroll.centerXAnchor), emptyLabel.centerYAnchor.constraint(equalTo: tableScroll.centerYAnchor),
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: tableScroll.widthAnchor, constant: -24),
         ])
+        countsAfterTitle = countsLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 8)
+        countsAtEdge = countsLabel.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14)
+        applyTitleVisibility()
         titleLabel.setContentCompressionResistancePriority(.init(900), for: .horizontal)
         titleLabel.setContentHuggingPriority(.init(900), for: .horizontal)
 
@@ -241,8 +255,8 @@ import IDEmCore
         guard r.status == .needsApproval else { return nil }
         for item in manager.transcript(r.id).items.reversed() {
             if case .permission(let id, let req, nil) = item {
-                return PendingPermission(id: id, allow: req.options.first { $0.kind.hasPrefix("allow") }?.id,
-                                         reject: req.options.first { $0.kind.hasPrefix("reject") }?.id)
+                return PendingPermission(id: id, allow: PermissionOption.preferred(in: req.options, allow: true),
+                                         reject: PermissionOption.preferred(in: req.options, allow: false))
             }
         }
         return nil

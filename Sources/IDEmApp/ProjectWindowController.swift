@@ -671,6 +671,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func showTool(_ tool: StatusBar.Tool) {
+        if tool == .agents && !agentsEnabled { return }
         let anchor = tool.anchor
         let d = dock(for: anchor)
         d.show(tool, view: view(for: tool))

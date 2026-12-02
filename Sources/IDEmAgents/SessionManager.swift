@@ -67,7 +67,7 @@ public final class SessionManager {
 
     private let projectRoot: String
     private let store: SessionStore
-    private let settings: AppSettings
+    private var settings: AppSettings
     private let projectSettings: ProjectSettings
     private var profiles: [AgentProfile]
     private var runtimes: [UUID: Runtime] = [:]
@@ -110,9 +110,21 @@ public final class SessionManager {
     /// Number of prompts waiting behind the running turn (the last that many user items of the transcript).
     public func queuedCount(_ id: UUID) -> Int { runtimes[id]?.queued.count ?? 0 }
 
-    /// Registers an extra profile after creation (automation harness / tests).
+    private var extraProfiles: [AgentProfile] = []
+
+    /// Registers an extra profile after creation (automation harness / tests); it survives `updateConfiguration`.
     public func addProfile(_ p: AgentProfile) {
+        extraProfiles.removeAll { $0.id == p.id }
+        extraProfiles.append(p)
         if let i = profiles.firstIndex(where: { $0.id == p.id }) { profiles[i] = p } else { profiles.append(p) }
+    }
+
+    /// Applies edited settings and profiles. Affects sessions started or connected from now on (and the run limit).
+    public func updateConfiguration(settings: AppSettings, profiles: [AgentProfile]) {
+        self.settings = settings
+        let extra = extraProfiles.filter { e in !profiles.contains { $0.id == e.id } }
+        self.profiles = profiles + extra
+        pump()
     }
 
     /// The agent's profile for a profile id (nil when it is no longer configured).

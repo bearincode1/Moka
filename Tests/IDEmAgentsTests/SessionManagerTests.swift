@@ -96,6 +96,23 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(m2.sessions.first?.agentSessionID, "s1")
     }
 
+    func testUpdateConfigurationChangesCommandForNewSessions() async throws {
+        let m = try manager("basic")
+        var s = AppSettings()
+        s.maxConcurrentAgents = 6
+        m.updateConfiguration(settings: s, profiles: [try profile("permission")])   // edited profile args
+        let id = try await m.start(title: "cfg", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        try await waitFor("needsApproval") { status(m, id) == .needsApproval }   // only the permission scenario asks
+    }
+
+    func testUpdateConfigurationKeepsExtraProfiles() throws {
+        let m = try manager("basic")
+        m.addProfile(AgentProfile(id: "extra", name: "E", icon: "x", command: "e"))
+        m.updateConfiguration(settings: AppSettings(), profiles: [try profile("basic")])
+        XCTAssertNotNil(m.profile("extra"))
+        XCTAssertNotNil(m.profile("fake"))
+    }
+
     func testPermissionFlowStatus() async throws {
         let m = try manager("permission")
         let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "fake", isolate: true)

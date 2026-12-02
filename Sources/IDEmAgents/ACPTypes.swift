@@ -113,6 +113,13 @@ public struct PermissionOption {
     public var name: String
     public var kind: String  // allow_once | allow_always | reject_once | reject_always
     public init(id: String, name: String, kind: String) { self.id = id; self.name = name; self.kind = kind }
+
+    /// The option an Allow button answers with: `allow_once`, else the first allow_*
+    /// (or the first reject_*, preferring `reject_once`, for Deny).
+    public static func preferred(in options: [PermissionOption], allow: Bool) -> String? {
+        let prefix = allow ? "allow" : "reject"
+        return (options.first { $0.kind == prefix + "_once" } ?? options.first { $0.kind.hasPrefix(prefix) })?.id
+    }
 }
 
 public struct PermissionRequest {

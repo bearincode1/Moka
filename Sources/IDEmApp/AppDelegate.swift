@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme) }
         }
         NSApp.mainMenu = MainMenu.build()
+        AgentCenter.shared.installDelegate()
         AutomationHarness.startIfRequested()
         // Command-line / Finder: `IDEm /path/to/project`
         let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
