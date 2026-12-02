@@ -76,7 +76,7 @@ public final class JSONRPCConnection: @unchecked Sendable {
             var status: Int32 = 0
             while waitpid(child, &status, 0) < 0 && errno == EINTR {}
             let code: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : status & 0x7f
-            self?.lock.lock(); self?.exitStatus = code; self?.childReaped = true; self?.lock.unlock()
+            self?.lock.lock(); self?.exitStatus = code; self?.lock.unlock()
             self?.reaped.leave()
             DispatchQueue.global().asyncAfter(deadline: .now() + 1) { self?.finish() }
         }
@@ -110,11 +110,32 @@ public final class JSONRPCConnection: @unchecked Sendable {
         }
     }
 
-    /// True once `waitpid` collected the child: its pid (= process group id) may then be reused by an unrelated process.
-    private var childReaped = false
-    var isChildReaped: Bool { lock.lock(); defer { lock.unlock() }; return childReaped }
+    /// Set once a probe saw the group empty (ESRCH). POSIX never reuses a pgid while the group has a member,
+    /// so signalling `-pgid` is safe until the group has been observed empty; after that the id may be reused.
+    private var groupGone = false
+    /// Test hook: number of signals actually sent to the group.
+    private(set) var groupSignalCount = 0
 
-    deinit { if !childReaped, kill(-pid, 0) == 0 { kill(-pid, SIGKILL) } }
+    /// Signals the process group unless it was already observed empty. Returns true if a signal was sent.
+    @discardableResult
+    func signalGroup(_ sig: Int32) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if groupGone { return false }
+        if kill(-pid, 0) != 0 && errno == ESRCH { groupGone = true; return false }
+        groupSignalCount += 1
+        kill(-pid, sig)
+        return true
+    }
+
+    /// Test hook: probes the group, latching `groupGone` on ESRCH. Returns true while the group still exists.
+    func probeGroup() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if groupGone { return false }
+        if kill(-pid, 0) != 0 && errno == ESRCH { groupGone = true; return false }
+        return true
+    }
+
+    deinit { signalGroup(SIGKILL) }
 
     // MARK: Public API
 
@@ -149,12 +170,8 @@ public final class JSONRPCConnection: @unchecked Sendable {
     }
 
     public func terminate() {
-        let pgid = pid
-        guard !isChildReaped, kill(-pgid, 0) == 0 else { return }  // reaped or group gone: the pid may have been reused
-        kill(-pgid, SIGTERM)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in
-            if let self, !self.isChildReaped, kill(-pgid, 0) == 0 { kill(-pgid, SIGKILL) }
-        }
+        signalGroup(SIGTERM)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in self?.signalGroup(SIGKILL) }
         writeQueue.async { [stdinHandle] in try? stdinHandle.close() }
     }
 

@@ -168,12 +168,14 @@ final class FinalReviewTests: XCTestCase {
 
     // MARK: 1 JSON-RPC
 
-    func testReapedChildIsNotKilledByGroup() async throws {
+    func testNoSignalAfterGroupObservedEmpty() async throws {
         let c = try JSONRPCConnection(executable: "/usr/bin/true", args: [], cwd: NSTemporaryDirectory(), env: [:])
         let end = Date().addingTimeInterval(10)
-        while !c.isChildReaped, Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
-        XCTAssertTrue(c.isChildReaped)
-        c.terminate()   // must be a no-op: the pid may belong to someone else now
+        while c.probeGroup(), Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertFalse(c.probeGroup(), "group must be observed empty")
+        c.terminate()   // pgid may belong to someone else now: must send nothing
+        XCTAssertFalse(c.signalGroup(SIGKILL))
+        XCTAssertEqual(c.groupSignalCount, 0)
     }
 
     // MARK: 2 resume through the queue
