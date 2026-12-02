@@ -26,6 +26,8 @@ public final class JSONRPCConnection: @unchecked Sendable {
     public init(executable: String, args: [String], cwd: String, env: [String: String]) throws {
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         stdinHandle = inPipe.fileHandleForWriting
+        // A write to a dead agent must produce EPIPE, not kill the IDE with SIGPIPE.
+        _ = fcntl(stdinHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
         let exe = Shell.which(executable) ?? executable
         process.executableURL = URL(fileURLWithPath: exe)
         process.arguments = args
@@ -81,7 +83,12 @@ public final class JSONRPCConnection: @unchecked Sendable {
             nextId += 1
             pending[id] = cont
             lock.unlock()
-            send(["jsonrpc": "2.0", "id": id, "method": method, "params": params])
+            if !send(["jsonrpc": "2.0", "id": id, "method": method, "params": params]) {
+                lock.lock()
+                let c = pending.removeValue(forKey: id)
+                lock.unlock()
+                c?.resume(throwing: JSONRPCError(code: -32602, message: "invalid params"))
+            }
         }
     }
 
@@ -91,17 +98,26 @@ public final class JSONRPCConnection: @unchecked Sendable {
 
     public func terminate() {
         if process.isRunning { process.terminate() }
-        try? stdinHandle.close()
+        writeQueue.async { [stdinHandle] in try? stdinHandle.close() }
     }
 
     // MARK: Internals
 
-    private func send(_ object: [String: Any]) {
-        guard var data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]) else { return }
+    /// Returns false when the object is not serializable as JSON (nothing is written).
+    @discardableResult
+    private func send(_ object: [String: Any]) -> Bool {
+        guard JSONSerialization.isValidJSONObject(object),
+              var data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes])
+        else { return false }
         data.append(0x0A)
-        writeQueue.async { [stdinHandle] in
+        writeQueue.async { [stdinHandle, weak self] in
+            if let self {
+                self.lock.lock(); let dead = self.exited; self.lock.unlock()
+                if dead { return }
+            }
             try? stdinHandle.write(contentsOf: data)
         }
+        return true
     }
 
     private func appendStderr(_ d: Data) {
@@ -141,7 +157,10 @@ public final class JSONRPCConnection: @unchecked Sendable {
                 ?? .failure(JSONRPCError(code: -32601, message: "Method not found: \(method)"))
             switch result {
             case .success(let value):
-                self?.send(["jsonrpc": "2.0", "id": id, "result": value])
+                let ok = self?.send(["jsonrpc": "2.0", "id": id, "result": value])
+                if ok == false {
+                    self?.send(["jsonrpc": "2.0", "id": id, "error": ["code": -32603, "message": "invalid result"]])
+                }
             case .failure(let e):
                 self?.send(["jsonrpc": "2.0", "id": id, "error": ["code": e.code, "message": e.message]])
             }

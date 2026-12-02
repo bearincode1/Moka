@@ -99,6 +99,30 @@ final class JSONRPCTests: XCTestCase {
         XCTAssertTrue(box.value?.1.contains("boom") ?? false)
     }
 
+    func testWritesAfterExitAreSafe() async throws {
+        let c = try connect("crash")
+        let exited = expectation(description: "exit")
+        c.onExit = { _, _ in exited.fulfill() }
+        _ = try await c.request("initialize", ["protocolVersion": 1])
+        await fulfillment(of: [exited], timeout: 5)
+        c.notify("session/cancel", ["sessionId": "s1"])
+        do {
+            _ = try await c.request("session/new", ["cwd": "/tmp"])
+            XCTFail("expected failure")
+        } catch let e as JSONRPCError { XCTAssertEqual(e.code, -32000) }
+    }
+
+    func testInvalidParamsThrowsAndConnectionSurvives() async throws {
+        let c = try connect("basic")
+        defer { c.terminate() }
+        do {
+            _ = try await c.request("x", ["d": Date()])
+            XCTFail("expected failure")
+        } catch let e as JSONRPCError { XCTAssertEqual(e.code, -32602) }
+        let r = try await c.request("initialize", ["protocolVersion": 1]) as? [String: Any]
+        XCTAssertEqual(r?["protocolVersion"] as? Int, 1)
+    }
+
     func testFloodDelivered() async throws {
         let c = try connect("flood")
         defer { c.terminate() }
