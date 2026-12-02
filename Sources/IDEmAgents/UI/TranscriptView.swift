@@ -1,6 +1,8 @@
 import AppKit
 import IDEmCore
 
+extension ChromeTheme { var isDark: Bool { panel == ChromeTheme.dark.panel } }
+
 /// Rounded card background that follows light/dark.
 @MainActor class CardView: NSView {
     var fillColor: (ChromeTheme) -> NSColor = { $0.panel } { didSet { refresh() } }
@@ -338,7 +340,7 @@ private func wrappingLabel(_ size: CGFloat = 13) -> NSTextField {
     private let text = wrappingLabel(12)
     override init(frame: NSRect) {
         super.init(frame: frame)
-        fillColor = { t in NSColor.systemRed.withAlphaComponent(t.panel == ChromeTheme.dark.panel ? 0.18 : 0.1) }
+        fillColor = { t in NSColor.systemRed.withAlphaComponent(t.isDark ? 0.18 : 0.1) }
         text.textColor = .systemRed
         pin(text, in: self, insets: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
     }
@@ -366,6 +368,8 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     private var prints: [String: Int] = [:]
     private var kinds: [String: String] = [:]
     private(set) var itemCount = 0
+    var scrollView: NSScrollView { scroll }
+    var documentHeight: CGFloat { doc.frame.height }
     /// True while the user has not scrolled away from the bottom; keeps the view stuck there across resizes.
     private var pinned = true
 
@@ -396,10 +400,23 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
             stack.topAnchor.constraint(equalTo: doc.topAnchor), stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
         ])
         stack.setHuggingPriority(.init(100), for: .horizontal)
-        NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { guard let self else { return }; self.pinned = self.isAtBottom }
+        clip.postsBoundsChangedNotifications = true
+        lastClipSize = clip.bounds.size
+        clipObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let size = self.scroll.contentView.bounds.size
+                defer { self.lastClipSize = size }
+                // Resizes and our own scrolling must not unpin; only the user scrolling does.
+                if self.programmatic || size != self.lastClipSize { return }
+                self.pinned = self.isAtBottom
+            }
         }
     }
+    deinit { if let o = clipObserver { NotificationCenter.default.removeObserver(o) } }
+    private var clipObserver: NSObjectProtocol?
+    private var lastClipSize = NSSize.zero
+    private var programmatic = false
 
     override func layout() {
         super.layout()
@@ -422,13 +439,15 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         layoutSubtreeIfNeeded()
         let clip = scroll.contentView
         let y = max(0, doc.frame.height - clip.bounds.height)
+        programmatic = true
+        defer { programmatic = false }
         clip.scroll(to: NSPoint(x: 0, y: y))
         scroll.reflectScrolledClipView(clip)
     }
 
     /// Reconciles the stack with `items`; `forceBottom` is used when a different session was just shown.
     func update(_ all: [TranscriptItem], forceBottom: Bool = false) {
-        let wasAtBottom = forceBottom || pinned || isAtBottom
+        let wasAtBottom = forceBottom || pinned
         pinned = wasAtBottom
         let hidden = max(0, all.count - Self.maxItems)
         let items = Array(all.suffix(Self.maxItems))
@@ -469,7 +488,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         if wasAtBottom {
             // Layout settles over a pass or two; scroll after it.
             scrollToBottom()
-            DispatchQueue.main.async { [weak self] in self?.scrollToBottom() }
+            DispatchQueue.main.async { [weak self] in if self?.pinned == true { self?.scrollToBottom() } }
         }
     }
 

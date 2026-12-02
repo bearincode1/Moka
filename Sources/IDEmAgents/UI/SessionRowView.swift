@@ -53,9 +53,9 @@ enum SessionFormat {
 
 /// Small filled circle (unread marker).
 final class DotView: NSView {
-    var color: NSColor = ChromeTheme.dark.accent { didSet { needsDisplay = true } }
     override var isFlipped: Bool { true }
-    override func draw(_ dirtyRect: NSRect) { color.setFill(); NSBezierPath(ovalIn: bounds).fill() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) { ChromeTheme.current(for: self).accent.setFill(); NSBezierPath(ovalIn: bounds).fill() }
 }
 
 /// Rounded accent pill ("Needs you").
@@ -65,7 +65,6 @@ final class BadgeView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 8
-        layer?.backgroundColor = ChromeTheme.dark.accent.cgColor
         label.stringValue = text
         label.font = .systemFont(ofSize: 10, weight: .semibold)
         label.textColor = .white
@@ -78,6 +77,9 @@ final class BadgeView: NSView {
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
+    private func refresh() { layer?.backgroundColor = ChromeTheme.current(for: self).accent.cgColor }
 }
 
 /// One session in the list: icon, one-line title, "Agent · Status · 2m" subtitle, trailing spinner / badge, unread dot,

@@ -45,9 +45,10 @@ import IDEmCore
     private var selectedID: UUID?
     private var lastFire: [UUID: Date] = [:]
     private var scheduled: Set<UUID> = []
-    private var detachedWindows: [(window: NSWindow, view: SessionDetailView)] = []
+    private var detachedWindows: [(window: NSWindow, view: SessionDetailView, closeToken: NSObjectProtocol)] = []
     private var presented: AnyObject?   // alert/sheet kept alive while shown
     private var ticker: Timer?
+    private var observer: SessionManager.ObserverToken?
     static let throttle: TimeInterval = 0.05
 
     public init(manager: SessionManager, settings: AppSettings) {
@@ -56,11 +57,7 @@ import IDEmCore
         detail = SessionDetailView(manager: manager, settings: settings)
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 600))
         build()
-        let previous = manager.onChange
-        manager.onChange = { [weak self] id in
-            previous?(id)
-            self?.sessionChanged(id)
-        }
+        observer = manager.addObserver { [weak self] id in self?.sessionChanged(id) }
         refreshRows(force: true)
         // Relative times ("2m") age without any session event.
         ticker = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -68,7 +65,13 @@ import IDEmCore
         }
     }
     required init?(coder: NSCoder) { fatalError() }
-    deinit { ticker?.invalidate() }
+    deinit {
+        ticker?.invalidate()
+        MainActor.assumeIsolated {
+            if let o = observer { manager.removeObserver(o) }
+            for d in detachedWindows { NotificationCenter.default.removeObserver(d.closeToken) }
+        }
+    }
 
     // MARK: Test / host accessors
 
@@ -223,7 +226,8 @@ import IDEmCore
     }
 
     private func fire(_ id: UUID) {
-        lastFire[id] = Date()
+        if !manager.sessions.contains(where: { $0.id == id }) { lastFire[id] = nil; scheduled.remove(id) } else { lastFire[id] = Date() }
+        if id == selectedID { manager.markRead(id) }   // activity while visible is not "unread"
         refreshRows(force: false)
         if id == selectedID {
             if manager.sessions.contains(where: { $0.id == id }) { detail.refresh() } else { selectedID = nil; detail.show(nil) }
@@ -436,10 +440,14 @@ import IDEmCore
         w.isReleasedWhenClosed = false
         w.contentView = view
         view.show(id)
-        detachedWindows.append((w, view))
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self, weak w] _ in
-            MainActor.assumeIsolated { self?.detachedWindows.removeAll { $0.window === w } }
+        let token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self, weak w] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                for d in self.detachedWindows where d.window === w { NotificationCenter.default.removeObserver(d.closeToken) }
+                self.detachedWindows.removeAll { $0.window === w }
+            }
         }
+        detachedWindows.append((w, view, token))
         w.center()
         w.makeKeyAndOrderFront(nil)
     }

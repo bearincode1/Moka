@@ -24,6 +24,19 @@ public enum SessionManagerError: LocalizedError {
 public final class SessionManager {
     public private(set) var sessions: [AgentSessionRecord] = []
     public var onChange: ((UUID) -> Void)?
+
+    public final class ObserverToken: Hashable {
+        public static func == (a: ObserverToken, b: ObserverToken) -> Bool { a === b }
+        public func hash(into h: inout Hasher) { h.combine(ObjectIdentifier(self)) }
+    }
+    private var observers: [(token: ObserverToken, fn: (UUID) -> Void)] = []
+
+    /// Multicast change notification (in addition to `onChange`).
+    @discardableResult
+    public func addObserver(_ f: @escaping (UUID) -> Void) -> ObserverToken {
+        let t = ObserverToken(); observers.append((t, f)); return t
+    }
+    public func removeObserver(_ t: ObserverToken) { observers.removeAll { $0.token === t } }
     public var fileProvider: ((String) -> String?)?
     public var fileWritten: ((String) -> Void)?
 
@@ -503,6 +516,12 @@ public final class SessionManager {
     }
 
     public func markRead(_ id: UUID) {
+        guard let rec = sessions.first(where: { $0.id == id }), rec.unread else { return }
+        mutate(id, save: true) { $0.unread = false }
+    }
+
+    /// The user reviewed the session's changes: Ready for review becomes Idle.
+    public func markReviewed(_ id: UUID) {
         guard let s = status(id) else { return }
         mutate(id, save: true) { r in
             r.unread = false
@@ -593,6 +612,6 @@ public final class SessionManager {
         changed(id)
     }
 
-    private func changed(_ id: UUID) { onChange?(id) }
+    private func changed(_ id: UUID) { onChange?(id); for o in observers { o.fn(id) } }
     private func persist() { store.save(sessions) }
 }

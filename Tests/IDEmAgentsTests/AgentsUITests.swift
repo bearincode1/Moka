@@ -231,4 +231,39 @@ final class AgentsUITests: XCTestCase {
         XCTAssertEqual((s.attribute(.font, at: codeAt, effectiveRange: nil) as? NSFont)?.isFixedPitch, true)
         XCTAssertNotNil(s.attribute(.backgroundColor, at: codeAt, effectiveRange: nil))
     }
+
+    func testSelectKeepsReadyForReviewUntilMarkedReviewed() throws {
+        let (recs, _) = seedSet()
+        let m = try makeManager(seed: recs)
+        let panel = AgentsPanel(manager: m, settings: AppSettings())
+        _ = host(panel, 400, 800)
+        panel.select(recs[0].id)
+        let r = try XCTUnwrap(m.sessions.first { $0.id == recs[0].id })
+        XCTAssertEqual(r.status, .doneUnreviewed)
+        XCTAssertFalse(r.unread)
+        m.markReviewed(recs[0].id)
+        XCTAssertEqual(m.sessions.first { $0.id == recs[0].id }?.status, .idle)
+    }
+
+    func testTranscriptScrollStickiness() throws {
+        func items(_ n: Int) -> [TranscriptItem] { (0..<n).map { .agent(id: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", $0))!, text: "line \($0)\n\nmore text") } }
+        let ctx = { TranscriptContext(font: .systemFont(ofSize: 13), codeFont: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                                      worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) }
+        let t = TranscriptView(context: ctx)
+        t.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let win = NSWindow(contentRect: t.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        win.contentView = t; windows.append(win)
+        t.update(items(30), forceBottom: true); settle(t)
+        let clip = t.scrollView.contentView
+        func atBottom() -> Bool { clip.bounds.maxY >= t.documentHeight - 2 }
+        XCTAssertTrue(atBottom())
+        t.update(items(31)); settle(t)
+        XCTAssertTrue(atBottom(), "stays at bottom on new content")
+        clip.scroll(to: .zero); t.scrollView.reflectScrolledClipView(clip); settle(t)
+        t.update(items(33)); settle(t)
+        XCTAssertEqual(clip.bounds.origin.y, 0, accuracy: 1, "user scrolled up: no snap back")
+        clip.scroll(to: NSPoint(x: 0, y: t.documentHeight - clip.bounds.height)); t.scrollView.reflectScrolledClipView(clip); settle(t)
+        t.update(items(35)); settle(t)
+        XCTAssertTrue(atBottom(), "back at bottom: sticks again")
+    }
 }
