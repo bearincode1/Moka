@@ -65,6 +65,8 @@ public actor LSPClient {
     private var versions: [String: Int] = [:]
 
     private var diagnosticsHandler: (@Sendable (String, [Diagnostic]) -> Void)?
+
+    private var applyEditHandler: (@Sendable ([String: [(IDEmCore.TextRange, String)]]) -> Void)?
     private var statusHandler: (@Sendable (LanguageServerStatus) -> Void)?
 
     /// Test hook: overrides all request timeouts (seconds).
@@ -301,6 +303,10 @@ public actor LSPClient {
             })
         case "workspace/workspaceFolders":
             return workspaceFolders
+        case "workspace/applyEdit":
+            let edits = LSPMapping.workspaceEdit(params?["edit"])
+            if let h = applyEditHandler, !edits.isEmpty { h(edits); return ["applied": true] }
+            return ["applied": false]
         default:
             return .null
         }
@@ -321,6 +327,9 @@ public actor LSPClient {
             "workspaceFolders": workspaceFolders,
             "capabilities": [
                 "workspace": [
+                    "applyEdit": true,
+                    "executeCommand": ["dynamicRegistration": false],
+                    "workspaceEdit": ["documentChanges": true],
                     "workspaceFolders": true,
                     "configuration": true,
                     "symbol": ["dynamicRegistration": false],
@@ -340,6 +349,13 @@ public actor LSPClient {
                     "documentSymbol": ["dynamicRegistration": false, "hierarchicalDocumentSymbolSupport": true],
                     "publishDiagnostics": ["relatedInformation": false],
                     "rename": ["dynamicRegistration": false, "prepareSupport": false],
+                    "codeAction": [
+                        "dynamicRegistration": false,
+                        "isPreferredSupport": true,
+                        "resolveSupport": ["properties": ["edit"]],
+                        "dataSupport": true,
+                        "codeActionLiteralSupport": ["codeActionKind": ["valueSet": ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"]]],
+                    ],
                 ],
                 "window": ["workDoneProgress": true],
             ],
@@ -413,6 +429,41 @@ public actor LSPClient {
 
     public func workspaceSymbols(query: String) async throws -> [SymbolInfo] {
         LSPMapping.workspaceSymbols(try await request("workspace/symbol", ["query": .string(query)], timeout: 10))
+    }
+
+    // MARK: Code actions (quick-fixes, refactorings, imports)
+
+    /// Called when the server asks the client to apply an edit (e.g. after executeCommand).
+    public func setApplyEditHandler(_ h: @escaping @Sendable ([String: [(IDEmCore.TextRange, String)]]) -> Void) {
+        applyEditHandler = h
+    }
+
+    /// Code actions available for a range. `diagnostics` are the editor's diagnostics overlapping the range.
+    public func codeActions(path: String, range: IDEmCore.TextRange, diagnostics: [Diagnostic]) async throws -> [CodeAction] {
+        func pos(_ p: TextPosition) -> JSONValue { ["line": .number(Double(p.line)), "character": .number(Double(p.character))] }
+        func rng(_ r: IDEmCore.TextRange) -> JSONValue { ["start": pos(r.start), "end": pos(r.end)] }
+        let diags: [JSONValue] = diagnostics.map { d in
+            var o: [String: JSONValue] = ["range": rng(d.range), "message": .string(d.message), "severity": .number(Double(d.severity.rawValue))]
+            if let s = d.source { o["source"] = .string(s) }
+            return .object(o)
+        }
+        let params: JSONValue = ["textDocument": textDocument(path), "range": rng(range), "context": ["diagnostics": .array(diags)]]
+        let result = try await request("textDocument/codeAction", params, timeout: 10)
+        return (result.arrayValue ?? []).compactMap(CodeAction.init(json:))
+    }
+
+    /// Fills in `edit` for actions returned without one (servers that support codeAction/resolve).
+    public func resolve(_ action: CodeAction) async throws -> CodeAction {
+        guard action.edit.isEmpty, action.command == nil, let raw = action.raw else { return action }
+        let r = try await request("codeAction/resolve", raw, timeout: 10)
+        return CodeAction(json: r) ?? action
+    }
+
+    /// Runs a server command; resulting edits arrive through the applyEdit handler.
+    public func executeCommand(_ command: String, arguments: JSONValue?) async throws {
+        var p: [String: JSONValue] = ["command": .string(command)]
+        if let arguments { p["arguments"] = arguments }
+        _ = try await request("workspace/executeCommand", .object(p), timeout: 20)
     }
 
     /// Returns text edits keyed by absolute file path (from `changes` or `documentChanges`).

@@ -9,6 +9,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case frameworkNavigation    // Laravel / Symfony awareness (routes, config, services, templates)
     case diagnostics            // Errors/warnings while typing
     case gitIntegration         // Branch status, worktrees, gutter changes
+    case staticAnalysis         // PHPStan / Psalm on save (uses the project's own vendor/bin tools)
 
     public var id: String { rawValue }
 
@@ -21,6 +22,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .frameworkNavigation: return "Laravel & Symfony Navigation"
         case .diagnostics: return "Live Diagnostics"
         case .gitIntegration: return "Git & Worktrees"
+        case .staticAnalysis: return "PHPStan / Psalm Inspections"
         }
     }
 
@@ -33,6 +35,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .frameworkNavigation: return "Jump from route(), config(), view(), services and Twig/Blade templates to their source."
         case .diagnostics: return "Show errors and warnings from language servers and `php -l` as you type."
         case .gitIntegration: return "Branch indicator, worktree switcher, changed-line markers."
+        case .staticAnalysis: return "Runs the project's PHPStan or Psalm on the saved file and shows findings inline (respects phpstan.neon / psalm.xml)."
         }
     }
 
@@ -43,10 +46,11 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .symbolIndex: return "Medium (background indexing)"
         case .frameworkNavigation, .diagnostics: return "Low"
         case .gitIntegration: return "Low"
+        case .staticAnalysis: return "Medium (runs on save only)"
         }
     }
 
-    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration]
+    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis]
 }
 
 /// Command used to launch a language server.

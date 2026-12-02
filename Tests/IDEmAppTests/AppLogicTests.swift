@@ -166,3 +166,26 @@ final class JUnitTests: XCTestCase {
         XCTAssertEqual(Array(c.arguments.suffix(3)), ["tests/A.php", "--filter", "foo"])
     }
 }
+
+final class StaticAnalysisTests: XCTestCase {
+    let text = "<?php\nclass A {\n    function f(): int {\n        return 'x';\n    }\n}\n"
+
+    func testPHPStanClassicAndNewFormats() {
+        let classic = #"{"totals":{"errors":0,"file_errors":1},"files":{"/p/a.php":{"errors":1,"messages":[{"message":"Should return int","line":4,"ignorable":true,"identifier":"return.type","tip":"Fix it"}]}},"errors":[]}"#
+        let d1 = StaticAnalysis.parsePHPStan(classic, file: "/p/a.php", text: text)
+        XCTAssertEqual(d1.count, 1)
+        XCTAssertEqual(d1[0].range.start.line, 3)
+        XCTAssertEqual(d1[0].range.start.character, 8)
+        XCTAssertTrue(d1[0].message.contains("Fix it") && d1[0].message.contains("return.type"))
+        let newer = #"Note: something {"tool":"phpstan","result":"failed","errors":1,"error_details":{"/p/a.php":[{"line":4,"message":"Should return int","identifier":"return.type"}]}}"#
+        XCTAssertEqual(StaticAnalysis.parsePHPStan(newer, file: "/p/a.php", text: text).first?.source, "phpstan")
+    }
+
+    func testPsalm() {
+        let json = #"[{"severity":"error","line_from":4,"line_to":4,"type":"InvalidReturnStatement","message":"bad return","file_path":"/p/a.php","column_from":16,"column_to":19}]"#
+        let d = StaticAnalysis.parsePsalm(json, text: text)
+        XCTAssertEqual(d.first?.range.start, TextPosition(line: 3, character: 15))
+        XCTAssertEqual(d.first?.severity, .error)
+        XCTAssertTrue(d.first?.message.contains("InvalidReturnStatement") ?? false)
+    }
+}

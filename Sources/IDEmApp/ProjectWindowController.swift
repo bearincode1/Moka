@@ -52,6 +52,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var saveStateTask: Task<Void, Never>?
     var changeTasks: [String: Task<Void, Never>] = [:]
     var lintTasks: [String: Task<Void, Never>] = [:]
+    var analysisTasks: [String: Task<Void, Never>] = [:]
     var shiftTracker = DoubleShiftTracker()
     var keyMonitor: Any?
     var settingsObserver: Any?

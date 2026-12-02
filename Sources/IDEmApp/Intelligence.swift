@@ -27,6 +27,7 @@ extension ProjectWindowController {
         Task { await self.lspOpen(doc, in: ctx) }
         refreshLineChanges(doc)
         scheduleLint(doc)
+        runStaticAnalysis(doc)
     }
 
     func lspOpen(_ doc: Document, in ctx: WorktreeContext) async {
@@ -54,6 +55,7 @@ extension ProjectWindowController {
         if [.php, .yaml, .twig, .blade].contains(doc.language) || doc.name.hasPrefix(".env") { ctx.navigator?.refresh() }
         refreshLineChanges(doc)
         scheduleLint(doc, delay: 0)
+        runStaticAnalysis(doc)
         refreshGitStatus(debounce: 0.3)
         updateBlame()
     }

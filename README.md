@@ -97,7 +97,7 @@ Auto-save (on tab, window or app switch, and after 15 s idle; can be turned off)
 ## Development
 
 ```sh
-swift build && swift test          # 159 tests
+swift build && swift test          # 162 tests
 swift run IDEm ~/code/project      # debug build
 ```
 
@@ -115,6 +115,15 @@ It is off unless that variable is set. See `Sources/IDEmApp/AutomationHarness.sw
   and accessors. `User::` offers scopes and builder methods. ⌘B on an attribute jumps to its migration column.
   Doctrine `findBy(['…'])` completes entity fields.
 - **GitHub/GitLab:** open the current file and line on the remote, copy that link, or create a pull/merge request (Git menu).
+
+## Inspections and quick-fixes
+
+- **⌥↩ Show Context Actions:** quick-fixes and refactorings from the language server (import class, implement methods,
+  generate code). Phpactor offers these for free; Intelephense offers them with a premium licence.
+  **⌃⌥O Optimize Imports** uses the server's organize-imports action.
+- **PHPStan / Psalm** (plugin, on by default): when a project has `vendor/bin/phpstan` or `vendor/bin/psalm`, saving a PHP file
+  analyses it in the background and shows the findings inline and in Problems. It respects `phpstan.neon` / `psalm.xml`,
+  and uses level 5 when there is no PHPStan config.
 
 ## Tests and code review
 

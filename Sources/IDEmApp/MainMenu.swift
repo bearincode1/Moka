@@ -57,6 +57,8 @@ import AppKit
     func showDebugTool(_ sender: Any?)
     func showTodos(_ sender: Any?)
     func splitRight(_ sender: Any?)
+    func showContextActions(_ sender: Any?)
+    func optimizeImports(_ sender: Any?)
     func openInOtherSplit(_ sender: Any?)
     func foldAtCaret(_ sender: Any?)
     func foldAllRegions(_ sender: Any?)
@@ -166,6 +168,9 @@ enum MainMenu {
         // Code
         let code = NSMenu(title: "Code")
         code.addItem(item("Reformat Code", #selector(ProjectActions.reformatCode(_:)), "l", [.command, .option]))
+        code.addItem(item("Show Context Actions", #selector(ProjectActions.showContextActions(_:)), "\r", [.option]))
+        code.addItem(item("Optimize Imports", #selector(ProjectActions.optimizeImports(_:)), "o", [.control, .option]))
+        code.addItem(.separator())
         code.addItem(item("Toggle Fold", #selector(ProjectActions.foldAtCaret(_:)), "-"))
         code.addItem(item("Fold All", #selector(ProjectActions.foldAllRegions(_:)), "-", [.command, .shift]))
         code.addItem(item("Unfold All", #selector(ProjectActions.unfoldAllRegions(_:)), "=", [.command, .shift]))

@@ -16,6 +16,7 @@ final class Document {
     var diagnostics: [Diagnostic] = []
     var lintDiagnostics: [Diagnostic] = []
     var serverDiagnostics: [Diagnostic] = []
+    var analysisDiagnostics: [Diagnostic] = []
     var lspOpened = false
     var onDirtyChange: (() -> Void)?
     /// Second view on the same text, shown in the other split pane.
@@ -64,7 +65,7 @@ final class Document {
     }
 
     func mergeDiagnostics() {
-        diagnostics = serverDiagnostics + lintDiagnostics
+        diagnostics = serverDiagnostics + lintDiagnostics + analysisDiagnostics
         allEditors.forEach { $0.setDiagnostics(diagnostics) }
     }
 

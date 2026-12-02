@@ -52,6 +52,24 @@ while True:
             send({"jsonrpc": "2.0", "id": mid, "result": [
                 {"name": "Foo", "kind": 5, "range": rng(0, 0, 5, 0), "selectionRange": rng(0, 6, 0, 9),
                  "children": [{"name": "run", "kind": 6, "range": rng(1, 0, 2, 0), "selectionRange": rng(1, 4, 1, 7)}]}]})
+        elif method == "textDocument/codeAction":
+            uri = m["params"]["textDocument"]["uri"]
+            diags = m["params"]["context"]["diagnostics"]
+            send({"jsonrpc": "2.0", "id": mid, "result": [
+                {"title": "Import class Foo", "kind": "quickfix", "isPreferred": True,
+                 "edit": {"changes": {uri: [{"range": rng(1, 0, 1, 0), "newText": "use App\\Foo;\n"}]}}},
+                {"title": "Generate getter", "kind": "refactor.rewrite", "data": {"id": 7}},
+                {"title": "Run fixer", "command": "fake.fix", "arguments": [uri]},
+                {"title": "diag count %d" % len(diags), "kind": "source"}]})
+        elif method == "codeAction/resolve":
+            uri = "file:///tmp/resolved.php"
+            send({"jsonrpc": "2.0", "id": mid, "result": {"title": "Generate getter", "kind": "refactor.rewrite",
+                  "edit": {"changes": {uri: [{"range": rng(0, 0, 0, 0), "newText": "getter"}]}}}})
+        elif method == "workspace/executeCommand":
+            uri = m["params"]["arguments"][0]
+            send({"jsonrpc": "2.0", "id": "srv-apply-1", "method": "workspace/applyEdit",
+                  "params": {"edit": {"changes": {uri: [{"range": rng(0, 0, 0, 5), "newText": "FIXED"}]}}}})
+            send({"jsonrpc": "2.0", "id": mid, "result": None})
         elif method == "test/serverReplies":
             send({"jsonrpc": "2.0", "id": mid, "result": replies})
         elif method == "test/never":

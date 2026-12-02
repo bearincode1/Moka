@@ -300,3 +300,68 @@ extension ProjectWindowController {
         }
     }
 }
+
+// MARK: - Context actions (⌥↩): quick-fixes, imports, generate code, refactorings from the language server
+extension ProjectWindowController {
+    @objc func showContextActions(_ sender: Any?) {
+        guard let doc = current.activeDocument else { return }
+        let ctx = current!
+        let editor = focusedEditor ?? doc.editor
+        let text = doc.text
+        let sel = editor.selectedRange
+        let range = TextRange(start: text.position(ofUTF16Offset: sel.location), end: text.position(ofUTF16Offset: NSMaxRange(sel)))
+        let line = range.start.line
+        let diags = doc.diagnostics.filter { $0.range.start.line <= line && $0.range.end.line >= line }
+        Task {
+            guard let client = await ctx.lsp.client(for: doc.language) else {
+                statusBar.progress.stringValue = "Context actions need a language server (Settings › Plugins)"
+                NSSound.beep(); return
+            }
+            if !doc.lspOpened { await lspOpen(doc, in: ctx) } else { await client.didChange(path: doc.path, text: text) }
+            await client.setApplyEditHandler { edits in
+                Task { @MainActor [weak self] in self?.applyWorkspaceEdit(edits, in: ctx) }
+            }
+            let actions = ((try? await client.codeActions(path: doc.path, range: range, diagnostics: diags)) ?? [])
+                .sorted { ($0.isPreferred ? 0 : 1, $0.kind ?? "~") < ($1.isPreferred ? 0 : 1, $1.kind ?? "~") }
+            guard !actions.isEmpty else {
+                statusBar.progress.stringValue = "No context actions here"
+                return
+            }
+            palette.showList(over: window, title: "Context Actions", items: actions.map { a in
+                let icon = (a.kind ?? "").hasPrefix("quickfix") ? "wrench.and.screwdriver" : ((a.kind ?? "").hasPrefix("refactor") ? "arrow.triangle.2.circlepath" : "lightbulb")
+                return PaletteItem(title: a.title, subtitle: a.kind ?? "action", icon: icon) { [weak self] in
+                    Task { await self?.perform(a, client: client, ctx: ctx) }
+                }
+            })
+        }
+    }
+
+    func perform(_ action: CodeAction, client: LSPClient, ctx: WorktreeContext) async {
+        var a = action
+        if a.edit.isEmpty, a.command == nil { a = (try? await client.resolve(a)) ?? a }
+        if !a.edit.isEmpty { applyWorkspaceEdit(a.edit, in: ctx) }
+        if let cmd = a.command {
+            do { try await client.executeCommand(cmd.name, arguments: cmd.arguments) }
+            catch { NSAlert(error: error).runModal() }
+        }
+    }
+
+    /// ⌃⌥O: organize/clean up imports via the server's source.organizeImports action.
+    @objc func optimizeImports(_ sender: Any?) {
+        guard let doc = current.activeDocument else { return }
+        let ctx = current!
+        let text = doc.text
+        let end = text.position(ofUTF16Offset: (text as NSString).length)
+        Task {
+            guard let client = await ctx.lsp.client(for: doc.language) else { NSSound.beep(); return }
+            if !doc.lspOpened { await lspOpen(doc, in: ctx) } else { await client.didChange(path: doc.path, text: text) }
+            await client.setApplyEditHandler { edits in Task { @MainActor [weak self] in self?.applyWorkspaceEdit(edits, in: ctx) } }
+            let actions = (try? await client.codeActions(path: doc.path, range: TextRange(start: TextPosition(line: 0, character: 0), end: end), diagnostics: [])) ?? []
+            if let organize = actions.first(where: { ($0.kind ?? "").hasPrefix("source.organizeImports") || $0.title.localizedCaseInsensitiveContains("import") }) {
+                await perform(organize, client: client, ctx: ctx)
+            } else {
+                statusBar.progress.stringValue = "The language server offers no import clean-up here"
+            }
+        }
+    }
+}

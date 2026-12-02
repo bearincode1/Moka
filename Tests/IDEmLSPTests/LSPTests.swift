@@ -293,3 +293,34 @@ final class LiveIntelephenseTests: XCTestCase {
         await c.shutdown()
     }
 }
+
+final class CodeActionTests: XCTestCase {
+    final class Box: @unchecked Sendable { var edits: [String: [(IDEmCore.TextRange, String)]] = [:]; let exp: XCTestExpectation; init(_ e: XCTestExpectation) { exp = e } }
+
+    func testCodeActionsResolveAndCommandApplyEdit() async throws {
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/fake_lsp.py").path
+        let root = FileManager.default.temporaryDirectory.path
+        let c = LSPClient(command: LanguageServerCommand(executable: "python3", arguments: [script]), rootPath: root, languages: [.php])
+        try await c.start()
+        let file = root + "/ca.php"
+        await c.didOpen(path: file, language: .php, text: "<?php\nnew Foo;\n")
+        let diag = Diagnostic(range: IDEmCore.TextRange(start: TextPosition(line: 1, character: 4), end: TextPosition(line: 1, character: 7)),
+                              severity: .error, message: "Undefined type Foo")
+        let actions = try await c.codeActions(path: file, range: diag.range, diagnostics: [diag])
+        XCTAssertEqual(actions.map(\.title), ["Import class Foo", "Generate getter", "Run fixer", "diag count 1"])
+        XCTAssertTrue(actions[0].isPreferred)
+        XCTAssertEqual(actions[0].edit[file]?.first?.1, "use App\\Foo;\n")
+        // resolve fills the edit
+        XCTAssertTrue(actions[1].edit.isEmpty)
+        let resolved = try await c.resolve(actions[1])
+        XCTAssertEqual(resolved.edit["/tmp/resolved.php"]?.first?.1, "getter")
+        // command → server sends workspace/applyEdit → handler receives edits
+        let box = Box(expectation(description: "applyEdit"))
+        await c.setApplyEditHandler { edits in box.edits = edits; box.exp.fulfill() }
+        XCTAssertEqual(actions[2].command?.name, "fake.fix")
+        try await c.executeCommand(actions[2].command!.name, arguments: actions[2].command!.arguments)
+        await fulfillment(of: [box.exp], timeout: 5)
+        XCTAssertEqual(box.edits[file]?.first?.1, "FIXED")
+        await c.shutdown()
+    }
+}

@@ -266,3 +266,31 @@ public enum LSPMapping {
         return out
     }
 }
+
+
+/// A quick-fix / refactoring offered by the server (LSP CodeAction or bare Command).
+public struct CodeAction: Sendable {
+    public var title: String
+    public var kind: String?
+    public var isPreferred: Bool
+    public var edit: [String: [(IDEmCore.TextRange, String)]]
+    public var command: (name: String, arguments: JSONValue?)?
+    /// Original JSON, needed for codeAction/resolve.
+    public var raw: JSONValue?
+
+    public init?(json: JSONValue) {
+        guard let title = json["title"]?.stringValue else { return nil }
+        self.title = title
+        self.raw = json
+        // A bare Command has "command" as a string.
+        if let cmd = json["command"]?.stringValue {
+            kind = nil; isPreferred = false; edit = [:]
+            command = (cmd, json["arguments"])
+            return
+        }
+        kind = json["kind"]?.stringValue
+        isPreferred = json["isPreferred"]?.boolValue ?? false
+        edit = LSPMapping.workspaceEdit(json["edit"])
+        if let c = json["command"], let name = c["command"]?.stringValue { command = (name, c["arguments"]) } else { command = nil }
+    }
+}
