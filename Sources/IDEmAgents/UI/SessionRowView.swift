@@ -1,7 +1,7 @@
 import AppKit
 import IDEmCore
 
-enum SessionFormat {
+public enum SessionFormat {
     static func statusText(_ s: SessionStatus) -> String {
         switch s {
         case .starting: return "Starting…"
@@ -29,6 +29,19 @@ enum SessionFormat {
         var s = "\(agent) · \(statusText(r.status)) · \(relative(r.lastActivity))"
         if let d = r.diffStat, d.added + d.removed > 0 { s += " · " + diffText(d) }
         return s
+    }
+
+    /// The tool-call title shown next to Allow/Deny: whitespace collapsed, truncated; nil when there is nothing to show.
+    public static func permissionTitle(_ raw: String, limit: Int = 100) -> String? {
+        let t = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !t.isEmpty else { return nil }
+        return t.count > limit ? String(t.prefix(limit - 1)) + "…" : t
+    }
+
+    /// Second line of a row: the pending tool call while a permission waits, otherwise "Agent · Status · 2m".
+    static func rowSubtitle(_ r: AgentSessionRecord, agent: String, permissionTitle: String?) -> String {
+        if let t = permissionTitle.flatMap({ Self.permissionTitle($0) }) { return "Allow: " + t }
+        return subtitle(r, agent: agent)
     }
 
     static func symbol(_ name: String) -> NSImage? {
@@ -96,7 +109,7 @@ final class BadgeView: NSView {
     private let badge = BadgeView(text: "Needs you")
     private let dot = DotView()
     private let buttons = NSStackView()
-    private var permission: (id: UUID, allow: String?, reject: String?)?
+    private var permission: (id: UUID, allow: String?, reject: String?, title: String)?
     private var allowButton: FlatButton?
     private var denyButton: FlatButton?
 
@@ -142,9 +155,8 @@ final class BadgeView: NSView {
     private var titleTrailingBadge: NSLayoutConstraint!
     private var titleTrailingEdge: NSLayoutConstraint!
 
-    func configure(_ r: AgentSessionRecord, agentName: String, iconName: String, permission p: (id: UUID, allow: String?, reject: String?)?) {
+    func configure(_ r: AgentSessionRecord, agentName: String, iconName: String, permission p: (id: UUID, allow: String?, reject: String?, title: String)?) {
         title.stringValue = r.title
-        subtitle.stringValue = SessionFormat.subtitle(r, agent: agentName)
         icon.image = ProviderArtwork.image(profileID: r.profileID, symbol: iconName)
         let working = r.status == .working || r.status == .starting
         let needs = r.status.needsUser
@@ -155,6 +167,7 @@ final class BadgeView: NSView {
         titleTrailingBadge.isActive = needs
         titleTrailingEdge.isActive = !working && !needs
         permission = r.status == .needsApproval ? p : nil
+        subtitle.stringValue = SessionFormat.rowSubtitle(r, agent: agentName, permissionTitle: permission?.title)
         buttons.arrangedSubviews.forEach { buttons.removeArrangedSubview($0); $0.removeFromSuperview() }
         allowButton = nil; denyButton = nil
         if let perm = permission {

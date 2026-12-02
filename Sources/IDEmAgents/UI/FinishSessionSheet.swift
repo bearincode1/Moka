@@ -32,6 +32,17 @@ public final class FinishSessionSheet: NSObject {
     private let finishButton: FlatButton
     private let cancelButton: FlatButton
     public private(set) var hasUncommitted = false
+    /// Files Finish will commit (uncommitted changes minus the credential files IDEm copied in); shown before it acts.
+    public private(set) var filesToCommit: [String] = []
+    private let filesLabel = NSTextField(wrappingLabelWithString: "")
+    var filesListText: String { filesLabel.isHidden ? "" : filesLabel.stringValue }
+
+    static func filesText(_ files: [String], limit: Int = 12) -> String {
+        guard !files.isEmpty else { return "" }
+        let shown = files.prefix(limit).map { "  " + $0 }.joined(separator: "\n")
+        let more = files.count > limit ? "\n  … and \(files.count - limit) more" : ""
+        return "Files that will be committed (\(files.count)):\n" + shown + more + "\nCopied credential files such as .env are never committed."
+    }
     public private(set) var requestAvailable = true
 
     public init(manager: SessionManager, sessionID: UUID, mainWorktree: String, backend: ReviewBackend? = nil,
@@ -56,6 +67,7 @@ public final class FinishSessionSheet: NSObject {
     var selectedOption: Option? { discardRadio.state == .on ? .discard : (mergeRadio.state == .on ? .merge : (requestRadio.state == .on ? .request : nil)) }
     var requestOptionEnabled: Bool { requestRadio.isEnabled }
     var finishEnabled: Bool { finishButton.isEnabled }
+    var finishKeyEquivalent: String { finishButton.keyEquivalent }
 
     // MARK: Pure helpers
 
@@ -110,17 +122,20 @@ public final class FinishSessionSheet: NSObject {
         bodyScroll.borderType = .bezelBorder
         bodyScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
         commitLabel.font = .systemFont(ofSize: 11); commitLabel.textColor = .secondaryLabelColor
+        filesLabel.font = .systemFont(ofSize: 11); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
+        filesLabel.isSelectable = true
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         errorLabel.font = .systemFont(ofSize: 12); errorLabel.textColor = .systemRed
         errorLabel.isSelectable = true
         removeCheck.target = self; removeCheck.action = #selector(removeToggled)
         finishButton.target = self; finishButton.action = #selector(finishTapped)
         cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
-        finishButton.keyEquivalent = "\r"; cancelButton.keyEquivalent = "\u{1b}"
+        // No default button: Return in the title field must not push and open a pull request.
+        cancelButton.keyEquivalent = "\u{1b}"
 
         let buttons = NSStackView(views: [NSView(), cancelButton, finishButton]); buttons.orientation = .horizontal; buttons.spacing = 8
         let strategyRow = NSStackView(views: [mergeRadio, strategyPopup]); strategyRow.orientation = .horizontal; strategyRow.spacing = 8
-        let stack = NSStackView(views: [heading, commitLabel, commitField, requestRadio, titleField, bodyScroll, note,
+        let stack = NSStackView(views: [heading, commitLabel, commitField, filesLabel, requestRadio, titleField, bodyScroll, note,
                                         strategyRow, discardRadio, removeCheck, errorLabel, buttons])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
         stack.setCustomSpacing(14, after: commitField); stack.setCustomSpacing(14, after: note)
@@ -137,6 +152,7 @@ public final class FinishSessionSheet: NSObject {
             buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
             errorLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
             note.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            filesLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
     }
 
@@ -161,8 +177,11 @@ public final class FinishSessionSheet: NSObject {
         }
         applyOption(resetRemove: true)
         Task {
-            let dirty = !((try? await GitOperations(root: rec.worktreePath).status()) ?? []).isEmpty
-            hasUncommitted = dirty && !inPlace
+            let files = (try? await finisher.pendingPaths(rec)) ?? []
+            filesToCommit = inPlace ? [] : files
+            hasUncommitted = !files.isEmpty && !inPlace
+            filesLabel.stringValue = Self.filesText(filesToCommit)
+            filesLabel.isHidden = filesToCommit.isEmpty
             requestAvailable = await finisher.baseIsBranch(rec)
             commitLabel.isHidden = !hasUncommitted; commitField.isHidden = !hasUncommitted
             if !requestAvailable {

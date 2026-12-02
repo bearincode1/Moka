@@ -76,7 +76,7 @@ public final class JSONRPCConnection: @unchecked Sendable {
             var status: Int32 = 0
             while waitpid(child, &status, 0) < 0 && errno == EINTR {}
             let code: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : status & 0x7f
-            self?.lock.lock(); self?.exitStatus = code; self?.lock.unlock()
+            self?.lock.lock(); self?.exitStatus = code; self?.childReaped = true; self?.lock.unlock()
             self?.reaped.leave()
             DispatchQueue.global().asyncAfter(deadline: .now() + 1) { self?.finish() }
         }
@@ -110,7 +110,11 @@ public final class JSONRPCConnection: @unchecked Sendable {
         }
     }
 
-    deinit { if kill(-pid, 0) == 0 { kill(-pid, SIGKILL) } }
+    /// True once `waitpid` collected the child: its pid (= process group id) may then be reused by an unrelated process.
+    private var childReaped = false
+    var isChildReaped: Bool { lock.lock(); defer { lock.unlock() }; return childReaped }
+
+    deinit { if !childReaped, kill(-pid, 0) == 0 { kill(-pid, SIGKILL) } }
 
     // MARK: Public API
 
@@ -146,10 +150,10 @@ public final class JSONRPCConnection: @unchecked Sendable {
 
     public func terminate() {
         let pgid = pid
-        guard kill(-pgid, 0) == 0 else { return }  // group already gone: pid may have been reused
+        guard !isChildReaped, kill(-pgid, 0) == 0 else { return }  // reaped or group gone: the pid may have been reused
         kill(-pgid, SIGTERM)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
-            if kill(-pgid, 0) == 0 { kill(-pgid, SIGKILL) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in
+            if let self, !self.isChildReaped, kill(-pgid, 0) == 0 { kill(-pgid, SIGKILL) }
         }
         writeQueue.async { [stdinHandle] in try? stdinHandle.close() }
     }

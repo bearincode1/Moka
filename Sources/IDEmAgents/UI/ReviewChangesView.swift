@@ -238,21 +238,48 @@ private final class ReviewButton: NSButton {
         }
     }
 
-    public func revert(_ c: SessionChange) async {
+    /// Reverts one file to the session base. Returns a description of what failed (nil on success); it is also shown to the user.
+    @discardableResult
+    public func revert(_ c: SessionChange) async -> String? {
         guard let rec = record, !c.path.components(separatedBy: "/").contains(where: { $0.isEmpty || $0 == ".." || $0 == "." || $0 == ".git" }),
-              !(c.oldPath?.components(separatedBy: "/").contains(where: { $0 == ".." || $0 == ".git" }) ?? false) else { return }
+              !(c.oldPath?.components(separatedBy: "/").contains(where: { $0 == ".." || $0 == ".git" }) ?? false) else { return nil }
         let ops = GitOperations(root: rec.worktreePath)
         let base = (try? await ops.run(["merge-base", rec.baseBranch, "HEAD"]))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? rec.baseBranch
-        if c.kind == .added {
-            _ = try? await ops.run(["rm", "-f", "-q", "--ignore-unmatch", "--", c.path])
-            try? FileManager.default.removeItem(atPath: rec.worktreePath + "/" + c.path)
-        } else {
-            for p in [c.oldPath, c.path].compactMap({ $0 }) { _ = try? await ops.run(["checkout", base, "--", p]) }
-            _ = try? await ops.run(["reset", "-q", "--", c.path])
+        var failures: [String] = []
+        func attempt(_ what: String, _ args: [String]) async {
+            do { _ = try await ops.run(args) } catch { failures.append("\(what): \(error.localizedDescription)") }
+        }
+        func removeAdded(_ path: String) async {
+            await attempt("remove \(path)", ["rm", "-f", "-q", "--ignore-unmatch", "--", path])
+            let full = rec.worktreePath + "/" + path
+            if FileManager.default.fileExists(atPath: full) || (try? FileManager.default.destinationOfSymbolicLink(atPath: full)) != nil {
+                do { try FileManager.default.removeItem(atPath: full) } catch { failures.append("remove \(path): \(error.localizedDescription)") }
+            }
+        }
+        switch c.kind {
+        case .added:
+            await removeAdded(c.path)
+        case .renamed, .copied:
+            // The new path was added by the session: remove it. A rename also moved the old file away: bring it back.
+            await removeAdded(c.path)
+            if c.kind == .renamed, let old = c.oldPath {
+                await attempt("restore \(old)", ["checkout", base, "--", old])
+                await attempt("unstage \(old)", ["reset", "-q", "--", old])
+            }
+        default:
+            await attempt("restore \(c.path)", ["checkout", base, "--", c.path])
+            await attempt("unstage \(c.path)", ["reset", "-q", "--", c.path])
         }
         await manager.refreshReview(sessionID)
         await manager.refreshDiffStat(sessionID)
         reload()
+        guard !failures.isEmpty else { return nil }
+        let message = "Could not revert \(c.path):\n" + failures.joined(separator: "\n")
+        if let window {
+            let a = NSAlert(); a.messageText = "Revert failed"; a.informativeText = message; a.alertStyle = .warning
+            a.beginSheetModal(for: window) { _ in }
+        }
+        return message
     }
 
 }

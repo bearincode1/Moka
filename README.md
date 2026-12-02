@@ -146,7 +146,7 @@ Auto-save (on tab, window or app switch, and after 15 s idle; can be turned off)
 ## Development
 
 ```sh
-swift build && swift test          # 176 tests
+swift build && swift test          # 300+ tests (run it to see the current count)
 swift run IDEm ~/code/project      # debug build
 ```
 

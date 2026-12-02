@@ -31,7 +31,7 @@ import IDEmCore
             }
         }
     }
-    private struct PendingPermission: Equatable { var id: UUID; var allow: String?; var reject: String? }
+    private struct PendingPermission: Equatable { var id: UUID; var allow: String?; var reject: String?; var title: String }
 
     private let manager: SessionManager
     private let settings: AppSettings
@@ -269,8 +269,10 @@ import IDEmCore
         guard r.status == .needsApproval else { return nil }
         for item in manager.transcript(r.id).items.reversed() {
             if case .permission(let id, let req, nil) = item {
+                // Without a tool title the user cannot know what they would approve: no shortcut buttons, the transcript card only.
+                guard let title = SessionFormat.permissionTitle(req.toolCall.title) else { return nil }
                 return PendingPermission(id: id, allow: PermissionOption.preferred(in: req.options, allow: true),
-                                         reject: PermissionOption.preferred(in: req.options, allow: false))
+                                         reject: PermissionOption.preferred(in: req.options, allow: false), title: title)
             }
         }
         return nil
@@ -382,7 +384,7 @@ import IDEmCore
             }()
             let profile = manager.profile(r.profileID) ?? AgentProfile.builtIns.first { $0.id == r.profileID }
             v.configure(r, agentName: profile?.name ?? r.profileID, iconName: profile?.icon ?? "sparkles",
-                        permission: p.map { ($0.id, $0.allow, $0.reject) })
+                        permission: p.map { ($0.id, $0.allow, $0.reject, $0.title) })
             v.onAnswer = { [weak self] pid, opt in
                 self?.manager.answer(r.id, permission: pid, optionId: opt)
             }

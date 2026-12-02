@@ -98,3 +98,34 @@ final class AgentIntegrationTests: XCTestCase {
         XCTAssertNil(ProjectWindowController.initialLeftTool(saved: "", agentsAvailable: true))
     }
 }
+
+@MainActor
+final class FinalReviewAppTests: XCTestCase {
+    func testNotificationBodyCarriesToolTitle() {
+        let cmd = "rm -rf ~/projects/important"
+        XCTAssertTrue(AgentCenter.notificationBody(status: .needsApproval, permissionTitle: cmd).contains(cmd))
+        let none = AgentCenter.notificationBody(status: .needsApproval, permissionTitle: nil)
+        XCTAssertFalse(none.isEmpty)
+        XCTAssertNotEqual(none, "Waiting for your approval")
+        XCTAssertEqual(AgentCenter.notificationBody(status: .failed, permissionTitle: cmd), "Failed")
+    }
+
+    func testProfileArgsAndEnvAllowSpacesAndCommas() {
+        let args = ["--flag", "a value with spaces", "x,y"]
+        XCTAssertEqual(ProfileText.parseArgs(ProfileText.formatArgs(args)), args)
+        let env = ["PATH_X": "/a b/c,d", "K": "v=1"]
+        XCTAssertEqual(ProfileText.parseEnv(ProfileText.formatEnv(env)), env)
+        XCTAssertEqual(ProfileText.parseEnv("bad line\n=novalue\nOK=1"), ["OK": "1"])
+    }
+
+    func testCheckProfileDoesNotRunInHome() async throws {
+        let out = NSTemporaryDirectory() + "cwd-\(UUID().uuidString).txt"
+        defer { try? FileManager.default.removeItem(atPath: out) }
+        let p = AgentProfile(id: "t", name: "T", icon: "x", command: "/bin/sh", args: ["-c", "pwd > \"$OUT\"; exit 1"], env: ["OUT": out])
+        _ = await SettingsModel.checkProfile(p)
+        let cwd = (try? String(contentsOfFile: out, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        XCTAssertFalse(cwd.isEmpty)
+        XCTAssertNotEqual(cwd, NSHomeDirectory())
+        XCTAssertTrue(cwd.contains("idem-agent-check"), cwd)
+    }
+}

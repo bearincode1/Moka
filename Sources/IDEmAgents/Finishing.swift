@@ -91,9 +91,24 @@ public struct Finisher {
             throw fail("This session works directly in the project. IDEm will not commit for you there: commit your own changes first.")
         }
         let ops = GitOperations(root: rec.worktreePath)
-        guard !(try await ops.status()).isEmpty else { return }
+        guard !(try await pendingPaths(rec)).isEmpty else { return }
         try await ops.stageAll()
+        // The files IDEm itself copied into the worktree (.env, auth.json ...) are credentials: never commit them,
+        // not even when they are tracked and modified (those stay as unstaged modifications).
+        for p in manager.worktreeCopyFiles { _ = try? await ops.run(["reset", "-q", "--", p]) }
+        let staged = (try? await ops.run(["diff", "--cached", "--name-only"]))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !staged.isEmpty else { return }
         try await ops.commit(message: message)
+    }
+
+    /// Paths with uncommitted changes in the session worktree, minus the credential files IDEm copied in.
+    /// These are exactly the files `commitPending` would commit.
+    public func pendingPaths(_ rec: AgentSessionRecord) async throws -> [String] { try await pendingPaths(root: rec.worktreePath) }
+
+    func pendingPaths(root: String) async throws -> [String] {
+        let skip = Set(manager.worktreeCopyFiles.map { $0.hasPrefix("./") ? String($0.dropFirst(2)) : $0 })
+        let st = try await GitOperations(root: root).status()
+        return Array(Set(st.map(\.path).filter { !skip.contains($0) })).sorted()
     }
 
     /// True when the session's base is a real branch (not a detached SHA), so a PR/MR target exists.
@@ -165,7 +180,7 @@ public struct Finisher {
             throw fail("The session was started from a commit, not a branch, so there is no target branch for a pull/merge request.")
         }
         let wt = GitOperations(root: rec.worktreePath)
-        if !(try await wt.status()).isEmpty { throw fail("Commit the pending changes before pushing.") }
+        if !(try await pendingPaths(rec)).isEmpty { throw fail("Commit the pending changes before pushing.") }
         try await wt.run(["push", "-u", "origin", rec.branch])
         var target = rec.baseBranch
         if target.hasPrefix("origin/") { target.removeFirst("origin/".count) }
@@ -183,9 +198,9 @@ public struct Finisher {
             throw fail("This session works directly in the project; there is nothing to merge.")
         }
         let session = GitOperations(root: rec.worktreePath)
-        if !(try await session.status()).isEmpty { throw fail("Commit the pending changes before merging.") }
+        if !(try await pendingPaths(rec)).isEmpty { throw fail("Commit the pending changes before merging.") }
         let main = GitOperations(root: mainWorktree)
-        if !(try await main.status()).isEmpty {
+        if !(try await pendingPaths(root: mainWorktree)).isEmpty {
             throw fail("The project has uncommitted changes. Commit or stash them before merging.")
         }
         guard let target = await localTargetBranch(rec, main) else {
@@ -201,7 +216,11 @@ public struct Finisher {
         case .merge:
             try await main.run(["merge", "--no-ff", "--no-edit", rec.branch])
         case .squash:
-            try await main.run(["merge", "--squash", rec.branch])
+            do { try await main.run(["merge", "--squash", rec.branch]) }
+            catch {
+                // A conflicted squash leaves no MERGE_HEAD, so `git merge --abort` fails.
+                throw fail("\(error.localizedDescription)\nThe project was clean before the merge, so `git reset --hard` in the project folder safely undoes the failed squash (`git merge --abort` does not work after --squash).")
+            }
             if !(try await main.status()).isEmpty { try await main.commit(message: rec.title) }
         case .cherryPick:
             let base = await manager.mergeBase(rec) ?? rec.baseBranch

@@ -47,8 +47,11 @@ public struct NewSessionRequest: Equatable {
     public var profileID: String
     public var isolate: Bool
     public var mode: String?
-    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil) {
+    /// The worktree the user is viewing: where a "current worktree" (non-isolated) session works.
+    public var root: String?
+    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil, root: String? = nil) {
         self.prompt = prompt; self.attachments = attachments; self.profileID = profileID; self.isolate = isolate; self.mode = mode
+        self.root = root
     }
 }
 
@@ -63,6 +66,20 @@ public final class NewSessionSheet: NSObject {
     public var onStart: ((NewSessionRequest) -> Void)?
     /// Project folder (file picker start, git log); nil disables Commit.
     public var projectRoot: String?
+    /// Branch checked out in `projectRoot` (nil when detached); used to label the "Current worktree" option.
+    public var currentBranch: String? { didSet { updateRadioTitles() } }
+
+    static func newRadioTitle() -> String { "New worktree — branch agent/<slug>" }
+    static func currentRadioTitle(root: String?, branch: String?) -> String {
+        let folder = root.map { ($0 as NSString).lastPathComponent } ?? "project"
+        return "Current worktree — \(folder) (\(branch ?? "detached HEAD"))"
+    }
+    private func updateRadioTitles() {
+        newRadio.title = Self.newRadioTitle()
+        currentRadio.title = Self.currentRadioTitle(root: projectRoot, branch: currentBranch)
+    }
+    var currentWorktreeRadioTitle: String { currentRadio.title }
+    var newWorktreeRadioTitle: String { newRadio.title }
     /// Current editor selection as an attachment (nil when there is none).
     public var selectionProvider: (() -> Attachment?)?
     /// Opens the app's symbol palette and reports the chosen symbol.
@@ -77,7 +94,7 @@ public final class NewSessionSheet: NSObject {
     private let chipStack = NSStackView()
     private let agentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let warning = NSTextField(wrappingLabelWithString: "")
-    private let newRadio = NSButton(radioButtonWithTitle: "New worktree (isolated branch)", target: nil, action: nil)
+    private let newRadio = NSButton(radioButtonWithTitle: "New worktree — branch agent/<slug>", target: nil, action: nil)
     private let currentRadio = NSButton(radioButtonWithTitle: "Current worktree", target: nil, action: nil)
     private let isolationWarning = NSTextField(wrappingLabelWithString: "")
     private let isolationCaption = NSTextField(labelWithString: "")
@@ -117,7 +134,7 @@ public final class NewSessionSheet: NSObject {
     public var request: NewSessionRequest? {
         guard let p = selectedProfile else { return nil }
         return NewSessionRequest(prompt: promptView.string.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments,
-                                 profileID: p.id, isolate: newRadio.state == .on, mode: nil)
+                                 profileID: p.id, isolate: newRadio.state == .on, mode: nil, root: projectRoot)
     }
 
     // MARK: UI
@@ -255,7 +272,7 @@ public final class NewSessionSheet: NSObject {
 
 
     static let newWorktreeCaption = "The agent works on its own branch in a new Git worktree; your checkout stays untouched."
-    static let currentWorktreeCaption = "The agent works on your current branch in this project folder."
+    static let currentWorktreeCaption = "The agent works on your current branch in this worktree folder, not in any other checkout of the repository."
     static let currentWorktreeWarning = "The agent will edit your working copy directly, and while the session is open your own edits to those files will also appear in its Review Changes list."
 
     @objc private func isolationChanged(_ sender: NSButton) {

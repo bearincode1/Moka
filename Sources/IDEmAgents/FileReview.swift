@@ -13,6 +13,9 @@ public struct PendingReviewFile: Equatable, Sendable {
 
 /// A kept (or current) file state. Bytes are stored only for small UTF-8 text; everything else is mode + size + digest.
 struct ReviewSnapshot: Codable, Equatable {
+    /// Everything kept in one review may hold at most this many bytes of file content; beyond it files are stored digest-only.
+    static let maxStoredBytes = 8 << 20
+
     enum Skip: String, Codable { case tooLarge, binary, unreadable }
     /// Files above this are never read: they are listed as pending but not shown or stored.
     static let maxBytes = 1 << 20
@@ -37,6 +40,12 @@ struct ReviewSnapshot: Codable, Equatable {
         size = try c.decodeIfPresent(Int.self, forKey: .size) ?? (bytes?.count ?? 0)
         digest = try c.decodeIfPresent(String.self, forKey: .digest) ?? (mode == 0 ? "" : Data(SHA256.hash(data: bytes ?? Data())).base64EncodedString())
     }
+
+    /// Identity is mode + size + digest (the digest covers the bytes); whether the bytes are stored does not matter.
+    static func == (a: Self, b: Self) -> Bool { a.mode == b.mode && a.size == b.size && a.digest == b.digest }
+
+    /// The same snapshot without its bytes, for a review that is over its aggregate budget.
+    var digestOnly: Self { var s = self; s.bytes = nil; if s.skip == nil, mode != 0, mode != 0o120000 { s.skip = .tooLarge }; return s }
 
     static let missing = Self(mode: 0)
     var version: String { "\(mode):\(digest)" }
@@ -111,8 +120,18 @@ struct FileReview: Codable, Equatable {
     var kept: [String: ReviewSnapshot] = [:]
     var pending: [String: ReviewEntry] = [:]
 
+    var storedBytes: Int { kept.values.reduce(0) { $0 + ($1.bytes?.count ?? 0) } }
+
+    /// Marks a file kept; past the aggregate byte budget only its digest is stored.
+    mutating func keep(_ path: String, _ value: ReviewSnapshot) {
+        let others = storedBytes - (kept[path]?.bytes?.count ?? 0)
+        kept[path] = others + (value.bytes?.count ?? 0) > ReviewSnapshot.maxStoredBytes ? value.digestOnly : value
+    }
+
     /// Use NUL-delimited Git output so tabs, newlines and non-ASCII names retain their identity.
-    static func scan(_ rec: AgentSessionRecord, previous: FileReview, turnStart: [String: String]?) async throws -> FileReview {
+    /// `excluding`: paths IDEm itself copied into the worktree (.env ...): they are not the agent's work and must never be stored.
+    static func scan(_ rec: AgentSessionRecord, previous: FileReview, turnStart: [String: String]?,
+                     excluding: Set<String> = []) async throws -> FileReview {
         let root = rec.worktreePath
         let base = try await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: root).trimmingCharacters(in: .whitespacesAndNewlines)
         let diff = try await Shell.output("git", ["diff", "--name-status", "--no-ext-diff", "-z", "-M", base, "--"], cwd: root)
@@ -129,9 +148,11 @@ struct FileReview: Codable, Equatable {
             let path = String(part)
             changes[path] = SessionChange(path: path, oldPath: nil, kind: .added)
         }
+        for p in excluding { changes[p] = nil }
         var result = previous
+        for p in excluding { result.kept[p] = nil }
         result.pending = [:]
-        for path in Set(changes.keys).union(previous.kept.keys) {
+        for path in Set(changes.keys).union(previous.kept.keys) where !excluding.contains(path) {
             let value = (try? ReviewSnapshot.read(root: root, path: path)) ?? .init(mode: 0o100644, digest: "U", skip: .unreadable)
             var change = changes[path] ?? SessionChange(path: path, oldPath: nil, kind: .modified)
             if let kept = previous.kept[path] {

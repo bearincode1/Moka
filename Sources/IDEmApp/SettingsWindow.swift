@@ -32,7 +32,11 @@ final class SettingsModel: ObservableObject {
 
     /// Launches the agent and runs ACP `initialize` (15 s timeout), then stops it. Returns nil on success, else the error.
     nonisolated static func checkProfile(_ p: AgentProfile) async -> String? {
-        let client = ACPClient(profile: p, cwd: NSHomeDirectory())
+        // A scratch directory: the agent under test must not get the user's home as its working directory.
+        let scratch = NSTemporaryDirectory() + "idem-agent-check-\(UUID().uuidString)"
+        try? FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let client = ACPClient(profile: p, cwd: scratch)
         do {
             try await client.start()
             client.stop()
@@ -157,6 +161,44 @@ struct SettingsView: View {
     }
 }
 
+/// Text <-> profile fields. One argument / one `KEY=value` per line, so values may contain spaces and commas.
+enum ProfileText {
+    static func formatArgs(_ a: [String]) -> String { a.joined(separator: "\n") }
+    static func parseArgs(_ s: String) -> [String] {
+        s.split(separator: "\n", omittingEmptySubsequences: true).map { $0.hasSuffix("\r") ? String($0.dropLast()) : String($0) }.filter { !$0.isEmpty }
+    }
+    static func formatEnv(_ e: [String: String]) -> String { e.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n") }
+    static func parseEnv(_ s: String) -> [String: String] {
+        var env: [String: String] = [:]
+        for line in s.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            if !key.isEmpty { env[key] = String(line[line.index(after: eq)...]).trimmingCharacters(in: CharacterSet(charactersIn: "\r")) }
+        }
+        return env
+    }
+}
+
+/// Multi-line monospaced editor that keeps its own text while typing (parsing is lossy, so it must not round-trip).
+struct LinesEditor: View {
+    let title: String
+    let onChange: (String) -> Void
+    @State private var text: String
+    init(title: String, initial: String, onChange: @escaping (String) -> Void) {
+        self.title = title; self.onChange = onChange; _text = State(initialValue: initial)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            TextEditor(text: $text)
+                .font(.system(.body, design: .monospaced))
+                .frame(height: 54)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.3)))
+                .onChange(of: text) { _, v in onChange(v) }
+        }
+    }
+}
+
 /// Settings › Agents: defaults, behaviour and the editable agent profiles.
 struct AgentsSettingsView: View {
     @ObservedObject var model: SettingsModel
@@ -195,23 +237,14 @@ struct AgentsSettingsView: View {
                 .font(.system(size: 13, weight: .semibold))
             TextField("Command", text: Binding(get: { p.command }, set: { v in model.updateProfile(p.id) { $0.command = v } }))
                 .font(.system(.body, design: .monospaced))
-            TextField("Arguments (space separated)", text: Binding(
-                get: { p.args.joined(separator: " ") },
-                set: { v in model.updateProfile(p.id) { $0.args = v.split(whereSeparator: \.isWhitespace).map(String.init) } }))
-                .font(.system(.body, design: .monospaced))
-            TextField("Environment (KEY=value, comma separated)", text: Binding(
-                get: { p.env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ") },
-                set: { v in
-                    model.updateProfile(p.id) { prof in
-                        var env: [String: String] = [:]
-                        for pair in v.split(separator: ",") {
-                            let kv = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                            if kv.count == 2, !kv[0].isEmpty { env[kv[0]] = kv[1] }
-                        }
-                        prof.env = env
-                    }
-                }))
-                .font(.system(.body, design: .monospaced))
+            LinesEditor(title: "Arguments (one per line)", initial: ProfileText.formatArgs(p.args)) { v in
+                model.updateProfile(p.id) { $0.args = ProfileText.parseArgs(v) }
+            }
+            .id(p.id + "-args")
+            LinesEditor(title: "Environment (one KEY=value per line)", initial: ProfileText.formatEnv(p.env)) { v in
+                model.updateProfile(p.id) { $0.env = ProfileText.parseEnv(v) }
+            }
+            .id(p.id + "-env")
             HStack {
                 Button(checking.contains(p.id) ? "Checking…" : "Check") { check(p) }
                     .disabled(checking.contains(p.id))
