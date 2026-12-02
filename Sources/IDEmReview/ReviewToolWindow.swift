@@ -61,7 +61,7 @@ import IDEmGitUI
     @objc private func doubleClicked() { if table.clickedRow >= 0 { onDoubleClick?(table.clickedRow) } }
 }
 
-@MainActor public final class ReviewToolWindow: NSView, NSTextViewDelegate {
+@MainActor public final class ReviewToolWindow: NSView, NSTextViewDelegate, NSSplitViewDelegate {
     public var onOpenFile: ((String, Int) -> Void)?
     public var onCheckoutInWorktree: ((_ branch: String, _ remoteRef: String) -> Void)?
 
@@ -76,8 +76,12 @@ import IDEmGitUI
     private var loadToken = 0, detailToken = 0
     private var busyCount = 0
 
-    private let filterControl = NSSegmentedControl(labels: ReviewListFilter.allCases.map(\.title),
-                                                   trackingMode: .selectOne, target: nil, action: nil)
+    private let filterControl = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let split = ThemedSplitView()
+    private var listPane: NSView!
+    private var didPositionSplit = false
+    private var listWidthPref: NSLayoutConstraint!
+    private var listHeightPref: NSLayoutConstraint!
     private let listTable = TextTable(columns: [("Pull Requests", 300)], rowHeight: 40, header: false)
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let spinner = NSProgressIndicator()
@@ -161,12 +165,13 @@ import IDEmGitUI
 
     // MARK: Layout
     private func build() {
-        filterControl.selectedSegment = 0
+        filterControl.addItems(withTitles: ReviewListFilter.allCases.map(\.title))
+        filterControl.selectItem(at: 0)
         filterControl.target = self
         filterControl.action = #selector(filterChanged)
-        filterControl.segmentStyle = .rounded
         filterControl.controlSize = .small
-        filterControl.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        filterControl.font = .systemFont(ofSize: 12)
+        filterControl.setContentHuggingPriority(.required, for: .horizontal)
 
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -181,7 +186,9 @@ import IDEmGitUI
 
         listTable.onSelect = { [weak self] row in self?.selectRow(row) }
 
-        let filterRow = NSStackView(views: [filterControl, spinner])
+        let filterSpacer = NSView(); filterSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        refreshBtn = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
+        let filterRow = NSStackView(views: [filterControl, spinner, filterSpacer, refreshBtn])
         filterRow.orientation = .horizontal
         let left = NSStackView(views: [filterRow, listTable, statusLabel])
         left.orientation = .vertical
@@ -193,7 +200,7 @@ import IDEmGitUI
             v.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
         }
         listTable.setContentHuggingPriority(.init(1), for: .vertical)
-        left.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
+        left.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).withPriority(.init(300)).isActive = true
 
         titleLabel.font = .boldSystemFont(ofSize: 15)
         titleLabel.maximumNumberOfLines = 3
@@ -202,17 +209,16 @@ import IDEmGitUI
         metaLabel.font = .systemFont(ofSize: 11)
         metaLabel.lineBreakMode = .byTruncatingTail
 
-        browserBtn = makeButton("Open in Browser", #selector(openInBrowser))
-        checkoutBtn = makeButton("Check Out in Worktree", #selector(checkoutInWorktree))
-        commentBtn = makeButton("Comment…", #selector(addComment))
-        approveBtn = makeButton("Approve", #selector(approve))
-        mergeBtn = makeButton("Merge…", #selector(merge))
-        refreshBtn = makeButton("Refresh", #selector(refreshPressed))
+        // Compact icon actions (PhpStorm-style) so the row fits a docked side panel.
+        browserBtn = ToolbarIconButton(symbol: "safari", tip: "Open in Browser", target: self, action: #selector(openInBrowser))
+        checkoutBtn = ToolbarIconButton(symbol: "arrow.triangle.branch", tip: "Check Out in Worktree", target: self, action: #selector(checkoutInWorktree))
+        commentBtn = ToolbarIconButton(symbol: "text.bubble", tip: "Comment…", target: self, action: #selector(addComment))
+        approveBtn = ToolbarIconButton(symbol: "checkmark.seal", tip: "Approve", target: self, action: #selector(approve))
+        mergeBtn = ToolbarIconButton(symbol: "arrow.triangle.merge", tip: "Merge…", target: self, action: #selector(merge))
         buttons = [browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn, refreshBtn]
-        let buttonRow = NSStackView(views: buttons)
+        let buttonRow = NSStackView(views: [browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn])
         buttonRow.orientation = .horizontal
-        buttonRow.spacing = 6
-        buttonRow.distribution = .fillProportionally
+        buttonRow.spacing = 2
 
         configureTextView(descView, in: descScroll)
         configureTextView(commentsView, in: commentsScroll)
@@ -237,23 +243,55 @@ import IDEmGitUI
         for v in [titleLabel, metaLabel, descScroll, filesTable, commentsScroll] as [NSView] {
             v.widthAnchor.constraint(equalTo: right.widthAnchor, constant: -16).isActive = true
         }
-        right.widthAnchor.constraint(greaterThanOrEqualToConstant: 380).isActive = true
+        right.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).withPriority(.init(300)).isActive = true
+        // Stack views hug at 750 by default; let the split (not the content) decide the sizes.
+        for st in [left, right, filterRow, buttonRow] {
+            st.setHuggingPriority(.defaultLow, for: .horizontal); st.setClippingResistancePriority(.defaultLow, for: .horizontal)
+            st.setHuggingPriority(.defaultLow, for: .vertical); st.setClippingResistancePriority(.defaultLow, for: .vertical)
+        }
 
-        let split = NSSplitView()
         split.isVertical = true
-        split.dividerStyle = .thin
+        split.delegate = self
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(left)
         split.addArrangedSubview(right)
         split.setHoldingPriority(.init(260), forSubviewAt: 0)
         split.setHoldingPriority(.init(240), forSubviewAt: 1)
+        listPane = left
         addSubview(split)
+        listWidthPref = left.widthAnchor.constraint(equalToConstant: 320).withPriority(.init(400))
+        listHeightPref = left.heightAnchor.constraint(equalToConstant: 220).withPriority(.init(400))
         NSLayoutConstraint.activate([
             split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
             split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
-            left.widthAnchor.constraint(equalToConstant: 320).withPriority(.defaultLow),
+            listWidthPref,
         ])
         updateButtons()
+    }
+
+    /// Side by side when wide (bottom dock); list above details when docked narrow on the left/right.
+    public override func layout() {
+        super.layout()
+        let wantVertical = bounds.width >= 760
+        guard bounds.width > 0, bounds.height > 0, split.isVertical != wantVertical || !didPositionSplit else { return }
+        didPositionSplit = true
+        split.isVertical = wantVertical
+        listWidthPref.isActive = wantVertical
+        listHeightPref.constant = max(140, min(260, bounds.height * 0.3))
+        listHeightPref.isActive = !wantVertical
+        split.adjustSubviews()
+        let target = wantVertical ? listWidthPref.constant : listHeightPref.constant
+        DispatchQueue.main.async { [weak self] in self?.split.setPosition(target, ofDividerAt: 0) }
+    }
+
+    public func splitViewDidResizeSubviews(_ notification: Notification) {
+        guard NSEvent.pressedMouseButtons != 0, let p = listPane else { return }
+        if split.isVertical, p.frame.width > 150 { listWidthPref.constant = p.frame.width }
+        if !split.isVertical, p.frame.height > 100 { listHeightPref.constant = p.frame.height }
+    }
+    public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { splitView.isVertical ? 200 : 100 }
+    public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
+        splitView.isVertical ? splitView.bounds.width - 260 : splitView.bounds.height - 200
     }
 
     private func makeButton(_ title: String, _ action: Selector) -> NSButton {
@@ -303,7 +341,7 @@ import IDEmGitUI
 
     // MARK: List
     @objc private func filterChanged() {
-        filter = ReviewListFilter.allCases[max(0, filterControl.selectedSegment)]
+        filter = ReviewListFilter.allCases[max(0, filterControl.indexOfSelectedItem)]
         refresh()
     }
     @objc private func refreshPressed() { refresh(); if selected != nil { loadDetails() } }
