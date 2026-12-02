@@ -228,6 +228,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if state.terminalVisible { setBottomTool(.terminal) }
     }
 
+    /// The left tool to show on open: the saved one, else the Project tree (never the agent conversation by default). nil = hidden.
+    static func initialLeftTool(saved: String?, agentsAvailable: Bool) -> StatusBar.Tool? {
+        if saved == "" { return nil }
+        let tool = saved.flatMap(StatusBar.Tool.init(rawValue:)) ?? .project
+        return tool == .agents && !agentsAvailable ? .project : tool
+    }
+
     var leftToolKey: String { "IDEmWorkspaceLeftTool:\(project.id.uuidString)" }
 
     // MARK: Main toolbar (PhpStorm New UI: project · VCS · … · run configuration ▶ 🐞 ■ · search · settings)
@@ -348,8 +355,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if repository != nil, !worktrees.contains(where: { $0.path == target }), target != root { target = root }
         switchToWorktree(path: target, restoring: true)
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
-        let preferred = saved.flatMap(StatusBar.Tool.init(rawValue:)) ?? (agentsEnabled && repository != nil ? .agents : .project)
-        if saved != "" { showTool(preferred == .agents && (!agentsEnabled || repository == nil) ? .project : preferred) }
+        if let tool = Self.initialLeftTool(saved: saved, agentsAvailable: agentsEnabled && repository != nil) { showTool(tool) }
         refreshGitStatus()
     }
 
@@ -592,6 +598,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             try doc.save()
             LocalHistory.record(path: doc.path, text: doc.text)
             documentSaved(doc)
+            agentFileSaved(doc.path)
         } catch {
             NSAlert(error: error).runModal()
         }

@@ -85,6 +85,11 @@ public final class SessionStore {
         try JSONEncoder().encode(review).write(to: url, options: .atomic)
     }
 
+    func deleteReview(_ id: UUID) {
+        lock.lock(); defer { lock.unlock() }
+        try? fm.removeItem(at: reviewURL(id))
+    }
+
     public func delete(session: UUID) {
         lock.lock(); defer { lock.unlock() }
         let u = directory.appendingPathComponent(session.uuidString)

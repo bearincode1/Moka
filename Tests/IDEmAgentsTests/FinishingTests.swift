@@ -395,4 +395,193 @@ final class FinishingTests: XCTestCase {
         m.setBaseBranchForTesting(id, sha)
         do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false); XCTFail("should throw") } catch {}
     }
+
+    // MARK: Review hardening
+
+    private func reviewJSON(_ id: UUID) -> URL { URL(fileURLWithPath: storeDir).appendingPathComponent(id.uuidString).appendingPathComponent("review.json") }
+
+    func testLargeAndBinaryFilesAreListedButNotStored() async throws {
+        let m = try manager(); let id = try await session(m)
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        try Data(repeating: 0x61, count: 2 << 20).write(to: URL(fileURLWithPath: root + "/big.txt"))
+        try Data([0x89, 0x50, 0, 0x47, 1, 2, 3]).write(to: URL(fileURLWithPath: root + "/bin.dat"))
+        await m.refreshReview(id)
+        let files = m.pendingFiles(id)
+        XCTAssertEqual(Set(files.map(\.path)), ["a.php", "big.txt", "bin.dat"])
+        let big = try XCTUnwrap(files.first { $0.path == "big.txt" }), bin = try XCTUnwrap(files.first { $0.path == "bin.dat" })
+        guard case .notShown(.tooLarge(let n)) = await m.reviewSides(id, file: big) else { return XCTFail("expected tooLarge") }
+        XCTAssertEqual(n, 2 << 20)
+        guard case .notShown(.binary) = await m.reviewSides(id, file: bin) else { return XCTFail("expected binary") }
+        await m.keepFile(id, file: big); await m.keepFile(id, file: bin)
+        XCTAssertEqual(Set(m.pendingFiles(id).map(\.path)), ["a.php"])
+        let json = try Data(contentsOf: reviewJSON(id))
+        XCTAssertLessThan(json.count, 20_000, "review.json must not hold the large file")
+        let review = try JSONDecoder().decode(FileReview.self, from: json)
+        XCTAssertNil(review.kept["big.txt"]?.bytes)
+        XCTAssertNil(review.kept["bin.dat"]?.bytes)
+        XCTAssertEqual(review.kept["big.txt"]?.skip, .tooLarge)
+        // A later change of the large file is still detected.
+        try Data(repeating: 0x62, count: 2 << 20).write(to: URL(fileURLWithPath: root + "/big.txt"))
+        await m.refreshReview(id)
+        XCTAssertTrue(m.pendingFiles(id).contains { $0.path == "big.txt" })
+    }
+
+    func testFifoDoesNotWedgeReview() async throws {
+        let m = try manager(); let id = try await session(m)
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        XCTAssertEqual(mkfifo(root + "/pipe", 0o644), 0)
+        try "x".write(toFile: root + "/ok.txt", atomically: true, encoding: .utf8)
+        XCTAssertEqual(try ReviewSnapshot.read(root: root, path: "pipe").skip, .unreadable)
+        await m.refreshReview(id)
+        XCTAssertTrue(m.pendingFiles(id).contains { $0.path == "ok.txt" })
+        // A kept path that later becomes a fifo does not abort the scan either.
+        let a = try XCTUnwrap(m.pendingFiles(id).first { $0.path == "a.php" })
+        await m.keepFile(id, file: a)
+        try FileManager.default.removeItem(atPath: root + "/a.php")
+        XCTAssertEqual(mkfifo(root + "/a.php", 0o644), 0)
+        await m.refreshReview(id)
+        XCTAssertTrue(m.pendingFiles(id).contains { $0.path == "ok.txt" })
+        for f in m.pendingFiles(id) { await m.keepFile(id, file: f) }
+        try await waitFor("idle") { self.rec(m, id)?.status == .idle }
+        XCTAssertFalse(m.transcript(id).items.contains { if case .error = $0 { return true } else { return false } })
+    }
+
+    func testReviewOnlyUpdatesKeepActivityAndFinishedSessionsDropReview() async throws {
+        let m = try manager(); let id = try await session(m)
+        try await waitFor("diff stat") { self.rec(m, id)?.diffStat != nil }
+        let before = try XCTUnwrap(rec(m, id)).lastActivity
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        try "more".write(toFile: root + "/b.txt", atomically: true, encoding: .utf8)
+        await m.refreshReview(id)
+        XCTAssertEqual(rec(m, id)?.lastActivity, before)
+        for f in m.pendingFiles(id) { await m.keepFile(id, file: f) }
+        XCTAssertEqual(rec(m, id)?.status, .idle)
+        XCTAssertEqual(rec(m, id)?.lastActivity, before)
+        try "again".write(toFile: root + "/b.txt", atomically: true, encoding: .utf8)
+        await m.refreshReview(id)
+        XCTAssertEqual(rec(m, id)?.status, .doneUnreviewed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: reviewJSON(id).path))
+        _ = try await m.removeWorktree(id, branch: .force)
+        XCTAssertTrue(m.pendingFiles(id).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: reviewJSON(id).path))
+    }
+
+    func testRestoredIdleSessionWithPendingReviewBecomesReady() async throws {
+        let m = try manager(); let id = try await session(m)
+        m.shutdown()
+        var sessions = SessionStore(directory: URL(fileURLWithPath: storeDir)).load()
+        sessions[0].status = .idle
+        SessionStore(directory: URL(fileURLWithPath: storeDir)).save(sessions)
+        let restored = try manager()
+        XCTAssertEqual(rec(restored, id)?.status, .doneUnreviewed)
+    }
+
+    func testFocusOnBinaryFileKeepsListAndShowsReason() async throws {
+        _ = NSApplication.shared
+        let m = try manager(); let id = try await session(m)
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        try Data([0, 1, 2, 0]).write(to: URL(fileURLWithPath: root + "/bin.dat"))
+        await m.refreshReview(id)
+        let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
+        win.contentView = view
+        let bin = try XCTUnwrap(view.files.first { $0.path == "bin.dat" })
+        var focusChanges: [Bool] = []
+        view.onFocusChange = { focusChanges.append($0) }
+        await view.focus(bin)
+        XCTAssertNil(view.focusedFile)
+        XCTAssertEqual(focusChanges, [])
+        func descendants(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(descendants) }
+        try await waitFor("placeholder") {
+            descendants(view).contains { ($0 as? NSTextField)?.stringValue.hasPrefix("Binary file") == true }
+        }
+        // open() on a binary file never routes into a stuck focus either.
+        await view.open(bin)
+        XCTAssertNil(view.focusedFile)
+    }
+
+    func testRevertRefreshesReviewAndKeepWorksAfterEdit() async throws {
+        _ = NSApplication.shared
+        let m = try manager(); let id = try await session(m)
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+        let a = try XCTUnwrap(view.files.first)
+        // Edit (as the editor would) and keep once: the displayed version may be stale, but one Keep must settle it.
+        try "edited".write(toFile: root + "/a.php", atomically: true, encoding: .utf8)
+        await m.refreshReview(id)
+        view.reload()
+        await view.keep(try XCTUnwrap(view.files.first))
+        XCTAssertTrue(view.files.isEmpty, "first Keep after a refreshed edit must clear the file")
+        // Revert of a file refreshes the review without any turn.
+        try "<?php\n".write(toFile: root + "/c.php", atomically: true, encoding: .utf8)
+        await m.refreshReview(id)
+        view.reload()
+        let c = try XCTUnwrap(view.files.first { $0.path == "c.php" })
+        await view.revert(c.change)
+        XCTAssertFalse(view.files.contains { $0.path == "c.php" })
+        XCTAssertFalse(m.pendingFiles(id).contains { $0.path == "c.php" })
+        _ = a
+    }
+
+    func testFeedbackBecomesNextPromptWithFileReference() async throws {
+        _ = NSApplication.shared
+        let m = try manager(); let id = try await session(m)
+        let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+        XCTAssertEqual(ReviewChangesView.feedbackPrompt("  ", files: view.files, preferred: nil), nil)
+        XCTAssertEqual(ReviewChangesView.feedbackPrompt("a.php:3 bad", files: view.files, preferred: nil), "a.php:3 bad")
+        let before = m.transcript(id).items.count
+        await view.sendFeedback("validate input")
+        try await waitFor("feedback sent") {
+            m.transcript(id).items.contains { if case .user(_, let t, _) = $0 { return t == "a.php: validate input" } else { return false } }
+        }
+        XCTAssertGreaterThan(m.transcript(id).items.count, before)
+    }
+
+    // MARK: Current-worktree (non-isolated) sessions
+
+    func testInPlaceSessionRunsInProjectAndDeleteKeepsWorkspace() async throws {
+        let m = try manager()
+        let branchesBefore = try await git(["branch", "--list"])
+        let id = try await m.start(title: "inplace", prompt: "go", attachments: [], profileID: "fake", isolate: false)
+        try await waitFor("done") { self.rec(m, id)?.status == .doneUnreviewed }
+        let r = try XCTUnwrap(rec(m, id))
+        XCTAssertEqual(r.worktreePath, repo)
+        XCTAssertEqual(r.branch, "main")
+        XCTAssertTrue(m.isInPlace(r))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: repo + "/a.php"), "the agent worked in the project root")
+        let branchesAfter = try await git(["branch", "--list"])
+        XCTAssertEqual(branchesAfter, branchesBefore, "no session branch is created")
+        let worktrees = try await git(["worktree", "list"])
+        XCTAssertEqual(worktrees.split(separator: "\n").count, 1, "no worktree is created")
+        // Follow-ups keep working.
+        await m.send(id, prompt: "again", attachments: [])
+        try await waitFor("second turn") { self.rec(m, id)?.status == .doneUnreviewed && m.transcript(id).items.filter { if case .user = $0 { return true } else { return false } }.count == 2 }
+        // Discard / delete only drops the record.
+        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        let result = try await f.runReporting(id, .discard, removeWorktree: true)
+        XCTAssertEqual(result.warnings.count, 1)
+        XCTAssertTrue(result.warnings[0].contains("only the session record was removed"))
+        XCTAssertNil(rec(m, id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: repo + "/README.md"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: repo + "/a.php"))
+        let after = try await git(["branch", "--list"])
+        XCTAssertTrue(after.contains("main"))
+    }
+
+    func testInPlaceSessionCannotMergeLocallyAndRemoveWorktreeIsIgnored() async throws {
+        let m = try manager()
+        let id = try await m.start(title: "inplace", prompt: "go", attachments: [], profileID: "fake", isolate: false)
+        try await waitFor("done") { self.rec(m, id)?.status == .doneUnreviewed }
+        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        do { _ = try await f.run(id, .mergeLocally(strategy: .merge), removeWorktree: true); XCTFail("merge must be refused") } catch {}
+        _ = try await m.removeWorktree(id, branch: .force)
+        XCTAssertEqual(rec(m, id)?.worktreeRemoved, false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: repo + "/README.md"))
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: MockBackend(), defaultAction: "merge")
+        XCTAssertFalse(sheet.mergeOptionEnabled)
+        XCTAssertFalse(sheet.removeOptionEnabled)
+        XCTAssertEqual(sheet.selectedOption, .request)
+        XCTAssertFalse(sheet.discardTitle.contains("delete worktree"))
+        XCTAssertEqual(FinishSessionSheet.defaultOption(setting: "merge", requestAvailable: true, inPlace: true), .request)
+    }
 }

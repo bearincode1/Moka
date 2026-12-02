@@ -279,7 +279,7 @@ import IDEmCore
     private func buildRows() -> [Row] {
         let groups: [(String, [SessionStatus])] = [
             ("Needs you", [.needsApproval, .needsInput]), ("Working", [.starting, .working]),
-            ("Ready for review", [.doneUnreviewed]), ("Idle", [.idle, .failed]), ("Done", [.done]),
+            ("Ready for review", [.doneUnreviewed]), ("Idle", [.idle]), ("Failed", [.failed]), ("Done", [.done]),
         ]
         var out: [Row] = []
         for (title, statuses) in groups {

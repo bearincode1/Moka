@@ -11,23 +11,43 @@ public struct PendingReviewFile: Equatable, Sendable {
     public let version: String
 }
 
-/// The kept bytes are independent of Git staging and survive branch updates and application restarts.
+/// A kept (or current) file state. Bytes are stored only for small UTF-8 text; everything else is mode + size + digest.
 struct ReviewSnapshot: Codable, Equatable {
-    var mode: Int
-    var bytes: Data
-    static let missing = Self(mode: 0, bytes: Data())
-    var version: String { "\(mode):" + Data(SHA256.hash(data: bytes)).base64EncodedString() }
+    enum Skip: String, Codable { case tooLarge, binary, unreadable }
+    /// Files above this are never read: they are listed as pending but not shown or stored.
+    static let maxBytes = 1 << 20
 
+    var mode: Int
+    var size: Int = 0
+    var digest: String = ""
+    var bytes: Data?
+    var skip: Skip?
+
+    static let missing = Self(mode: 0)
+    var version: String { "\(mode):\(digest)" }
+
+    private static func unreadable(_ st: stat? = nil) -> Self {
+        guard let st else { return Self(mode: 0o100644, digest: "U", skip: .unreadable) }
+        return Self(mode: 0o100644, size: Int(st.st_size), digest: "U\(st.st_mode):\(st.st_size):\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)", skip: .unreadable)
+    }
+
+    private static func digest(_ d: Data) -> String { Data(SHA256.hash(data: d)).base64EncodedString() }
+
+    /// Throws only for an invalid path name; any unreadable file becomes an `.unreadable` snapshot instead.
     static func read(root: String, path: String) throws -> Self {
         let parts = path.components(separatedBy: "/")
         guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0 == ".git" }) else { throw CocoaError(.fileReadInvalidFileName) }
+        return readChecked(root: root, parts: parts)
+    }
+
+    private static func readChecked(root: String, parts: [String]) -> Self {
         var dir = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard dir >= 0 else { throw POSIXError(.EIO) }
+        guard dir >= 0 else { return unreadable() }
         defer { close(dir) }
         for part in parts.dropLast() {
             let next = openat(dir, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             if next < 0 && [ENOENT, ENOTDIR, ELOOP].contains(errno) { return .missing }
-            guard next >= 0 else { throw POSIXError(.EIO) }
+            guard next >= 0 else { return unreadable() }
             close(dir); dir = next
         }
         let name = parts.last!
@@ -36,16 +56,27 @@ struct ReviewSnapshot: Codable, Equatable {
         if fd < 0 && errno == ELOOP {
             var bytes = [CChar](repeating: 0, count: Int(PATH_MAX))
             let count = readlinkat(dir, name, &bytes, bytes.count)
-            guard count >= 0 else { throw POSIXError(.EIO) }
-            return Self(mode: 0o120000, bytes: Data(bytes: bytes, count: count))
+            guard count >= 0 else { return unreadable() }
+            let data = Data(bytes: bytes, count: count)
+            return Self(mode: 0o120000, size: count, digest: digest(data), bytes: data)
         }
-        guard fd >= 0 else { throw POSIXError(.EIO) }
+        guard fd >= 0 else { return unreadable() }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var st = stat()
-        guard fstat(fd, &st) == 0 else { throw POSIXError(.EIO) }
+        guard fstat(fd, &st) == 0 else { return unreadable() }
         if st.st_mode & S_IFMT == S_IFDIR { return .missing }
-        guard st.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
-        return Self(mode: st.st_mode & 0o100 == 0 ? 0o100644 : 0o100755, bytes: try handle.readToEnd() ?? Data())
+        guard st.st_mode & S_IFMT == S_IFREG else { return unreadable(st) }
+        let mode = st.st_mode & 0o100 == 0 ? 0o100644 : 0o100755
+        let mtime = "\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)"
+        if Int(st.st_size) > maxBytes {
+            return Self(mode: mode, size: Int(st.st_size), digest: "L\(st.st_size):\(mtime)", skip: .tooLarge)
+        }
+        guard let data = try? handle.read(upToCount: maxBytes + 1) else { return unreadable(st) }
+        if data.count > maxBytes { return Self(mode: mode, size: data.count, digest: "L\(data.count):\(mtime)", skip: .tooLarge) }
+        guard !data.contains(0), String(data: data, encoding: .utf8) != nil else {
+            return Self(mode: mode, size: data.count, digest: digest(data), skip: .binary)
+        }
+        return Self(mode: mode, size: data.count, digest: digest(data), bytes: data)
     }
 }
 
@@ -86,7 +117,7 @@ struct FileReview: Codable, Equatable {
         var result = previous
         result.pending = [:]
         for path in Set(changes.keys).union(previous.kept.keys) {
-            let value = try ReviewSnapshot.read(root: root, path: path)
+            let value = (try? ReviewSnapshot.read(root: root, path: path)) ?? .init(mode: 0o100644, digest: "U", skip: .unreadable)
             var change = changes[path] ?? SessionChange(path: path, oldPath: nil, kind: .modified)
             if let kept = previous.kept[path] {
                 guard kept != value else { continue }
@@ -94,7 +125,7 @@ struct FileReview: Codable, Equatable {
                 change.kind = kept.mode == 0 ? .added : value.mode == 0 ? .deleted : .modified
             }
             let version = value.version
-            let last = turnStart.map { $0[path] != version } ?? previous.pending[path]?.last ?? true
+            let last = turnStart.map { $0[path] != version } ?? previous.pending[path]?.last ?? false
             result.pending[path] = ReviewEntry(path: path, oldPath: change.oldPath, kind: change.kind.rawValue, base: base, version: version, last: last)
         }
         return result

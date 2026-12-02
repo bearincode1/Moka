@@ -189,15 +189,14 @@ extension ProjectWindowController {
         workspace.isHidden = false
         agentReview?.removeFromSuperview()
         agentReview = nil
+        editorSplit.isHidden = visible && agentsPanel?.detailPane != nil
         guard let pane = agentsPanel?.detailPane else { return }
         if visible && pane.superview == nil {
-            pane.translatesAutoresizingMaskIntoConstraints = true
-            pane.frame = workspace.bounds
-            pane.autoresizingMask = [.width, .height]
+            pane.translatesAutoresizingMaskIntoConstraints = false
             workspace.addSubview(pane)
+            NSLayoutConstraint.activate([pane.leadingAnchor.constraint(equalTo: workspace.leadingAnchor), pane.trailingAnchor.constraint(equalTo: workspace.trailingAnchor), pane.topAnchor.constraint(equalTo: workspace.topAnchor), pane.bottomAnchor.constraint(equalTo: workspace.bottomAnchor)])
         }
         pane.isHidden = !visible
-        editorSplit.isHidden = visible
         if visible, conversationReviewSplit.bounds.width >= 720, let id = agentsPanel?.selectedSessionID {
             updateInspector(id)
             sessionInspector.onChanges = { [weak self] in self?.showAgentReview(id) }
@@ -220,9 +219,7 @@ extension ProjectWindowController {
         p.showsTitle = false   // the tool window dock already shows "Agents"
         p.onActivate = { [weak self] record in
             guard let self else { return }
-            if !record.worktreeRemoved, FileManager.default.fileExists(atPath: record.worktreePath) {
-                self.switchToWorktree(path: canonicalPath(record.worktreePath))
-            }
+            _ = record   // selecting a session only shows its conversation; "Open Worktree" switches worktrees
             self.displayConversation(true)
         }
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
@@ -324,6 +321,16 @@ extension ProjectWindowController {
         openFile(path, line: max(0, line - 1))
     }
 
+    /// An editor save: rescan the review of the session whose worktree contains the file.
+    func agentFileSaved(_ rawPath: String) {
+        guard let m = agentManager else { return }
+        let path = canonicalPath(rawPath)
+        for r in m.sessions where !r.worktreeRemoved && path.hasPrefix(canonicalPath(r.worktreePath) + "/") {
+            let id = r.id
+            Task { await m.refreshReview(id) }
+        }
+    }
+
     func focusAgentSession(_ id: UUID) {
         guard agentsEnabled else { return }
         NSApp.activate(ignoringOtherApps: true)
@@ -408,7 +415,7 @@ extension ProjectWindowController {
         Task { @MainActor in
             do {
                 let id = try await m.start(title: nil, prompt: req.prompt, attachments: req.attachments.map(\.block),
-                                           profileID: req.profileID)
+                                           profileID: req.profileID, isolate: req.isolate)
                 if let repo = repository { worktrees = (await loadWorktrees(repo)) ?? worktrees }
                 showTool(.agents)
                 agentsPanel?.select(id)
@@ -459,13 +466,13 @@ extension ProjectWindowController {
         let parts = arg.split(separator: " ", maxSplits: 1).map(String.init)
         switch parts.first ?? "" {
         case "open":
-            if rightTool != .agents { showTool(.agents) }
+            if leftTool != .agents { showTool(.agents) }
         case "new-fake":
             guard let fixture = ProcessInfo.processInfo.environment["IDEM_FAKE_AGENT"], let m = ensureAgentManager() else { return }
             let scenario = parts.count > 1 ? parts[1] : "basic"
             let id = "fake-\(scenario)"
             m.addProfile(AgentProfile(id: id, name: "Fake (\(scenario))", icon: "sparkles", command: "python3", args: [fixture, scenario]))
-            if rightTool != .agents { showTool(.agents) }
+            if leftTool != .agents { showTool(.agents) }
             Task { @MainActor in
                 if let sid = try? await m.start(title: nil, prompt: "Fake agent task (\(scenario))", attachments: [], profileID: id) {
                     if let repo = self.repository { self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
@@ -476,7 +483,7 @@ extension ProjectWindowController {
             // new <profileID> <prompt…>: starts a real session with a built-in/configured profile (automation only).
             let rest = parts.count > 1 ? parts[1].split(separator: " ", maxSplits: 1).map(String.init) : []
             guard rest.count == 2, let m = ensureAgentManager() else { return }
-            if rightTool != .agents { showTool(.agents) }
+            if leftTool != .agents { showTool(.agents) }
             Task { @MainActor in
                 do {
                     let sid = try await m.start(title: nil, prompt: rest[1], attachments: [], profileID: rest[0])

@@ -122,6 +122,8 @@ your own (any ACP agent: command, arguments, environment).
 **Workflow.**
 1. **New Session** (⇧⌃⌘N, or + in the Agents tool window, ⌘9 on the left): pick the agent, write the prompt, optionally attach files or
    a selection. IDEm creates a worktree and branch `agent/<title>` next to the project and starts the agent in it.
+   "Current worktree" (explicit opt-in, with a warning) lets the agent edit your working copy directly: your own edits then also show in its
+   review list, Merge locally is unavailable, and Discard only removes the session record, never your folder or branch.
 2. **Follow and approve.** The session list shows Working, Needs approval, Ready for review, Failed. When the agent wants to run a
    command or edit a file you get a permission card (Allow once, Always allow, Reject). You can send follow-up messages while it works.
 3. **Review Changes.** Expand a session to see files from its last turn and files still awaiting review from earlier turns. Select a file to compare it with its last kept version (or its original version if never kept). **Edit** opens the worktree file without clearing it. **Keep** accepts just that file version; it does not stage or commit it. A later change to the same file brings it back for review.

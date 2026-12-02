@@ -89,4 +89,12 @@ final class AgentIntegrationTests: XCTestCase {
         XCTAssertEqual(AgentCenter.option(in: opts, allow: true), "a")
         XCTAssertEqual(AgentCenter.option(in: opts, allow: false), "r")
     }
+
+    func testFreshProjectDefaultsToProjectTool() {
+        XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: nil, agentsAvailable: true), .project)
+        XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: "garbage", agentsAvailable: true), .project)
+        XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: "Agents", agentsAvailable: true), .agents)
+        XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: "Agents", agentsAvailable: false), .project)
+        XCTAssertNil(ProjectWindowController.initialLeftTool(saved: "", agentsAvailable: true))
+    }
 }

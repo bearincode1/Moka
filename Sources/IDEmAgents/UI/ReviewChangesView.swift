@@ -26,11 +26,12 @@ private final class ReviewButton: NSButton {
     public private(set) var files: [PendingReviewFile] = []
     public var onEdit: ((String) -> Void)? { didSet { rebuild() } }
     public var onFocusChange: ((Bool) -> Void)?
-    private var focusedFile: PendingReviewFile?
+    private(set) var focusedFile: PendingReviewFile?
     private var focusedView: NSView?
     public var onClose: (() -> Void)?
     private var observer: SessionManager.ObserverToken?
     private let summary = NSTextField(labelWithString: "")
+    private let feedback = NSTextField()
     private let cards = ReviewStack()
     private let scroll = NSScrollView()
     private var expanded = Set<String>()
@@ -46,21 +47,38 @@ private final class ReviewButton: NSButton {
         let scope = NSTextField(labelWithString: record.map { "\($0.baseBranch)  →  \($0.branch)" } ?? "")
         scope.font = .systemFont(ofSize: 11); scope.textColor = .secondaryLabelColor; scope.lineBreakMode = .byTruncatingMiddle
         let titles = NSStackView(views: [summary, scope]); titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 3
-        let bar = NSStackView(views: [titles, NSView(), close])
+        let keepAll = ReviewButton("Keep all") { [weak self] in Task { await self?.keepAll() } }
+        keepAll.toolTip = "Keep every pending file"
+        let bar = NSStackView(views: [titles, NSView(), keepAll, close])
         bar.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 8, right: 12)
         cards.orientation = .vertical; cards.alignment = .leading; cards.spacing = 6
         cards.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
         scroll.contentView = ReviewClip()
         scroll.drawsBackground = false
         scroll.documentView = cards; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
-        for v in [bar, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        feedback.placeholderString = "Feedback for the agent (e.g. src/app.php:12 should validate input)"
+        feedback.target = self; feedback.action = #selector(feedbackEntered)
+        let send = ReviewButton("Send Feedback") { [weak self] in self?.feedbackEntered() }
+        let feedbackBar = NSStackView(views: [feedback, send]); feedbackBar.spacing = 8
+        feedbackBar.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 10, right: 14)
+        for v in [bar, scroll, feedbackBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         cards.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([bar.leadingAnchor.constraint(equalTo: leadingAnchor), bar.trailingAnchor.constraint(equalTo: trailingAnchor), bar.topAnchor.constraint(equalTo: topAnchor), scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor), scroll.topAnchor.constraint(equalTo: bar.bottomAnchor), cards.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor), cards.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), cards.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor)])
+        NSLayoutConstraint.activate([bar.leadingAnchor.constraint(equalTo: leadingAnchor), bar.trailingAnchor.constraint(equalTo: trailingAnchor), bar.topAnchor.constraint(equalTo: topAnchor), scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: feedbackBar.topAnchor), feedbackBar.leadingAnchor.constraint(equalTo: leadingAnchor), feedbackBar.trailingAnchor.constraint(equalTo: trailingAnchor), feedbackBar.bottomAnchor.constraint(equalTo: bottomAnchor), scroll.topAnchor.constraint(equalTo: bar.bottomAnchor), cards.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor), cards.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), cards.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor)])
         observer = manager.addObserver { [weak self] id in if id == sessionID { self?.reload() } }
         reload(); rebuild()
     }
     public required init?(coder: NSCoder) { fatalError() }
     deinit { MainActor.assumeIsolated { if let observer { manager.removeObserver(observer) } } }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            await manager.refreshReview(sessionID)
+            reload()
+        }
+    }
 
     public func reload() {
         let pending = manager.pendingFiles(sessionID)
@@ -112,10 +130,20 @@ private final class ReviewButton: NSButton {
                     let holder = NSView(); addRow(holder); previews[file.path] = holder
 
                     Task { [weak self, weak holder] in
-                        guard let self, let holder, let sides = await manager.reviewSides(sessionID, file: file), previews[file.path] === holder else { return }
-                        let diff = InlinePatchView(left: sides.left, right: sides.right, fontSize: settings.fontSize)
-                        diff.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(diff)
-                        NSLayoutConstraint.activate([diff.leadingAnchor.constraint(equalTo: holder.leadingAnchor), diff.trailingAnchor.constraint(equalTo: holder.trailingAnchor), diff.topAnchor.constraint(equalTo: holder.topAnchor), diff.bottomAnchor.constraint(equalTo: holder.bottomAnchor)])
+                        guard let self, let holder else { return }
+                        let sides = await manager.reviewSides(sessionID, file: file)
+                        guard previews[file.path] === holder else { return }
+                        let content: NSView
+                        switch sides {
+                        case .text(let left, let right): content = InlinePatchView(left: left, right: right, fontSize: settings.fontSize)
+                        case .notShown(let reason):
+                            let note = NSTextField(labelWithString: reason.message)
+                            note.font = .systemFont(ofSize: 12); note.textColor = .secondaryLabelColor
+                            note.setAccessibilityIdentifier("review-not-shown")
+                            content = note
+                        }
+                        content.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(content)
+                        NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: holder.leadingAnchor), content.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor), content.topAnchor.constraint(equalTo: holder.topAnchor), content.bottomAnchor.constraint(equalTo: holder.bottomAnchor)])
                     }
                 }
             }
@@ -136,17 +164,23 @@ private final class ReviewButton: NSButton {
     }
 
     func focus(_ file: PendingReviewFile) async {
+        let sides = await manager.reviewSides(sessionID, file: file)
+        guard case .text(let left, let right) = sides, files.contains(file) else {
+            // Binary, too large or stale: stay in the list and show the reason inline.
+            if files.contains(file), expanded.insert(file.path).inserted { rebuild() }
+            return
+        }
         focusedFile = file
-        guard let sides = await manager.reviewSides(sessionID, file: file), files.contains(file), focusedFile == file else { return }
         focusedView?.removeFromSuperview()
-        let diff = FileDiffView(title: file.path, leftTitle: "Review baseline", left: sides.left, rightTitle: "Current", right: sides.right,
+        let diff = FileDiffView(title: file.path, leftTitle: "Review baseline", left: left, rightTitle: "Current", right: right,
                                 language: Language.detect(path: file.path), settings: settings)
         let back = ReviewButton("‹ Back to review") { [weak self] in self?.leaveFocus() }
         let keep = ReviewButton("Keep file") { [weak self] in Task { await self?.keep(file) } }
         let bar = NSStackView(views: [back, NSView(), keep]); bar.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
         let surface = NSView()
         subviews.forEach { $0.isHidden = true }
-        surface.frame = bounds; surface.autoresizingMask = [.width, .height]; addSubview(surface)
+        surface.translatesAutoresizingMaskIntoConstraints = false; addSubview(surface)
+        NSLayoutConstraint.activate([surface.leadingAnchor.constraint(equalTo: leadingAnchor), surface.trailingAnchor.constraint(equalTo: trailingAnchor), surface.topAnchor.constraint(equalTo: topAnchor), surface.bottomAnchor.constraint(equalTo: bottomAnchor)])
         for v in [bar, diff] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; surface.addSubview(v) }
         NSLayoutConstraint.activate([bar.leadingAnchor.constraint(equalTo: surface.leadingAnchor), bar.trailingAnchor.constraint(equalTo: surface.trailingAnchor), bar.topAnchor.constraint(equalTo: surface.topAnchor), diff.topAnchor.constraint(equalTo: bar.bottomAnchor), diff.leadingAnchor.constraint(equalTo: surface.leadingAnchor), diff.trailingAnchor.constraint(equalTo: surface.trailingAnchor), diff.bottomAnchor.constraint(equalTo: surface.bottomAnchor)])
         focusedView = surface; onFocusChange?(true)
@@ -158,6 +192,29 @@ private final class ReviewButton: NSButton {
     }
 
     public func keep(_ file: PendingReviewFile) async { await manager.keepFile(sessionID, file: file) }
+
+    public func keepAll() async { for file in files { await manager.keepFile(sessionID, file: file) } }
+
+    /// The prompt sent for feedback: references a file unless the text already names one.
+    static func feedbackPrompt(_ text: String, files: [PendingReviewFile], preferred: String?) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        if files.contains(where: { t.contains($0.path) }) { return t }
+        if let p = preferred ?? (files.count == 1 ? files[0].path : nil) { return "\(p): \(t)" }
+        return t
+    }
+
+    public func sendFeedback(_ text: String) async {
+        let preferred = focusedFile?.path ?? files.first(where: { expanded.contains($0.path) })?.path
+        guard let prompt = Self.feedbackPrompt(text, files: files, preferred: preferred) else { return }
+        await manager.send(sessionID, prompt: prompt, attachments: [])
+    }
+
+    @objc private func feedbackEntered() {
+        let text = feedback.stringValue
+        feedback.stringValue = ""
+        Task { await sendFeedback(text) }
+    }
 
     public func edit(_ file: PendingReviewFile) {
         guard let rec = record, file.change.kind != .deleted else { return }
@@ -177,7 +234,8 @@ private final class ReviewButton: NSButton {
     }
 
     public func revert(_ c: SessionChange) async {
-        guard let rec = record else { return }
+        guard let rec = record, !c.path.components(separatedBy: "/").contains(where: { $0.isEmpty || $0 == ".." || $0 == "." || $0 == ".git" }),
+              !(c.oldPath?.components(separatedBy: "/").contains(where: { $0 == ".." || $0 == ".git" }) ?? false) else { return }
         let ops = GitOperations(root: rec.worktreePath)
         let base = (try? await ops.run(["merge-base", rec.baseBranch, "HEAD"]))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? rec.baseBranch
         if c.kind == .added {
@@ -187,6 +245,7 @@ private final class ReviewButton: NSButton {
             for p in [c.oldPath, c.path].compactMap({ $0 }) { _ = try? await ops.run(["checkout", base, "--", p]) }
             _ = try? await ops.run(["reset", "-q", "--", c.path])
         }
+        await manager.refreshReview(sessionID)
         await manager.refreshDiffStat(sessionID)
         reload()
     }

@@ -172,7 +172,7 @@ public struct Finisher {
     // MARK: Local merge
 
     private func merge(_ rec: AgentSessionRecord, _ strategy: MergeStrategy) async throws {
-        if canonicalPath(rec.worktreePath) == canonicalPath(mainWorktree) {
+        if canonicalPath(rec.worktreePath) == canonicalPath(mainWorktree) || manager.isInPlace(rec) {
             throw fail("This session works directly in the project; there is nothing to merge.")
         }
         let session = GitOperations(root: rec.worktreePath)

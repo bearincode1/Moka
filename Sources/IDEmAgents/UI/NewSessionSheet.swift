@@ -45,9 +45,10 @@ public struct NewSessionRequest: Equatable {
     public var prompt: String
     public var attachments: [Attachment]
     public var profileID: String
+    public var isolate: Bool
     public var mode: String?
-    public init(prompt: String, attachments: [Attachment], profileID: String, mode: String? = nil) {
-        self.prompt = prompt; self.attachments = attachments; self.profileID = profileID; self.mode = mode
+    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil) {
+        self.prompt = prompt; self.attachments = attachments; self.profileID = profileID; self.isolate = isolate; self.mode = mode
     }
 }
 
@@ -76,7 +77,9 @@ public final class NewSessionSheet: NSObject {
     private let chipStack = NSStackView()
     private let agentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let warning = NSTextField(wrappingLabelWithString: "")
-    private let isolationNote = NSTextField(labelWithString: "Each session starts in a new Git worktree.")
+    private let newRadio = NSButton(radioButtonWithTitle: "New worktree (isolated branch)", target: nil, action: nil)
+    private let currentRadio = NSButton(radioButtonWithTitle: "Current worktree", target: nil, action: nil)
+    private let isolationWarning = NSTextField(wrappingLabelWithString: "")
     private let selectionButton: FlatButton
     private let symbolButton: FlatButton
     private let startButton: FlatButton
@@ -113,7 +116,7 @@ public final class NewSessionSheet: NSObject {
     public var request: NewSessionRequest? {
         guard let p = selectedProfile else { return nil }
         return NewSessionRequest(prompt: promptView.string.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments,
-                                 profileID: p.id, mode: nil)
+                                 profileID: p.id, isolate: newRadio.state == .on, mode: nil)
     }
 
     // MARK: UI
@@ -159,7 +162,13 @@ public final class NewSessionSheet: NSObject {
         warning.font = .systemFont(ofSize: 12)
         warning.maximumNumberOfLines = 3
 
-        isolationNote.textColor = .secondaryLabelColor
+        newRadio.target = self; newRadio.action = #selector(isolationChanged(_:))
+        currentRadio.target = self; currentRadio.action = #selector(isolationChanged(_:))
+        newRadio.state = .on
+        isolationWarning.font = .systemFont(ofSize: 12)
+        isolationWarning.textColor = NSColor.systemOrange
+        isolationWarning.stringValue = Self.currentWorktreeWarning
+        isolationWarning.isHidden = true
 
         let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
         cancel.keyEquivalent = "\u{1b}"
@@ -170,7 +179,7 @@ public final class NewSessionSheet: NSObject {
         let buttons = NSStackView(views: [NSView(), cancel, startButton])
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [heading, scroll, attachRow, chipStack, agentRow, warning, isolationNote, buttons])
+        let stack = NSStackView(views: [heading, scroll, attachRow, chipStack, agentRow, warning, newRadio, currentRadio, isolationWarning, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -186,6 +195,7 @@ public final class NewSessionSheet: NSObject {
             scroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
             buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
             warning.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            isolationWarning.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
     }
 
@@ -240,6 +250,14 @@ public final class NewSessionSheet: NSObject {
 
     @objc private func agentChanged() { refreshAgent() }
 
+
+    static let currentWorktreeWarning = "The agent will edit your working copy directly, and while the session is open your own edits to those files will also appear in its Review Changes list."
+
+    @objc private func isolationChanged(_ sender: NSButton) {
+        newRadio.state = sender === newRadio ? .on : .off
+        currentRadio.state = sender === currentRadio ? .on : .off
+        isolationWarning.isHidden = currentRadio.state != .on
+    }
 
     @objc private func removeAttachment(_ sender: NSButton) {
         guard attachments.indices.contains(sender.tag) else { return }
@@ -333,6 +351,9 @@ public final class NewSessionSheet: NSObject {
     func selectProfile(_ id: String) {
         if let i = profiles.firstIndex(where: { $0.id == id }) { agentPopup.selectItem(at: i); refreshAgent() }
     }
+    func chooseCurrentWorktree(_ current: Bool) { isolationChanged(current ? currentRadio : newRadio) }
+    var isolationWarningVisible: Bool { !isolationWarning.isHidden }
+    var isolationWarningText: String { isolationWarning.stringValue }
     var isStartEnabled: Bool { startButton.isEnabled }
     var warningText: String { warning.stringValue }
     var attachmentLabels: [String] { attachments.map(\.label) }

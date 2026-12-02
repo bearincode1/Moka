@@ -166,11 +166,11 @@ final class AgentsUITests: XCTestCase {
         let m = try makeManager(seed: recs)
         let panel = AgentsPanel(manager: m, settings: AppSettings())
         _ = host(panel, 400, 800)
-        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle"], "default filter is Active")
+        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle", "Failed"], "default filter is Active")
         XCTAssertEqual(panel.rowTitles.first, recs[0].title)
         panel.filter = .all
         settle(panel)
-        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle", "Done"])
+        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle", "Failed", "Done"])
         panel.filter = .done
         settle(panel)
         XCTAssertEqual(panel.sectionTitles, ["Done"])
@@ -184,7 +184,7 @@ final class AgentsUITests: XCTestCase {
         try await Task.sleep(nanoseconds: 150_000_000)
         settle(panel)
         XCTAssertEqual(panel.headerText, "1 working · 2 need you")
-        XCTAssertEqual(panel.sectionTitles, ["Needs you", "Working", "Ready for review", "Idle"])
+        XCTAssertEqual(panel.sectionTitles, ["Needs you", "Working", "Ready for review", "Idle", "Failed"])
         XCTAssertNotNil(button(panel, titled: "Allow"))
         _ = (p1, p2)
     }

@@ -15,7 +15,16 @@ final class NewSessionSheetTests: XCTestCase {
         sheet.isInstalled = { _ in true }
         sheet.promptText = "  Refactor this  "
         sheet.selectProfile("codex")
-        XCTAssertEqual(sheet.request, NewSessionRequest(prompt: "Refactor this", attachments: [sel], profileID: "codex", mode: nil))
+        XCTAssertEqual(sheet.request?.isolate, true)
+        XCTAssertFalse(sheet.isolationWarningVisible)
+        sheet.chooseCurrentWorktree(true)
+        XCTAssertEqual(sheet.request, NewSessionRequest(prompt: "Refactor this", attachments: [sel], profileID: "codex", isolate: false, mode: nil))
+        XCTAssertTrue(sheet.isolationWarningVisible)
+        XCTAssertTrue(sheet.isolationWarningText.contains("edit your working copy"))
+        XCTAssertTrue(sheet.isolationWarningText.contains("your own edits"))
+        sheet.chooseCurrentWorktree(false)
+        XCTAssertEqual(sheet.request?.isolate, true)
+        XCTAssertFalse(sheet.isolationWarningVisible)
         if case .resource(let uri, let text, _) = sel.block {
             XCTAssertEqual(uri, "file:///p/app/User.php"); XCTAssertEqual(text, "class User {}")
         } else { XCTFail("selection must be a resource block") }

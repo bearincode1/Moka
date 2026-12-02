@@ -182,6 +182,8 @@ public enum StatusEvent {
     case promptSent, permissionAsked, permissionAnswered
     case turnEnded(StopReason)
     case processExited, reviewed, markedDone
+    /// A review-only rescan: Ready for review iff `hasChanges`, no other state is touched.
+    case reviewChanged
 }
 
 public func nextStatus(_ s: SessionStatus, _ e: StatusEvent, hasChanges: Bool) -> SessionStatus {
@@ -198,5 +200,6 @@ public func nextStatus(_ s: SessionStatus, _ e: StatusEvent, hasChanges: Bool) -
         return (s == .working || s == .needsApproval || s == .starting) ? .failed : s
     case .reviewed: return s == .doneUnreviewed ? .idle : s
     case .markedDone: return .done
+    case .reviewChanged: return (s == .idle || s == .doneUnreviewed) ? (hasChanges ? .doneUnreviewed : .idle) : s
     }
 }

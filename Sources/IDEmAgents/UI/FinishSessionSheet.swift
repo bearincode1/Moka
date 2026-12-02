@@ -49,14 +49,20 @@ public final class FinishSessionSheet: NSObject {
     }
 
     private var record: AgentSessionRecord? { manager.sessions.first { $0.id == sessionID } }
+    private var inPlace: Bool { record.map(manager.isInPlace) ?? false }
+    var mergeOptionEnabled: Bool { mergeRadio.isEnabled }
+    var removeOptionEnabled: Bool { removeCheck.isEnabled }
+    var discardTitle: String { discardRadio.title }
+    var selectedOption: Option { discardRadio.state == .on ? .discard : (mergeRadio.state == .on ? .merge : .request) }
 
     // MARK: Pure helpers
 
     public enum Option: Equatable { case request, merge, discard }
 
     /// Initial radio: the "default finish action" setting, falling back to merge when no request can be opened.
-    public static func defaultOption(setting: String, requestAvailable: Bool) -> Option {
-        (setting == "merge" || !requestAvailable) ? .merge : .request
+    public static func defaultOption(setting: String, requestAvailable: Bool, inPlace: Bool = false) -> Option {
+        if inPlace { return .request }   // a session in the project itself has nothing to merge
+        return (setting == "merge" || !requestAvailable) ? .merge : .request
     }
 
     private func select(_ o: Option) {
@@ -143,8 +149,12 @@ public final class FinishSessionSheet: NSObject {
         for item in manager.transcript(sessionID).items.reversed() { if case .agent(_, let t) = item { last = t; break } }
         bodyView.string = Self.defaultBody(lastAgentMessage: last, agentName: agent)
         commitField.stringValue = rec.title
-        select(Self.defaultOption(setting: defaultAction, requestAvailable: true))
+        select(Self.defaultOption(setting: defaultAction, requestAvailable: true, inPlace: inPlace))
         commitLabel.isHidden = true; commitField.isHidden = true
+        if inPlace {
+            mergeRadio.isEnabled = false; strategyPopup.isEnabled = false
+            discardRadio.title = "Discard session (keep project folder and branch)"
+        }
         applyOption(resetRemove: true)
         Task {
             hasUncommitted = !((try? await GitOperations(root: rec.worktreePath).status()) ?? []).isEmpty
@@ -153,10 +163,13 @@ public final class FinishSessionSheet: NSObject {
             if !requestAvailable {
                 note.stringValue = "The session was started from a commit, not a branch, so a pull/merge request has no target branch."
                 requestRadio.isEnabled = false
-                if requestRadio.state == .on { select(.merge) }
+                if requestRadio.state == .on, !inPlace { select(.merge) }
             } else {
                 note.stringValue = "Target: \(rec.baseBranch)"
-                if !userChose { select(Self.defaultOption(setting: defaultAction, requestAvailable: true)) }
+                if !userChose { select(Self.defaultOption(setting: defaultAction, requestAvailable: true, inPlace: inPlace)) }
+            }
+            if inPlace {
+                note.stringValue = "This session works directly in the project, so there is nothing to merge locally. " + note.stringValue
             }
             applyOption(resetRemove: !removeTouched)
         }
@@ -179,7 +192,8 @@ public final class FinishSessionSheet: NSObject {
         strategyPopup.isEnabled = mergeRadio.state == .on
         if discardRadio.state == .on { removeCheck.state = .on }
         else if resetRemove && !removeTouched { removeCheck.state = req ? .off : .on }
-        removeCheck.isEnabled = discardRadio.state != .on
+        removeCheck.isEnabled = discardRadio.state != .on && !inPlace
+        if inPlace { removeCheck.state = .off }
         finishButton.title = discardRadio.state == .on ? "Discard" : (req ? "Push & Open" : "Merge")
     }
 
@@ -193,7 +207,9 @@ public final class FinishSessionSheet: NSObject {
         if case .discard = action {
             let a = NSAlert()
             a.messageText = "Discard \"\(rec.title)\"?"
-            a.informativeText = "The worktree, the branch \(rec.branch) and all of the session's changes will be deleted."
+            a.informativeText = inPlace
+                ? "Only the session record is removed. The project folder, its files and the branch \(rec.branch) are kept as they are."
+                : "The worktree, the branch \(rec.branch) and all of the session's changes will be deleted."
             a.alertStyle = .critical
             a.addButton(withTitle: "Discard"); a.addButton(withTitle: "Cancel")
             a.beginSheetModal(for: panel) { [weak self] r in
