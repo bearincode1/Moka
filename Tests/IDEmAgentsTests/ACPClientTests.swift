@@ -63,8 +63,6 @@ final class ACPClientTests: XCTestCase {
     func testPermissionRoundTrip() async throws {
         let dir = try tempDir()
         let client = ACPClient(profile: try profile("permission"), cwd: dir)
-        let box = Recorder()
-        _ = box
         let seen = ReqBox()
         client.onPermission = { r in seen.set(r); return r.options.first { $0.kind == "allow_once" }?.id }
         defer { client.stop() }

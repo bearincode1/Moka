@@ -174,31 +174,55 @@ private func withLock<R>(_ l: NSLock, _ f: () -> R) -> R { l.lock(); defer { l.u
 private final class Box: @unchecked Sendable { var value: (Int32, String)? }
 
 final class JSONRPCGrandchildTests: XCTestCase {
+    private func pidFile() -> String {
+        NSTemporaryDirectory() + "grandchild-\(UUID().uuidString).pid"
+    }
+
+    private func poll(_ seconds: Double, _ cond: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if cond() { return true }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return cond()
+    }
+
+    private func readPid(_ file: String) -> pid_t? {
+        (try? String(contentsOfFile: file, encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
     func testExitReportedWhenGrandchildHoldsStdout() async throws {
-        let c = try JSONRPCConnection(executable: "/bin/sh", args: ["-c", "sleep 30 & exit 0"],
+        let file = pidFile()
+        let c = try JSONRPCConnection(executable: "/bin/sh", args: ["-c", "sleep 30 & echo $! > \(file); exit 0"],
                                       cwd: NSTemporaryDirectory(), env: [:])
         let exited = expectation(description: "exit")
         c.onExit = { _, _ in exited.fulfill() }
-        await fulfillment(of: [exited], timeout: 3)
+        let found = await poll(5) { readPid(file) != nil }
+        XCTAssertTrue(found)
+        let gc = readPid(file) ?? 0
+        addTeardownBlock { if gc > 0 { kill(gc, SIGKILL) }; try? FileManager.default.removeItem(atPath: file) }
+        await fulfillment(of: [exited], timeout: 10)
         do {
             _ = try await c.request("x", [:])
             XCTFail("expected failure")
         } catch let e as JSONRPCError { XCTAssertEqual(e.code, -32000) }
+        // The wrapper is gone and the grandchild is orphaned: terminate() must still reach it via the process group.
         c.terminate()
+        let dead = await poll(5) { kill(gc, 0) != 0 }
+        XCTAssertTrue(dead, "orphaned grandchild survived terminate()")
     }
 
     func testTerminateKillsDescendants() async throws {
-        let c = try JSONRPCConnection(executable: "/bin/sh", args: ["-c", "sleep 31 & sleep 31"],
+        let file = pidFile()
+        let c = try JSONRPCConnection(executable: "/bin/sh", args: ["-c", "sleep 31 & echo $! > \(file); wait"],
                                       cwd: NSTemporaryDirectory(), env: [:])
-        try await Task.sleep(nanoseconds: 500_000_000)
-        func alive() -> Bool {
-            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-            p.arguments = ["-f", "sleep 31"]; p.standardOutput = FileHandle.nullDevice
-            try? p.run(); p.waitUntilExit(); return p.terminationStatus == 0
-        }
-        XCTAssertTrue(alive())
+        let found = await poll(5) { readPid(file) != nil }
+        XCTAssertTrue(found)
+        let gc = readPid(file) ?? 0
+        addTeardownBlock { if gc > 0 { kill(gc, SIGKILL) }; try? FileManager.default.removeItem(atPath: file) }
+        XCTAssertEqual(kill(gc, 0), 0)
         c.terminate()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
-        XCTAssertFalse(alive())
+        let dead = await poll(5) { kill(gc, 0) != 0 }
+        XCTAssertTrue(dead, "descendant survived terminate()")
     }
 }

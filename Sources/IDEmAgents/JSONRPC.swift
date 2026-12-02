@@ -14,12 +14,14 @@ public final class JSONRPCConnection: @unchecked Sendable {
     public var onRequest: ((String, [String: Any]) async -> Result<Any, JSONRPCError>)?
     public var onExit: ((Int32, String) -> Void)?
 
-    private let process = Process()
+    private let pid: pid_t
     private let stdinHandle: FileHandle
     private let lock = NSLock()
     private var nextId = 1
     private var pending: [Int: CheckedContinuation<Any, Error>] = [:]
     private var exited = false
+    private var exitStatus: Int32 = 0
+    private let reaped = DispatchGroup()
     private var stderrTail = Data()
     private let writeQueue = DispatchQueue(label: "idem.jsonrpc.write")
 
@@ -29,19 +31,48 @@ public final class JSONRPCConnection: @unchecked Sendable {
         // A write to a dead agent must produce EPIPE, not kill the IDE with SIGPIPE.
         _ = fcntl(stdinHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
         let exe = Shell.which(executable) ?? executable
-        process.executableURL = URL(fileURLWithPath: exe)
-        process.arguments = args
-        process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        process.environment = Shell.environment.merging(env) { _, new in new }
-        process.standardInput = inPipe
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-        // Real agents run behind npx/node wrappers whose grandchildren may keep stdout open after the
-        // direct child exits; don't wait for EOF forever.
-        process.terminationHandler = { [weak self] _ in
+        let environment = Shell.environment.merging(env) { _, new in new }
+
+        // posix_spawn so the agent leads its own process group: terminate() can then signal the whole tree,
+        // including grandchildren orphaned by an exited npx/sh wrapper.
+        var fa: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&fa)
+        defer { posix_spawn_file_actions_destroy(&fa) }
+        posix_spawn_file_actions_adddup2(&fa, inPipe.fileHandleForReading.fileDescriptor, 0)
+        posix_spawn_file_actions_adddup2(&fa, outPipe.fileHandleForWriting.fileDescriptor, 1)
+        posix_spawn_file_actions_adddup2(&fa, errPipe.fileHandleForWriting.fileDescriptor, 2)
+        posix_spawn_file_actions_addchdir_np(&fa, cwd)
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+        posix_spawnattr_setpgroup(&attr, 0)
+        // CLOEXEC_DEFAULT: the child inherits only fds 0-2, none of the IDE's other descriptors.
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+        let argv = ([exe] + args).map { strdup($0) } + [nil]
+        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { argv.forEach { free($0) }; envp.forEach { free($0) } }
+        var child: pid_t = 0
+        let rc = posix_spawn(&child, exe, &fa, &attr, argv, envp)
+        try? inPipe.fileHandleForReading.close()
+        try? outPipe.fileHandleForWriting.close()
+        try? errPipe.fileHandleForWriting.close()
+        guard rc == 0 else {
+            try? stdinHandle.close()
+            throw JSONRPCError(code: -32000, message: "cannot launch \(exe): \(String(cString: strerror(rc)))")
+        }
+        pid = child
+
+        // Reap the direct child; stdout EOF may never come if a grandchild keeps the pipe open.
+        reaped.enter()
+        Thread.detachNewThread { [weak self, child] in
+            var status: Int32 = 0
+            while waitpid(child, &status, 0) < 0 && errno == EINTR {}
+            let code: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : status & 0x7f
+            self?.lock.lock(); self?.exitStatus = code; self?.lock.unlock()
+            self?.reaped.leave()
             DispatchQueue.global().asyncAfter(deadline: .now() + 1) { self?.finish() }
         }
-        try process.run()
 
         let group = DispatchGroup()
         let errHandle = errPipe.fileHandleForReading
@@ -72,7 +103,7 @@ public final class JSONRPCConnection: @unchecked Sendable {
         }
     }
 
-    deinit { if process.isRunning { process.terminate() } }
+    deinit { kill(-pid, SIGKILL) }
 
     // MARK: Public API
 
@@ -107,13 +138,10 @@ public final class JSONRPCConnection: @unchecked Sendable {
     }
 
     public func terminate() {
-        if process.isRunning {
-            let pid = process.processIdentifier
-            let all = [pid] + Self.descendants(of: pid)
-            for p in all { kill(p, SIGTERM) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
-                for p in all where kill(p, 0) == 0 { kill(p, SIGKILL) }
-            }
+        let pgid = pid
+        kill(-pgid, SIGTERM)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            if kill(-pgid, 0) == 0 { kill(-pgid, SIGKILL) }
         }
         writeQueue.async { [stdinHandle] in try? stdinHandle.close() }
     }
@@ -184,31 +212,17 @@ public final class JSONRPCConnection: @unchecked Sendable {
         }
     }
 
-    /// Recursively collects child pids via `pgrep -P`.
-    static func descendants(of pid: Int32) -> [Int32] {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        p.arguments = ["-P", String(pid)]
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return [] }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        let kids = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).compactMap { Int32($0) }
-        return kids + kids.flatMap { descendants(of: $0) }
-    }
-
     private func finish() {
-        process.waitUntilExit()
+        _ = reaped.wait(timeout: .now() + 5)
         lock.lock()
         if exited { lock.unlock(); return }
         exited = true
+        let status = exitStatus
         let waiting = pending
         pending.removeAll()
         let tail = String(decoding: stderrTail, as: UTF8.self)
         lock.unlock()
         for (_, c) in waiting { c.resume(throwing: JSONRPCError(code: -32000, message: "agent exited")) }
-        onExit?(process.terminationStatus, tail)
+        onExit?(status, tail)
     }
 }
