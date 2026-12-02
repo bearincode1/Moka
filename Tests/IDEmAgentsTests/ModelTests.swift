@@ -64,4 +64,30 @@ final class ModelTests: XCTestCase {
         XCTAssertTrue(SessionStatus.working.isActive)
         XCTAssertFalse(SessionStatus.done.isActive)
     }
+
+    func testCorruptStoreIsBackedUpNotWiped() throws {
+        let dir = tmp()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let garbage = Data("not json {{".utf8)
+        try garbage.write(to: dir.appendingPathComponent("sessions.json"))
+        let store = SessionStore(directory: dir)
+        XCTAssertEqual(store.load(), [])
+        func baks() -> [URL] {
+            ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.lastPathComponent.hasPrefix("sessions.json.bak-") }
+        }
+        XCTAssertEqual(baks().count, 1)
+        XCTAssertEqual(try Data(contentsOf: baks()[0]), garbage)
+        store.save([rec("a")])
+        XCTAssertEqual(baks().count, 1)
+        XCTAssertEqual(try Data(contentsOf: baks()[0]), garbage)
+        XCTAssertEqual(store.load().count, 1)
+    }
+    func testSubSecondDatesRoundTrip() {
+        let dir = tmp()
+        var r = rec("a")
+        r.createdAt = Date(); r.lastActivity = Date().addingTimeInterval(0.123456789)
+        SessionStore(directory: dir).save([r])
+        XCTAssertEqual(SessionStore(directory: dir).load(), [r])
+    }
 }

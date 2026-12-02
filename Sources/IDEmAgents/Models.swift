@@ -65,7 +65,7 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var diffStat: DiffStat?
 
     public init(id: UUID = UUID(), title: String, profileID: String, worktreePath: String, branch: String,
-                baseBranch: String, createdAt: Date = Date(timeIntervalSince1970: Double(Int(Date().timeIntervalSince1970))),
+                baseBranch: String, createdAt: Date = Date(),
                 status: SessionStatus = .starting, agentSessionID: String? = nil, finish: FinishState = .none,
                 unread: Bool = false, reviewed: Bool = false, interrupted: Bool = false, diffStat: DiffStat? = nil) {
         self.id = id; self.title = title; self.profileID = profileID; self.worktreePath = worktreePath
