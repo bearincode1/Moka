@@ -23,6 +23,18 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
 | Pyright | Python | `npm i -g pyright` |
 | typescript-language-server | JS/TS | `npm i -g typescript typescript-language-server` |
 
+## Looks and feels like PhpStorm (New UI)
+
+- **Window:** main toolbar (project widget, branch/worktree widget, run configuration with ▶ Run, 🐞 Debug and ■ Stop,
+  Search, Settings), tool window stripes on both edges, and docked tool windows with PhpStorm's layout:
+  - Left: Project ⌘1, Commit ⌘0, Pull Requests, Structure ⌘7.
+  - Bottom: Terminal ⌥F12, Run ⌘4, Debug ⌘5, Problems ⌘6, Find ⌘3.
+  - Right: Database ⌘8.
+  - ⇧⌘F12 hides all tool windows.
+- **Status bar:** breadcrumbs on the left; position, line separator, encoding, indentation and language on the right.
+- **Colours:** New UI Dark and Light themes for both the chrome and the editor (Settings › Editor › Theme).
+- **Font:** JetBrains Mono, bundled (OFL).
+
 ## Projects and worktrees
 
 - One window per project, with a welcome screen of recent projects. Each project restores its open tabs, cursor

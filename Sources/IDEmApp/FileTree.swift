@@ -62,8 +62,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        header.font = .systemFont(ofSize: 11, weight: .semibold)
-        header.textColor = .secondaryLabelColor
+        header.font = .systemFont(ofSize: 13, weight: .semibold)
+        header.textColor = .labelColor
         header.lineBreakMode = .byTruncatingMiddle
         header.translatesAutoresizingMaskIntoConstraints = false
         addSubview(header)
@@ -73,8 +73,10 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         outline.addTableColumn(col)
         outline.outlineTableColumn = col
         outline.headerView = nil
-        outline.style = .sourceList
-        outline.rowSizeStyle = .small
+        outline.style = .plain
+        outline.backgroundColor = .clear
+        outline.rowHeight = 24
+        outline.intercellSpacing = NSSize(width: 0, height: 0)
         outline.dataSource = self
         outline.delegate = self
         outline.target = self
@@ -107,7 +109,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     func setRoot(path: String, title: String, excluded: [String], expanded: [String]) {
         self.excluded = Set(excluded)
-        header.stringValue = title.uppercased()
+        header.stringValue = (path as NSString).lastPathComponent + (title == (path as NSString).lastPathComponent ? "" : "  [\(title)]")
         let node = FileNode(path: path, isDirectory: true, parent: nil)
         node.loadChildren(excluded: self.excluded, root: path)
         root = node
@@ -216,6 +218,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         (item as? FileNode)?.isDirectory ?? false
     }
 
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
+
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? FileNode else { return nil }
         let id = NSUserInterfaceItemIdentifier("cell")
@@ -225,7 +229,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             let iv = NSImageView()
             let tf = NSTextField(labelWithString: "")
             tf.lineBreakMode = .byTruncatingTail
-            tf.font = .systemFont(ofSize: 12.5)
+            tf.font = .systemFont(ofSize: 13)
             iv.translatesAutoresizingMaskIntoConstraints = false
             tf.translatesAutoresizingMaskIntoConstraints = false
             c.addSubview(iv); c.addSubview(tf)

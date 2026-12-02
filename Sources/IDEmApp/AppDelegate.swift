@@ -9,6 +9,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var openLastKey = "IDEmOpenProjects"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        BundledFonts.register()
+        ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme)
+        NotificationCenter.default.addObserver(forName: .idemSettingsChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme) }
+        }
         NSApp.mainMenu = MainMenu.build()
         AutomationHarness.startIfRequested()
         // Command-line / Finder: `IDEm /path/to/project`

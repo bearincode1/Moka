@@ -62,8 +62,8 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
             toolbar.trailingAnchor.constraint(equalTo: left.trailingAnchor),
             tree.topAnchor.constraint(equalTo: toolbar.bottomAnchor), tree.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             tree.trailingAnchor.constraint(equalTo: left.trailingAnchor), tree.bottomAnchor.constraint(equalTo: left.bottomAnchor),
-            left.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
         ])
+        let lw = left.widthAnchor.constraint(greaterThanOrEqualToConstant: 180); lw.priority = .defaultHigh; lw.isActive = true
 
         let right = NSView()
         tabs.translatesAutoresizingMaskIntoConstraints = false
@@ -75,8 +75,8 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
             tabs.topAnchor.constraint(equalTo: right.topAnchor), tabs.bottomAnchor.constraint(equalTo: right.bottomAnchor),
             tabs.leadingAnchor.constraint(equalTo: right.leadingAnchor), tabs.trailingAnchor.constraint(equalTo: right.trailingAnchor),
             closeBtn.topAnchor.constraint(equalTo: right.topAnchor, constant: 2), closeBtn.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -6),
-            right.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
         ])
+        let rw = right.widthAnchor.constraint(greaterThanOrEqualToConstant: 320); rw.priority = .defaultHigh; rw.isActive = true
 
         split.isVertical = true
         split.dividerStyle = .thin
@@ -91,9 +91,16 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate {
         split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
     }
 
+    /// Side by side when wide (bottom dock); stacked tree-over-console when narrow (right dock, like PhpStorm).
     public override func layout() {
         super.layout()
-        if !didPosition, bounds.width > 400 { didPosition = true; split.setPosition(240, ofDividerAt: 0) }
+        let wantVertical = bounds.width >= 700
+        if split.isVertical != wantVertical || !didPosition, bounds.width > 0, bounds.height > 0 {
+            split.isVertical = wantVertical
+            split.adjustSubviews()
+            didPosition = true
+            if wantVertical { split.setPosition(240, ofDividerAt: 0) } else { split.setPosition(max(160, bounds.height * 0.38), ofDividerAt: 0) }
+        }
     }
     private var didPosition = false
 

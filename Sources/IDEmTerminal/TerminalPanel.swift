@@ -46,8 +46,9 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
 
     public func applyColors() {
         let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        view.nativeBackgroundColor = dark ? NSColor(red: 0.13, green: 0.13, blue: 0.14, alpha: 1) : NSColor(white: 0.99, alpha: 1)
-        view.nativeForegroundColor = dark ? NSColor(white: 0.85, alpha: 1) : NSColor(white: 0.12, alpha: 1)
+        // PhpStorm New UI terminal: same background as the editor.
+        view.nativeBackgroundColor = dark ? NSColor(srgbRed: 0x1E/255, green: 0x1F/255, blue: 0x22/255, alpha: 1) : .white
+        view.nativeForegroundColor = dark ? NSColor(srgbRed: 0xBC/255, green: 0xBE/255, blue: 0xC4/255, alpha: 1) : NSColor(white: 0.03, alpha: 1)
     }
 
     // MARK: LocalProcessTerminalViewDelegate
@@ -123,7 +124,11 @@ public final class TerminalPanel: NSView {
         hide.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(hide)
 
+        // The IDE's tool window header shows the title and the hide button.
+        title.isHidden = true
+        hide.isHidden = true
         let sep = NSBox(); sep.boxType = .separator; sep.translatesAutoresizingMaskIntoConstraints = false
+        sep.isHidden = true
         addSubview(sep)
 
         NSLayoutConstraint.activate([
@@ -136,7 +141,7 @@ public final class TerminalPanel: NSView {
             header.heightAnchor.constraint(equalToConstant: 26),
             title.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
             title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            tabBar.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 12),
+            tabBar.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
             tabBar.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             add.leadingAnchor.constraint(equalTo: tabBar.trailingAnchor, constant: 6),
             add.centerYAnchor.constraint(equalTo: header.centerYAnchor),

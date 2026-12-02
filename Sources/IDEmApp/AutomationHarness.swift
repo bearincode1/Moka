@@ -230,7 +230,7 @@ final class AutomationHarness {
                 out += "  debug: \(String(describing: c.debugSession?.state))\n"
                 out += "  worktrees: \(c.worktrees.map(\.displayName))\n"
                 out += "  status: branch='\(c.statusBar.branch.title)' progress='\(c.statusBar.progress.stringValue)' server='\(c.statusBar.server.title)' problems='\(c.statusBar.problems.stringValue)' pos='\(c.statusBar.position.stringValue)' blame='\(c.statusBar.blame.stringValue)'\n"
-                out += "  rightSplit=\(c.rightSplit.frame) sub=\(c.rightSplit.arrangedSubviews.map { $0.frame }) hidden=\(c.bottomContainer.isHidden)\n"
+                out += "  rightSplit=\(c.rightSplit.frame) sub=\(c.rightSplit.arrangedSubviews.map { $0.frame }) hidden=\(c.bottomDock.isHidden)\n"
                 out += "  frames: tree=\(c.fileTree.frame) editorArea=\(c.editorArea.frame) split=\(c.mainSplit.frame)\n"
                 if let d = cur.activeDocument {
                     out += "  editor=\(d.editor.frame) tv=\(d.editor.textView.frame) sv=\(d.editor.textView.enclosingScrollView?.frame ?? .zero) len=\((d.text as NSString).length) color=\(String(describing: d.editor.textView.textColor)) inWindow=\(d.editor.window != nil)\n"

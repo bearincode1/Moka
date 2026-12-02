@@ -30,11 +30,19 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let fileTree = FileTreeView()
     let editorArea = EditorArea()
     let editorArea2 = EditorArea()
-    let editorSplit = NSSplitView()
+    let editorSplit = ThemedSplitView()
     let statusBar = StatusBar()
-    let mainSplit = NSSplitView()
-    let rightSplit = NSSplitView()
-    let bottomContainer = NSView()
+    /// leftDock | center | rightDock
+    let mainSplit = ThemedSplitView()
+    /// center: editors over the bottom dock
+    let rightSplit = ThemedSplitView()
+    let leftDock = ToolDock(anchor: .left)
+    let rightDock = ToolDock(anchor: .right)
+    let bottomDock = ToolDock(anchor: .bottom)
+    var bottomContainer: NSView { bottomDock }
+    let leftStripe = ToolStripe(top: [.project, .git, .review, .structure], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
+    let rightStripe = ToolStripe(top: [.database], bottom: [], edge: .maxX)
+    let structurePanel = StructurePanel()
     var terminalPanel: TerminalPanel!
     let findPanel = ResultsPanel()
     let problemsPanel = ResultsPanel()
@@ -42,9 +50,16 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var databasePanel: DatabasePanel?
     var debugSession: DebugSession?
     var debugPanel: DebugPanel?
+    /// Tool shown in the bottom dock (left/right docks have their own).
     var activeTool: StatusBar.Tool?
+    var leftTool: StatusBar.Tool?
+    var rightTool: StatusBar.Tool?
+    var rightDockWidth: CGFloat = 380
+    var savedToolLayout: [StatusBar.Tool]?
     let palette = PaletteController()
     let worktreeButton = NSButton(title: "", target: nil, action: nil)
+    let projectButton = NSButton(title: "", target: nil, action: nil)
+    let runConfigPopup = NSPopUpButton(frame: .zero, pullsDown: false)
 
     // Background machinery
     var watcher: FileWatcher?
@@ -93,17 +108,20 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     private func buildLayout() {
         guard let window else { return }
-        let toolbar = NSToolbar(identifier: "IDEmProjectToolbar")
+        let toolbar = NSToolbar(identifier: "IDEmMainToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
         window.toolbarStyle = .unified
         window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = ChromeTheme.current().panel
 
         terminalPanel = TerminalPanel(shell: settings.terminalShell, font: AppEnvironment.shared.terminalFont)
         terminalPanel.onRequestHide = { [weak self] in self?.setBottomTool(nil) }
 
-        let content = NSView()
+        let content = ThemedView()
         window.contentView = content
 
         mainSplit.isVertical = true
@@ -120,17 +138,35 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         editorSplit.addArrangedSubview(editorArea2)
         editorArea2.isHidden = true
         rightSplit.addArrangedSubview(editorSplit)
-        rightSplit.addArrangedSubview(bottomContainer)
-        mainSplit.addArrangedSubview(fileTree)
+        rightSplit.addArrangedSubview(bottomDock)
+        mainSplit.addArrangedSubview(leftDock)
         mainSplit.addArrangedSubview(rightSplit)
+        mainSplit.addArrangedSubview(rightDock)
         mainSplit.setHoldingPriority(.defaultLow + 10, forSubviewAt: 0)
+        mainSplit.setHoldingPriority(.defaultLow, forSubviewAt: 1)
+        mainSplit.setHoldingPriority(.defaultLow + 10, forSubviewAt: 2)
         rightSplit.setHoldingPriority(.defaultLow + 10, forSubviewAt: 1)
+        leftDock.isHidden = true
+        rightDock.isHidden = true
+        bottomDock.isHidden = true
+        for d in [leftDock, rightDock, bottomDock] { let a = d; a.onHide = { [weak self, weak a] in
+            guard let self, let t = a?.tool else { return }
+            self.hideDock(t.anchor)
+        } }
+        leftStripe.onToggle = { [weak self] t in self?.toggleTool(t) }
+        rightStripe.onToggle = { [weak self] t in self?.toggleTool(t) }
 
-        for v in [mainSplit, statusBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        for v in [leftStripe, mainSplit, rightStripe, statusBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
         NSLayoutConstraint.activate([
+            leftStripe.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
+            leftStripe.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            leftStripe.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            rightStripe.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
+            rightStripe.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            rightStripe.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
             mainSplit.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
-            mainSplit.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            mainSplit.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            mainSplit.leadingAnchor.constraint(equalTo: leftStripe.trailingAnchor),
+            mainSplit.trailingAnchor.constraint(equalTo: rightStripe.leadingAnchor),
             mainSplit.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
             statusBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -140,7 +176,6 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         wireEditorArea(editorArea, pane: 0)
         wireEditorArea(editorArea2, pane: 1)
 
-        statusBar.onTool = { [weak self] t in self?.toggleBottomTool(t) }
         statusBar.onBranchClick = { [weak self] in self?.showWorktreeSwitcher(nil) }
         statusBar.onServerClick = { [weak self] in self?.showServerStatus() }
 
@@ -149,14 +184,20 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         findPanel.onSearch = { [weak self] q, cs, re in self?.runProjectSearch(q, caseSensitive: cs, regex: re) }
         problemsPanel.onOpen = findPanel.onOpen
         problemsPanel.onClose = findPanel.onClose
-
-        bottomContainer.isHidden = true
+        structurePanel.onOpen = { [weak self] sym in
+            self?.openFile(sym.location.path, line: sym.location.range.start.line, column: sym.location.range.start.character)
+        }
 
         settingsObserver = NotificationCenter.default.addObserver(forName: .idemSettingsChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
         }
         appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
-            DispatchQueue.main.async { self?.terminalPanel.applyAppearance() }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.terminalPanel.applyAppearance()
+                self.window?.backgroundColor = ChromeTheme.current().panel
+                self.window?.contentView?.needsDisplay = true
+            }
         }
     }
 
@@ -166,41 +207,117 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         guard !didInitialLayout else { return }
         didInitialLayout = true
         window?.layoutIfNeeded()
-        let w = min(max(state.sidebarWidth, 180), 480)
-        mainSplit.setPosition(CGFloat(w), ofDividerAt: 0)
+        // PhpStorm opens with the Project tool window on the left.
+        showTool(UserDefaults.standard.string(forKey: leftToolKey).flatMap(StatusBar.Tool.init(rawValue:)) ?? .project)
+        if UserDefaults.standard.string(forKey: leftToolKey) == "" { hideDock(.left) }
         if state.terminalVisible { setBottomTool(.terminal) }
     }
 
-    // MARK: Toolbar (worktree switcher in the title bar)
+    var leftToolKey: String { "IDEmLeftTool:\(project.id.uuidString)" }
 
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.init("worktree"), .init("title"), .flexibleSpace, .init("search")] }
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.init("title"), .init("worktree"), .flexibleSpace, .init("search")] }
+    // MARK: Main toolbar (PhpStorm New UI: project · VCS · … · run configuration ▶ 🐞 ■ · search · settings)
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.init("project"), .init("vcs"), .flexibleSpace, .init("runConfig"), .init("run"), .init("debug"), .init("stop"), .space, .init("search"), .init("settings")]
+    }
+
+    private func toolbarButton(_ symbol: String, _ tip: String, _ action: Selector, tint: NSColor? = nil) -> NSButton {
+        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!.withSymbolConfiguration(.init(pointSize: 14, weight: .regular))!,
+                         target: self, action: action)
+        b.isBordered = false
+        b.toolTip = tip
+        if let tint { b.contentTintColor = tint }
+        b.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        return b
+    }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         let item = NSToolbarItem(itemIdentifier: id)
         switch id.rawValue {
-        case "title":
-            let l = NSTextField(labelWithString: project.name)
-            l.font = .systemFont(ofSize: 13, weight: .semibold)
-            item.view = l
-        case "worktree":
-            worktreeButton.bezelStyle = .texturedRounded
+        case "project":
+            projectButton.title = project.name
+            projectButton.font = .systemFont(ofSize: 13, weight: .semibold)
+            projectButton.image = Self.projectBadge(project.name)
+            projectButton.imagePosition = .imageLeading
+            projectButton.isBordered = false
+            projectButton.target = self
+            projectButton.action = #selector(showProjectMenu(_:))
+            projectButton.toolTip = "Recent projects"
+            item.view = projectButton
+        case "vcs":
+            worktreeButton.isBordered = false
+            worktreeButton.font = .systemFont(ofSize: 13)
             worktreeButton.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)
             worktreeButton.imagePosition = .imageLeading
             worktreeButton.target = self
             worktreeButton.action = #selector(showWorktreeSwitcher(_:))
-            worktreeButton.toolTip = "Worktrees (⌃⌘T)"
+            worktreeButton.toolTip = "Branches & worktrees (⌃⌘T)"
             item.view = worktreeButton
-        case "search":
-            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search Everywhere")
-            item.label = "Search"
-            item.toolTip = "Search Everywhere (⇧⇧)"
-            item.target = self
-            item.action = #selector(searchEverywhere(_:))
-            item.isBordered = true
+        case "runConfig":
+            runConfigPopup.removeAllItems()
+            runConfigPopup.addItems(withTitles: ["Current File", "Test at Cursor", "Tests in File", "All Tests"])
+            runConfigPopup.isBordered = false
+            runConfigPopup.font = .systemFont(ofSize: 13)
+            runConfigPopup.toolTip = "Run configuration"
+            item.view = runConfigPopup
+        case "run": item.view = toolbarButton("play.fill", "Run (⌃R)", #selector(runSelectedConfiguration(_:)), tint: ChromeTheme.hex(0x5FB865))
+        case "debug": item.view = toolbarButton("ladybug.fill", "Debug (⌃D)", #selector(debugCurrentFile(_:)), tint: ChromeTheme.hex(0x5FB865))
+        case "stop": item.view = toolbarButton("stop.fill", "Stop", #selector(stopRunning(_:)), tint: ChromeTheme.hex(0xE55765))
+        case "search": item.view = toolbarButton("magnifyingglass", "Search Everywhere (⇧⇧)", #selector(searchEverywhere(_:)))
+        case "settings": item.view = toolbarButton("gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
         default: return nil
         }
         return item
+    }
+
+    /// Rounded-square project initials, like PhpStorm's project widget icon.
+    static func projectBadge(_ name: String) -> NSImage {
+        let letters = String(name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(2).compactMap(\.first)).uppercased()
+        let palette: [UInt32] = [0x3574F0, 0x9B73E0, 0xE5A04C, 0x5FB865, 0xE5534B, 0x2AACB8]
+        let h = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
+        let color = ChromeTheme.hex(palette[h % palette.count])
+        return NSImage(size: NSSize(width: 20, height: 20), flipped: false) { r in
+            color.setFill()
+            NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
+            let s = NSAttributedString(string: letters.isEmpty ? "P" : letters, attributes: [
+                .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: NSColor.white])
+            let sz = s.size()
+            s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2))
+            return true
+        }
+    }
+
+    @objc func showProjectMenu(_ sender: Any?) {
+        let menu = NSMenu()
+        let delegate = NSApp.delegate as? AppDelegate
+        for r in AppEnvironment.shared.store.recentProjects().prefix(12) {
+            let item = ClosureMenuItem(r.name) { delegate?.openProject(path: r.rootPath) }
+            item.image = Self.projectBadge(r.name)
+            item.toolTip = r.rootPath
+            item.state = r.rootPath == project.rootPath ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem("Open…") { delegate?.openDocument(nil) })
+        menu.addItem(ClosureMenuItem("Welcome Screen") { delegate?.showWelcome(nil) })
+        menu.addItem(ClosureMenuItem("Close Project") { [weak self] in self?.window?.performClose(nil) })
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: projectButton.bounds.height + 4), in: projectButton)
+    }
+
+    @objc func runSelectedConfiguration(_ sender: Any?) {
+        switch runConfigPopup.indexOfSelectedItem {
+        case 1: runTestAtCursor(sender)
+        case 2: runTestFile(sender)
+        case 3: runAllTests(sender)
+        default: runCurrentFile(sender)
+        }
+    }
+
+    @objc func stopRunning(_ sender: Any?) {
+        if let p = testProcess { p.terminate(); return }
+        debugSession?.stop()
+        terminalPanel.send("\u{3}")
     }
 
     // MARK: Bootstrap
@@ -380,6 +497,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         updateWindowTitle()
         updateStatusBar()
         updateBlame()
+        if leftTool == .structure { refreshStructure() }
     }
 
     func activateTab(_ i: Int) {
@@ -473,32 +591,40 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         doc.editor.focus()
     }
 
-    // MARK: Bottom tool windows
+    // MARK: Tool windows (left / bottom / right docks, PhpStorm-style)
 
-    func toggleBottomTool(_ tool: StatusBar.Tool) {
-        setBottomTool(activeTool == tool ? nil : tool)
+    func dock(for anchor: ToolAnchor) -> ToolDock {
+        switch anchor { case .left: return leftDock; case .right: return rightDock; case .bottom: return bottomDock }
     }
 
+    func visibleTool(at anchor: ToolAnchor) -> StatusBar.Tool? {
+        switch anchor { case .left: return leftTool; case .right: return rightTool; case .bottom: return activeTool }
+    }
+
+    func toggleBottomTool(_ tool: StatusBar.Tool) { toggleTool(tool) }
+
+    func toggleTool(_ tool: StatusBar.Tool) {
+        if visibleTool(at: tool.anchor) == tool { hideDock(tool.anchor) } else { showTool(tool) }
+    }
+
+    /// Kept for existing callers: shows a tool in its dock, or hides the bottom dock when nil.
     func setBottomTool(_ tool: StatusBar.Tool?) {
-        bottomContainer.subviews.forEach { $0.removeFromSuperview() }
-        activeTool = tool
-        statusBar.setActiveTool(tool)
-        state.terminalVisible = tool == .terminal
-        guard let tool else {
-            bottomContainer.isHidden = true
-            rightSplit.adjustSubviews()
-            current?.activeDocument?.editor.focus()
-            return
-        }
-        let view: NSView
+        if let tool { showTool(tool) } else { hideDock(.bottom) }
+    }
+
+    private func view(for tool: StatusBar.Tool) -> NSView {
         switch tool {
+        case .project: return fileTree
+        case .structure:
+            refreshStructure()
+            return structurePanel
         case .terminal:
-            view = terminalPanel
             if let current { terminalPanel.show(worktreePath: current.path, createIfEmpty: true) }
-        case .find: view = findPanel
+            return terminalPanel
+        case .find: return findPanel
         case .problems:
-            view = problemsPanel
             refreshProblemsPanel()
+            return problemsPanel
         case .git:
             if gitPanel == nil, let current {
                 let g = GitToolWindow(worktreePath: current.path, settings: settings)
@@ -506,18 +632,18 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 g.onRepositoryChanged = { [weak self] in self?.repositoryChanged() }
                 gitPanel = g
             }
-            view = gitPanel ?? NSView()
+            return gitPanel ?? NSView()
         case .database:
             if databasePanel == nil {
                 let storeURL = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects/\(project.id.uuidString)-databases.json")
                 databasePanel = DatabasePanel(store: ConnectionStore(fileURL: storeURL), projectRoot: project.rootPath, settings: settings)
             }
-            view = databasePanel ?? NSView()
+            return databasePanel ?? NSView()
         case .debug:
             _ = ensureDebugSession()
-            view = debugPanel ?? NSView()
+            return debugPanel ?? NSView()
         case .tests:
-            view = testsPanel
+            return testsPanel
         case .review:
             if reviewPanel == nil, let current {
                 let r = ReviewToolWindow(worktreePath: current.path, settings: settings)
@@ -525,45 +651,113 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 r.onCheckoutInWorktree = { [weak self] branch, remoteRef in self?.checkoutReviewBranch(branch, remoteRef: remoteRef) }
                 reviewPanel = r
             }
-            view = reviewPanel ?? NSView()
+            return reviewPanel ?? NSView()
         }
-        view.translatesAutoresizingMaskIntoConstraints = false
-        bottomContainer.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: bottomContainer.topAnchor),
-            view.leadingAnchor.constraint(equalTo: bottomContainer.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: bottomContainer.trailingAnchor),
-            view.bottomAnchor.constraint(equalTo: bottomContainer.bottomAnchor),
-        ])
-        let wasHidden = bottomContainer.isHidden
-        bottomContainer.isHidden = false
-        if wasHidden { rightSplit.adjustSubviews() }
-        let big = tool == .database || tool == .git || tool == .debug || tool == .tests || tool == .review
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let total = self.rightSplit.bounds.height
-            let currentH = self.bottomContainer.frame.height
-            var h = wasHidden ? CGFloat(self.state.terminalHeight) : currentH
-            if big { h = max(h, total * 0.45) }
-            if wasHidden || abs(h - currentH) > 1 { self.rightSplit.setPosition(total - h, ofDividerAt: 0) }
+    }
+
+    func showTool(_ tool: StatusBar.Tool) {
+        let anchor = tool.anchor
+        let d = dock(for: anchor)
+        d.show(tool, view: view(for: tool))
+        switch anchor {
+        case .left:
+            leftTool = tool
+            UserDefaults.standard.set(tool.rawValue, forKey: leftToolKey)
+        case .right: rightTool = tool
+        case .bottom:
+            activeTool = tool
+            state.terminalVisible = tool == .terminal
+        }
+        let wasHidden = d.isHidden
+        d.isHidden = false
+        updateStripes()
+        if wasHidden {
+            mainSplit.adjustSubviews()
+            rightSplit.adjustSubviews()
+            DispatchQueue.main.async { [weak self] in self?.applyDockSizes(anchor) }
+        } else if anchor == .bottom, [.database, .git, .debug, .tests, .review].contains(tool) {
+            DispatchQueue.main.async { [weak self] in self?.applyDockSizes(.bottom, minFraction: 0.4) }
         }
         if tool == .terminal { terminalPanel.focusActive() }
+        if tool == .project { fileTree.focus() }
+    }
+
+    func hideDock(_ anchor: ToolAnchor) {
+        let d = dock(for: anchor)
+        d.isHidden = true
+        d.clear()
+        switch anchor {
+        case .left:
+            leftTool = nil
+            UserDefaults.standard.set("", forKey: leftToolKey)
+        case .right: rightTool = nil
+        case .bottom:
+            activeTool = nil
+            state.terminalVisible = false
+        }
+        updateStripes()
+        mainSplit.adjustSubviews()
+        rightSplit.adjustSubviews()
+        current?.activeDocument?.editor.focus()
+    }
+
+    private func applyDockSizes(_ anchor: ToolAnchor, minFraction: CGFloat = 0) {
+        switch anchor {
+        case .left:
+            mainSplit.setPosition(CGFloat(min(max(state.sidebarWidth, 200), 520)), ofDividerAt: 0)
+        case .right:
+            let total = mainSplit.bounds.width
+            let idx = leftDock.isHidden ? 0 : 1
+            mainSplit.setPosition(total - rightDockWidth, ofDividerAt: idx)
+        case .bottom:
+            let total = rightSplit.bounds.height
+            var h = CGFloat(state.terminalHeight)
+            if minFraction > 0 { h = max(h, total * minFraction) }
+            if [.database, .git, .debug, .tests, .review].contains(activeTool ?? .terminal) { h = max(h, total * 0.4) }
+            rightSplit.setPosition(total - h, ofDividerAt: 0)
+        }
+    }
+
+    func updateStripes() {
+        let active = Set([leftTool, rightTool, activeTool].compactMap { $0 })
+        leftStripe.setActive(active)
+        rightStripe.setActive(active)
+    }
+
+    /// Structure tool window content for the active file.
+    func refreshStructure() {
+        guard leftTool == .structure || structurePanel.window == nil, let doc = current?.activeDocument else { return }
+        let ctx = current!
+        Task {
+            var syms: [SymbolInfo] = []
+            if let client = await ctx.lsp.client(for: doc.language), doc.lspOpened {
+                syms = (try? await client.documentSymbols(path: doc.path)) ?? []
+            }
+            if syms.isEmpty, doc.language == .php {
+                syms = PHPSymbolExtractor.extract(source: doc.text, path: doc.path).symbolInfos(path: doc.path)
+            }
+            structurePanel.update(symbols: syms)
+        }
     }
 
     // MARK: NSSplitViewDelegate
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-        splitView === mainSplit ? 140 : 120
+        if splitView === mainSplit { return i == 0 && !leftDock.isHidden ? 160 : splitView.bounds.width * 0.3 }
+        if splitView === rightSplit { return 120 }
+        return 200
     }
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-        splitView === mainSplit ? splitView.bounds.width * 0.6 : splitView.bounds.height - 80
+        if splitView === mainSplit { return i == 0 && !leftDock.isHidden ? splitView.bounds.width * 0.5 : splitView.bounds.width - 200 }
+        if splitView === rightSplit { return splitView.bounds.height - 80 }
+        return splitView.bounds.width - 200
     }
-    func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { subview === fileTree }
     func splitViewDidResizeSubviews(_ notification: Notification) {
         guard didInitialLayout else { return }
-        if !fileTree.isHidden, fileTree.frame.width > 0 { state.sidebarWidth = Double(fileTree.frame.width) }
-        if !bottomContainer.isHidden, bottomContainer.frame.height > 60, activeTool == .terminal || activeTool == .find {
-            state.terminalHeight = Double(bottomContainer.frame.height)
+        if !leftDock.isHidden, leftDock.frame.width > 100 { state.sidebarWidth = Double(leftDock.frame.width) }
+        if !rightDock.isHidden, rightDock.frame.width > 100 { rightDockWidth = rightDock.frame.width }
+        if !bottomDock.isHidden, bottomDock.frame.height > 60, activeTool == .terminal || activeTool == .find || activeTool == .problems {
+            state.terminalHeight = Double(bottomDock.frame.height)
         }
     }
 
@@ -676,6 +870,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             statusBar.setBusy(false)
         }
         if let d = current.activeDocument {
+            statusBar.setBreadcrumb([project.name] + relativePath(d.path).split(separator: "/").map(String.init))
             let pos = d.editor.cursorPosition
             statusBar.position.stringValue = "\(pos.line + 1):\(pos.character + 1)"
             statusBar.language.stringValue = d.language.displayName
@@ -693,6 +888,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             }
             statusBar.server.isHidden = statusBar.server.title.isEmpty
         } else {
+            statusBar.setBreadcrumb([project.name])
             for l in [statusBar.position, statusBar.language, statusBar.indent, statusBar.problems] { l.stringValue = "" }
             statusBar.server.isHidden = true
         }
@@ -882,12 +1078,12 @@ extension ProjectWindowController: ProjectActions {
     @objc func newTerminal(_ sender: Any?) {
         if activeTool == .terminal, terminalPanel.sessionCount(for: current.path) > 0 { terminalPanel.newSession() } else { setBottomTool(.terminal) }
     }
-    @objc func toggleSidebar(_ sender: Any?) {
-        let collapsed = mainSplit.isSubviewCollapsed(fileTree)
-        mainSplit.setPosition(collapsed ? CGFloat(state.sidebarWidth) : 0, ofDividerAt: 0)
-        if collapsed { fileTree.focus() }
+    @objc func toggleSidebar(_ sender: Any?) { toggleTool(.project) }
+    @objc func revealActiveFileInTree(_ sender: Any?) {
+        guard let d = current.activeDocument else { return }
+        if leftTool != .project { showTool(.project) }
+        fileTree.reveal(path: d.path); fileTree.focus()
     }
-    @objc func revealActiveFileInTree(_ sender: Any?) { if let d = current.activeDocument { fileTree.reveal(path: d.path); fileTree.focus() } }
 
     @objc func navigateBack(_ sender: Any?) {
         guard let entry = current.backStack.popLast() else { return }

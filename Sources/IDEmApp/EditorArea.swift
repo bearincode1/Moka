@@ -11,16 +11,16 @@ final class TabItemView: NSView {
     private let label = NSTextField(labelWithString: "")
     private let close = NSButton()
     private let dirtyDot = NSView()
-    var isActive = false { didSet { needsDisplay = true; label.textColor = isActive ? .labelColor : .secondaryLabelColor } }
+    var isActive = false { didSet { needsDisplay = true; label.textColor = isActive ? .labelColor : .secondaryLabelColor; close.alphaValue = isActive ? 1 : 0 } }
     var isDirty = false { didSet { dirtyDot.isHidden = !isDirty } }
     private var tracking: NSTrackingArea?
-    private var hovering = false { didSet { close.alphaValue = (hovering || isActive) ? 1 : 0.0 } }
+    private var hovering = false { didSet { close.alphaValue = (hovering || isActive) ? 1 : 0.0; needsDisplay = true } }
 
     init(path: String, title: String) {
         self.path = path
         super.init(frame: .zero)
         label.stringValue = title
-        label.font = .systemFont(ofSize: 12)
+        label.font = .systemFont(ofSize: 13)
         label.lineBreakMode = .byTruncatingMiddle
         label.toolTip = path
         close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
@@ -91,21 +91,23 @@ final class TabItemView: NSView {
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
 
+    // New UI tabs: no separators, hover background, accent underline on the selected tab.
     override func draw(_ dirtyRect: NSRect) {
-        if isActive {
-            NSColor.controlBackgroundColor.setFill()
-            bounds.fill()
-            NSColor.controlAccentColor.setFill()
-            NSRect(x: 0, y: 0, width: bounds.width, height: 2).fill()
+        let t = ChromeTheme.current(for: self)
+        if hovering && !isActive {
+            t.hover.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 4), xRadius: 4, yRadius: 4).fill()
         }
-        NSColor.separatorColor.setFill()
-        NSRect(x: bounds.width - 1, y: 6, width: 1, height: bounds.height - 12).fill()
+        if isActive {
+            t.accent.setFill()
+            NSRect(x: 4, y: 0, width: bounds.width - 8, height: 2).fill()
+        }
     }
 }
 
 /// Tab strip + editor container + empty state.
 @MainActor
-final class EditorArea: NSView {
+final class EditorArea: ThemedView {
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
     var onCloseOthers: ((Int) -> Void)?
@@ -122,6 +124,7 @@ final class EditorArea: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        fill = { $0.editor }
         tabStack.orientation = .horizontal
         tabStack.spacing = 0
         tabStack.translatesAutoresizingMaskIntoConstraints = true

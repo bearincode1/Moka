@@ -28,35 +28,37 @@ public struct EditorTheme {
                 blue: CGFloat(v & 255) / 255, alpha: 1)
     }
 
+    /// PhpStorm New UI "Dark" editor scheme.
     public static let darcula: EditorTheme = {
-        let fg = hex(0xA9B7C6)
+        let fg = hex(0xBCBEC4)
         return EditorTheme(
-            isDark: true, background: hex(0x2B2B2B), foreground: fg,
-            gutterBackground: hex(0x313335), gutterText: hex(0x606366), gutterCurrentText: hex(0xA4A3A3),
-            currentLine: hex(0x323232), selection: hex(0x214283),
+            isDark: true, background: hex(0x1E1F22), foreground: fg,
+            gutterBackground: hex(0x1E1F22), gutterText: hex(0x4B5059), gutterCurrentText: hex(0xA1A3AB),
+            currentLine: hex(0x26282E), selection: hex(0x214283),
             colors: [
-                .keyword: hex(0xCC7832), .type: hex(0xC5CCD6), .function: hex(0xFFC66D), .variable: hex(0x9876AA),
-                .string: hex(0x6A8759), .number: hex(0x6897BB), .comment: hex(0x808080), .operator: fg,
-                .tag: hex(0xE8BF6A), .attribute: hex(0xBABABA), .punctuation: fg, .constant: hex(0x9876AA),
-                .annotation: hex(0xBBB529), .escape: hex(0xCC7832), .heading: hex(0xFFC66D), .link: hex(0x287BDE),
+                .keyword: hex(0xCF8E6D), .type: fg, .function: hex(0x56A8F5), .variable: hex(0xC77DBB),
+                .string: hex(0x6AAB73), .number: hex(0x2AACB8), .comment: hex(0x7A7E85), .operator: fg,
+                .tag: hex(0xD5B778), .attribute: hex(0xBABABA), .punctuation: fg, .constant: hex(0xC77DBB),
+                .annotation: hex(0xB3AE60), .escape: hex(0xCF8E6D), .heading: hex(0x56A8F5), .link: hex(0x548AF7),
                 .plain: fg],
-            errorColor: hex(0xFF5555), warningColor: hex(0xE5B93E), infoColor: hex(0x5C9DF0),
-            addedColor: hex(0x587C0C), modifiedColor: hex(0x3A74B8), deletedColor: hex(0xC74E4E))
+            errorColor: hex(0xF75464), warningColor: hex(0xF2C55C), infoColor: hex(0x548AF7),
+            addedColor: hex(0x549159), modifiedColor: hex(0x375FAD), deletedColor: hex(0x868A91))
     }()
 
+    /// PhpStorm New UI "Light" editor scheme.
     public static let light: EditorTheme = {
         let fg = hex(0x080808)
         return EditorTheme(
             isDark: false, background: hex(0xFFFFFF), foreground: fg,
-            gutterBackground: hex(0xF0F0F0), gutterText: hex(0x999999), gutterCurrentText: hex(0x333333),
-            currentLine: hex(0xFCFAED), selection: hex(0xA6D2FF),
+            gutterBackground: hex(0xFFFFFF), gutterText: hex(0xAEB3C2), gutterCurrentText: hex(0x767A8A),
+            currentLine: hex(0xF5F8FE), selection: hex(0xA6D2FF),
             colors: [
-                .keyword: hex(0x0033B3), .type: hex(0x1F5F8B), .function: hex(0x00627A), .variable: hex(0x871094),
+                .keyword: hex(0x0033B3), .type: fg, .function: hex(0x00627A), .variable: hex(0x871094),
                 .string: hex(0x067D17), .number: hex(0x1750EB), .comment: hex(0x8C8C8C), .operator: fg,
                 .tag: hex(0x0033B3), .attribute: hex(0x174AD4), .punctuation: fg, .constant: hex(0x871094),
-                .annotation: hex(0x9E880D), .escape: hex(0x0037A6), .heading: hex(0x0033B3), .link: hex(0x006DCC),
+                .annotation: hex(0x9E880D), .escape: hex(0x0037A6), .heading: hex(0x0033B3), .link: hex(0x2A5DB0),
                 .plain: fg],
-            errorColor: hex(0xE0302E), warningColor: hex(0xC79A00), infoColor: hex(0x2D7BD4),
-            addedColor: hex(0x62B543), modifiedColor: hex(0x4C8EE0), deletedColor: hex(0xD14B4B))
+            errorColor: hex(0xE55765), warningColor: hex(0xC29E4A), infoColor: hex(0x3574F0),
+            addedColor: hex(0xC9DEC1), modifiedColor: hex(0xC3D6E8), deletedColor: hex(0xC8CCD5))
     }()
 }

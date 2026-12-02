@@ -41,7 +41,12 @@ struct SettingsView: View {
 
     private var editorTab: some View {
         Form {
-            TextField("Font", text: $model.settings.fontName)
+            Picker("Theme", selection: $model.settings.theme) {
+                Text("Sync with macOS").tag("system")
+                Text("Dark").tag("dark")
+                Text("Light").tag("light")
+            }
+            TextField("Font (PostScript name)", text: $model.settings.fontName)
             Stepper("Font size: \(Int(model.settings.fontSize))", value: $model.settings.fontSize, in: 8...32)
             Stepper("Tab width: \(model.settings.tabWidth)", value: $model.settings.tabWidth, in: 1...8)
             Toggle("Indent with spaces", isOn: $model.settings.insertSpaces)

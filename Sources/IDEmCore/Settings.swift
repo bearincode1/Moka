@@ -68,7 +68,7 @@ public struct LanguageServerCommand: Codable, Hashable, Sendable {
 
 /// Global, per-user settings. Stored in ~/Library/Application Support/IDEm/settings.json.
 public struct AppSettings: Codable, Equatable, Sendable {
-    public var fontName: String = "SF Mono"
+    public var fontName: String = "JetBrainsMono-Regular"
     public var fontSize: Double = 13
     public var tabWidth: Int = 4
     public var insertSpaces: Bool = true
@@ -95,6 +95,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings.makeDefault()
         fontName = (try? c.decode(String.self, forKey: .fontName)) ?? d.fontName
+        if fontName == "SF Mono" { fontName = d.fontName }   // old default → PhpStorm's JetBrains Mono
         fontSize = (try? c.decode(Double.self, forKey: .fontSize)) ?? d.fontSize
         tabWidth = (try? c.decode(Int.self, forKey: .tabWidth)) ?? d.tabWidth
         insertSpaces = (try? c.decode(Bool.self, forKey: .insertSpaces)) ?? d.insertSpaces
