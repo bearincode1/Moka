@@ -218,6 +218,7 @@ final class SessionManagerTests: XCTestCase {
         try await waitFor("stopped") { !(status(m, id)?.isActive ?? true) }
         let m2 = try manager("load")
         let r = Task { try await m2.resume(id) }
+        try await waitFor("resume connecting") { m2.isConnecting(id) }
         await m2.send(id, prompt: "again", attachments: [])
         try await r.value
         try await waitFor("turn done") { texts(m2.transcript(id)).user == 2 && !(self.status(m2, id)?.isActive ?? true) }
@@ -259,10 +260,39 @@ final class SessionManagerTests: XCTestCase {
         let id = m.sessions[0].id
         m.shutdown()
         _ = try await t.value
-        let m2 = try manager("basic")
-        let rec = try XCTUnwrap(m2.sessions.first { $0.id == id })
+        // Read the persisted state directly (a new manager's init would repair a stale .starting).
+        let rec = try XCTUnwrap(SessionStore(directory: URL(fileURLWithPath: storeDir)).load().first { $0.id == id })
         XCTAssertEqual(rec.status, .idle)
         XCTAssertTrue(rec.interrupted)
+        let events = SessionStore(directory: URL(fileURLWithPath: storeDir)).transcript(session: id)
+        XCTAssertTrue(events.contains { String(decoding: $0, as: UTF8.self).contains("\"user\"") })
+    }
+
+    func testStartAfterShutdownThrows() async throws {
+        let m = try manager("basic")
+        m.shutdown()
+        do {
+            _ = try await m.start(title: "x", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+            XCTFail("expected throw")
+        } catch {}
+        XCTAssertTrue(m.sessions.isEmpty)
+    }
+
+    func testSendAfterStopDuringConnectConnectsFresh() async throws {
+        let m = try manager("load")
+        let id = try await m.start(title: "load", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        try await waitFor("done") { status(m, id) == .doneUnreviewed }
+        m.stop(id)
+        try await waitFor("stopped") { !(status(m, id)?.isActive ?? true) }
+        let m2 = try manager("load")
+        let r = Task { try await m2.resume(id) }
+        try await waitFor("resume connecting") { m2.isConnecting(id) }
+        m2.stop(id)
+        await m2.send(id, prompt: "again", attachments: [])
+        _ = try? await r.value
+        try await waitFor("turn done") { texts(m2.transcript(id)).agentText.contains("Hello from fake agent") && !(self.status(m2, id)?.isActive ?? true) }
+        XCTAssertNotEqual(status(m2, id), .failed)
+        XCTAssertEqual(texts(m2.transcript(id)).errors, [])
     }
 
     func testDiffStatIgnoresLaterCommitsOnBase() async throws {

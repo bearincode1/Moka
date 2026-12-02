@@ -96,6 +96,7 @@ def prompt_flood(rid):
 
 def main():
     global cwd
+    established = False
     if scenario == "silent":
         while sys.stdin.readline():
             pass
@@ -112,12 +113,17 @@ def main():
                 sys.exit(3)
         elif method == "session/new":
             cwd = (msg.get("params") or {}).get("cwd", cwd)
+            established = True
             respond(rid, {"sessionId": "s1"})
         elif method == "session/load":
             cwd = (msg.get("params") or {}).get("cwd", cwd)
+            established = True
             chunk("replayed 1")
             chunk("replayed 2")
             respond(rid, {})
+        elif method == "session/prompt" and scenario == "load" and (
+                not established or (msg.get("params") or {}).get("sessionId") != "s1"):
+            send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "no established session"}})
         elif method == "session/prompt":
             {"permission": prompt_permission, "escape": prompt_escape, "flood": prompt_flood}.get(
                 scenario, prompt_basic)(rid)

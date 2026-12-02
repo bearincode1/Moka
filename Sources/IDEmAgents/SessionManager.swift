@@ -89,6 +89,9 @@ public final class SessionManager {
 
     // MARK: Queries
 
+    /// True while an agent connection for the session is being established (test hook).
+    func isConnecting(_ id: UUID) -> Bool { runtimes[id]?.connecting != nil }
+
     public func transcript(_ id: UUID) -> Transcript { runtimes[id]?.transcript ?? Transcript() }
 
     // MARK: Start
@@ -120,6 +123,7 @@ public final class SessionManager {
             worktree = projectRoot
             branch = base
         }
+        guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
         let rec = AgentSessionRecord(title: resolvedTitle, profileID: profileID, worktreePath: worktree,
                                      branch: branch, baseBranch: base, status: .starting)
         runtimes[rec.id] = Runtime()
@@ -128,7 +132,11 @@ public final class SessionManager {
         changed(rec.id)
         if isolate { await prepareWorktree(rec.id, repo: repo, path: worktree) }
         // Stop, delete or shutdown may have happened while the setup command ran.
-        guard !isShutDown, let rt = runtimes[rec.id] else { return rec.id }
+        guard let rt = runtimes[rec.id] else { return rec.id }
+        guard !isShutDown else {
+            record(rec.id, .user(text: prompt, attachments: attachments.map(Self.attachmentName)))
+            return rec.id
+        }
         if rt.stopRequested {
             record(rec.id, .user(text: prompt, attachments: attachments.map(Self.attachmentName)))
             return rec.id
@@ -275,7 +283,7 @@ public final class SessionManager {
         if let t = rt.connecting { return try await t.value }
         let task = Task { [self] in try await connect(id, rt) }
         rt.connecting = task
-        defer { rt.connecting = nil }
+        defer { if rt.connecting == task { rt.connecting = nil } }
         return try await task.value
     }
 
@@ -420,6 +428,7 @@ public final class SessionManager {
         rt.stopRequested = true
         answerAllPending(id, rt)
         dropQueued(id, rt)
+        rt.connecting = nil
         if let c = rt.connectingClient { rt.connectingClient = nil; c.stop() }
         guard let client = rt.client else {
             if status(id) == .starting { setStatus(id, .idle) }
@@ -453,6 +462,7 @@ public final class SessionManager {
             rt.client = nil
             rt.connectingClient?.stop()
             rt.connectingClient = nil
+            rt.connecting = nil
             rt.queued.removeAll()
         }
         waiting.removeAll()
