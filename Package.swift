@@ -9,7 +9,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.2.0"),
-        .package(url: "https://github.com/vapor/mysql-nio.git", from: "1.7.0"),
+        // Vendored with a fix for empty-password caching_sha2 auth (see Vendor/mysql-nio/IDEM-PATCH.md).
+        .package(path: "Vendor/mysql-nio"),
     ],
     targets: [
         .target(name: "IDEmCore"),

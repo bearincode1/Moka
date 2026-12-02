@@ -189,6 +189,64 @@ final class MySQLIntegrationTests: XCTestCase {
         await c.close()
     }
 
+    /// Edits through the same model / SQL generator / executor the grid uses.
+    func testEditableTableDataRoundTrip() async throws {
+        let c = try await connect(tls: false)
+        _ = try await c.execute("DROP DATABASE IF EXISTS idem_edit", maxRows: 10)
+        _ = try await c.execute("""
+            CREATE DATABASE idem_edit;
+            CREATE TABLE idem_edit.items (tenant INT NOT NULL, code VARCHAR(20) NOT NULL, label TEXT NULL, qty INT NOT NULL DEFAULT 7, price DECIMAL(10,2) NULL, PRIMARY KEY (tenant, code));
+            INSERT INTO idem_edit.items VALUES (1, 'a', 'first', 1, 1.50), (1, 'b''q', 'second', 2, NULL), (2, 'a', 'third', 3, 3.25)
+            """, maxRows: 10)
+
+        // Same detection path as the console.
+        let sql = "SELECT * FROM idem_edit.items ORDER BY tenant, code"
+        let r = try await c.execute(sql, maxRows: 100)
+        let resolved = await EditableTable.analyze(sql: sql, resultColumns: r.columns, defaultDatabase: nil, connection: c)
+        guard case .success(let table) = resolved else { return XCTFail("not editable: \(resolved)") }
+        XCTAssertEqual(table.keyColumns, ["tenant", "code"])
+        XCTAssertEqual(r.rows.count, 3)
+
+        var m = PendingChangeModel(table: table, rows: r.rows)
+        let tricky = #"O'Reilly \ "quoted" \' end; -- not a comment"#
+        m.set(row: 0, col: 2, to: .text(tricky))                  // (1,'a')
+        m.set(row: 1, col: 2, to: .null)                          // (1,'b''q')
+        m.set(row: 1, col: 3, to: .defaultValue)
+        m.delete(rows: [2])                                       // (2,'a')
+        let n = m.addRow()
+        m.set(row: n, col: 0, to: .text("3")); m.set(row: n, col: 1, to: .text("new\\'x"))
+        m.set(row: n, col: 2, to: .text("héllo ✓"))
+        let report = try await TableEditExecutor.submit(m.statements(), on: c)
+        XCTAssertEqual(report.statements, 4); XCTAssertEqual(report.affected, 4); XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
+
+        let after = try await c.execute("SELECT tenant, code, label, qty, price FROM idem_edit.items ORDER BY tenant, code", maxRows: 100)
+        XCTAssertEqual(after.rows, [["1", "a", tricky, "1", "1.50"], ["1", "b'q", nil, "7", nil], ["3", "new\\'x", "héllo ✓", "7", nil]])
+
+        // A failing statement (duplicate PK) rolls the whole transaction back.
+        var bad = PendingChangeModel(table: table, rows: after.rows.map { $0 + [] })
+        bad.set(row: 0, col: 2, to: .text("SHOULD NOT PERSIST"))
+        let d = bad.addRow(); bad.set(row: d, col: 0, to: .text("1")); bad.set(row: d, col: 1, to: .text("a"))   // duplicate of (1,'a')
+        do { _ = try await TableEditExecutor.submit(bad.statements(), on: c); XCTFail("expected duplicate key error") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("rolled back"), error.localizedDescription) }
+        let again = try await c.execute("SELECT tenant, code, label, qty, price FROM idem_edit.items ORDER BY tenant, code", maxRows: 100)
+        XCTAssertEqual(again.rows, after.rows)
+
+        // Stale row: UPDATE matching nothing is reported as a warning, not an error.
+        var stale = PendingChangeModel(table: table, rows: [["9", "zz", "x", "1", nil]])
+        stale.set(row: 0, col: 2, to: .text("y"))
+        let rep = try await TableEditExecutor.submit(stale.statements(), on: c)
+        XCTAssertEqual(rep.warnings.count, 1)
+
+        // Read-only connections refuse.
+        var cfg = c.config; cfg.readOnly = true
+        let ro = try await DatabaseClient.connect(cfg, password: "test")
+        do { _ = try await TableEditExecutor.submit(m.statements(), on: ro); XCTFail() } catch {}
+        await ro.close()
+
+        _ = try await c.execute("DROP DATABASE idem_edit", maxRows: 10)
+        await c.close()
+    }
+
     func exercise(_ c: DatabaseConnection) async throws {
         _ = try await c.execute("DROP DATABASE IF EXISTS idem_t", maxRows: 10)
         let setup = try await c.execute("""

@@ -189,3 +189,19 @@ final class StaticAnalysisTests: XCTestCase {
         XCTAssertTrue(d.first?.message.contains("InvalidReturnStatement") ?? false)
     }
 }
+
+final class GeneratorTests: XCTestCase {
+    func testParsesMakeCommands() {
+        let json = #"{"application":{"name":"Laravel"},"commands":[{"name":"migrate","description":"m"},{"name":"make:controller","description":"Create a new controller class"},{"name":"make:model","description":"Create a new Eloquent model class"}]}"#
+        XCTAssertEqual(Generators.makeCommands(fromListJSON: json).map(\.name), ["make:controller", "make:model"])
+    }
+
+    func testCreatedFilesFromLaravelAndSymfonyOutput() {
+        let laravel = "\n   INFO  Model [app/Models/Order.php] created successfully.  \n\n   INFO  Migration [database/migrations/2026_12_02_000000_create_orders_table.php] created successfully.\n"
+        XCTAssertEqual(Generators.createdFiles(fromOutput: laravel, root: "/r"),
+                       ["/r/app/Models/Order.php", "/r/database/migrations/2026_12_02_000000_create_orders_table.php"])
+        let symfony = " created: src/Controller/UserController.php\n created: templates/user/index.html.twig\n\n  Success!"
+        XCTAssertEqual(Set(Generators.createdFiles(fromOutput: symfony, root: "/r")),
+                       ["/r/src/Controller/UserController.php", "/r/templates/user/index.html.twig"])
+    }
+}

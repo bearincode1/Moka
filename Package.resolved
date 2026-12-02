@@ -1,5 +1,5 @@
 {
-  "originHash" : "cd24e2a3282526d80c8e3abe9b10ba465efe6eaeb8f274e13a92ebbb7cb5a2ab",
+  "originHash" : "9cbf9b0f2c545c07c73180c09dd20f3274ca5069cba3adffccb118d1e0166bf6",
   "pins" : [
     {
       "identity" : "h",
@@ -8,15 +8,6 @@
       "state" : {
         "revision" : "aa3626829160917d4378330617971977cbd78f5b",
         "version" : "1.0.1"
-      }
-    },
-    {
-      "identity" : "mysql-nio",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/vapor/mysql-nio.git",
-      "state" : {
-        "revision" : "3cd7153792ab259a217507b775c14d9ddba3f79f",
-        "version" : "1.9.3"
       }
     },
     {

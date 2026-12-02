@@ -3,6 +3,7 @@ import AppKit
 /// Actions implemented by ProjectWindowController (sent via the responder chain).
 @objc protocol ProjectActions {
     func newFile(_ sender: Any?)
+    func newFrameworkClass(_ sender: Any?)
     func saveDocument(_ sender: Any?)
     func saveAllDocuments(_ sender: Any?)
     func closeTab(_ sender: Any?)
@@ -107,6 +108,7 @@ enum MainMenu {
         // File
         let file = NSMenu(title: "File")
         file.addItem(item("New File…", #selector(ProjectActions.newFile(_:)), "n"))
+        file.addItem(item("New Laravel/Symfony Class (make:)…", #selector(ProjectActions.newFrameworkClass(_:)), "n", [.command, .option]))
         file.addItem(item("Open…", #selector(AppDelegate.openDocument(_:)), "o", [.command, .shift, .option]))
         let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         recent.submenu = NSMenu(title: "Open Recent")

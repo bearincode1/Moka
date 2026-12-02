@@ -93,6 +93,12 @@ final class ConsoleView: NSView, NSMenuDelegate {
             statusLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
         grid.applySettings(settings)
+        grid.submitHandler = { [weak self] statements in
+            guard let self, let id = self.connectionID else { throw DatabaseError.notConnected }
+            let conn = try await self.service.connection(for: id)
+            return try await TableEditExecutor.submit(statements, on: conn)
+        }
+        grid.onSubmitted = { [weak self] report in self?.submitted(report) }
         setStatus("Ready. ⌘↩ runs the statement under the cursor, ⌘⇧↩ runs the whole script.", error: false)
     }
 
@@ -210,6 +216,41 @@ final class ConsoleView: NSView, NSMenuDelegate {
         Task { await conn.cancelCurrentQuery() }
     }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // ⌘↩ submits pending grid edits while the grid has focus (instead of running the statement).
+        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, event.keyCode == 36 || event.keyCode == 76,
+           grid.containsFirstResponder, grid.hasPendingChanges {
+            grid.submit()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// The statement whose result is shown in the grid, for the post-submit refresh.
+    private var lastRun: (sql: String, statements: [String])?
+    private var pendingNotice: String?
+
+    private func submitted(_ report: SubmitReport) {
+        guard let last = lastRun else { return }
+        var notice = "Submitted \(report.statements) change\(report.statements == 1 ? "" : "s") (\(report.affected) row\(report.affected == 1 ? "" : "s") affected)."
+        if !report.warnings.isEmpty { notice += " Warning: " + report.warnings.joined(separator: "; ") }
+        pendingNotice = report.warnings.isEmpty ? notice : "⚠ " + notice
+        perform(sql: last.sql, statements: last.statements, confirmWrites: false)
+    }
+
+    private func confirmDiscardEdits() async -> Bool {
+        await withCheckedContinuation { cont in
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Discard pending table changes?"
+            alert.informativeText = "The grid has uncommitted edits. Running a new statement will discard them."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Discard")
+            if let w = window { alert.beginSheetModal(for: w) { cont.resume(returning: $0 == .alertSecondButtonReturn) } }
+            else { cont.resume(returning: alert.runModal() == .alertSecondButtonReturn) }
+        }
+    }
+
     func run(script: Bool) {
         guard !running else { return }
         guard let id = connectionID, let cfg = service.store.connection(id: id) else {
@@ -227,6 +268,11 @@ final class ConsoleView: NSView, NSMenuDelegate {
             setStatus("Connection \"\(cfg.name)\" is read-only; refusing \(SQLText.firstKeyword(bad)?.uppercased() ?? "statement").", error: true)
             return
         }
+        perform(sql: sql, statements: statements, confirmWrites: true)
+    }
+
+    private func perform(sql: String, statements: [String], confirmWrites: Bool) {
+        guard !running, let id = connectionID else { return }
         let limit = rowLimit
         let db = effectiveDatabase
         running = true
@@ -234,7 +280,10 @@ final class ConsoleView: NSView, NSMenuDelegate {
         runTask = Task { [weak self] in
             guard let self else { return }
             defer { self.running = false }
-            if let unsafe = statements.first(where: { SQLText.isUnsafeWrite($0) }) {
+            if confirmWrites, self.grid.hasPendingChanges {
+                if !(await self.confirmDiscardEdits()) { self.setStatus("Cancelled.", error: false); return }
+            }
+            if confirmWrites, let unsafe = statements.first(where: { SQLText.isUnsafeWrite($0) }) {
                 let ok = await self.confirmUnsafe(unsafe)
                 if !ok { self.setStatus("Cancelled.", error: false); return }
             }
@@ -243,14 +292,23 @@ final class ConsoleView: NSView, NSMenuDelegate {
                 let conn = try await self.service.connection(for: id)
                 let r = try await conn.execute(sql, maxRows: limit, database: db)
                 self.grid.tableNameHint = SQLText.tableName(in: statements.last ?? "") ?? "table_name"
-                self.grid.show(r)
+                var editing = GridEditability.none
+                if statements.count == 1, !r.columns.isEmpty, SQLText.firstKeyword(statements[0]) == "select" {
+                    self.lastRun = (sql, statements)
+                    switch await EditableTable.analyze(sql: statements[0], resultColumns: r.columns, defaultDatabase: db, connection: conn) {
+                    case .success(let t): editing = .editable(t)
+                    case .failure(let e): editing = .readOnly(e.reason)
+                    }
+                } else { self.lastRun = nil }
+                self.grid.show(r, editing: editing)
                 self.showStatus(r)
-                self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: r.elapsed), for: id)
-                if !self.service.schema(for: id).databases.isEmpty || true { self.refreshSchema() }
+                if let n = self.pendingNotice { self.pendingNotice = nil; self.statusLabel.stringValue = n + " · " + self.statusLabel.stringValue; self.statusLabel.toolTip = self.statusLabel.stringValue }
+                if confirmWrites { self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: r.elapsed), for: id) }
+                self.refreshSchema()
             } catch {
                 let msg = error.localizedDescription
                 self.setStatus(msg, error: true)
-                self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: Date().timeIntervalSince(started), failed: true), for: id)
+                if confirmWrites { self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: Date().timeIntervalSince(started), failed: true), for: id) }
             }
         }
     }
