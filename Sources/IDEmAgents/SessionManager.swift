@@ -564,15 +564,18 @@ public final class SessionManager {
     func setBaseBranchForTesting(_ id: UUID, _ base: String) { mutate(id, save: true) { $0.baseBranch = base } }
 
     /// Removes the worktree (and per `branch` the session branch) but keeps the record as history.
-    public func removeWorktree(_ id: UUID, branch: BranchDisposal) async throws {
+    @discardableResult
+    public func removeWorktree(_ id: UUID, branch: BranchDisposal) async throws -> [String] {
         guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
         stop(id)
-        try await removeWorktreeAndBranch(rec, branch)
+        let warnings = try await removeWorktreeAndBranch(rec, branch)
         mutate(id, save: true) { $0.worktreeGone = true }
+        return warnings
     }
 
-    private func removeWorktreeAndBranch(_ rec: AgentSessionRecord, _ branch: BranchDisposal) async throws {
-        guard rec.worktreePath != projectRoot else { return }
+    /// Returns non-fatal warnings (a branch that could not be deleted).
+    private func removeWorktreeAndBranch(_ rec: AgentSessionRecord, _ branch: BranchDisposal) async throws -> [String] {
+        guard rec.worktreePath != projectRoot else { return [] }
         if !rec.worktreeRemoved {
             if let repo = await GitRepository.discover(path: projectRoot) {
                 try? await repo.removeWorktree(path: rec.worktreePath, force: true)
@@ -584,15 +587,23 @@ public final class SessionManager {
         }
         // The worktree is gone by now: a failing branch deletion is reported in the transcript, not thrown.
         let ops = GitOperations(root: projectRoot)
-        guard branch != .keep, await ops.refExists("refs/heads/\(rec.branch)") else { return }
+        guard branch != .keep, await ops.refExists("refs/heads/\(rec.branch)") else { return [] }
         do { try await ops.deleteBranch(name: rec.branch, force: branch == .force) }
-        catch { record(rec.id, .error(text: "Could not delete branch \(rec.branch): \(error.localizedDescription)")) }
+        catch {
+            let msg = "Could not delete branch \(rec.branch): \(error.localizedDescription)"
+            record(rec.id, .error(text: msg))
+            return [msg]
+        }
+        return []
     }
 
-    public func delete(_ id: UUID, removeWorktree: Bool, branch: BranchDisposal = .force) async throws {
+    /// Returns non-fatal warnings (e.g. the branch could not be deleted) for the UI to show.
+    @discardableResult
+    public func delete(_ id: UUID, removeWorktree: Bool, branch: BranchDisposal = .force) async throws -> [String] {
         guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
         stop(id)
-        if removeWorktree { try await removeWorktreeAndBranch(rec, branch) }
+        var warnings: [String] = []
+        if removeWorktree { warnings = try await removeWorktreeAndBranch(rec, branch) }
         sessions.removeAll { $0.id == id }
         runtimes[id] = nil
         waiting.removeAll { $0 == id }
@@ -600,6 +611,7 @@ public final class SessionManager {
         persist()
         changed(id)
         pump()
+        return warnings
     }
 
     // MARK: Git state

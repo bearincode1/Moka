@@ -101,29 +101,40 @@ public struct Finisher {
     }
 
     public func run(_ id: UUID, _ action: FinishAction, removeWorktree: Bool) async throws -> FinishState {
+        try await runReporting(id, action, removeWorktree: removeWorktree).state
+    }
+
+    /// Like `run`, also returning non-fatal warnings (e.g. a branch that could not be deleted) to show the user.
+    public func runReporting(_ id: UUID, _ action: FinishAction, removeWorktree: Bool) async throws -> (state: FinishState, warnings: [String]) {
         var rec = try record(id)
+        var warnings: [String] = []
+        if rec.worktreeRemoved, !isDiscard(action) {
+            throw fail("This session's worktree was removed, so it cannot be finished any more.")
+        }
         if case .discard = action {} else { rec = try await stopIfRunning(id) }
         switch action {
         case .pushAndOpenRequest(let title, let body):
             let url = try await pushAndOpen(rec, title: title, body: body)
             manager.markFinished(id, .mrOpened(url))
-            if removeWorktree { try await manager.removeWorktree(id, branch: .keep) }   // the branch is pushed and the MR needs it
-            return .mrOpened(url)
+            if removeWorktree { warnings = try await manager.removeWorktree(id, branch: .keep) }   // the branch is pushed and the MR needs it
+            return (.mrOpened(url), warnings)
         case .mergeLocally(let strategy):
             try await merge(rec, strategy)
             manager.markFinished(id, .merged)
             if removeWorktree {
                 // Squash and cherry-pick deliberately force-delete the branch: `git branch -d` always refuses after them
                 // (the commits are not ancestors of the base), yet this only runs after the merge succeeded.
-                try await manager.removeWorktree(id, branch: strategy == .merge ? .deleteIfMerged : .force)
+                warnings = try await manager.removeWorktree(id, branch: strategy == .merge ? .deleteIfMerged : .force)
             }
-            return .merged
+            return (.merged, warnings)
         case .discard:
             manager.markFinished(id, .discarded)
-            try await manager.delete(id, removeWorktree: true, branch: .force)
-            return .discarded
+            warnings = try await manager.delete(id, removeWorktree: true, branch: .force)
+            return (.discarded, warnings)
         }
     }
+
+    private func isDiscard(_ a: FinishAction) -> Bool { if case .discard = a { return true } else { return false } }
 
     /// A turn that is still running would race with finishing: stop the agent first and wait for it to settle.
     private func stopIfRunning(_ id: UUID) async throws -> AgentSessionRecord {

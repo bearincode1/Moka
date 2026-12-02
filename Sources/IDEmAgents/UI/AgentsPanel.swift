@@ -426,7 +426,15 @@ import IDEmCore
         present(alert) { [weak self] resp in
             guard resp == .alertFirstButtonReturn, let self else { return }
             Task { @MainActor in
-                do { try await self.manager.delete(r.id, removeWorktree: true) } catch {
+                do {
+                    let warnings = try await self.manager.delete(r.id, removeWorktree: true)
+                    if !warnings.isEmpty {
+                        let w = NSAlert()
+                        w.messageText = "Session deleted with warnings"
+                        w.informativeText = warnings.joined(separator: "\n")
+                        self.present(w) { _ in }
+                    }
+                } catch {
                     let e = NSAlert(error: error)
                     self.present(e) { _ in }
                 }

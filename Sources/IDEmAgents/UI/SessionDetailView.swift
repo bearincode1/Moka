@@ -221,7 +221,7 @@ import IDEmCore
         modePopup.isEnabled = !rec.worktreeRemoved
         composer.placeholder = rec.worktreeRemoved ? "The worktree was removed; start a new session to continue." : "Message the agent — ⌘↩ to send, ⎋ to cancel"
         composer.needsDisplay = true
-        finishButton.isEnabled = rec.finish == .none || rec.status != .done
+        finishButton.isEnabled = !rec.worktreeRemoved && (rec.finish == .none || rec.status != .done)
         let active = rec.status.isActive
         cancelButton.isHidden = !active
         sendButton.title = active ? "Queue" : "Send"

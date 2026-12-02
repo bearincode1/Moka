@@ -288,6 +288,43 @@ final class FinishingTests: XCTestCase {
         XCTAssertNil(rec(m, id))
     }
 
+    private func removedAfterMR(_ m: SessionManager, _ id: UUID) async throws -> Finisher {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        try await f.commitPending(id, message: "x")
+        _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: true)
+        return f
+    }
+
+    func testFinishRefusedForRemovedWorktree() async throws {
+        let m = try manager(); let id = try await session(m)
+        let f = try await removedAfterMR(m, id)
+        do { _ = try await f.run(id, .mergeLocally(strategy: .merge), removeWorktree: false); XCTFail("should throw") } catch {}
+        do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false); XCTFail("should throw") } catch {}
+        XCTAssertEqual(rec(m, id)?.finish, .mrOpened("https://example.com/pr/1"))
+    }
+
+    func testBranchDeletionFailureIsReported() async throws {
+        let m = try manager(); let id = try await session(m)
+        let f = try await removedAfterMR(m, id)
+        // The branch is checked out elsewhere, so `git branch -D` fails.
+        _ = try await git(["worktree", "add", tempRoot + "/other", "agent/add-a-file"])
+        let r = try await f.runReporting(id, .discard, removeWorktree: true)
+        XCTAssertEqual(r.state, .discarded)
+        XCTAssertEqual(r.warnings.count, 1)
+        XCTAssertTrue(r.warnings[0].contains("agent/add-a-file"), "\(r.warnings)")
+    }
+
+    func testMissingBranchIsNotAWarning() async throws {
+        let m = try manager(); let id = try await session(m)
+        let f = try await removedAfterMR(m, id)
+        _ = try await git(["branch", "-D", "agent/add-a-file"])
+        let r = try await f.runReporting(id, .discard, removeWorktree: true)
+        XCTAssertEqual(r.warnings, [])
+    }
+
     func testDefaultOptionSelection() {
         XCTAssertEqual(FinishSessionSheet.defaultOption(setting: "mr", requestAvailable: true), .request)
         XCTAssertEqual(FinishSessionSheet.defaultOption(setting: "merge", requestAvailable: true), .merge)

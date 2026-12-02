@@ -213,10 +213,17 @@ public final class FinishSessionSheet: NSObject {
         Task {
             do {
                 if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg) }
-                let state = try await finisher.run(id, action, removeWorktree: remove)
+                let (state, warnings) = try await finisher.runReporting(id, action, removeWorktree: remove)
                 let done = onFinished
+                let parent = panel.sheetParent
                 close()
                 done?(state)
+                if !warnings.isEmpty, let parent {
+                    let a = NSAlert()
+                    a.messageText = "Finished with warnings"
+                    a.informativeText = warnings.joined(separator: "\n")
+                    a.beginSheetModal(for: parent) { _ in }
+                }
             } catch {
                 errorLabel.stringValue = error.localizedDescription
                 finishButton.isEnabled = true; cancelButton.isEnabled = true
