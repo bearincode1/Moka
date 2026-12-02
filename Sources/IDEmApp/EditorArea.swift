@@ -129,8 +129,8 @@ final class EditorArea: NSView {
         doc.addSubview(tabStack)
         tabScroll.documentView = doc
         tabScroll.hasHorizontalScroller = false
-        tabScroll.drawsBackground = true
-        tabScroll.backgroundColor = .windowBackgroundColor
+        tabScroll.drawsBackground = false
+        tabScroll.contentView.drawsBackground = false
         tabScroll.horizontalScrollElasticity = .allowed
         tabScroll.verticalScrollElasticity = .none
         tabScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -224,6 +224,10 @@ final class EditorArea: NSView {
         let size = tabStack.fittingSize
         tabStack.frame = NSRect(x: 0, y: 0, width: size.width, height: 30)
         doc.frame = NSRect(x: 0, y: 0, width: max(size.width, tabScroll.contentSize.width), height: 30)
+        tabStack.layoutSubtreeIfNeeded()
+        // Manually framed, layer-backed views must be told to repaint after their frames change.
+        doc.needsDisplay = true
+        for t in tabs { t.needsDisplay = true; t.subviews.forEach { $0.needsDisplay = true } }
     }
 
     override func layout() {

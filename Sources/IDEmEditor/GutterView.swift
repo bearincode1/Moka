@@ -1,9 +1,20 @@
 import AppKit
 import IDEmCore
 
-/// Line-number ruler. Draws only visible lines, plus diagnostics dots and git change stripes.
-final class GutterView: NSRulerView {
+/// Line-number gutter, a plain view placed left of the scroll view. (NSRulerView paints over the whole
+/// document area on recent macOS, hiding the text, so it is not used.) Draws only visible lines, plus
+/// diagnostics dots, git change stripes, breakpoints and fold markers.
+final class GutterView: NSView {
     unowned let editor: CodeEditorView
+    weak var scrollView: NSScrollView?
+    private var widthConstraint: NSLayoutConstraint?
+    var ruleThickness: CGFloat = 44 {
+        didSet {
+            guard abs(ruleThickness - oldValue) > 0.1 else { return }
+            widthConstraint?.constant = ruleThickness
+            needsDisplay = true
+        }
+    }
     var severityByLine: [Int: DiagnosticSeverity] = [:]
     var messagesByLine: [Int: [String]] = [:]
     var changes: [LineChange] = []
@@ -14,10 +25,15 @@ final class GutterView: NSRulerView {
 
     init(scrollView: NSScrollView, editor: CodeEditorView) {
         self.editor = editor
-        super.init(scrollView: scrollView, orientation: .verticalRuler)
-        clientView = scrollView.documentView
-        ruleThickness = 44
+        self.scrollView = scrollView
+        super.init(frame: NSRect(x: 0, y: 0, width: 44, height: 100))
+        translatesAutoresizingMaskIntoConstraints = false
+        let w = widthAnchor.constraint(equalToConstant: 44)
+        w.isActive = true
+        widthConstraint = w
     }
+
+    override func draw(_ dirtyRect: NSRect) { drawHashMarksAndLabels(in: dirtyRect) }
     required init(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
@@ -43,7 +59,7 @@ final class GutterView: NSRulerView {
         tipTag = addToolTip(bounds, owner: self, userData: nil)
     }
 
-    override func drawHashMarksAndLabels(in rect: NSRect) {
+    func drawHashMarksAndLabels(in rect: NSRect) {
         let theme = editor.theme
         theme.gutterBackground.setFill()
         bounds.fill()

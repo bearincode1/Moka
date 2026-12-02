@@ -141,19 +141,24 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
+        // The text view paints its own background; a scroll-view background layer can end up above the
+        // document on recent macOS and hide the text.
+        scrollView.drawsBackground = false
+        scrollView.contentView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.contentView.postsBoundsChangedNotifications = true
         addSubview(scrollView)
+        gutter = GutterView(scrollView: scrollView, editor: self)
+        addSubview(gutter)
         NSLayoutConstraint.activate([
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            gutter.leadingAnchor.constraint(equalTo: leadingAnchor),
+            gutter.topAnchor.constraint(equalTo: topAnchor),
+            gutter.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: gutter.trailingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        gutter = GutterView(scrollView: scrollView, editor: self)
-        scrollView.verticalRulerView = gutter
-        scrollView.hasVerticalRuler = true
-        scrollView.rulersVisible = true
 
         NotificationCenter.default.addObserver(self, selector: #selector(clipBoundsChanged),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
@@ -209,6 +214,8 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         tv.drawsBackground = true
     }
 
+    private var lastLaidOutSize: NSSize = .zero
+
     public override func layout() {
         super.layout()
         let s = scrollView.contentSize
@@ -218,6 +225,13 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
             editorTextView.setFrameSize(NSSize(width: max(f.width, s.width), height: max(f.height, s.height)))
         }
         editorTextView.sizeToFit()
+        // Layer-backed views don't repaint on resize by themselves: the text view starts at zero size,
+        // so without this its layer keeps empty contents and the text never appears on screen.
+        if editorTextView.frame.size != lastLaidOutSize {
+            lastLaidOutSize = editorTextView.frame.size
+            editorTextView.needsDisplay = true
+            gutter?.needsDisplay = true
+        }
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -499,6 +513,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     }
 
     @objc private func clipBoundsChanged(_ n: Notification) {
+        gutter?.needsDisplay = true
         refreshVisibleHighlight()
         hover.mouseMovedAway()
     }

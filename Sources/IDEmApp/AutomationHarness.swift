@@ -46,7 +46,83 @@ final class AutomationHarness {
         let arg = parts.count > 1 ? parts[1] : ""
         switch parts[0] {
         case "snapshot": snapshot(name: arg)
-        case "action": NSApp.sendAction(Selector(arg), to: nil, from: nil)
+        case "bitmap":
+            for (i, w) in NSApp.windows.enumerated() where w.isVisible && w.frame.width > 50 {
+                guard let v = w.contentView?.superview ?? w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(arg)-\(i).png"))
+            }
+        case "bitmap-tv":
+            if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first, let d = c.current.activeDocument {
+                let v = d.editor.textView
+                let r = NSRect(x: 0, y: 0, width: min(v.bounds.width, 800), height: min(v.bounds.height, 300))
+                if let rep = v.bitmapImageRepForCachingDisplay(in: r) {
+                    v.cacheDisplay(in: r, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(arg).png"))
+                }
+            }
+        case "redraw":
+            for w in NSApp.windows where w.isVisible {
+                func mark(_ v: NSView) { v.needsDisplay = true; v.subviews.forEach(mark) }
+                if let c = w.contentView { mark(c) }
+                w.display()
+            }
+        case "bitmap-term":
+            if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first {
+                let v: NSView = c.terminalPanel
+                if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(arg).png"))
+                }
+                var out = ""
+                func walk(_ x: NSView, _ d: Int) { guard d < 6 else { return }; out += String(repeating: "  ", count: d) + "\(type(of: x)) \(x.frame) hidden=\(x.isHidden) opaque=\(x.isOpaque)\n"; x.subviews.forEach { walk($0, d + 1) } }
+                walk(v, 0)
+                try? out.write(to: dir.appendingPathComponent("\(arg).txt"), atomically: true, encoding: .utf8)
+            }
+        case "geom":
+            var out = ""
+            if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first, let d = c.current.activeDocument {
+                let tv = d.editor.textView
+                let sv = tv.enclosingScrollView!
+                out += "tv frame=\(tv.frame) bounds=\(tv.bounds) visible=\(tv.visibleRect) hidden=\(tv.isHiddenOrHasHiddenAncestor) alpha=\(tv.alphaValue)\n"
+                out += "tv layer=\(String(describing: tv.layer)) wantsLayer=\(tv.wantsLayer) drawsBg=\(tv.drawsBackground) bg=\(tv.backgroundColor) textColor=\(String(describing: tv.textColor))\n"
+                out += "clip bounds=\(sv.contentView.bounds) frame=\(sv.contentView.frame) insets=\(sv.contentInsets) autoInsets=\(sv.automaticallyAdjustsContentInsets)\n"
+                out += "sv frame=\(sv.frame) docVisible=\(sv.documentVisibleRect)\n"
+                if let lm = tv.layoutManager, let tc = tv.textContainer {
+                    out += "container size=\(tc.size) usedRect=\(lm.usedRect(for: tc)) glyphs=\(lm.numberOfGlyphs) len=\(tv.string.count) origin=\(tv.textContainerOrigin)\n"
+                    let fr = lm.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+                    out += "first fragment=\(fr)\n"
+                    var ns: [String] = []
+                    for gi in 0..<min(5, lm.numberOfGlyphs) { ns.append("\(lm.cgGlyph(at: gi))") }
+                    out += "first glyphs=\(ns) font=\(String(describing: tv.font))\n"
+                    if let ts = tv.textStorage, ts.length > 0 { out += "attrs0=\(ts.attributes(at: 0, effectiveRange: nil))\n" }
+                }
+                var v: NSView? = tv
+                while let x = v {
+                    out += "UP \(type(of: x)) frame=\(x.frame) alpha=\(x.alphaValue) hidden=\(x.isHidden) layerOpacity=\(x.layer?.opacity ?? -1) layerHidden=\(x.layer?.isHidden ?? false) mask=\(x.layer?.mask != nil) opaque=\(x.isOpaque) wants=\(x.wantsLayer) clips=\(x.clipsToBounds) policy=\(x.layerContentsRedrawPolicy.rawValue)\n"
+                    v = x.superview
+                }
+                func walk2(_ x: NSView, _ depth: Int) {
+                    guard depth < 5 else { return }
+                    out += "TREE " + String(repeating: "  ", count: depth) + "\(type(of: x)) frame=\(x.frame) hidden=\(x.isHidden) opaque=\(x.isOpaque) layerBG=\(x.layer?.backgroundColor != nil) zpos=\(x.layer?.zPosition ?? 0)\n"
+                    x.subviews.forEach { walk2($0, depth + 1) }
+                }
+                walk2(d.editor, 0)
+                var lv: NSView? = tv
+                while let x = lv, !(x is EditorArea) {
+                    out += "LAYER \(type(of: x)) layerFrame=\(String(describing: x.layer?.frame)) bounds=\(String(describing: x.layer?.bounds)) superIsParentLayer=\(x.layer?.superlayer === x.superview?.layer) sublayers=\(x.layer?.sublayers?.count ?? 0) masks=\(x.layer?.masksToBounds ?? false) hidden=\(x.layer?.isHidden ?? false) opacity=\(x.layer?.opacity ?? -1)\n"
+                    lv = x.superview
+                }
+                let tabArea = c.editorArea
+                func walk(_ v: NSView, _ depth: Int) { if depth < 4 { out += String(repeating: " ", count: depth) + "\(type(of: v)) \(v.frame) hidden=\(v.isHidden)\n"; v.subviews.forEach { walk($0, depth + 1) } } }
+                walk(tabArea, 0)
+            }
+            try? out.write(to: dir.appendingPathComponent("geom.txt"), atomically: true, encoding: .utf8)
+        case "action":
+            // Route to the project window even when it isn't key (app in background during automation).
+            let target = NSApp.keyWindow?.windowController ?? NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first
+            if let t = target, t.responds(to: Selector(arg)) { NSApp.sendAction(Selector(arg), to: t, from: nil) }
+            else { NSApp.sendAction(Selector(arg), to: nil, from: nil) }
         case "open":
             if let c = NSApp.keyWindow?.windowController as? ProjectWindowController ?? NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first {
                 c.openFile(arg)
@@ -71,6 +147,10 @@ final class AutomationHarness {
             }
         case "appearance":
             NSApp.appearance = NSAppearance(named: arg == "light" ? .aqua : .darkAqua)
+        case "tool":
+            if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first {
+                c.setBottomTool(StatusBar.Tool(rawValue: arg))
+            }
         case "worktree":
             NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first?.switchToWorktree(path: canonicalPath(arg))
         case "texts":
@@ -132,8 +212,10 @@ final class AutomationHarness {
     func snapshot(name: String) {
         for (i, w) in NSApp.windows.enumerated() where w.isVisible && w.frame.width > 50 {
             guard let view = w.contentView?.superview ?? w.contentView else { continue }
-            let pdf = view.dataWithPDF(inside: view.bounds)
-            try? pdf.write(to: dir.appendingPathComponent("\(name)-\(i).pdf"))
+            // Bitmap (layer composite) like the real screen. PDF rendering hid on-screen-only bugs.
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name)-\(i).png"))
         }
     }
 
