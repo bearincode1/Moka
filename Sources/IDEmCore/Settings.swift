@@ -10,6 +10,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case diagnostics            // Errors/warnings while typing
     case gitIntegration         // Branch status, worktrees, gutter changes
     case staticAnalysis         // PHPStan / Psalm on save (uses the project's own vendor/bin tools)
+    case agents                 // Parallel AI agent sessions (ACP), each in its own worktree
 
     public var id: String { rawValue }
 
@@ -23,6 +24,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .diagnostics: return "Live Diagnostics"
         case .gitIntegration: return "Git & Worktrees"
         case .staticAnalysis: return "PHPStan / Psalm Inspections"
+        case .agents: return "AI Agent Sessions"
         }
     }
 
@@ -36,6 +38,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .diagnostics: return "Show errors and warnings from language servers and `php -l` as you type."
         case .gitIntegration: return "Branch indicator, worktree switcher, changed-line markers."
         case .staticAnalysis: return "Runs the project's PHPStan or Psalm on the saved file and shows findings inline (respects phpstan.neon / psalm.xml)."
+        case .agents: return "Run Claude Code, Codex, Copilot and other agents in parallel sessions, each in its own worktree."
         }
     }
 
@@ -47,10 +50,11 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .frameworkNavigation, .diagnostics: return "Low"
         case .gitIntegration: return "Low"
         case .staticAnalysis: return "Medium (runs on save only)"
+        case .agents: return "Medium (one agent process per session)"
         }
     }
 
-    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis]
+    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents]
 }
 
 /// Command used to launch a language server.
@@ -85,6 +89,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var autoSave: Bool = true
     /// Show git blame for the caret line in the status bar.
     public var inlineBlame: Bool = true
+    /// AI agent sessions.
+    public var defaultAgentProfileID: String = "claude"
+    public var maxConcurrentAgents: Int = 6
+    public var resumeAgentsOnOpen: Bool = false
+    public var agentNotifications: Bool = true
+    public var defaultFinishAction: String = "mr"
 
     public init() {}
 
@@ -110,6 +120,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         excludedFolders = (try? c.decode([String].self, forKey: .excludedFolders)) ?? d.excludedFolders
         autoSave = (try? c.decode(Bool.self, forKey: .autoSave)) ?? d.autoSave
         inlineBlame = (try? c.decode(Bool.self, forKey: .inlineBlame)) ?? d.inlineBlame
+        defaultAgentProfileID = (try? c.decode(String.self, forKey: .defaultAgentProfileID)) ?? d.defaultAgentProfileID
+        maxConcurrentAgents = (try? c.decode(Int.self, forKey: .maxConcurrentAgents)) ?? d.maxConcurrentAgents
+        resumeAgentsOnOpen = (try? c.decode(Bool.self, forKey: .resumeAgentsOnOpen)) ?? d.resumeAgentsOnOpen
+        agentNotifications = (try? c.decode(Bool.self, forKey: .agentNotifications)) ?? d.agentNotifications
+        defaultFinishAction = (try? c.decode(String.self, forKey: .defaultFinishAction)) ?? d.defaultFinishAction
     }
     private static func makeDefault() -> AppSettings { AppSettings() }
 }
