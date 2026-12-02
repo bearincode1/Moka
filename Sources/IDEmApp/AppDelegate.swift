@@ -1,0 +1,127 @@
+import AppKit
+import IDEmCore
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var projectWindows: [ProjectWindowController] = []
+    private var welcome: WelcomeWindowController?
+    private var settingsWindow: SettingsWindowController?
+    private var openLastKey = "IDEmOpenProjects"
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = MainMenu.build()
+        AutomationHarness.startIfRequested()
+        // Command-line / Finder: `IDEm /path/to/project`
+        let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
+        var opened = false
+        for a in args where FileManager.default.fileExists(atPath: a) {
+            openProject(path: (a as NSString).expandingTildeInPath)
+            opened = true
+        }
+        if !opened, let last = UserDefaults.standard.stringArray(forKey: openLastKey) {
+            for p in last where FileManager.default.fileExists(atPath: p) {
+                openProject(path: p)
+                opened = true
+            }
+        }
+        if !opened { showWelcome(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { showWelcome(nil) }
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        UserDefaults.standard.set(projectWindows.map { $0.project.rootPath }, forKey: openLastKey)
+        for w in projectWindows where !w.confirmCloseAll() { return .terminateCancel }
+        for w in projectWindows { w.shutdown() }
+        return .terminateNow
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func application(_ sender: NSApplication, openFile filename: String) -> Bool {
+        openProject(path: filename)
+        return true
+    }
+
+    // MARK: Projects
+
+    func openProject(path: String) {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else { return }
+        let root = isDir.boolValue ? path : (path as NSString).deletingLastPathComponent
+        let normalized = canonicalPath(root)
+        if let existing = projectWindows.first(where: { $0.project.rootPath == normalized || $0.knowsWorktree(path: normalized) }) {
+            existing.showWindow(nil)
+            existing.window?.makeKeyAndOrderFront(nil)
+            if !isDir.boolValue { existing.openFile(path) }
+            return
+        }
+        let record = AppEnvironment.shared.store.touchProject(path: normalized)
+        let controller = ProjectWindowController(project: record)
+        controller.onClose = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            self.projectWindows.removeAll { $0 === controller }
+            if self.projectWindows.isEmpty {
+                UserDefaults.standard.set([String](), forKey: self.openLastKey)
+                self.showWelcome(nil)
+            }
+        }
+        projectWindows.append(controller)
+        controller.showWindow(nil)
+        if !isDir.boolValue { controller.openFile(path) }
+        welcome?.close()
+        rebuildRecentMenu()
+    }
+
+    @objc func openDocument(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a project folder"
+        panel.prompt = "Open"
+        if panel.runModal() == .OK, let url = panel.url {
+            openProject(path: url.path)
+        }
+    }
+
+    @objc func showWelcome(_ sender: Any?) {
+        if welcome == nil {
+            welcome = WelcomeWindowController(
+                open: { [weak self] path in self?.openProject(path: path) },
+                browse: { [weak self] in self?.openDocument(nil) })
+        }
+        welcome?.reload()
+        welcome?.showWindow(nil)
+        welcome?.window?.center()
+        welcome?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        if settingsWindow == nil { settingsWindow = SettingsWindowController() }
+        settingsWindow?.showWindow(nil)
+        settingsWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func openRecent(_ sender: NSMenuItem) {
+        if let path = sender.representedObject as? String { openProject(path: path) }
+    }
+
+    func rebuildRecentMenu() {
+        guard let item = NSApp.mainMenu?.item(withTitle: "File")?.submenu?.item(withTitle: "Open Recent"),
+              let menu = item.submenu else { return }
+        menu.removeAllItems()
+        for r in AppEnvironment.shared.store.recentProjects().prefix(15) {
+            let mi = NSMenuItem(title: "\(r.name) — \((r.rootPath as NSString).abbreviatingWithTildeInPath)", action: #selector(openRecent(_:)), keyEquivalent: "")
+            mi.representedObject = r.rootPath
+            mi.target = self
+            menu.addItem(mi)
+        }
+    }
+
+    func applicationWillBecomeActive(_ notification: Notification) { rebuildRecentMenu() }
+}

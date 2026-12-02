@@ -1,0 +1,204 @@
+import Foundation
+import IDEmCore
+
+public enum ReviewProvider: String, Sendable {
+    case github, gitlab
+
+    public var cliName: String { self == .github ? "gh" : "glab" }
+    public var displayName: String { self == .github ? "GitHub" : "GitLab" }
+    public var requestNoun: String { self == .github ? "Pull Requests" : "Merge Requests" }
+
+    /// Host part of a git remote URL (scp-like, ssh://, https://).
+    public static func host(ofRemote url: String) -> String? {
+        let u = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.isEmpty { return nil }
+        if let r = u.range(of: "://") {
+            var rest = String(u[r.upperBound...])
+            if let slash = rest.firstIndex(of: "/") { rest = String(rest[..<slash]) }
+            if let at = rest.lastIndex(of: "@") { rest = String(rest[rest.index(after: at)...]) }
+            if let colon = rest.firstIndex(of: ":") { rest = String(rest[..<colon]) }
+            return rest.isEmpty ? nil : rest.lowercased()
+        }
+        // git@host:group/repo.git
+        var rest = u
+        if let at = rest.lastIndex(of: "@") { rest = String(rest[rest.index(after: at)...]) }
+        guard let colon = rest.firstIndex(of: ":") else { return nil }
+        let h = String(rest[..<colon])
+        return h.isEmpty ? nil : h.lowercased()
+    }
+
+    /// Provider guessed purely from the remote URL; nil when the host is not recognisable.
+    public static func detect(remoteURL: String) -> ReviewProvider? {
+        guard let h = host(ofRemote: remoteURL) else { return nil }
+        if h == "github.com" || h.contains("github") { return .github }
+        if h.contains("gitlab") { return .gitlab }
+        return nil
+    }
+}
+
+public enum ReviewListFilter: String, Sendable, CaseIterable {
+    case open, mine, reviewRequested, closed
+    public var title: String {
+        switch self {
+        case .open: return "Open"
+        case .mine: return "Mine"
+        case .reviewRequested: return "Review requested"
+        case .closed: return "Closed"
+        }
+    }
+}
+
+public enum MergeMethod: String, Sendable, CaseIterable {
+    case merge, squash, rebase
+}
+
+public struct PullRequestSummary: Sendable, Hashable {
+    public var number: Int
+    public var title: String
+    public var author: String
+    public var sourceBranch: String
+    public var targetBranch: String
+    /// "open", "closed" or "merged".
+    public var state: String
+    public var isDraft: Bool
+    public var url: String
+    public var updatedAt: Date?
+    /// "approved", "changes_requested", "review_required" or nil.
+    public var reviewDecision: String?
+    /// "success", "failure", "pending" or nil.
+    public var checksStatus: String?
+    public init(number: Int, title: String, author: String, sourceBranch: String, targetBranch: String,
+                state: String, isDraft: Bool, url: String, updatedAt: Date? = nil,
+                reviewDecision: String? = nil, checksStatus: String? = nil) {
+        self.number = number; self.title = title; self.author = author
+        self.sourceBranch = sourceBranch; self.targetBranch = targetBranch
+        self.state = state; self.isDraft = isDraft; self.url = url; self.updatedAt = updatedAt
+        self.reviewDecision = reviewDecision; self.checksStatus = checksStatus
+    }
+}
+
+public struct ReviewComment: Sendable, Hashable {
+    public var id: String
+    public var author: String
+    public var body: String
+    public var path: String?
+    /// One-based line in the PR head, when known.
+    public var line: Int?
+    public var createdAt: Date?
+    public var isResolved: Bool?
+    public init(id: String, author: String, body: String, path: String? = nil, line: Int? = nil,
+                createdAt: Date? = nil, isResolved: Bool? = nil) {
+        self.id = id; self.author = author; self.body = body; self.path = path; self.line = line
+        self.createdAt = createdAt; self.isResolved = isResolved
+    }
+}
+
+public struct ChangedPRFile: Sendable, Hashable {
+    public var path: String
+    /// "A", "M", "D" or "R".
+    public var status: String
+    public var additions: Int
+    public var deletions: Int
+    public init(path: String, status: String, additions: Int, deletions: Int) {
+        self.path = path; self.status = status; self.additions = additions; self.deletions = deletions
+    }
+}
+
+public typealias PullRequestDetails = (summary: PullRequestSummary, body: String, comments: [ReviewComment], files: [ChangedPRFile])
+
+public enum ReviewError: Error, LocalizedError, Equatable {
+    case cliMissing(ReviewProvider)
+    case notAuthenticated(ReviewProvider)
+    case failed(String)
+    case parse(String)
+    public var errorDescription: String? {
+        switch self {
+        case .cliMissing(let p):
+            return "The \(p.displayName) CLI (\(p.cliName)) was not found.\nInstall it with: brew install \(p.cliName)\nthen sign in with: \(p.cliName) auth login"
+        case .notAuthenticated(let p):
+            return "The \(p.displayName) CLI (\(p.cliName)) is not signed in.\nRun in a terminal: \(p.cliName) auth login"
+        case .failed(let s): return s
+        case .parse(let s): return "Could not parse CLI output: \(s)"
+        }
+    }
+}
+
+/// Abstraction over process execution so backends can be tested with canned output.
+public protocol CLIRunner: Sendable {
+    func run(_ executable: String, _ args: [String], cwd: String) async throws -> ShellResult
+}
+
+public struct ShellCLIRunner: CLIRunner {
+    public init() {}
+    public func run(_ executable: String, _ args: [String], cwd: String) async throws -> ShellResult {
+        setenv("GH_PROMPT_DISABLED", "1", 1)
+        setenv("NO_PROMPT", "1", 1)
+        setenv("GLAB_NO_PROMPT", "1", 1)
+        setenv("GIT_TERMINAL_PROMPT", "0", 1)
+        return try await Shell.run(executable, args, cwd: cwd)
+    }
+}
+
+public protocol ReviewBackend: Sendable {
+    var provider: ReviewProvider { get }
+    func list(state: ReviewListFilter) async throws -> [PullRequestSummary]
+    func details(number: Int) async throws -> PullRequestDetails
+    func diff(number: Int) async throws -> String
+    func comment(number: Int, body: String) async throws
+    func lineComment(number: Int, path: String, line: Int, body: String) async throws
+    func approve(number: Int) async throws
+    func merge(number: Int, method: MergeMethod) async throws
+    func checkout(number: Int) async throws
+}
+
+// MARK: - Shared helpers
+
+enum ReviewDates {
+    nonisolated(unsafe) private static let frac: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
+    nonisolated(unsafe) private static let plain = ISO8601DateFormatter()
+    static func parse(_ s: String?) -> Date? {
+        guard let s, !s.isEmpty else { return nil }
+        return frac.date(from: s) ?? plain.date(from: s)
+    }
+}
+
+/// Runs a CLI and converts failures into friendly `ReviewError`s.
+struct CLIExec {
+    let provider: ReviewProvider
+    let worktree: String
+    let runner: CLIRunner
+
+    func run(_ args: [String]) async throws -> String {
+        let r: ShellResult
+        do { r = try await runner.run(provider.cliName, args, cwd: worktree) }
+        catch let e as ShellError {
+            if case .launchFailed = e { throw ReviewError.cliMissing(provider) }
+            throw ReviewError.failed(e.localizedDescription)
+        }
+        guard r.succeeded else {
+            let err = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            let low = err.lowercased()
+            if low.contains("auth login") || low.contains("not logged in") || low.contains("401")
+                || low.contains("authentication required") || low.contains("no token found") {
+                throw ReviewError.notAuthenticated(provider)
+            }
+            throw ReviewError.failed(err.isEmpty ? "\(provider.cliName) exited with code \(r.exitCode)" : err)
+        }
+        return r.stdout
+    }
+}
+
+func jsonObject(_ s: String) throws -> Any {
+    guard let d = s.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) else {
+        throw ReviewError.parse(String(s.prefix(200)))
+    }
+    return o
+}
+
+func asString(_ v: Any?) -> String? {
+    if let s = v as? String { return s }
+    if let n = v as? NSNumber { return n.stringValue }
+    return nil
+}

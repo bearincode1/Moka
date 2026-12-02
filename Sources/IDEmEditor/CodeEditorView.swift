@@ -1,0 +1,597 @@
+import AppKit
+import IDEmCore
+import IDEmSyntax
+
+public protocol CodeEditorDelegate: AnyObject {
+    func editorTextDidChange(_ editor: CodeEditorView)
+    func editorSelectionDidChange(_ editor: CodeEditorView)
+    /// Ask for completions at utf16 offset. Call completion on main thread. Explicit = user pressed ctrl-space.
+    func editor(_ editor: CodeEditorView, completionsAt offset: Int, explicit: Bool, completion: @escaping ([CompletionItem]) -> Void)
+    /// cmd-click or cmd-B at offset.
+    func editor(_ editor: CodeEditorView, goToDefinitionAt offset: Int)
+    /// Hover (mouse rests ~600ms over text). Return markdown/plain text or nil.
+    func editor(_ editor: CodeEditorView, hoverAt offset: Int, completion: @escaping (String?) -> Void)
+}
+
+public extension CodeEditorDelegate {
+    func editorSelectionDidChange(_ editor: CodeEditorView) {}
+    func editor(_ editor: CodeEditorView, completionsAt offset: Int, explicit: Bool, completion: @escaping ([CompletionItem]) -> Void) { completion([]) }
+    func editor(_ editor: CodeEditorView, goToDefinitionAt offset: Int) {}
+    func editor(_ editor: CodeEditorView, hoverAt offset: Int, completion: @escaping (String?) -> Void) { completion(nil) }
+}
+
+struct DiagItem {
+    var range: NSRange
+    var diag: Diagnostic
+}
+
+public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDelegate {
+    public weak var delegate: CodeEditorDelegate?
+
+    let scrollView = NSScrollView()
+    let editorTextView: EditorTextView
+    var gutter: GutterView!
+    var highlighter: SyntaxHighlighter
+    let lineTable = LineTable()
+    var theme: EditorTheme
+    var settings: AppSettings
+    var font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    var loading = false
+    var suppressDelegate = false
+    var revision = 0
+    var diagItems: [DiagItem] = []
+    var freshRange = NSRange(location: 0, length: 0)
+    var cachedVisible = NSRange(location: 0, length: 0)
+    var lastDigits = 3
+    var folds: [Fold] = []
+    var regionCache: [FoldRegion]?
+    var regionByLine: [Int: FoldRegion] = [:]
+    var regionMapDirty = true
+    var regionTimer: DispatchWorkItem?
+    var extraSelections: [NSRange] = []
+    var internalSelection = false
+    var applyingMulti = false
+    var optionMouse = false
+    lazy var completion = CompletionController(editor: self)
+    lazy var hover = HoverController(editor: self)
+    private var _language: Language
+    /// Strong reference so a clone keeps the shared storage alive (layout managers hold it unowned).
+    private var sharedStorage: NSTextStorage?
+    private var isCloneView = false
+    private var detached = false
+    private var clones: [WeakEditor] = []
+    private final class WeakEditor { weak var editor: CodeEditorView?; init(_ e: CodeEditorView) { editor = e } }
+
+    /// True for a secondary view created with `init(cloneOf:)`.
+    public var isClone: Bool { isCloneView && !detached }
+    /// The view that owns the text storage (nil for a primary editor, or once detached).
+    public private(set) weak var primaryEditor: CodeEditorView?
+
+    public var textView: NSTextView { editorTextView }
+
+    public var language: Language {
+        get { _language }
+        set {
+            if let p = primaryEditor, !detached { p.language = newValue; return }
+            guard newValue != _language else { return }
+            applyLanguage(newValue)
+            for c in liveClones() { c.applyLanguage(newValue) }
+        }
+    }
+
+    private func applyLanguage(_ newValue: Language) {
+        _language = newValue
+        regionCache = nil
+        highlighter = SyntaxHighlighter(language: newValue)
+        highlighter.reset(text: storage.mutableString)
+        clearHighlightAttributes()
+        freshRange = NSRange(location: 0, length: 0)
+        refreshVisibleHighlight()
+    }
+
+    private func liveClones() -> [CodeEditorView] {
+        clones.removeAll { $0.editor == nil }
+        return clones.compactMap { $0.editor }
+    }
+
+    var storage: NSTextStorage { editorTextView.textStorage! }
+
+    public convenience init(language: Language, settings: AppSettings) {
+        self.init(language: language, settings: settings, sharing: nil, primary: nil)
+    }
+
+    /// Creates a second view on the same text: shares the NSTextStorage (edits, undo, and dirty state in the app flow through the primary).
+    public convenience init(cloneOf primary: CodeEditorView) {
+        // Always clone the root primary, never a clone of a clone.
+        let root = primary.primaryEditor ?? primary
+        self.init(language: root.language, settings: root.settings, sharing: root.storage, primary: root)
+        root.clones.append(WeakEditor(self))
+    }
+
+    private init(language: Language, settings: AppSettings, sharing shared: NSTextStorage?, primary: CodeEditorView?) {
+        _language = language
+        self.settings = settings
+        highlighter = SyntaxHighlighter(language: language)
+        theme = primary?.theme ?? .darcula
+        isCloneView = primary != nil
+        sharedStorage = shared
+
+        let storage = shared ?? NSTextStorage()
+        let lm = NSLayoutManager()
+        lm.allowsNonContiguousLayout = true
+        lm.backgroundLayoutEnabled = true
+        storage.addLayoutManager(lm)
+        let container = NSTextContainer(size: NSSize(width: 1e7, height: 1e7))
+        container.widthTracksTextView = false
+        container.lineFragmentPadding = 4
+        lm.addTextContainer(container)
+        editorTextView = EditorTextView(frame: .zero, textContainer: container)
+
+        super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        editorTextView.owner = self
+        self.primaryEditor = primary
+        if primary == nil {
+            storage.delegate = self
+        }
+        lm.delegate = self
+        configureTextView()
+
+        scrollView.documentView = editorTextView
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        gutter = GutterView(scrollView: scrollView, editor: self)
+        scrollView.verticalRulerView = gutter
+        scrollView.hasVerticalRuler = true
+        scrollView.rulersVisible = true
+
+        NotificationCenter.default.addObserver(self, selector: #selector(clipBoundsChanged),
+                                               name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        apply(settings: settings)
+        applyTheme(EditorTheme.current(for: effectiveAppearance))
+        lineTable.reset(storage.mutableString)
+        highlighter.reset(text: storage.mutableString)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        detach()
+    }
+
+    /// Detaches a clone's layout manager from the shared storage and stops receiving edits. Safe to call more than once; no-op on a primary.
+    public func detach() {
+        guard isCloneView, !detached else { return }
+        detached = true
+        NotificationCenter.default.removeObserver(self)
+        if let lm = editorTextView.layoutManager {
+            lm.delegate = nil
+            lm.textStorage?.removeLayoutManager(lm)
+        }
+        primaryEditor?.clones.removeAll { $0.editor == nil || $0.editor === self }
+        sharedStorage = nil
+    }
+
+    private func configureTextView() {
+        let tv = editorTextView
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.allowsUndo = true
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.isAutomaticLinkDetectionEnabled = false
+        tv.isAutomaticDataDetectionEnabled = false
+        tv.isAutomaticTextCompletionEnabled = false
+        tv.isContinuousSpellCheckingEnabled = false
+        tv.isGrammarCheckingEnabled = false
+        tv.smartInsertDeleteEnabled = false
+        tv.usesFindBar = true
+        tv.isIncrementalSearchingEnabled = true
+        tv.isHorizontallyResizable = true
+        tv.isVerticallyResizable = true
+        tv.maxSize = NSSize(width: 1e7, height: 1e7)
+        tv.autoresizingMask = []
+        tv.textContainerInset = NSSize(width: 2, height: 4)
+        tv.delegate = self
+        tv.drawsBackground = true
+    }
+
+    public override func layout() {
+        super.layout()
+        let s = scrollView.contentSize
+        editorTextView.minSize = NSSize(width: s.width, height: s.height)
+        let f = editorTextView.frame.size
+        if f.width < s.width || f.height < s.height {
+            editorTextView.setFrameSize(NSSize(width: max(f.width, s.width), height: max(f.height, s.height)))
+        }
+        editorTextView.sizeToFit()
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTheme(EditorTheme.current(for: effectiveAppearance))
+    }
+
+    // MARK: Public API
+
+    public var text: String {
+        get { editorTextView.string }
+        set {
+            if let p = primaryEditor, !detached { p.text = newValue; return }
+            loading = true
+            suppressDelegate = true
+            defer { suppressDelegate = false }
+            let attrs = baseAttributes()
+            storage.setAttributedString(NSAttributedString(string: newValue, attributes: attrs))
+            loading = false
+            editorTextView.typingAttributes = attrs
+            let ns = storage.mutableString
+            lineTable.reset(ns)
+            highlighter.reset(text: ns)
+            clearHighlightAttributes()
+            folds = []; regionCache = nil; extraSelections = []
+            diagItems.removeAll(); gutter.setDiagnostics([]); gutter.changes = []
+            editorTextView.undoManager?.removeAllActions()
+            editorTextView.setSelectedRange(NSRange(location: 0, length: 0))
+            completion.dismiss()
+            revision += 1
+            freshRange = NSRange(location: 0, length: 0)
+            updateGutterWidth(force: true)
+            refreshVisibleHighlight()
+            DispatchQueue.main.async { [weak self] in self?.refreshVisibleHighlight() }
+            editorTextView.needsDisplay = true
+            for c in liveClones() { c.reloadAfterSharedTextReplaced() }
+        }
+    }
+
+    /// The primary replaced the whole text: rebuild this view's per-view state.
+    private func reloadAfterSharedTextReplaced() {
+        let ns = storage.mutableString
+        lineTable.reset(ns)
+        highlighter.reset(text: ns)
+        clearHighlightAttributes()
+        folds = []; regionCache = nil; extraSelections = []
+        diagItems.removeAll(); gutter.setDiagnostics([]); gutter.changes = []
+        editorTextView.setSelectedRange(NSRange(location: 0, length: 0))
+        completion.dismiss()
+        revision += 1
+        freshRange = NSRange(location: 0, length: 0)
+        updateGutterWidth(force: true)
+        refreshVisibleHighlight()
+        DispatchQueue.main.async { [weak self] in self?.refreshVisibleHighlight() }
+        editorTextView.needsDisplay = true
+    }
+
+    public var selectedRange: NSRange {
+        get { editorTextView.selectedRange() }
+        set { editorTextView.setSelectedRange(NSIntersectionRange(newValue, NSRange(location: 0, length: storage.length)).length == newValue.length ? newValue : NSRange(location: min(newValue.location, storage.length), length: 0)) }
+    }
+
+    public var cursorPosition: TextPosition {
+        let loc = editorTextView.selectedRange().location
+        let line = lineTable.line(of: loc)
+        return TextPosition(line: line, character: loc - lineTable.lineStart(line))
+    }
+
+    public func apply(settings: AppSettings) {
+        self.settings = settings
+        var f: NSFont? = NSFont(name: settings.fontName, size: CGFloat(settings.fontSize))
+        if f == nil { f = NSFont(name: "SFMono-Regular", size: CGFloat(settings.fontSize)) }
+        font = f ?? NSFont.monospacedSystemFont(ofSize: CGFloat(settings.fontSize), weight: .regular)
+        let attrs = baseAttributes()
+        editorTextView.font = font
+        editorTextView.defaultParagraphStyle = attrs[.paragraphStyle] as? NSParagraphStyle
+        editorTextView.typingAttributes = attrs
+        let full = NSRange(location: 0, length: storage.length)
+        if full.length > 0 && !isClone {
+            loading = true
+            storage.beginEditing()
+            storage.addAttributes([.font: font, .paragraphStyle: attrs[.paragraphStyle]!], range: full)
+            storage.endEditing()
+            loading = false
+        }
+        gutter?.updateFont(font)
+        editorTextView.needsDisplay = true
+    }
+
+    func baseAttributes() -> [NSAttributedString.Key: Any] {
+        let style = NSMutableParagraphStyle()
+        let charW = ("m" as NSString).size(withAttributes: [.font: font]).width
+        style.defaultTabInterval = charW * CGFloat(max(1, settings.tabWidth))
+        style.tabStops = []
+        return [.font: font, .foregroundColor: theme.foreground, .paragraphStyle: style]
+    }
+
+    public func setDiagnostics(_ diagnostics: [Diagnostic]) {
+        diagItems = diagnostics.map { d in
+            let s = lineTable.offset(line: d.range.start.line, character: d.range.start.character)
+            var e = lineTable.offset(line: d.range.end.line, character: d.range.end.character)
+            if e <= s { e = min(storage.length, s + 1) }
+            return DiagItem(range: NSRange(location: s, length: e - s), diag: d)
+        }
+        syncGutterDiagnostics()
+        editorTextView.needsDisplay = true
+    }
+
+    func syncGutterDiagnostics() {
+        gutter.setDiagnostics(diagItems.map { (lineTable.line(of: $0.range.location), $0.diag.severity, $0.diag.message) })
+    }
+
+    public func setLineChanges(_ changes: [LineChange]) {
+        gutter.changes = changes
+        gutter.needsDisplay = true
+    }
+
+    public func reveal(_ range: IDEmCore.TextRange, select: Bool) {
+        let s = lineTable.offset(line: range.start.line, character: range.start.character)
+        let e = lineTable.offset(line: range.end.line, character: range.end.character)
+        let r = NSRange(location: s, length: max(0, e - s))
+        if select { editorTextView.setSelectedRange(r) }
+        centerOn(s)
+        if select { editorTextView.scrollRangeToVisible(r) }
+    }
+
+    public func revealOffset(_ offset: Int) {
+        let o = min(max(0, offset), storage.length)
+        editorTextView.setSelectedRange(NSRange(location: o, length: 0))
+        centerOn(o)
+    }
+
+    func centerOn(_ loc: Int) {
+        guard let lm = editorTextView.layoutManager, storage.length > 0 else { return }
+        let c = min(loc, storage.length - 1)
+        lm.ensureLayout(forCharacterRange: NSRange(location: c, length: 1))
+        let g = lm.glyphIndexForCharacter(at: c)
+        let rect = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil)
+        let clip = scrollView.contentView
+        let h = clip.bounds.height
+        var y = rect.midY + editorTextView.textContainerOrigin.y - h / 2
+        y = min(max(0, y), max(0, editorTextView.frame.height - h))
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+        scrollView.reflectScrolledClipView(clip)
+        editorTextView.scrollRangeToVisible(NSRange(location: loc, length: 0))
+    }
+
+    public func focus() { window?.makeFirstResponder(editorTextView) }
+
+    // MARK: Breakpoints & execution line (debugger)
+
+    /// Called when the user toggles a breakpoint in the gutter (zero-based line).
+    public var onBreakpointToggle: ((Int) -> Void)?
+
+    public var breakpointLines: Set<Int> {
+        get { gutter.breakpoints }
+        set { gutter.breakpoints = newValue; gutter.needsDisplay = true }
+    }
+
+    func toggleBreakpoint(line: Int) {
+        if gutter.breakpoints.contains(line) { gutter.breakpoints.remove(line) } else { gutter.breakpoints.insert(line) }
+        gutter.needsDisplay = true
+        onBreakpointToggle?(line)
+    }
+
+    /// Current debugger execution line (zero-based), highlighted in blue. nil clears it.
+    public var executionLine: Int? {
+        didSet {
+            editorTextView.needsDisplay = true
+            gutter.needsDisplay = true
+            if let l = executionLine { reveal(IDEmCore.TextRange(start: TextPosition(line: l, character: 0), end: TextPosition(line: l, character: 0)), select: true) }
+        }
+    }
+
+    public func showGoToLine() {
+        let alert = NSAlert()
+        alert.messageText = "Go to Line"
+        alert.informativeText = "Enter line or line:column (1-based)."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        field.placeholderString = "\(cursorPosition.line + 1)"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Go")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        let handle: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+            guard resp == .alertFirstButtonReturn, let self else { return }
+            let parts = field.stringValue.split(separator: ":").map { Int($0.trimmingCharacters(in: .whitespaces)) }
+            guard let first = parts.first, let l = first else { return }
+            let col = parts.count > 1 ? (parts[1] ?? 1) : 1
+            let line = min(max(0, l - 1), self.lineTable.lineCount - 1)
+            let off = self.lineTable.offset(line: line, character: max(0, col - 1))
+            self.revealOffset(off)
+            self.focus()
+        }
+        if let w = window { alert.beginSheetModal(for: w, completionHandler: handle) } else { handle(alert.runModal()) }
+    }
+
+    func finder(_ a: NSTextFinder.Action) {
+        let item = NSMenuItem()
+        item.tag = a.rawValue
+        window?.makeFirstResponder(editorTextView)
+        editorTextView.performTextFinderAction(item)
+    }
+    public func performFind() { finder(.showFindInterface) }
+    public func performFindReplace() { finder(.showReplaceInterface) }
+
+    public func triggerCompletion() { completion.request(explicit: true) }
+
+    // MARK: Theme
+
+    func applyTheme(_ t: EditorTheme) {
+        theme = t
+        let tv = editorTextView
+        tv.backgroundColor = t.background
+        tv.insertionPointColor = t.foreground
+        tv.selectedTextAttributes = [.backgroundColor: t.selection]
+        scrollView.backgroundColor = t.background
+        scrollView.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
+        if storage.length > 0 && !isClone {
+            loading = true
+            storage.beginEditing()
+            storage.addAttribute(.foregroundColor, value: t.foreground, range: NSRange(location: 0, length: storage.length))
+            storage.endEditing()
+            loading = false
+        }
+        var ta = tv.typingAttributes
+        ta[.foregroundColor] = t.foreground
+        tv.typingAttributes = ta
+        gutter?.needsDisplay = true
+        freshRange = NSRange(location: 0, length: 0)
+        clearHighlightAttributes()
+        refreshVisibleHighlight()
+        tv.needsDisplay = true
+    }
+
+    // MARK: Highlighting
+
+    func clearHighlightAttributes() {
+        guard let lm = editorTextView.layoutManager, storage.length > 0 else { return }
+        lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: storage.length))
+    }
+
+    func applyHighlight(_ range: NSRange) {
+        guard let lm = editorTextView.layoutManager else { return }
+        let r = NSIntersectionRange(range, NSRange(location: 0, length: storage.length))
+        guard r.length > 0 else { return }
+        lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: r)
+        for t in highlighter.tokens(in: r) {
+            switch t.kind {
+            case .plain, .punctuation, .operator: continue
+            default: break
+            }
+            guard let c = theme.colors[t.kind] else { continue }
+            lm.addTemporaryAttribute(.foregroundColor, value: c, forCharacterRange: NSIntersectionRange(t.range, r))
+        }
+    }
+
+    func visibleExpandedRange() -> NSRange {
+        guard let lm = editorTextView.layoutManager, let tc = editorTextView.textContainer, storage.length > 0 else {
+            return NSRange(location: 0, length: 0)
+        }
+        let vis = scrollView.contentView.bounds
+        let gr = lm.glyphRange(forBoundingRect: vis, in: tc)
+        let cr = lm.characterRange(forGlyphRange: gr, actualGlyphRange: nil)
+        let l0 = max(0, lineTable.line(of: cr.location) - 40)
+        let l1 = min(lineTable.lineCount - 1, lineTable.line(of: NSMaxRange(cr)) + 40)
+        let s = lineTable.lineStart(l0)
+        let e = l1 + 1 < lineTable.lineCount ? lineTable.lineStart(l1 + 1) : storage.length
+        return NSRange(location: s, length: max(0, e - s))
+    }
+
+    func refreshVisibleHighlight() {
+        let v = visibleExpandedRange()
+        cachedVisible = v
+        if v.length == 0 { return }
+        if freshRange.length > 0 && NSIntersectionRange(freshRange, v) == v { return }
+        applyHighlight(v)
+        freshRange = v
+    }
+
+    @objc private func clipBoundsChanged(_ n: Notification) {
+        refreshVisibleHighlight()
+        hover.mouseMovedAway()
+    }
+
+    private var highlightPending = false
+    private func scheduleVisibleHighlight() {
+        guard !highlightPending else { return }
+        highlightPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.highlightPending = false
+            if !self.detached { self.refreshVisibleHighlight() }
+        }
+    }
+
+    func updateGutterWidth(force: Bool = false) {
+        let digits = max(3, String(lineTable.lineCount).count)
+        if force || digits != lastDigits {
+            lastDigits = digits
+            gutter.updateThickness()
+        }
+    }
+
+    // MARK: NSTextStorageDelegate
+
+    public func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
+                            range editedRange: NSRange, changeInLength delta: Int) {
+        handleStorageEdit(textStorage, editedMask, editedRange, delta)
+        // Clones are not storage delegates: forward the edit so each colours its own layout manager.
+        if !loading { for c in liveClones() { c.handleStorageEdit(textStorage, editedMask, editedRange, delta) } }
+    }
+
+    private func handleStorageEdit(_ textStorage: NSTextStorage, _ editedMask: NSTextStorageEditActions,
+                                   _ editedRange: NSRange, _ delta: Int) {
+        guard editedMask.contains(.editedCharacters), !loading else { return }
+        let s = textStorage.mutableString
+        lineTable.update(s, edited: editedRange, delta: delta)
+        let changed = highlighter.edit(text: s, editedRange: editedRange, changeInLength: delta)
+        adjustDiagnostics(editedRange, delta)
+        foldsDidEdit(editedRange, delta: delta)
+        if isCloneView {
+            // A clone's layout manager may still have glyph holes, and touching temporary attributes there
+            // forces glyph generation, which is illegal while the storage is processing an edit. Recolour next turn.
+            freshRange = NSRange(location: 0, length: 0)
+            scheduleVisibleHighlight()
+        } else if changed.length <= 20000 {
+            applyHighlight(changed)
+        } else {
+            applyHighlight(NSIntersectionRange(changed, cachedVisible))
+            freshRange = NSRange(location: 0, length: 0)
+            DispatchQueue.main.async { [weak self] in self?.refreshVisibleHighlight() }
+        }
+        updateGutterWidth()
+    }
+
+    func adjustDiagnostics(_ edited: NSRange, _ delta: Int) {
+        guard !diagItems.isEmpty else { return }
+        let oldLoc = edited.location
+        let oldEnd = edited.location + edited.length - delta
+        var out: [DiagItem] = []
+        out.reserveCapacity(diagItems.count)
+        for var d in diagItems {
+            let e = NSMaxRange(d.range)
+            if e <= oldLoc { out.append(d) }
+            else if d.range.location >= oldEnd { d.range.location += delta; out.append(d) }
+        }
+        diagItems = out
+        syncGutterDiagnostics()
+    }
+
+    // MARK: NSTextViewDelegate
+
+    /// Clones share the primary's undo manager so undo works from either view on the shared storage.
+    public func undoManager(for view: NSTextView) -> UndoManager? {
+        guard let p = primaryEditor, !detached else { return nil }
+        return p.editorTextView.undoManager
+    }
+
+    public func textViewDidChangeSelection(_ notification: Notification) {
+        guard !loading else { return }
+        if !internalSelection && !optionMouse && !applyingMulti && !extraSelections.isEmpty { clearExtraCarets() }
+        foldsSelectionChanged()
+        gutter.needsDisplay = true
+        editorTextView.selectionMoved()
+        completion.selectionChanged()
+        if !suppressDelegate { delegate?.editorSelectionDidChange(self) }
+    }
+
+    /// Called by EditorTextView after any user/programmatic edit through the text system.
+    func textDidChangeByEditing() {
+        revision += 1
+        if !applyingMulti && !extraSelections.isEmpty { clearExtraCarets() }
+        if !suppressDelegate { delegate?.editorTextDidChange(self) }
+        completion.textChanged()
+    }
+}

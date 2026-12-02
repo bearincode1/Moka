@@ -1,0 +1,146 @@
+# IDEm
+
+A lightweight, native macOS IDE for PHP (Laravel and Symfony), JavaScript, HTML and Python, built as an in-house
+replacement for PhpStorm. Written in Swift/AppKit. No JVM, no Electron.
+
+## Install
+
+```sh
+scripts/build-app.sh            # builds dist/IDEm.app and dist/idem
+scripts/build-app.sh --install  # also copies to /Applications and installs the `idem` command
+```
+
+Then open a project with `idem ~/code/my-project`, by dragging a folder onto the welcome screen, or from **File › Open…**.
+
+Optional tools that turn on more intelligence (IDEm shows what's missing in **Settings › Language Servers**):
+
+| Tool | For | Install |
+|---|---|---|
+| Intelephense (default) | PHP completion, navigation, diagnostics | `npm i -g intelephense` |
+| Phpactor (alternative) | PHP, fully open source | `composer global require phpactor/phpactor` |
+| php | `php -l` syntax checks with no server | `brew install php` |
+| ripgrep | fast Find in Project | `brew install ripgrep` |
+| Pyright | Python | `npm i -g pyright` |
+| typescript-language-server | JS/TS | `npm i -g typescript typescript-language-server` |
+
+## Projects and worktrees
+
+- One window per project, with a welcome screen of recent projects. Each project restores its open tabs, cursor
+  positions, expanded folders, panel sizes and terminals.
+- If the project is a git repository, **all of its worktrees live in the same window**. Switch from the branch button in the
+  title bar, from the status bar, or with **⌃⌘T**. Each worktree keeps its own tabs, terminals and language-server state.
+  Terminals keep running in the background, so an AI agent (Claude Code, Codex) keeps working in one worktree while you edit another.
+- **New Worktree… (⌃⌘N)** creates the branch and folder (default `<repo>.worktrees/<branch>`), copies untracked files
+  such as `.env`, and runs your setup command (for example `composer install`) in the new worktree's terminal.
+- The PHP symbol index cache is keyed by file content and shared by all worktrees of a repository, so a new worktree is
+  indexed almost instantly.
+- Compare the current file with the same file in another worktree (**Git › Compare File with Worktree…**).
+- Team defaults live in `.idem/project.json` (setup command, files to copy, excluded folders, disabled plugins).
+
+## Plugins (Settings › Plugins)
+
+Everything beyond plain editing can be switched off, so each developer chooses how much smartness to trade for lightness:
+PHP / Python / JS intelligence (language servers), Project Symbol Index, Laravel & Symfony Navigation, Live Diagnostics,
+Git & Worktrees. The Database and Git tool windows load only when you open them.
+
+## Keyboard (PhpStorm-style, macOS keymap)
+
+| Action | Keys |
+|---|---|
+| Search Everywhere | ⇧⇧ |
+| Go to File / Class / Symbol | ⇧⌘O / ⌘O / ⌥⌘O |
+| File Structure | ⌘F12 |
+| Go to Declaration | ⌘B or ⌘-click |
+| Go to Implementation | ⌥⌘B |
+| Find Usages | ⌥F7 |
+| Back / Forward | ⌘[ / ⌘] |
+| Find / Replace / Find in Project | ⌘F / ⌘R / ⇧⌘F |
+| Go to Line | ⌘L |
+| Completion | ⌃Space |
+| Comment line | ⌘/ |
+| Duplicate / Delete line | ⌘D / ⌘⌫ |
+| Move line | ⌥⇧↑ / ⌥⇧↓ |
+| Terminal / New terminal tab | ⌥F12 / ⌥⌘T |
+| Project tree / Select current file in it | ⌘1 / ⌥⇧1 |
+| Switch / New worktree | ⌃⌘T / ⌃⌘N |
+| Reopen closed tab | ⇧⌘T |
+| Settings | ⌘, |
+
+## Tool windows (status bar, bottom left)
+
+- **Terminal**: tabs per worktree (SwiftTerm), using your login shell.
+- **Find**: Find in Project and Find Usages results.
+- **Problems**: diagnostics for open files.
+- **Git**: commit (stage, unstage, rollback, amend, commit and push), log, branches, pull, push, fetch, stash, and side-by-side diffs.
+- **Debug**: Xdebug frames, variables, watches and evaluate.
+- **Database**: MySQL/MariaDB and ClickHouse. Schema browser, SQL consoles (⌘↩ runs the statement under the cursor),
+  result grid with CSV/JSON/INSERT export, read-only connections, SSH tunnels, passwords in the Keychain, and a
+  "Import from .env" option for Laravel and Symfony settings.
+
+## Run, test, debug
+
+- **Run › Run Current File (⌃R)**, **Run Test at Cursor (⌃⇧R)** with PHPUnit, Pest or pytest, **Rerun (⌃⌘R)**.
+- **Run Anything (⌃⌥⌘R)** lists composer and npm scripts, artisan and bin/console commands, make targets and docker compose.
+- **Xdebug:** click the gutter to set a breakpoint (or ⌘F8), then **Run › Start Listening** or **Debug Current File (⌃D)**.
+  F7, F8, F9 and ⇧F8 step and resume. Path mappings for Docker are read from your compose volumes, and you can edit them in the
+  Debug tool window. php.ini: `xdebug.mode=debug`, `xdebug.start_with_request=trigger`, `xdebug.client_port=9003`.
+- **HTTP Client:** put the cursor inside a request in a `.http` file and press ⌥⇧⌘↩. Variables come from `http-client.env.json`.
+- **Code › Reformat Code (⌥⌘L)** uses the project's own Pint, PHP-CS-Fixer, Prettier, Ruff or Black.
+- **Code › Rename (⇧F6)** uses the language server.
+- **Code › Start Claude Code / Codex in Worktree (⌃⌘C)**, and **Send Selection to AI Agent (⌃⌘K)**, which sends an `@file#L10-20` reference.
+
+## Everyday PhpStorm habits that carry over
+
+Auto-save (on tab, window or app switch, and after 15 s idle; can be turned off), **Local History** (⌥⌘H), **Recent Files** (⌘E),
+**Recent Locations** (⇧⌘E), inline git blame in the status bar, a TODO tool window, and PSR-4-aware new-class templates.
+
+## Development
+
+```sh
+swift build && swift test          # 159 tests
+swift run IDEm ~/code/project      # debug build
+```
+
+`IDEM_AUTOMATION_DIR=/some/dir` turns on a development harness. It reads scripted commands from `<dir>/commands`
+(open, type, key, action, snapshot, eval-state, db, term, worktree) and writes window snapshots and state dumps.
+It is off unless that variable is set. See `Sources/IDEmApp/AutomationHarness.swift`.
+
+## Editor extras
+
+- **Code folding:** click the ▾/▸ markers in the gutter, or use ⌘- (toggle), ⌘⇧- (fold all) and ⌘⇧= (unfold all).
+- **Multiple cursors:** ⌥-click adds a caret, ⌃G adds the next occurrence, ⌃⌘G selects all occurrences, Esc returns to one caret.
+- **Split editor:** ⌥⌘\\ shows the same file in both panes (shared text, separate scroll and folds), ⌘\\ moves the
+  current tab to the other pane, ⇧⌘\\ unsplits, and ⌥⌘` focuses the other pane.
+- **Eloquent-aware completion:** `$user->` offers columns from your migrations, `$fillable`/`$casts`, `@property`, relations
+  and accessors. `User::` offers scopes and builder methods. ⌘B on an attribute jumps to its migration column.
+  Doctrine `findBy(['…'])` completes entity fields.
+- **GitHub/GitLab:** open the current file and line on the remote, copy that link, or create a pull/merge request (Git menu).
+
+## Tests and code review
+
+- **Tests tool window (⌘4):** Run Test at Cursor (⌃⇧R), Run Tests in File (⌃⇧T) and Run All Tests (⌃⌥T) with PHPUnit, Pest or
+  pytest. Results show as a pass/fail tree with timings and failure messages. Double-click jumps to the failing line, and
+  you can rerun all or only the failed tests.
+- **Pull / Merge Requests tool window (⌃⌘P):** GitHub (through `gh`) and GitLab (through `glab`). Filter by Open, Mine,
+  Review requested or Closed. Shows the description, changed files with side-by-side diffs, comments and line comments.
+  Comment, Approve, Merge (merge/squash/rebase), and **Check Out in Worktree**, which opens the PR branch as a new
+  worktree in the same window.
+
+## Xdebug with Docker
+
+`scripts/xdebug-docker/Dockerfile` is a PHP 8.3 image with Xdebug, used by the live test (`IDEM_LIVE_XDEBUG=1 swift test`).
+Your compose volumes are turned into path mappings automatically, and symlinked project folders are handled.
+
+## Known limitations
+
+- Merge-request line comments and some `glab` flags have only been checked against recorded CLI output, not a live GitLab server.
+- The diff view inside the review window opens as a separate window.
+
+## Architecture
+
+See `docs/superpowers/specs/2026-12-01-idem-design.md`. Modules: `IDEmCore`, `IDEmSyntax` (incremental lexers),
+`IDEmEditor` (TextKit editor), `IDEmLSP` (language-server client), `IDEmIndex` (PHP index plus Laravel/Symfony navigator),
+`IDEmGit`, `IDEmGitUI`, `IDEmDatabase`, `IDEmDebug` (Xdebug/DBGp), `IDEmTerminal`, `IDEmApp`.
+
+State lives in `~/Library/Application Support/IDEm` and caches in `~/Library/Caches/IDEm`.
+Nothing is written into your repositories unless you save project settings.

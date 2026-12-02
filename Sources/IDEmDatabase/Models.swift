@@ -1,0 +1,170 @@
+import Foundation
+
+public enum DatabaseKind: String, Codable, CaseIterable, Sendable {
+    case mysql, clickhouse   // MariaDB works via mysql
+
+    public var displayName: String { self == .mysql ? "MySQL / MariaDB" : "ClickHouse" }
+
+    /// Default port for the kind (HTTP(S) port for ClickHouse).
+    public func defaultPort(tls: Bool) -> Int {
+        switch self {
+        case .mysql: return 3306
+        case .clickhouse: return tls ? 8443 : 8123
+        }
+    }
+}
+
+public struct SSHTunnelConfig: Codable, Hashable, Sendable {
+    public var host: String
+    public var port: Int
+    public var user: String
+    public var identityFile: String?
+    public init(host: String = "", port: Int = 22, user: String = "", identityFile: String? = nil) {
+        self.host = host; self.port = port; self.user = user; self.identityFile = identityFile
+    }
+}
+
+public struct ConnectionConfig: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var kind: DatabaseKind
+    public var host: String
+    public var port: Int
+    public var user: String
+    public var database: String?
+    /// mysql: TLS; clickhouse: https.
+    public var useTLS: Bool
+    /// When false, certificates are not verified.
+    public var tlsVerify: Bool
+    public var ssh: SSHTunnelConfig?
+    /// Refuse non-SELECT/SHOW/DESCRIBE/EXPLAIN/WITH statements client-side.
+    public var readOnly: Bool
+    /// e.g. "red" for production.
+    public var color: String?
+
+    public init(id: UUID = UUID(), name: String, kind: DatabaseKind, host: String = "127.0.0.1", port: Int? = nil,
+                user: String = "root", database: String? = nil, useTLS: Bool = false, tlsVerify: Bool = true,
+                ssh: SSHTunnelConfig? = nil, readOnly: Bool = false, color: String? = nil) {
+        self.id = id; self.name = name; self.kind = kind; self.host = host
+        self.port = port ?? kind.defaultPort(tls: useTLS)
+        self.user = user; self.database = database; self.useTLS = useTLS; self.tlsVerify = tlsVerify
+        self.ssh = ssh; self.readOnly = readOnly; self.color = color
+    }
+}
+
+public struct QueryResult: Sendable {
+    public var columns: [String]
+    public var columnTypes: [String]
+    public var rows: [[String?]]
+    public var affectedRows: Int?
+    public var elapsed: TimeInterval
+    public var truncated: Bool
+    public var message: String?
+
+    public init(columns: [String] = [], columnTypes: [String] = [], rows: [[String?]] = [], affectedRows: Int? = nil,
+                elapsed: TimeInterval = 0, truncated: Bool = false, message: String? = nil) {
+        self.columns = columns; self.columnTypes = columnTypes; self.rows = rows
+        self.affectedRows = affectedRows; self.elapsed = elapsed; self.truncated = truncated; self.message = message
+    }
+}
+
+public struct TableInfo: Hashable, Sendable {
+    public enum Kind: String, Sendable { case table, view }
+    public var name: String
+    public var kind: Kind
+    public var engine: String?
+    public var rowsEstimate: Int?
+    public init(name: String, kind: Kind = .table, engine: String? = nil, rowsEstimate: Int? = nil) {
+        self.name = name; self.kind = kind; self.engine = engine; self.rowsEstimate = rowsEstimate
+    }
+}
+
+public struct ColumnInfo: Hashable, Sendable {
+    public var name: String
+    public var type: String
+    public var nullable: Bool
+    /// "PRI", "MUL", "UNI" or nil.
+    public var key: String?
+    public var defaultValue: String?
+    public var comment: String?
+    public init(name: String, type: String, nullable: Bool = true, key: String? = nil, defaultValue: String? = nil, comment: String? = nil) {
+        self.name = name; self.type = type; self.nullable = nullable; self.key = key
+        self.defaultValue = defaultValue; self.comment = comment
+    }
+}
+
+public struct IndexInfo: Hashable, Sendable {
+    public var name: String
+    public var columns: [String]
+    public var unique: Bool
+    public var type: String?
+    public init(name: String, columns: [String], unique: Bool, type: String? = nil) {
+        self.name = name; self.columns = columns; self.unique = unique; self.type = type
+    }
+}
+
+public enum DatabaseError: Error, LocalizedError, Sendable {
+    case message(String)
+    case readOnly(String)
+    case cancelled
+    case notConnected
+
+    public var errorDescription: String? {
+        switch self {
+        case .message(let m): return m
+        case .readOnly(let k): return "Connection is read-only: \(k) statements are not allowed."
+        case .cancelled: return "Query cancelled."
+        case .notConnected: return "Not connected."
+        }
+    }
+}
+
+public protocol DatabaseConnection: AnyObject, Sendable {
+    var config: ConnectionConfig { get }
+    func execute(_ sql: String, maxRows: Int) async throws -> QueryResult
+    /// Like `execute`, but runs in the given database context (nil = connection default / last `USE`).
+    func execute(_ sql: String, maxRows: Int, database: String?) async throws -> QueryResult
+    func databases() async throws -> [String]
+    func tables(in database: String) async throws -> [TableInfo]
+    func columns(of table: String, in database: String) async throws -> [ColumnInfo]
+    func indexes(of table: String, in database: String) async throws -> [IndexInfo]
+    func createStatement(of table: String, in database: String) async throws -> String
+    func cancelCurrentQuery() async
+    func close() async
+}
+
+public enum DatabaseClient {
+    public static func connect(_ config: ConnectionConfig, password: String?) async throws -> DatabaseConnection {
+        var effective = config
+        var tunnel: SSHTunnel?
+        if let ssh = config.ssh, !ssh.host.isEmpty {
+            let t = try await SSHTunnel.open(ssh, remoteHost: config.host, remotePort: config.port)
+            tunnel = t
+            effective.host = "127.0.0.1"
+            effective.port = t.localPort
+        }
+        do {
+            switch config.kind {
+            case .mysql:
+                let c = try await MySQLDriver.connect(effective, original: config, password: password, tunnel: tunnel)
+                return c
+            case .clickhouse:
+                let c = ClickHouseDriver(config: effective, original: config, password: password, tunnel: tunnel)
+                try await c.ping()
+                return c
+            }
+        } catch {
+            tunnel?.close()
+            throw error
+        }
+    }
+}
+
+extension String {
+    /// Quote an identifier with backticks.
+    var sqlIdent: String { "`" + replacingOccurrences(of: "`", with: "``") + "`" }
+    /// Single-quoted SQL string literal.
+    var sqlLiteral: String {
+        "'" + replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
+    }
+}

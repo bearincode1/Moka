@@ -1,0 +1,82 @@
+import AppKit
+import IDEmCore
+import IDEmEditor
+
+/// An open file in a worktree: owns its editor view.
+@MainActor
+final class Document {
+    let path: String
+    let language: Language
+    let editor: CodeEditorView
+    private(set) var isDirty = false
+    var diskModificationDate: Date?
+    /// Content at git HEAD (nil = untracked / not loaded yet). `headLoaded` distinguishes the two.
+    var headContent: String?
+    var headLoaded = false
+    var diagnostics: [Diagnostic] = []
+    var lintDiagnostics: [Diagnostic] = []
+    var serverDiagnostics: [Diagnostic] = []
+    var lspOpened = false
+    var onDirtyChange: (() -> Void)?
+    /// Second view on the same text, shown in the other split pane.
+    var clone: CodeEditorView?
+    var allEditors: [CodeEditorView] { [editor] + (clone.map { [$0] } ?? []) }
+
+    var name: String { (path as NSString).lastPathComponent }
+
+    init(path: String, text: String, settings: AppSettings) {
+        self.path = path
+        let lang = Language.detect(path: path)
+        self.language = (text as NSString).length > 8_000_000 ? .plain : lang
+        self.editor = CodeEditorView(language: self.language, settings: settings)
+        self.editor.text = text
+        self.diskModificationDate = Document.modificationDate(path)
+    }
+
+    var text: String { editor.text }
+
+    func markDirty() {
+        guard !isDirty else { return }
+        isDirty = true
+        onDirtyChange?()
+    }
+
+    func save() throws {
+        try editor.text.write(toFile: path, atomically: true, encoding: .utf8)
+        diskModificationDate = Document.modificationDate(path)
+        isDirty = false
+        onDirtyChange?()
+    }
+
+    /// Reloads from disk if the file changed and the buffer has no unsaved edits. Returns true if reloaded.
+    func reloadFromDiskIfClean() -> Bool {
+        guard !isDirty, let date = Document.modificationDate(path), date != diskModificationDate,
+              let text = Document.read(path) else { return false }
+        diskModificationDate = date
+        if text != editor.text {
+            let sel = editor.selectedRange
+            editor.text = text
+            let len = (text as NSString).length
+            editor.selectedRange = NSRange(location: min(sel.location, len), length: 0)
+            return true
+        }
+        return false
+    }
+
+    func mergeDiagnostics() {
+        diagnostics = serverDiagnostics + lintDiagnostics
+        allEditors.forEach { $0.setDiagnostics(diagnostics) }
+    }
+
+    static func modificationDate(_ path: String) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    }
+
+    /// Reads a text file; nil if it looks binary.
+    static func read(_ path: String) -> String? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        if data.prefix(8000).contains(0) { return nil }
+        if let s = String(data: data, encoding: .utf8) { return s }
+        return String(data: data, encoding: .isoLatin1)
+    }
+}

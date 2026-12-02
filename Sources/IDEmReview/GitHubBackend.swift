@@ -1,0 +1,157 @@
+import Foundation
+
+public struct GitHubBackend: ReviewBackend {
+    public let worktree: String
+    public let runner: CLIRunner
+    public var provider: ReviewProvider { .github }
+    public init(worktree: String, runner: CLIRunner = ShellCLIRunner()) { self.worktree = worktree; self.runner = runner }
+    private var cli: CLIExec { CLIExec(provider: .github, worktree: worktree, runner: runner) }
+
+    static let listFields = "number,title,author,headRefName,baseRefName,state,isDraft,url,updatedAt,reviewDecision,statusCheckRollup"
+    static let viewFields = listFields + ",body,comments,reviews,files"
+
+    // MARK: Argument construction
+    static func listArguments(_ filter: ReviewListFilter) -> [[String]] {
+        let base = ["pr", "list", "--limit", "50", "--json", listFields]
+        switch filter {
+        case .open: return [base + ["--state", "open"]]
+        case .mine: return [base + ["--state", "open", "--author", "@me"]]
+        case .reviewRequested: return [base + ["--state", "open", "--search", "review-requested:@me"]]
+        case .closed: return [base + ["--state", "closed"], base + ["--state", "merged"]]
+        }
+    }
+    static func viewArguments(_ n: Int) -> [String] { ["pr", "view", String(n), "--json", viewFields] }
+    static func diffArguments(_ n: Int) -> [String] { ["pr", "diff", String(n), "--color", "never"] }
+    static func commentArguments(_ n: Int, body: String) -> [String] { ["pr", "comment", String(n), "--body", body] }
+    static func approveArguments(_ n: Int) -> [String] { ["pr", "review", String(n), "--approve"] }
+    static func mergeArguments(_ n: Int, method: MergeMethod) -> [String] { ["pr", "merge", String(n), "--\(method.rawValue)"] }
+    static func checkoutArguments(_ n: Int) -> [String] { ["pr", "checkout", String(n)] }
+    static func reviewCommentsArguments(_ n: Int) -> [String] { ["api", "repos/{owner}/{repo}/pulls/\(n)/comments", "--paginate"] }
+    static func headShaArguments(_ n: Int) -> [String] { ["pr", "view", String(n), "--json", "headRefOid", "-q", ".headRefOid"] }
+    static func lineCommentArguments(_ n: Int, sha: String, path: String, line: Int, body: String) -> [String] {
+        ["api", "-X", "POST", "repos/{owner}/{repo}/pulls/\(n)/comments",
+         "-f", "body=\(body)", "-f", "commit_id=\(sha)", "-f", "path=\(path)", "-F", "line=\(line)", "-f", "side=RIGHT"]
+    }
+
+    // MARK: Parsing
+    static func parseSummary(_ o: [String: Any]) -> PullRequestSummary? {
+        guard let number = (o["number"] as? NSNumber)?.intValue else { return nil }
+        let author = ((o["author"] as? [String: Any])?["login"] as? String) ?? ""
+        let decision: String?
+        switch (o["reviewDecision"] as? String) ?? "" {
+        case "APPROVED": decision = "approved"
+        case "CHANGES_REQUESTED": decision = "changes_requested"
+        case "REVIEW_REQUIRED": decision = "review_required"
+        default: decision = nil
+        }
+        return PullRequestSummary(
+            number: number, title: (o["title"] as? String) ?? "", author: author,
+            sourceBranch: (o["headRefName"] as? String) ?? "", targetBranch: (o["baseRefName"] as? String) ?? "",
+            state: ((o["state"] as? String) ?? "OPEN").lowercased(), isDraft: (o["isDraft"] as? Bool) ?? false,
+            url: (o["url"] as? String) ?? "", updatedAt: ReviewDates.parse(o["updatedAt"] as? String),
+            reviewDecision: decision, checksStatus: checks(o["statusCheckRollup"] as? [[String: Any]]))
+    }
+
+    static func checks(_ rollup: [[String: Any]]?) -> String? {
+        guard let rollup, !rollup.isEmpty else { return nil }
+        var pending = false
+        for c in rollup {
+            let status = (c["status"] as? String)?.uppercased()
+            let conclusion = (c["conclusion"] as? String)?.uppercased() ?? ""
+            let state = (c["state"] as? String)?.uppercased()
+            if let state { // StatusContext
+                if ["FAILURE", "ERROR"].contains(state) { return "failure" }
+                if ["PENDING", "EXPECTED"].contains(state) { pending = true }
+            } else {
+                if ["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"].contains(conclusion) { return "failure" }
+                if let status, status != "COMPLETED" { pending = true }
+            }
+        }
+        return pending ? "pending" : "success"
+    }
+
+    static func parseList(_ json: String) throws -> [PullRequestSummary] {
+        guard let arr = try jsonObject(json) as? [[String: Any]] else { throw ReviewError.parse("expected array") }
+        return arr.compactMap(parseSummary)
+    }
+
+    static func parseDetails(_ json: String) throws -> PullRequestDetails {
+        guard let o = try jsonObject(json) as? [String: Any], let summary = parseSummary(o) else {
+            throw ReviewError.parse("pr view")
+        }
+        var comments: [ReviewComment] = []
+        for c in (o["comments"] as? [[String: Any]]) ?? [] {
+            comments.append(ReviewComment(
+                id: asString(c["id"]) ?? UUID().uuidString,
+                author: ((c["author"] as? [String: Any])?["login"] as? String) ?? "",
+                body: (c["body"] as? String) ?? "", createdAt: ReviewDates.parse(c["createdAt"] as? String)))
+        }
+        for r in (o["reviews"] as? [[String: Any]]) ?? [] {
+            let body = (r["body"] as? String) ?? ""
+            let state = (r["state"] as? String) ?? ""
+            if body.isEmpty && state == "COMMENTED" { continue }
+            let label: String
+            switch state {
+            case "APPROVED": label = "[Approved] "
+            case "CHANGES_REQUESTED": label = "[Changes requested] "
+            default: label = ""
+            }
+            comments.append(ReviewComment(
+                id: asString(r["id"]) ?? UUID().uuidString,
+                author: ((r["author"] as? [String: Any])?["login"] as? String) ?? "",
+                body: label + body, createdAt: ReviewDates.parse((r["submittedAt"] as? String) ?? (r["createdAt"] as? String))))
+        }
+        var files: [ChangedPRFile] = []
+        for f in (o["files"] as? [[String: Any]]) ?? [] {
+            let status: String
+            switch (f["changeType"] as? String)?.uppercased() {
+            case "ADDED": status = "A"
+            case "DELETED": status = "D"
+            case "RENAMED": status = "R"
+            default: status = "M"
+            }
+            files.append(ChangedPRFile(path: (f["path"] as? String) ?? "", status: status,
+                                       additions: (f["additions"] as? NSNumber)?.intValue ?? 0,
+                                       deletions: (f["deletions"] as? NSNumber)?.intValue ?? 0))
+        }
+        return (summary, (o["body"] as? String) ?? "", comments, files)
+    }
+
+    static func parseReviewComments(_ json: String) -> [ReviewComment] {
+        guard let arr = (try? jsonObject(json)) as? [[String: Any]] else { return [] }
+        return arr.map { c in
+            ReviewComment(
+                id: asString(c["id"]) ?? UUID().uuidString,
+                author: ((c["user"] as? [String: Any])?["login"] as? String) ?? "",
+                body: (c["body"] as? String) ?? "", path: c["path"] as? String,
+                line: (c["line"] as? NSNumber)?.intValue ?? (c["original_line"] as? NSNumber)?.intValue,
+                createdAt: ReviewDates.parse(c["created_at"] as? String))
+        }
+    }
+
+    // MARK: ReviewBackend
+    public func list(state: ReviewListFilter) async throws -> [PullRequestSummary] {
+        var all: [PullRequestSummary] = []
+        for args in Self.listArguments(state) { all += try Self.parseList(try await cli.run(args)) }
+        return state == .closed ? all.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) } : all
+    }
+
+    public func details(number: Int) async throws -> PullRequestDetails {
+        var d = try Self.parseDetails(try await cli.run(Self.viewArguments(number)))
+        if let extra = try? await cli.run(Self.reviewCommentsArguments(number)) {
+            d.comments += Self.parseReviewComments(extra)
+        }
+        return d
+    }
+
+    public func diff(number: Int) async throws -> String { try await cli.run(Self.diffArguments(number)) }
+    public func comment(number: Int, body: String) async throws { _ = try await cli.run(Self.commentArguments(number, body: body)) }
+    public func approve(number: Int) async throws { _ = try await cli.run(Self.approveArguments(number)) }
+    public func merge(number: Int, method: MergeMethod) async throws { _ = try await cli.run(Self.mergeArguments(number, method: method)) }
+    public func checkout(number: Int) async throws { _ = try await cli.run(Self.checkoutArguments(number)) }
+
+    public func lineComment(number: Int, path: String, line: Int, body: String) async throws {
+        let sha = try await cli.run(Self.headShaArguments(number)).trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try await cli.run(Self.lineCommentArguments(number, sha: sha, path: path, line: line, body: body))
+    }
+}

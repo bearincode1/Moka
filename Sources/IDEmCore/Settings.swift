@@ -1,0 +1,135 @@
+import Foundation
+
+/// Built-in plugins. Everything that costs CPU/memory beyond plain editing can be switched off.
+public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
+    case phpIntelligence        // PHP language server (Intelephense / Phpactor)
+    case pythonIntelligence     // Python language server (Pyright / pylsp)
+    case jsIntelligence         // typescript-language-server
+    case symbolIndex            // IDEm's own PHP symbol index (Go to Symbol, shared across worktrees)
+    case frameworkNavigation    // Laravel / Symfony awareness (routes, config, services, templates)
+    case diagnostics            // Errors/warnings while typing
+    case gitIntegration         // Branch status, worktrees, gutter changes
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .phpIntelligence: return "PHP Intelligence"
+        case .pythonIntelligence: return "Python Intelligence"
+        case .jsIntelligence: return "JavaScript / TypeScript Intelligence"
+        case .symbolIndex: return "Project Symbol Index"
+        case .frameworkNavigation: return "Laravel & Symfony Navigation"
+        case .diagnostics: return "Live Diagnostics"
+        case .gitIntegration: return "Git & Worktrees"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .phpIntelligence: return "Completion, go to definition, find usages and hover via a PHP language server."
+        case .pythonIntelligence: return "Completion and navigation for Python via Pyright or pylsp."
+        case .jsIntelligence: return "Completion and navigation for JS/TS via typescript-language-server."
+        case .symbolIndex: return "Fast project-wide symbol search. Index is shared between worktrees."
+        case .frameworkNavigation: return "Jump from route(), config(), view(), services and Twig/Blade templates to their source."
+        case .diagnostics: return "Show errors and warnings from language servers and `php -l` as you type."
+        case .gitIntegration: return "Branch indicator, worktree switcher, changed-line markers."
+        }
+    }
+
+    /// Rough cost hint shown in settings.
+    public var cost: String {
+        switch self {
+        case .phpIntelligence, .pythonIntelligence, .jsIntelligence: return "High (separate process, 100–400 MB)"
+        case .symbolIndex: return "Medium (background indexing)"
+        case .frameworkNavigation, .diagnostics: return "Low"
+        case .gitIntegration: return "Low"
+        }
+    }
+
+    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration]
+}
+
+/// Command used to launch a language server.
+public struct LanguageServerCommand: Codable, Hashable, Sendable {
+    public var executable: String
+    public var arguments: [String]
+    public init(executable: String, arguments: [String]) { self.executable = executable; self.arguments = arguments }
+
+    public static let intelephense = LanguageServerCommand(executable: "intelephense", arguments: ["--stdio"])
+    public static let phpactor = LanguageServerCommand(executable: "phpactor", arguments: ["language-server"])
+    public static let pyright = LanguageServerCommand(executable: "pyright-langserver", arguments: ["--stdio"])
+    public static let pylsp = LanguageServerCommand(executable: "pylsp", arguments: [])
+    public static let typescript = LanguageServerCommand(executable: "typescript-language-server", arguments: ["--stdio"])
+}
+
+/// Global, per-user settings. Stored in ~/Library/Application Support/IDEm/settings.json.
+public struct AppSettings: Codable, Equatable, Sendable {
+    public var fontName: String = "SF Mono"
+    public var fontSize: Double = 13
+    public var tabWidth: Int = 4
+    public var insertSpaces: Bool = true
+    public var theme: String = "system"   // system | light | dark
+    public var showMinimapLikeOverview: Bool = false
+    public var enabledPlugins: Set<PluginID> = PluginID.defaultEnabled
+    public var phpServer: LanguageServerCommand = .intelephense
+    public var pythonServer: LanguageServerCommand = .pyright
+    public var jsServer: LanguageServerCommand = .typescript
+    public var intelephenseLicenceKey: String? = nil
+    public var terminalShell: String = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+    public var excludedFolders: [String] = [".git", "node_modules", ".idea", ".idem", "var/cache", "storage/framework", ".DS_Store"]
+    /// PhpStorm-style auto-save: save files when switching tabs/windows or the app loses focus.
+    public var autoSave: Bool = true
+    /// Show git blame for the caret line in the status bar.
+    public var inlineBlame: Bool = true
+
+    public init() {}
+
+    public func isEnabled(_ p: PluginID) -> Bool { enabledPlugins.contains(p) }
+
+    // Tolerant decoding so new fields don't break old settings files.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings.makeDefault()
+        fontName = (try? c.decode(String.self, forKey: .fontName)) ?? d.fontName
+        fontSize = (try? c.decode(Double.self, forKey: .fontSize)) ?? d.fontSize
+        tabWidth = (try? c.decode(Int.self, forKey: .tabWidth)) ?? d.tabWidth
+        insertSpaces = (try? c.decode(Bool.self, forKey: .insertSpaces)) ?? d.insertSpaces
+        theme = (try? c.decode(String.self, forKey: .theme)) ?? d.theme
+        showMinimapLikeOverview = (try? c.decode(Bool.self, forKey: .showMinimapLikeOverview)) ?? d.showMinimapLikeOverview
+        enabledPlugins = (try? c.decode(Set<PluginID>.self, forKey: .enabledPlugins)) ?? d.enabledPlugins
+        phpServer = (try? c.decode(LanguageServerCommand.self, forKey: .phpServer)) ?? d.phpServer
+        pythonServer = (try? c.decode(LanguageServerCommand.self, forKey: .pythonServer)) ?? d.pythonServer
+        jsServer = (try? c.decode(LanguageServerCommand.self, forKey: .jsServer)) ?? d.jsServer
+        intelephenseLicenceKey = try? c.decode(String.self, forKey: .intelephenseLicenceKey)
+        terminalShell = (try? c.decode(String.self, forKey: .terminalShell)) ?? d.terminalShell
+        excludedFolders = (try? c.decode([String].self, forKey: .excludedFolders)) ?? d.excludedFolders
+        autoSave = (try? c.decode(Bool.self, forKey: .autoSave)) ?? d.autoSave
+        inlineBlame = (try? c.decode(Bool.self, forKey: .inlineBlame)) ?? d.inlineBlame
+    }
+    private static func makeDefault() -> AppSettings { AppSettings() }
+}
+
+/// Per-project settings that teams can commit: `<repo>/.idem/project.json`.
+public struct ProjectSettings: Codable, Equatable, Sendable {
+    /// Command run in a fresh worktree after creation (e.g. "composer install").
+    public var worktreeSetupCommand: String? = nil
+    /// Untracked files copied from the main checkout into new worktrees.
+    public var worktreeCopyFiles: [String] = [".env", ".env.local", "auth.json"]
+    /// Where new worktrees are created. Relative paths resolve against the repo's parent folder.
+    public var worktreeDirectory: String? = nil
+    /// Extra excluded folders for this project.
+    public var excludedFolders: [String] = []
+    /// Plugins force-disabled for this project.
+    public var disabledPlugins: Set<PluginID> = []
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        worktreeSetupCommand = try? c.decode(String.self, forKey: .worktreeSetupCommand)
+        worktreeCopyFiles = (try? c.decode([String].self, forKey: .worktreeCopyFiles)) ?? [".env", ".env.local", "auth.json"]
+        worktreeDirectory = try? c.decode(String.self, forKey: .worktreeDirectory)
+        excludedFolders = (try? c.decode([String].self, forKey: .excludedFolders)) ?? []
+        disabledPlugins = (try? c.decode(Set<PluginID>.self, forKey: .disabledPlugins)) ?? []
+    }
+}

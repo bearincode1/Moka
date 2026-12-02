@@ -1,0 +1,348 @@
+import AppKit
+import IDEmCore
+
+/// One SQL console: editor + run controls + results grid + status line.
+@MainActor
+final class ConsoleView: NSView, NSMenuDelegate {
+    let service: DatabaseService
+    private(set) var connectionID: UUID?
+    private(set) var database: String?
+    private var settings: AppSettings
+
+    private let editor: SQLEditorHost
+    private let grid = ResultsGridView()
+    private let connPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let dbPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let runButton = NSButton(title: "Run", target: nil, action: nil)
+    private let runAllButton = NSButton(title: "Run Script", target: nil, action: nil)
+    private let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
+    private let historyButton = NSButton(title: "History", target: nil, action: nil)
+    private let limitField = NSTextField(string: "500")
+    private let statusLabel = NSTextField(labelWithString: "")
+    private let split = NSSplitView()
+    private var runTask: Task<Void, Never>?
+    private var running = false { didSet { runButton.isEnabled = !running; runAllButton.isEnabled = !running; cancelButton.isEnabled = running } }
+    var onTitleChange: ((String) -> Void)?
+
+    var title: String {
+        let name = connectionID.flatMap { service.store.connection(id: $0)?.name } ?? "Console"
+        return database.map { "\(name) · \($0)" } ?? name
+    }
+
+    init(service: DatabaseService, settings: AppSettings, connectionID: UUID?, database: String?, initialSQL: String = "") {
+        self.service = service
+        self.settings = settings
+        self.connectionID = connectionID
+        self.database = database
+        self.editor = ConsoleView.makeEditor(settings: settings)
+        super.init(frame: .zero)
+        setup()
+        editor.sqlText = initialSQL
+        reloadConnections()
+        wireCompletion()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func setup() {
+        runButton.target = self; runButton.action = #selector(runStatement)
+        runButton.keyEquivalent = "\r"; runButton.keyEquivalentModifierMask = [.command]
+        runButton.bezelStyle = .rounded
+        runButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Run"); runButton.imagePosition = .imageLeading
+        runAllButton.target = self; runAllButton.action = #selector(runScript)
+        runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .shift]
+        runAllButton.bezelStyle = .rounded
+        cancelButton.target = self; cancelButton.action = #selector(cancel); cancelButton.bezelStyle = .rounded; cancelButton.isEnabled = false
+        historyButton.bezelStyle = .rounded; historyButton.target = self; historyButton.action = #selector(showHistory(_:))
+        historyButton.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "History"); historyButton.imagePosition = .imageLeading
+        connPopup.target = self; connPopup.action = #selector(connectionChanged)
+        dbPopup.target = self; dbPopup.action = #selector(databaseChanged)
+        limitField.alignment = .right
+        limitField.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        let limitLabel = NSTextField(labelWithString: "Limit")
+        limitLabel.textColor = .secondaryLabelColor
+
+        let header = NSStackView(views: [connPopup, dbPopup, runButton, runAllButton, cancelButton, historyButton, NSView(), limitLabel, limitField])
+        header.orientation = .horizontal
+        header.spacing = 6
+        header.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        header.translatesAutoresizingMaskIntoConstraints = false
+
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.font = .systemFont(ofSize: 11)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        split.isVertical = false
+        split.dividerStyle = .thin
+        split.translatesAutoresizingMaskIntoConstraints = false
+        editor.translatesAutoresizingMaskIntoConstraints = false
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        split.addArrangedSubview(editor)
+        split.addArrangedSubview(grid)
+        editor.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
+        grid.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
+        addSubview(header); addSubview(split); addSubview(statusLabel)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            split.topAnchor.constraint(equalTo: header.bottomAnchor), split.leadingAnchor.constraint(equalTo: leadingAnchor),
+            split.trailingAnchor.constraint(equalTo: trailingAnchor),
+            statusLabel.topAnchor.constraint(equalTo: split.bottomAnchor, constant: 3),
+            statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            statusLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
+        grid.applySettings(settings)
+        setStatus("Ready. ⌘↩ runs the statement under the cursor, ⌘⇧↩ runs the whole script.", error: false)
+    }
+
+    func applySettings(_ s: AppSettings) {
+        settings = s
+        editor.applySettings(s)
+        grid.applySettings(s)
+    }
+
+    func focusEditor() { editor.focusEditor() }
+
+    override func layout() {
+        super.layout()
+        if split.subviews.count == 2, !didSetDivider, bounds.height > 100 {
+            didSetDivider = true
+            split.setPosition(bounds.height * 0.4, ofDividerAt: 0)
+        }
+    }
+    private var didSetDivider = false
+
+    // MARK: Editor factory
+
+    static func makeEditor(settings: AppSettings) -> SQLEditorHost {
+        CodeSQLEditor(settings: settings)
+    }
+
+    // MARK: Connections
+
+    func reloadConnections() {
+        let conns = service.store.connections
+        connPopup.removeAllItems()
+        for c in conns { connPopup.addItem(withTitle: c.name); connPopup.lastItem?.representedObject = c.id }
+        if conns.isEmpty { connPopup.addItem(withTitle: "No connections") }
+        if let id = connectionID, let i = conns.firstIndex(where: { $0.id == id }) { connPopup.selectItem(at: i) }
+        else if let first = conns.first { connectionID = first.id; connPopup.selectItem(at: 0) }
+        else { connectionID = nil }
+        reloadDatabases()
+    }
+
+    func setConnection(_ id: UUID, database: String?) {
+        connectionID = id
+        self.database = database
+        reloadConnections()
+        onTitleChange?(title)
+    }
+
+    func insertText(_ s: String) {
+        let tv = editor.sqlTextView
+        tv.insertText(s, replacementRange: tv.selectedRange())
+    }
+
+    private func reloadDatabases() {
+        dbPopup.removeAllItems()
+        let def = connectionID.flatMap { service.store.connection(id: $0)?.database } ?? ""
+        dbPopup.addItem(withTitle: def.isEmpty ? "(no database)" : def)
+        dbPopup.lastItem?.representedObject = def.isEmpty ? nil : def
+        guard let id = connectionID else { return }
+        let cached = service.schema(for: id).databases
+        for d in cached where d != def { dbPopup.addItem(withTitle: d); dbPopup.lastItem?.representedObject = d }
+        if let db = database, let i = dbPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == db }) { dbPopup.selectItem(at: i) }
+        if cached.isEmpty, service.isConnected(id) { refreshSchema() }
+    }
+
+    func refreshSchema() {
+        guard let id = connectionID, let conn = service.liveConnection(id) else { return }
+        let schema = service.schema(for: id)
+        let db = effectiveDatabase
+        Task { [weak self] in
+            await schema.prefetch(conn, database: db)
+            self?.reloadDatabasesIfNeeded()
+        }
+    }
+
+    private func reloadDatabasesIfNeeded() {
+        guard let id = connectionID else { return }
+        if dbPopup.numberOfItems <= 1, !service.schema(for: id).databases.isEmpty { reloadDatabases() }
+    }
+
+    private var effectiveDatabase: String? {
+        database ?? connectionID.flatMap { service.store.connection(id: $0)?.database }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    @objc private func connectionChanged() {
+        guard let id = connPopup.selectedItem?.representedObject as? UUID else { return }
+        connectionID = id
+        database = nil
+        reloadDatabases()
+        onTitleChange?(title)
+        // Connect eagerly so databases / completion become available.
+        Task { [weak self] in
+            do { _ = try await self?.service.connection(for: id); self?.refreshSchema() }
+            catch { self?.setStatus(error.localizedDescription, error: true) }
+        }
+    }
+
+    @objc private func databaseChanged() {
+        database = dbPopup.selectedItem?.representedObject as? String
+        onTitleChange?(title)
+        refreshSchema()
+    }
+
+    // MARK: Running
+
+    private var rowLimit: Int {
+        let v = Int(limitField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 500
+        return max(1, min(v, 1_000_000))
+    }
+
+    @objc private func runStatement() { run(script: false) }
+    @objc private func runScript() { run(script: true) }
+
+    @objc private func cancel() {
+        guard let id = connectionID, let conn = service.liveConnection(id) else { return }
+        setStatus("Cancelling…", error: false)
+        Task { await conn.cancelCurrentQuery() }
+    }
+
+    func run(script: Bool) {
+        guard !running else { return }
+        guard let id = connectionID, let cfg = service.store.connection(id: id) else {
+            setStatus("Select a connection first.", error: true); return
+        }
+        let text = editor.sqlText as NSString
+        let sel = editor.sqlSelection
+        let sql: String
+        if script { sql = text as String }
+        else if sel.length > 0 { sql = text.substring(with: sel) }
+        else { sql = SQLText.statement(at: sel.location, in: text as String) ?? "" }
+        let statements = SQLText.split(sql)
+        guard !statements.isEmpty else { setStatus("Nothing to run.", error: true); return }
+        if cfg.readOnly, let bad = statements.first(where: { !SQLText.isReadOnly($0) }) {
+            setStatus("Connection \"\(cfg.name)\" is read-only; refusing \(SQLText.firstKeyword(bad)?.uppercased() ?? "statement").", error: true)
+            return
+        }
+        let limit = rowLimit
+        let db = effectiveDatabase
+        running = true
+        setStatus("Running…", error: false)
+        runTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.running = false }
+            if let unsafe = statements.first(where: { SQLText.isUnsafeWrite($0) }) {
+                let ok = await self.confirmUnsafe(unsafe)
+                if !ok { self.setStatus("Cancelled.", error: false); return }
+            }
+            let started = Date()
+            do {
+                let conn = try await self.service.connection(for: id)
+                let r = try await conn.execute(sql, maxRows: limit, database: db)
+                self.grid.tableNameHint = SQLText.tableName(in: statements.last ?? "") ?? "table_name"
+                self.grid.show(r)
+                self.showStatus(r)
+                self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: r.elapsed), for: id)
+                if !self.service.schema(for: id).databases.isEmpty || true { self.refreshSchema() }
+            } catch {
+                let msg = error.localizedDescription
+                self.setStatus(msg, error: true)
+                self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: Date().timeIntervalSince(started), failed: true), for: id)
+            }
+        }
+    }
+
+    private func confirmUnsafe(_ stmt: String) async -> Bool {
+        await withCheckedContinuation { cont in
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Statement has no WHERE clause"
+            let first = stmt.split(whereSeparator: \.isNewline).first.map(String.init) ?? stmt
+            alert.informativeText = "\(first.prefix(160))\n\nThis will affect every row of the table. Run it anyway?"
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Run Anyway")
+            if let w = window {
+                alert.beginSheetModal(for: w) { cont.resume(returning: $0 == .alertSecondButtonReturn) }
+            } else {
+                cont.resume(returning: alert.runModal() == .alertSecondButtonReturn)
+            }
+        }
+    }
+
+    private func showStatus(_ r: QueryResult) {
+        let ms = Int((r.elapsed * 1000).rounded())
+        var parts: [String] = []
+        if !r.columns.isEmpty {
+            parts.append("\(r.rows.count) row\(r.rows.count == 1 ? "" : "s")")
+            if r.truncated { parts.append("truncated (limit \(rowLimit))") }
+        } else if let a = r.affectedRows {
+            parts.append("\(a) row\(a == 1 ? "" : "s") affected")
+        } else { parts.append("OK") }
+        parts.append("\(ms) ms")
+        if let m = r.message, m != "OK" { parts.append(m) }
+        setStatus(parts.joined(separator: " · "), error: false)
+    }
+
+    private func setStatus(_ s: String, error: Bool) {
+        statusLabel.stringValue = s
+        statusLabel.textColor = error ? .systemRed : .secondaryLabelColor
+        statusLabel.toolTip = s
+    }
+
+    // MARK: History
+
+    @objc private func showHistory(_ sender: NSButton) {
+        let menu = NSMenu()
+        menu.delegate = self
+        if let id = connectionID {
+            let hist = service.store.history(for: id)
+            if hist.isEmpty { menu.addItem(withTitle: "No history", action: nil, keyEquivalent: "").isEnabled = false }
+            for h in hist.prefix(50) {
+                let oneLine = h.sql.split(whereSeparator: \.isNewline).joined(separator: " ")
+                let item = NSMenuItem(title: String(oneLine.prefix(90)), action: #selector(pickHistory(_:)), keyEquivalent: "")
+                item.target = self; item.representedObject = h.sql
+                if h.failed { item.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "failed") }
+                item.toolTip = h.sql
+                menu.addItem(item)
+            }
+            if !hist.isEmpty {
+                menu.addItem(.separator())
+                let clear = NSMenuItem(title: "Clear History", action: #selector(clearHistory), keyEquivalent: "")
+                clear.target = self; menu.addItem(clear)
+            }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+    }
+
+    @objc private func pickHistory(_ item: NSMenuItem) {
+        guard let sql = item.representedObject as? String else { return }
+        insertText(sql)
+        focusEditor()
+    }
+
+    @objc private func clearHistory() { if let id = connectionID { service.store.clearHistory(for: id) } }
+
+    // MARK: Completion
+
+    private func wireCompletion() {
+        editor.completionSource = { [weak self] text, cursor, explicit, done in
+            guard let self, let id = self.connectionID else { done([]); return }
+            let schema = self.service.schema(for: id)
+            let db = self.effectiveDatabase
+            let live = self.service.liveConnection(id)
+            Task { @MainActor in
+                if let live {
+                    await schema.prefetch(live, database: db)
+                    if let db {
+                        let refs = SQLCompleter.referencedTables(text: text, cursor: cursor, tables: schema.tables(in: db))
+                        await schema.prefetch(live, database: db, referencing: Array(Set(refs.values)))
+                    }
+                }
+                done(SQLCompleter.completions(text: text, cursor: cursor, schema: schema, database: db).items)
+            }
+        }
+    }
+}

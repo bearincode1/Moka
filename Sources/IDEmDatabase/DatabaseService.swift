@@ -1,0 +1,48 @@
+import Foundation
+
+/// Owns live connections and schema caches for a panel; shared by the tree and consoles.
+@MainActor
+final class DatabaseService {
+    let store: ConnectionStore
+    private var live: [UUID: DatabaseConnection] = [:]
+    private var connecting: [UUID: Task<DatabaseConnection, Error>] = [:]
+    private var schemas: [UUID: SchemaCache] = [:]
+    /// Fired after connect / disconnect (UI refresh).
+    var onStateChange: ((UUID) -> Void)?
+
+    init(store: ConnectionStore) { self.store = store }
+
+    func isConnected(_ id: UUID) -> Bool { live[id] != nil }
+    func liveConnection(_ id: UUID) -> DatabaseConnection? { live[id] }
+
+    func schema(for id: UUID) -> SchemaCache {
+        if let s = schemas[id] { return s }
+        let s = SchemaCache(); schemas[id] = s; return s
+    }
+
+    func connection(for id: UUID) async throws -> DatabaseConnection {
+        if let c = live[id] { return c }
+        if let t = connecting[id] { return try await t.value }
+        guard let config = store.connection(id: id) else { throw DatabaseError.message("Connection no longer exists.") }
+        let password = PasswordStore.load(for: id)
+        let task = Task { try await DatabaseClient.connect(config, password: password) }
+        connecting[id] = task
+        defer { connecting[id] = nil }
+        let c = try await task.value
+        live[id] = c
+        onStateChange?(id)
+        return c
+    }
+
+    func disconnect(_ id: UUID) async {
+        connecting[id]?.cancel()
+        if let c = live.removeValue(forKey: id) { await c.close() }
+        schemas[id]?.clear()
+        onStateChange?(id)
+    }
+
+    func shutdown() async {
+        let all = live; live = [:]
+        for (_, c) in all { await c.close() }
+    }
+}

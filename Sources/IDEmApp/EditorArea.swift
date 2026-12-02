@@ -1,0 +1,258 @@
+import AppKit
+import IDEmCore
+
+/// A single tab in the tab bar.
+@MainActor
+final class TabItemView: NSView {
+    let path: String
+    var onSelect: (() -> Void)?
+    var onClose: (() -> Void)?
+    var onContext: ((NSEvent) -> Void)?
+    private let label = NSTextField(labelWithString: "")
+    private let close = NSButton()
+    private let dirtyDot = NSView()
+    var isActive = false { didSet { needsDisplay = true; label.textColor = isActive ? .labelColor : .secondaryLabelColor } }
+    var isDirty = false { didSet { dirtyDot.isHidden = !isDirty } }
+    private var tracking: NSTrackingArea?
+    private var hovering = false { didSet { close.alphaValue = (hovering || isActive) ? 1 : 0.0 } }
+
+    init(path: String, title: String) {
+        self.path = path
+        super.init(frame: .zero)
+        label.stringValue = title
+        label.font = .systemFont(ofSize: 12)
+        label.lineBreakMode = .byTruncatingMiddle
+        label.toolTip = path
+        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        close.isBordered = false
+        close.target = self
+        close.action = #selector(closeTapped)
+        close.alphaValue = 0
+        dirtyDot.wantsLayer = true
+        dirtyDot.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        dirtyDot.layer?.cornerRadius = 3
+        dirtyDot.isHidden = true
+        for v in [label, close, dirtyDot] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        let icon = NSImageView()
+        icon.image = Self.icon(for: path)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(icon)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 30),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 14),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.widthAnchor.constraint(lessThanOrEqualToConstant: 200),
+            dirtyDot.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 5),
+            dirtyDot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            dirtyDot.widthAnchor.constraint(equalToConstant: 6), dirtyDot.heightAnchor.constraint(equalToConstant: 6),
+            close.leadingAnchor.constraint(equalTo: dirtyDot.trailingAnchor, constant: 4),
+            close.centerYAnchor.constraint(equalTo: centerYAnchor),
+            close.widthAnchor.constraint(equalToConstant: 14),
+            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    static func icon(for path: String) -> NSImage? {
+        let (symbol, color): (String, NSColor) = {
+            switch Language.detect(path: path) {
+            case .php: return ("p.square.fill", .systemIndigo)
+            case .blade, .twig, .html: return ("chevron.left.forwardslash.chevron.right", .systemOrange)
+            case .javascript: return ("j.square.fill", .systemYellow)
+            case .typescript: return ("t.square.fill", .systemBlue)
+            case .python: return ("p.circle.fill", .systemTeal)
+            case .css: return ("number.square.fill", .systemPurple)
+            case .sql: return ("cylinder", .systemGray)
+            default: return ("doc", .secondaryLabelColor)
+            }
+        }()
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .regular).applying(.init(paletteColors: [color])))
+    }
+
+    @objc private func closeTapped() { onClose?() }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.buttonNumber == 2 { onClose?(); return }
+        onSelect?()
+    }
+    override func otherMouseDown(with event: NSEvent) { onClose?() }
+    override func rightMouseDown(with event: NSEvent) { onContext?(event) }
+
+    override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isActive {
+            NSColor.controlBackgroundColor.setFill()
+            bounds.fill()
+            NSColor.controlAccentColor.setFill()
+            NSRect(x: 0, y: 0, width: bounds.width, height: 2).fill()
+        }
+        NSColor.separatorColor.setFill()
+        NSRect(x: bounds.width - 1, y: 6, width: 1, height: bounds.height - 12).fill()
+    }
+}
+
+/// Tab strip + editor container + empty state.
+@MainActor
+final class EditorArea: NSView {
+    var onSelect: ((Int) -> Void)?
+    var onClose: ((Int) -> Void)?
+    var onCloseOthers: ((Int) -> Void)?
+    var onCloseAll: (() -> Void)?
+    var onReveal: ((Int) -> Void)?
+
+    private let tabScroll = NSScrollView()
+    private let tabStack = NSStackView()
+    private let container = NSView()
+    private let emptyState = NSStackView()
+    private var tabs: [TabItemView] = []
+    private let doc = FlippedView()
+    private var current: NSView?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        tabStack.orientation = .horizontal
+        tabStack.spacing = 0
+        tabStack.translatesAutoresizingMaskIntoConstraints = true
+        doc.translatesAutoresizingMaskIntoConstraints = true
+        doc.addSubview(tabStack)
+        tabScroll.documentView = doc
+        tabScroll.hasHorizontalScroller = false
+        tabScroll.drawsBackground = true
+        tabScroll.backgroundColor = .windowBackgroundColor
+        tabScroll.horizontalScrollElasticity = .allowed
+        tabScroll.verticalScrollElasticity = .none
+        tabScroll.translatesAutoresizingMaskIntoConstraints = false
+        container.translatesAutoresizingMaskIntoConstraints = false
+        let sep = NSBox(); sep.boxType = .separator; sep.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tabScroll); addSubview(sep); addSubview(container)
+
+        emptyState.orientation = .vertical
+        emptyState.alignment = .centerX
+        emptyState.spacing = 8
+        emptyState.translatesAutoresizingMaskIntoConstraints = false
+        for (t, k) in [("Search Everywhere", "Double ⇧"), ("Go to File", "⇧⌘O"), ("Go to Class", "⌘O"),
+                       ("Find in Project", "⇧⌘F"), ("Switch Worktree", "⌃⌘T"), ("Terminal", "⌥F12")] {
+            let l = NSTextField(labelWithString: "\(t)   \(k)")
+            l.font = .systemFont(ofSize: 13)
+            l.textColor = .tertiaryLabelColor
+            emptyState.addArrangedSubview(l)
+        }
+        container.addSubview(emptyState)
+
+        NSLayoutConstraint.activate([
+            tabScroll.topAnchor.constraint(equalTo: topAnchor),
+            tabScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tabScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            tabScroll.heightAnchor.constraint(equalToConstant: 30),
+            sep.topAnchor.constraint(equalTo: tabScroll.bottomAnchor),
+            sep.leadingAnchor.constraint(equalTo: leadingAnchor),
+            sep.trailingAnchor.constraint(equalTo: trailingAnchor),
+            container.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            container.leadingAnchor.constraint(equalTo: leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: trailingAnchor),
+            container.bottomAnchor.constraint(equalTo: bottomAnchor),
+            emptyState.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            emptyState.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Rebuilds the tab strip from the documents and shows the active one.
+    func show(documents: [Document], active: Int, editorFor: (Document) -> NSView = { $0.editor }) {
+        tabStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        tabs = []
+        for (i, d) in documents.enumerated() {
+            let t = TabItemView(path: d.path, title: disambiguatedName(d, in: documents))
+            t.isActive = i == active
+            t.isDirty = d.isDirty
+            t.onSelect = { [weak self] in self?.onSelect?(i) }
+            t.onClose = { [weak self] in self?.onClose?(i) }
+            t.onContext = { [weak self, weak t] event in
+                guard let self, let t else { return }
+                let m = NSMenu()
+                m.addItem(ClosureMenuItem("Close") { self.onClose?(i) })
+                m.addItem(ClosureMenuItem("Close Others") { self.onCloseOthers?(i) })
+                m.addItem(ClosureMenuItem("Close All") { self.onCloseAll?() })
+                m.addItem(.separator())
+                m.addItem(ClosureMenuItem("Select in Project Tree") { self.onReveal?(i) })
+                m.addItem(ClosureMenuItem("Copy Path") {
+                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(d.path, forType: .string)
+                })
+                m.addItem(ClosureMenuItem("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: d.path)])
+                })
+                NSMenu.popUpContextMenu(m, with: event, for: t)
+            }
+            tabStack.addArrangedSubview(t)
+            tabs.append(t)
+        }
+        let next: NSView? = documents.indices.contains(active) ? editorFor(documents[active]) : nil
+        if next !== current {
+            current?.removeFromSuperview()
+            if let next {
+                next.translatesAutoresizingMaskIntoConstraints = false
+                container.addSubview(next)
+                NSLayoutConstraint.activate([
+                    next.topAnchor.constraint(equalTo: container.topAnchor),
+                    next.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                    next.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                    next.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+                ])
+            }
+            current = next
+        }
+        emptyState.isHidden = next != nil
+        layoutTabs()
+        if tabs.indices.contains(active) {
+            tabs[active].scrollToVisible(tabs[active].bounds)
+        }
+    }
+
+    private func layoutTabs() {
+        let size = tabStack.fittingSize
+        tabStack.frame = NSRect(x: 0, y: 0, width: size.width, height: 30)
+        doc.frame = NSRect(x: 0, y: 0, width: max(size.width, tabScroll.contentSize.width), height: 30)
+    }
+
+    override func layout() {
+        super.layout()
+        layoutTabs()
+    }
+
+    func updateDirty(documents: [Document]) {
+        for (t, d) in zip(tabs, documents) { t.isDirty = d.isDirty }
+    }
+
+    /// "index.php — users" when several tabs share a name.
+    private func disambiguatedName(_ d: Document, in all: [Document]) -> String {
+        let same = all.filter { $0.name == d.name }
+        guard same.count > 1 else { return d.name }
+        return "\(d.name) — \(((d.path as NSString).deletingLastPathComponent as NSString).lastPathComponent)"
+    }
+}
+
+final class FlippedView: NSView { override var isFlipped: Bool { true } }
+
+/// NSMenuItem that runs a closure.
+final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+    init(_ title: String, key: String = "", _ handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(fire), keyEquivalent: key)
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+    @objc private func fire() { handler() }
+}

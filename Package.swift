@@ -1,0 +1,41 @@
+// swift-tools-version:5.10
+import PackageDescription
+
+let package = Package(
+    name: "IDEm",
+    platforms: [.macOS(.v14)],
+    products: [
+        .executable(name: "IDEm", targets: ["IDEmApp"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.2.0"),
+        .package(url: "https://github.com/vapor/mysql-nio.git", from: "1.7.0"),
+    ],
+    targets: [
+        .target(name: "IDEmCore"),
+        .target(name: "IDEmSyntax", dependencies: ["IDEmCore"]),
+        .target(name: "IDEmEditor", dependencies: ["IDEmSyntax", "IDEmCore"]),
+        .target(name: "IDEmLSP", dependencies: ["IDEmCore"]),
+        .target(name: "IDEmIndex", dependencies: ["IDEmCore"]),
+        .target(name: "IDEmGit", dependencies: ["IDEmCore"]),
+        .target(name: "IDEmDatabase", dependencies: ["IDEmCore", "IDEmEditor", .product(name: "MySQLNIO", package: "mysql-nio")]),
+        .target(name: "IDEmGitUI", dependencies: ["IDEmCore", "IDEmGit", "IDEmEditor", "IDEmSyntax"]),
+        .target(name: "IDEmDebug", dependencies: ["IDEmCore"]),
+        .target(name: "IDEmReview", dependencies: ["IDEmCore", "IDEmGit", "IDEmGitUI"]),
+        .target(name: "IDEmTerminal", dependencies: [.product(name: "SwiftTerm", package: "SwiftTerm")]),
+        .executableTarget(
+            name: "IDEmApp",
+            dependencies: ["IDEmCore", "IDEmSyntax", "IDEmEditor", "IDEmLSP", "IDEmIndex", "IDEmGit", "IDEmTerminal", "IDEmDatabase", "IDEmGitUI", "IDEmDebug", "IDEmReview"]
+        ),
+        .testTarget(name: "IDEmCoreTests", dependencies: ["IDEmCore"]),
+        .testTarget(name: "IDEmSyntaxTests", dependencies: ["IDEmSyntax", "IDEmEditor", "IDEmCore"]),
+        .testTarget(name: "IDEmIndexTests", dependencies: ["IDEmIndex"]),
+        .testTarget(name: "IDEmGitTests", dependencies: ["IDEmGit"]),
+        .testTarget(name: "IDEmLSPTests", dependencies: ["IDEmLSP"]),
+        .testTarget(name: "IDEmAppTests", dependencies: ["IDEmApp"]),
+        .testTarget(name: "IDEmReviewTests", dependencies: ["IDEmReview"]),
+        .testTarget(name: "IDEmDebugTests", dependencies: ["IDEmDebug"]),
+        .testTarget(name: "IDEmGitUITests", dependencies: ["IDEmGitUI"]),
+        .testTarget(name: "IDEmDatabaseTests", dependencies: ["IDEmDatabase"]),
+    ]
+)

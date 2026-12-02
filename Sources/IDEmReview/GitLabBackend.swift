@@ -1,0 +1,165 @@
+import Foundation
+
+public struct GitLabBackend: ReviewBackend {
+    public let worktree: String
+    public let runner: CLIRunner
+    public var provider: ReviewProvider { .gitlab }
+    public init(worktree: String, runner: CLIRunner = ShellCLIRunner()) { self.worktree = worktree; self.runner = runner }
+    private var cli: CLIExec { CLIExec(provider: .gitlab, worktree: worktree, runner: runner) }
+
+    // MARK: Argument construction
+    static func listArguments(_ filter: ReviewListFilter, username: String?) -> [[String]] {
+        let base = ["mr", "list", "-F", "json", "--per-page", "50"]
+        switch filter {
+        case .open: return [base]
+        case .mine: return [base + ["--author", username ?? "@me"]]
+        case .reviewRequested: return [base + ["--reviewer", username ?? "@me"]]
+        case .closed: return [base + ["--closed"], base + ["--merged"]]
+        }
+    }
+    static let userArguments = ["api", "user"]
+    static func viewArguments(_ n: Int) -> [String] { ["mr", "view", String(n), "-F", "json"] }
+    static func notesArguments(_ n: Int) -> [String] { ["api", "projects/:id/merge_requests/\(n)/notes?per_page=100&sort=asc"] }
+    static func diffArguments(_ n: Int) -> [String] { ["mr", "diff", String(n), "--raw"] }
+    static func commentArguments(_ n: Int, body: String) -> [String] { ["mr", "note", String(n), "-m", body] }
+    static func approveArguments(_ n: Int) -> [String] { ["mr", "approve", String(n)] }
+    static func mergeArguments(_ n: Int, method: MergeMethod) -> [String] {
+        var a = ["mr", "merge", String(n), "--yes"]
+        switch method {
+        case .merge: break
+        case .squash: a.append("--squash")
+        case .rebase: a.append("--rebase")
+        }
+        return a
+    }
+    static func checkoutArguments(_ n: Int) -> [String] { ["mr", "checkout", String(n)] }
+    static func lineCommentArguments(_ n: Int, base: String, start: String, head: String,
+                                     path: String, line: Int, body: String) -> [String] {
+        ["api", "-X", "POST", "projects/:id/merge_requests/\(n)/discussions",
+         "-f", "body=\(body)", "-f", "position[position_type]=text",
+         "-f", "position[base_sha]=\(base)", "-f", "position[start_sha]=\(start)", "-f", "position[head_sha]=\(head)",
+         "-f", "position[old_path]=\(path)", "-f", "position[new_path]=\(path)", "-F", "position[new_line]=\(line)"]
+    }
+
+    // MARK: Parsing
+    static func parseSummary(_ o: [String: Any]) -> PullRequestSummary? {
+        guard let number = (o["iid"] as? NSNumber)?.intValue else { return nil }
+        let a = o["author"] as? [String: Any]
+        let author = (a?["username"] as? String) ?? (a?["name"] as? String) ?? ""
+        var state = ((o["state"] as? String) ?? "opened").lowercased()
+        if state == "opened" { state = "open" }
+        let pipeline = (o["head_pipeline"] as? [String: Any]) ?? (o["pipeline"] as? [String: Any])
+        let draft = (o["draft"] as? Bool) ?? (o["work_in_progress"] as? Bool) ?? false
+        var decision: String? = nil
+        if (o["approved"] as? Bool) == true { decision = "approved" }
+        else if let by = o["approved_by"] as? [Any], !by.isEmpty { decision = "approved" }
+        return PullRequestSummary(
+            number: number, title: (o["title"] as? String) ?? "", author: author,
+            sourceBranch: (o["source_branch"] as? String) ?? "", targetBranch: (o["target_branch"] as? String) ?? "",
+            state: state, isDraft: draft, url: (o["web_url"] as? String) ?? "",
+            updatedAt: ReviewDates.parse(o["updated_at"] as? String),
+            reviewDecision: decision, checksStatus: pipelineStatus(pipeline?["status"] as? String))
+    }
+
+    static func pipelineStatus(_ s: String?) -> String? {
+        guard let s else { return nil }
+        switch s {
+        case "success": return "success"
+        case "failed", "canceled", "cancelled": return "failure"
+        case "skipped", "manual": return nil
+        default: return "pending"   // running, pending, created, waiting_for_resource, preparing...
+        }
+    }
+
+    static func parseList(_ json: String) throws -> [PullRequestSummary] {
+        let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "null" { return [] }
+        guard let arr = try jsonObject(trimmed) as? [[String: Any]] else { throw ReviewError.parse("expected array") }
+        return arr.compactMap(parseSummary)
+    }
+
+    static func parseNotes(_ json: String) -> [ReviewComment] {
+        guard let arr = (try? jsonObject(json)) as? [[String: Any]] else { return [] }
+        return arr.compactMap { n in
+            if (n["system"] as? Bool) == true { return nil }
+            let pos = n["position"] as? [String: Any]
+            return ReviewComment(
+                id: asString(n["id"]) ?? UUID().uuidString,
+                author: ((n["author"] as? [String: Any])?["username"] as? String) ?? "",
+                body: (n["body"] as? String) ?? "",
+                path: (pos?["new_path"] as? String) ?? (pos?["old_path"] as? String),
+                line: (pos?["new_line"] as? NSNumber)?.intValue ?? (pos?["old_line"] as? NSNumber)?.intValue,
+                createdAt: ReviewDates.parse(n["created_at"] as? String),
+                isResolved: n["resolvable"] as? Bool == true ? (n["resolved"] as? Bool) : nil)
+        }
+    }
+
+    static func parseDetails(viewJSON: String, notesJSON: String, diff: String) throws -> PullRequestDetails {
+        guard let o = try jsonObject(viewJSON) as? [String: Any], let s = parseSummary(o) else {
+            throw ReviewError.parse("mr view")
+        }
+        return (s, (o["description"] as? String) ?? "", parseNotes(notesJSON), UnifiedDiff.files(diff))
+    }
+
+    // MARK: ReviewBackend
+    public func list(state: ReviewListFilter) async throws -> [PullRequestSummary] {
+        var username: String? = nil
+        if state == .mine || state == .reviewRequested {
+            if let u = try? await cli.run(Self.userArguments),
+               let o = (try? jsonObject(u)) as? [String: Any] { username = o["username"] as? String }
+        }
+        var all: [PullRequestSummary] = []
+        for args in Self.listArguments(state, username: username) { all += try Self.parseList(try await cli.run(args)) }
+        return state == .closed ? all.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) } : all
+    }
+
+    public func details(number: Int) async throws -> PullRequestDetails {
+        let view = try await cli.run(Self.viewArguments(number))
+        let notes = (try? await cli.run(Self.notesArguments(number))) ?? "[]"
+        let diff = (try? await cli.run(Self.diffArguments(number))) ?? ""
+        return try Self.parseDetails(viewJSON: view, notesJSON: notes, diff: diff)
+    }
+
+    public func diff(number: Int) async throws -> String { try await cli.run(Self.diffArguments(number)) }
+    public func comment(number: Int, body: String) async throws { _ = try await cli.run(Self.commentArguments(number, body: body)) }
+    public func approve(number: Int) async throws { _ = try await cli.run(Self.approveArguments(number)) }
+    public func merge(number: Int, method: MergeMethod) async throws { _ = try await cli.run(Self.mergeArguments(number, method: method)) }
+    public func checkout(number: Int) async throws { _ = try await cli.run(Self.checkoutArguments(number)) }
+
+    public func lineComment(number: Int, path: String, line: Int, body: String) async throws {
+        let view = try await cli.run(Self.viewArguments(number))
+        guard let o = try jsonObject(view) as? [String: Any], let refs = o["diff_refs"] as? [String: Any],
+              let base = refs["base_sha"] as? String, let head = refs["head_sha"] as? String else {
+            throw ReviewError.failed("Merge request has no diff refs; cannot place a line comment.")
+        }
+        let start = (refs["start_sha"] as? String) ?? base
+        _ = try await cli.run(Self.lineCommentArguments(number, base: base, start: start, head: head,
+                                                        path: path, line: line, body: body))
+    }
+}
+
+public enum ReviewBackendFactory {
+    /// Detects the hosting provider from `origin` and returns the matching backend (nil when unknown).
+    public static func detect(worktree: String) async -> ReviewBackend? {
+        await detect(worktree: worktree, runner: ShellCLIRunner())
+    }
+
+    public static func detect(worktree: String, runner: CLIRunner) async -> ReviewBackend? {
+        guard let r = try? await runner.run("git", ["remote", "get-url", "origin"], cwd: worktree), r.succeeded else { return nil }
+        let url = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        var provider = ReviewProvider.detect(remoteURL: url)
+        if provider == nil, let host = ReviewProvider.host(ofRemote: url) {
+            // Self-hosted: ask the CLIs which one is configured for this host.
+            if let g = try? await runner.run("glab", ["auth", "status", "--hostname", host], cwd: worktree), g.succeeded {
+                provider = .gitlab
+            } else if let g = try? await runner.run("gh", ["auth", "status", "--hostname", host], cwd: worktree), g.succeeded {
+                provider = .github
+            }
+        }
+        switch provider {
+        case .github: return GitHubBackend(worktree: worktree, runner: runner)
+        case .gitlab: return GitLabBackend(worktree: worktree, runner: runner)
+        case nil: return nil
+        }
+    }
+}

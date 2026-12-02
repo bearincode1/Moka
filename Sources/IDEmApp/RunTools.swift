@@ -1,0 +1,302 @@
+import AppKit
+import IDEmCore
+import IDEmLSP
+
+/// Run configurations, test runner, formatter, rename, AI agents — all executed in the worktree's terminal
+/// so output is live and interactive, like PhpStorm's Run tool window.
+extension ProjectWindowController {
+
+    // MARK: Run
+
+    @objc func runCurrentFile(_ sender: Any?) {
+        guard let doc = current.activeDocument else { return }
+        if doc.isDirty { save(doc) }
+        let rel = shellQuote(relativePath(doc.path))
+        let cmd: String?
+        switch doc.language {
+        case .php where isTestFile(doc):
+            runTestsWithResults(file: doc.path, filter: nil, python: false); return
+        case .php:
+            cmd = "php \(rel)"
+        case .python:
+            cmd = isTestFile(doc) && Shell.which("pytest") != nil ? "pytest \(rel)" : "python3 \(rel)"
+        case .javascript: cmd = "node \(rel)"
+        case .typescript: cmd = "npx tsx \(rel)"
+        case .shell: cmd = "sh \(rel)"
+        case .html: NSWorkspace.shared.open(URL(fileURLWithPath: doc.path)); cmd = nil
+        default: cmd = nil
+        }
+        guard let cmd else { NSSound.beep(); return }
+        runInTerminal(cmd, label: "Run \(doc.name)")
+    }
+
+    @objc func runTestAtCursor(_ sender: Any?) {
+        guard let doc = current.activeDocument else { return }
+        if doc.isDirty { save(doc) }
+        switch doc.language {
+        case .php: runTestsWithResults(file: doc.path, filter: enclosingFunctionName(doc), python: false)
+        case .python: runTestsWithResults(file: doc.path, filter: enclosingFunctionName(doc), python: true)
+        default: runCurrentFile(sender)
+        }
+    }
+
+    @objc func runTestFile(_ sender: Any?) {
+        guard let doc = current.activeDocument else { return }
+        if doc.isDirty { save(doc) }
+        runTestsWithResults(file: doc.path, filter: nil, python: doc.language == .python)
+    }
+
+    @objc func runAllTests(_ sender: Any?) {
+        let root = current.path
+        let fm = FileManager.default
+        if ["vendor/bin/pest", "vendor/bin/phpunit", "bin/phpunit"].contains(where: { fm.fileExists(atPath: root + "/" + $0) }) {
+            runTestsWithResults(file: nil, filter: nil, python: false)
+        } else if Shell.which("pytest") != nil, fm.fileExists(atPath: root + "/pyproject.toml") || fm.fileExists(atPath: root + "/pytest.ini") || fm.fileExists(atPath: root + "/tests") {
+            runTestsWithResults(file: nil, filter: nil, python: true)
+        } else if fm.fileExists(atPath: root + "/package.json") {
+            runInTerminal("npm test", label: "npm test")
+        } else { NSSound.beep() }
+    }
+
+    @objc func rerunLast(_ sender: Any?) {
+        guard let last = lastRunCommand else { NSSound.beep(); return }
+        runInTerminal(last, label: "Rerun")
+    }
+
+    /// Lists composer scripts, npm scripts, artisan / bin/console commands and lets you run one.
+    @objc func runAnything(_ sender: Any?) {
+        let root = current.path
+        Task {
+            var items: [PaletteItem] = []
+            func add(_ title: String, _ sub: String, _ cmd: String, icon: String = "play.fill") {
+                items.append(PaletteItem(title: title, subtitle: sub, icon: icon) { [weak self] in self?.runInTerminal(cmd, label: title) })
+            }
+            if let json = readJSON(root + "/composer.json"), let scripts = json["scripts"] as? [String: Any] {
+                for k in scripts.keys.sorted() where !k.hasPrefix("pre-") && !k.hasPrefix("post-") { add("composer \(k)", "composer.json script", "composer \(k)") }
+            }
+            if let json = readJSON(root + "/package.json"), let scripts = json["scripts"] as? [String: Any] {
+                let runner = FileManager.default.fileExists(atPath: root + "/yarn.lock") ? "yarn" :
+                    (FileManager.default.fileExists(atPath: root + "/pnpm-lock.yaml") ? "pnpm" : "npm run")
+                for k in scripts.keys.sorted() { add("\(runner) \(k)", (scripts[k] as? String) ?? "package.json script", "\(runner) \(k)") }
+            }
+            add("composer install", "Composer", "composer install", icon: "shippingbox")
+            add("composer update", "Composer", "composer update", icon: "shippingbox")
+            if FileManager.default.fileExists(atPath: root + "/artisan") {
+                for c in await consoleCommands(root: root, php: ["artisan", "list", "--format=json"]) { add("artisan \(c)", "Laravel", "php artisan \(c)", icon: "terminal") }
+            }
+            if FileManager.default.fileExists(atPath: root + "/bin/console") {
+                for c in await consoleCommands(root: root, php: ["bin/console", "list", "--format=json"]) { add("console \(c)", "Symfony", "php bin/console \(c)", icon: "terminal") }
+            }
+            if FileManager.default.fileExists(atPath: root + "/docker-compose.yml") || FileManager.default.fileExists(atPath: root + "/compose.yaml") {
+                add("docker compose up -d", "Docker", "docker compose up -d", icon: "shippingbox")
+                add("docker compose down", "Docker", "docker compose down", icon: "shippingbox")
+            }
+            if FileManager.default.fileExists(atPath: root + "/Makefile"), let mk = try? String(contentsOfFile: root + "/Makefile", encoding: .utf8) {
+                for line in mk.split(separator: "\n") where !line.hasPrefix("\t") && !line.hasPrefix(".") && line.contains(":") && !line.contains("=") {
+                    let target = line.split(separator: ":")[0].trimmingCharacters(in: .whitespaces)
+                    if !target.isEmpty && !target.contains(" ") && !target.contains("$") { add("make \(target)", "Makefile", "make \(target)", icon: "hammer") }
+                }
+            }
+            palette.showList(over: window, title: "Run Anything — composer, npm, artisan, console, make", items: items)
+        }
+    }
+
+    private func consoleCommands(root: String, php: [String]) async -> [String] {
+        guard let r = try? await Shell.run("php", php, cwd: root), r.succeeded,
+              let data = r.stdout.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cmds = json["commands"] as? [[String: Any]] else { return [] }
+        return cmds.compactMap { $0["name"] as? String }.filter { !$0.hasPrefix("_") }
+    }
+
+    func readJSON(_ path: String) -> [String: Any]? {
+        guard let d = FileManager.default.contents(atPath: path) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+    }
+
+    func runInTerminal(_ command: String, label: String) {
+        lastRunCommand = command
+        setBottomTool(.terminal)
+        terminalPanel.show(worktreePath: current.path)
+        // Use a dedicated "Run" tab so repeated runs don't pile up in the user's shell tab.
+        terminalPanel.runInDedicatedTab(named: "Run", command: command)
+    }
+
+    private func isTestFile(_ doc: Document) -> Bool {
+        doc.name.hasSuffix("Test.php") || doc.path.contains("/tests/") || doc.name.hasPrefix("test_") || doc.name.hasSuffix("_test.py")
+    }
+
+    private func testCommand(filter: String?, file: Document) -> String {
+        let root = current.path
+        let rel = shellQuote(relativePath(file.path))
+        let f = filter.map { " --filter \(shellQuote($0))" } ?? ""
+        if FileManager.default.fileExists(atPath: root + "/vendor/bin/pest") { return "vendor/bin/pest \(rel)\(f)" }
+        if FileManager.default.fileExists(atPath: root + "/vendor/bin/phpunit") { return "vendor/bin/phpunit \(rel)\(f)" }
+        if FileManager.default.fileExists(atPath: root + "/bin/phpunit") { return "bin/phpunit \(rel)\(f)" }
+        return "phpunit \(rel)\(f)"
+    }
+
+    /// Name of the function/method (or Pest `it('…')`/`test('…')`) the cursor is in.
+    func enclosingFunctionName(_ doc: Document) -> String? {
+        let ns = doc.text as NSString
+        let upTo = ns.substring(to: min(doc.editor.selectedRange.location + 1, ns.length))
+        let patterns = [#"function\s+([A-Za-z0-9_]+)\s*\("#, #"def\s+([A-Za-z0-9_]+)\s*\("#, #"(?:it|test)\(\s*['"]([^'"]+)['"]"#]
+        var best: (Int, String)?
+        for p in patterns {
+            guard let re = try? NSRegularExpression(pattern: p) else { continue }
+            for m in re.matches(in: upTo, range: NSRange(location: 0, length: (upTo as NSString).length)) {
+                let name = (upTo as NSString).substring(with: m.range(at: 1))
+                if best == nil || m.range.location > best!.0 { best = (m.range.location, name) }
+            }
+        }
+        return best?.1
+    }
+
+    // MARK: Reformat code (Pint / php-cs-fixer / Prettier / Black / Ruff)
+
+    @objc func reformatCode(_ sender: Any?) {
+        guard let doc = current.activeDocument else { return }
+        let root = current.path
+        let fm = FileManager.default
+        let tool: (String, [String])?
+        switch doc.language {
+        case .php:
+            if fm.fileExists(atPath: root + "/vendor/bin/pint") { tool = (root + "/vendor/bin/pint", []) }
+            else if fm.fileExists(atPath: root + "/vendor/bin/php-cs-fixer") { tool = (root + "/vendor/bin/php-cs-fixer", ["fix", "--quiet"]) }
+            else if Shell.which("pint") != nil { tool = ("pint", []) }
+            else if Shell.which("php-cs-fixer") != nil { tool = ("php-cs-fixer", ["fix", "--quiet"]) }
+            else { tool = nil }
+        case .javascript, .typescript, .css, .html, .json, .yaml, .markdown:
+            if fm.fileExists(atPath: root + "/node_modules/.bin/prettier") { tool = (root + "/node_modules/.bin/prettier", ["--write"]) }
+            else if Shell.which("prettier") != nil { tool = ("prettier", ["--write"]) }
+            else { tool = nil }
+        case .python:
+            if Shell.which("ruff") != nil { tool = ("ruff", ["format"]) }
+            else if Shell.which("black") != nil { tool = ("black", ["-q"]) }
+            else { tool = nil }
+        default: tool = nil
+        }
+        guard let (exe, args) = tool else {
+            let a = NSAlert()
+            a.messageText = "No formatter found for \(doc.language.displayName)"
+            a.informativeText = "IDEm uses the project's own formatter: Laravel Pint or PHP-CS-Fixer for PHP, Prettier for JS/CSS/HTML, Ruff or Black for Python."
+            a.runModal()
+            return
+        }
+        save(doc)
+        statusBar.progress.stringValue = "Formatting…"
+        Task {
+            let r = try? await Shell.run(exe, args + [doc.path], cwd: root)
+            statusBar.progress.stringValue = ""
+            if let r, !r.succeeded, !r.stderr.isEmpty {
+                let a = NSAlert(); a.messageText = "Formatter failed"; a.informativeText = String(r.stderr.prefix(2000)); a.runModal()
+            }
+            if doc.reloadFromDiskIfClean() { documentReloaded(doc) }
+        }
+    }
+
+    // MARK: Rename (⇧F6) via language server
+
+    @objc func renameSymbol(_ sender: Any?) {
+        guard let doc = current.activeDocument else { return }
+        let ctx = current!
+        let offset = doc.editor.selectedRange.location
+        guard let old = Self.word(in: doc.text, at: offset) else { NSSound.beep(); return }
+        let a = NSAlert()
+        a.messageText = "Rename “\(old)”"
+        a.informativeText = "Updates every reference the language server knows about. Unsaved files are saved first."
+        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        tf.stringValue = old.hasPrefix("$") ? String(old.dropFirst()) : old
+        a.accessoryView = tf
+        a.addButton(withTitle: "Rename"); a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = tf
+        guard a.runModal() == .alertFirstButtonReturn, !tf.stringValue.isEmpty else { return }
+        let newName = tf.stringValue
+        Task {
+            guard let client = await ctx.lsp.client(for: doc.language) else {
+                let b = NSAlert(); b.messageText = "Rename needs a language server"; b.informativeText = "Enable PHP Intelligence and install Intelephense (premium) or Phpactor."; b.runModal(); return
+            }
+            if !doc.lspOpened { await self.lspOpen(doc, in: ctx) } else { await client.didChange(path: doc.path, text: doc.text) }
+            do {
+                let edits = try await client.rename(path: doc.path, position: doc.text.position(ofUTF16Offset: offset), newName: newName)
+                guard !edits.isEmpty else { NSSound.beep(); return }
+                self.applyWorkspaceEdit(edits, in: ctx)
+                self.statusBar.progress.stringValue = "Renamed in \(edits.count) file(s)"
+            } catch {
+                NSAlert(error: error).runModal()
+            }
+        }
+    }
+
+    func applyWorkspaceEdit(_ edits: [String: [(TextRange, String)]], in ctx: WorktreeContext) {
+        for (path, changes) in edits {
+            // Apply bottom-up so earlier offsets stay valid.
+            let sorted = changes.sorted { $0.0.start > $1.0.start }
+            if let doc = ctx.document(for: path) ?? openDocument(path, in: ctx, activate: false) {
+                let tv = doc.editor.textView
+                let text = tv.string
+                for (range, newText) in sorted {
+                    let s = text.utf16Offset(of: range.start), e = text.utf16Offset(of: range.end)
+                    let r = NSRange(location: s, length: max(0, e - s))
+                    if tv.shouldChangeText(in: r, replacementString: newText) {
+                        tv.textStorage?.replaceCharacters(in: r, with: newText)
+                        tv.didChangeText()
+                    }
+                }
+                save(doc)
+            }
+        }
+        refreshEditorArea()
+    }
+
+    // MARK: AI agents in the worktree terminal
+
+    @objc func launchClaudeCode(_ sender: Any?) { launchAgent("claude", install: "npm install -g @anthropic-ai/claude-code") }
+    @objc func launchCodex(_ sender: Any?) { launchAgent("codex", install: "npm install -g @openai/codex") }
+
+    private func launchAgent(_ exe: String, install: String) {
+        setBottomTool(.terminal)
+        terminalPanel.show(worktreePath: current.path)
+        if Shell.which(exe) == nil {
+            terminalPanel.runInDedicatedTab(named: exe, command: "echo '\(exe) is not installed. Install with: \(install)'")
+            return
+        }
+        terminalPanel.runInDedicatedTab(named: exe, command: exe, reuse: false)
+    }
+
+    /// Sends the current selection (or file reference) to the AI agent running in the terminal.
+    @objc func sendSelectionToAgent(_ sender: Any?) {
+        guard let doc = current.activeDocument else { return }
+        let r = doc.editor.selectedRange
+        let ref: String
+        if r.length > 0 {
+            let start = doc.text.position(ofUTF16Offset: r.location).line + 1
+            let end = doc.text.position(ofUTF16Offset: NSMaxRange(r)).line + 1
+            ref = "@\(relativePath(doc.path))#L\(start)-\(end) "
+        } else {
+            ref = "@\(relativePath(doc.path)) "
+        }
+        setBottomTool(.terminal)
+        terminalPanel.send(ref)
+        terminalPanel.focusActive()
+    }
+}
+
+extension ProjectWindowController {
+    @objc func showGitTool(_ sender: Any?) { toggleBottomTool(.git) }
+    @objc func showDatabaseTool(_ sender: Any?) { toggleBottomTool(.database) }
+    @objc func showProblemsTool(_ sender: Any?) { toggleBottomTool(.problems) }
+}
+
+extension ProjectWindowController {
+    /// PhpStorm's TODO tool window: TODO / FIXME / XXX / HACK comments in project sources.
+    @objc func showTodos(_ sender: Any?) {
+        let ctx = current!
+        let excluded = settings.excludedFolders + projectSettings.excludedFolders + ["vendor", "node_modules", "public/build"]
+        Task {
+            let results = await ProjectSearch.run(query: #"\b(TODO|FIXME|XXX|HACK)\b"#, root: ctx.path, caseSensitive: true, regex: true, excluded: excluded)
+            setBottomTool(.find)
+            findPanel.show(title: "TODO · \(results.count) items", root: ctx.path, results: results)
+        }
+    }
+}
