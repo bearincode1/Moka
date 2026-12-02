@@ -207,4 +207,84 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(rec.branch, "main")
         try await waitFor("done") { status(m, id) == .doneUnreviewed }
     }
+
+    // MARK: fix round 1
+
+    func testResumeThenImmediateSendWaitsForSession() async throws {
+        let m = try manager("load")
+        let id = try await m.start(title: "load", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        try await waitFor("done") { status(m, id) == .doneUnreviewed }
+        m.stop(id)
+        try await waitFor("stopped") { !(status(m, id)?.isActive ?? true) }
+        let m2 = try manager("load")
+        let r = Task { try await m2.resume(id) }
+        await m2.send(id, prompt: "again", attachments: [])
+        try await r.value
+        try await waitFor("turn done") { texts(m2.transcript(id)).user == 2 && !(self.status(m2, id)?.isActive ?? true) }
+        XCTAssertEqual(texts(m2.transcript(id)).user, 2)
+        XCTAssertEqual(texts(m2.transcript(id)).errors, [])
+        let persisted = SessionStore(directory: URL(fileURLWithPath: storeDir)).transcript(session: id)
+        XCTAssertFalse(persisted.contains { String(decoding: $0, as: UTF8.self).contains("replayed") })
+    }
+
+    func testStopImmediatelyAfterStartNeverPrompts() async throws {
+        let m = try manager("basic")
+        let id = try await m.start(title: "quick", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        m.stop(id)
+        try await waitFor("idle") { status(m, id) == .idle }
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        let rec = try XCTUnwrap(m.sessions.first { $0.id == id })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rec.worktreePath + "/a.php"))
+        XCTAssertEqual(status(m, id), .idle)
+    }
+
+    func testStopDuringSetupDoesNotLaunch() async throws {
+        var ps = ProjectSettings(); ps.worktreeSetupCommand = "sleep 2"
+        let m = try manager("basic", project: ps)
+        let t = Task { try await m.start(title: "setup", prompt: "go", attachments: [], profileID: "fake", isolate: true) }
+        try await waitFor("record") { !m.sessions.isEmpty }
+        let id = m.sessions[0].id
+        m.stop(id)
+        _ = try await t.value
+        try await Task.sleep(nanoseconds: 800_000_000)
+        XCTAssertEqual(status(m, id), .idle)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: m.sessions[0].worktreePath + "/a.php"))
+    }
+
+    func testShutdownDuringSetupKeepsInterrupted() async throws {
+        var ps = ProjectSettings(); ps.worktreeSetupCommand = "sleep 2"
+        let m = try manager("basic", project: ps)
+        let t = Task { try await m.start(title: "setup", prompt: "go", attachments: [], profileID: "fake", isolate: true) }
+        try await waitFor("record") { !m.sessions.isEmpty }
+        let id = m.sessions[0].id
+        m.shutdown()
+        _ = try await t.value
+        let m2 = try manager("basic")
+        let rec = try XCTUnwrap(m2.sessions.first { $0.id == id })
+        XCTAssertEqual(rec.status, .idle)
+        XCTAssertTrue(rec.interrupted)
+    }
+
+    func testDiffStatIgnoresLaterCommitsOnBase() async throws {
+        let m = try manager("basic")
+        let id = try await m.start(title: "stat", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        try await waitFor("done") { status(m, id) == .doneUnreviewed }
+        try "a\nb\nc\n".write(toFile: repo + "/later.txt", atomically: true, encoding: .utf8)
+        _ = try await Shell.output("git", ["add", "-A"], cwd: repo)
+        _ = try await Shell.output("git", ["commit", "-m", "later"], cwd: repo)
+        await m.refreshDiffStat(id)
+        let stat = try XCTUnwrap(m.sessions.first { $0.id == id }?.diffStat)
+        XCTAssertEqual(stat.files, 1)
+        XCTAssertEqual(stat.removed, 0)
+    }
+
+    func testConcurrentStartsGetDistinctBranches() async throws {
+        let m = try manager("basic")
+        async let a = m.start(title: "x", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        async let b = m.start(title: "x", prompt: "go", attachments: [], profileID: "fake", isolate: true)
+        let (ia, ib) = try await (a, b)
+        let branches = Set(m.sessions.filter { $0.id == ia || $0.id == ib }.map(\.branch))
+        XCTAssertEqual(branches, ["agent/x", "agent/x-2"])
+        for r in m.sessions { XCTAssertTrue(FileManager.default.fileExists(atPath: r.worktreePath + "/.git")) }
+    }
 }

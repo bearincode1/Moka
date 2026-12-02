@@ -39,6 +39,8 @@ public final class SessionManager {
     private final class Runtime {
         var transcript = Transcript()
         var client: ACPClient?
+        var connecting: Task<ACPClient, Error>?
+        var connectingClient: ACPClient?
         var pendingPermissions: [UUID: CheckedContinuation<String?, Never>] = [:]
         var queued: [PendingTurn] = []
         var turnTask: Task<Void, Never>?
@@ -58,6 +60,7 @@ public final class SessionManager {
     private var runtimes: [UUID: Runtime] = [:]
     private var waiting: [UUID] = []
     private var isShutDown = false
+    private var reservedBranches: Set<String> = []
 
     public init(projectRoot: String, store: SessionStore, settings: AppSettings,
                 projectSettings: ProjectSettings, profiles: [AgentProfile]) {
@@ -95,12 +98,21 @@ public final class SessionManager {
         guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
         guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
         let resolvedTitle = Self.makeTitle(title, prompt: prompt)
-        let base = await GitOperations(root: projectRoot).currentBranch() ?? "HEAD"
+        var base = await GitOperations(root: projectRoot).currentBranch() ?? "HEAD"
+        if base == "HEAD",
+           let sha = try? await Shell.output("git", ["rev-parse", "HEAD"], cwd: projectRoot) {
+            let t = sha.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { base = t }
+        }
         let worktree: String
         let branch: String
         if isolate {
-            let existing = Set((try? await repo.localBranches()) ?? [])
+            let local = Set((try? await repo.localBranches()) ?? [])
+            // No suspension between computing the name and reserving it, so concurrent starts cannot collide.
+            let existing = local.union(sessions.map(\.branch)).union(reservedBranches)
             branch = BranchNaming.branch(for: resolvedTitle, existing: existing)
+            reservedBranches.insert(branch)
+            defer { reservedBranches.remove(branch) }
             let w = try await repo.createWorktree(WorktreeCreateRequest(mode: .newBranch(name: branch, base: base), path: nil),
                                                   settings: projectSettings)
             worktree = canonicalPath(w.path)
@@ -115,6 +127,12 @@ public final class SessionManager {
         persist()
         changed(rec.id)
         if isolate { await prepareWorktree(rec.id, repo: repo, path: worktree) }
+        // Stop, delete or shutdown may have happened while the setup command ran.
+        guard !isShutDown, let rt = runtimes[rec.id] else { return rec.id }
+        if rt.stopRequested {
+            record(rec.id, .user(text: prompt, attachments: attachments.map(Self.attachmentName)))
+            return rec.id
+        }
         enqueue(rec.id, prompt: prompt, attachments: attachments)
         return rec.id
     }
@@ -194,7 +212,10 @@ public final class SessionManager {
 
     private func runTurn(_ id: UUID, _ rt: Runtime, _ turn: inout PendingTurn) async {
         do {
+            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
             let client = try await ensureClient(id)
+            guard !isShutDown else { return }
+            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
             var blocks = turn.attachments
             var text = turn.text
             if let summary = rt.summaryForNextPrompt { text = summary + "\n\n" + text; rt.summaryForNextPrompt = nil }
@@ -249,8 +270,17 @@ public final class SessionManager {
     // MARK: Client management
 
     private func ensureClient(_ id: UUID) async throws -> ACPClient {
-        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        guard let rt = runtimes[id] else { throw SessionManagerError.unknownSession }
         if let c = rt.client { return c }
+        if let t = rt.connecting { return try await t.value }
+        let task = Task { [self] in try await connect(id, rt) }
+        rt.connecting = task
+        defer { rt.connecting = nil }
+        return try await task.value
+    }
+
+    private func connect(_ id: UUID, _ rt: Runtime) async throws -> ACPClient {
+        guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
         guard let profile = profiles.first(where: { $0.id == rec.profileID }) else { throw SessionManagerError.unknownProfile(rec.profileID) }
         let client = ACPClient(profile: profile, cwd: rec.worktreePath)
         rt.exited = false
@@ -266,10 +296,11 @@ public final class SessionManager {
             return await self.requestPermission(id, rt, req)
         }
         client.onExit = { [weak self, weak rt, weak client] msg in
-            guard let self, let rt, let client, rt.client === client else { return }
+            guard let self, let rt, let client, rt.client === client || rt.connectingClient === client else { return }
             self.handleExit(id, rt, msg)
         }
-        rt.client = client
+        rt.connectingClient = client
+        defer { if rt.connectingClient === client { rt.connectingClient = nil } }
         do {
             try await client.start()
             if let existing = rec.agentSessionID, client.supportsLoad {
@@ -282,10 +313,14 @@ public final class SessionManager {
                 mutate(id, save: true) { $0.agentSessionID = newID }
             }
         } catch {
-            if rt.client === client { rt.client = nil }
             client.stop()
             throw error
         }
+        guard rt.connectingClient === client, !isShutDown else {
+            client.stop()
+            throw SessionManagerError.failed("agent connection was stopped")
+        }
+        rt.client = client
         return client
     }
 
@@ -385,6 +420,7 @@ public final class SessionManager {
         rt.stopRequested = true
         answerAllPending(id, rt)
         dropQueued(id, rt)
+        if let c = rt.connectingClient { rt.connectingClient = nil; c.stop() }
         guard let client = rt.client else {
             if status(id) == .starting { setStatus(id, .idle) }
             return
@@ -415,6 +451,8 @@ public final class SessionManager {
             rt.client?.cancel()
             rt.client?.stop()
             rt.client = nil
+            rt.connectingClient?.stop()
+            rt.connectingClient = nil
             rt.queued.removeAll()
         }
         waiting.removeAll()
@@ -475,15 +513,21 @@ public final class SessionManager {
     private func hasChanges(_ id: UUID) async -> Bool {
         guard let rec = sessions.first(where: { $0.id == id }) else { return false }
         if let st = try? await GitOperations(root: rec.worktreePath).status(), !st.isEmpty { return true }
-        guard rec.branch != rec.baseBranch else { return false }
-        let out = try? await Shell.output("git", ["rev-list", "--count", "\(rec.baseBranch)..\(rec.branch)"], cwd: rec.worktreePath)
+        guard let mb = await mergeBase(rec) else { return false }
+        let out = try? await Shell.output("git", ["rev-list", "--count", "\(mb)..HEAD"], cwd: rec.worktreePath)
         return (Int(out?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0) > 0
+    }
+
+    private func mergeBase(_ rec: AgentSessionRecord) async -> String? {
+        guard let out = try? await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: rec.worktreePath) else { return nil }
+        let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 
     public func refreshDiffStat(_ id: UUID) async {
         guard let rec = sessions.first(where: { $0.id == id }) else { return }
         var added = 0, removed = 0, files = 0
-        if let out = try? await Shell.output("git", ["diff", "--numstat", rec.baseBranch], cwd: rec.worktreePath) {
+        if let out = try? await Shell.output("git", ["diff", "--numstat", await mergeBase(rec) ?? rec.baseBranch], cwd: rec.worktreePath) {
             for line in out.split(separator: "\n") {
                 let f = line.split(separator: "\t")
                 guard f.count >= 3 else { continue }
