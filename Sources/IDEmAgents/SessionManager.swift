@@ -1,0 +1,529 @@
+import Foundation
+import IDEmCore
+import IDEmGit
+import IDEmGitUI
+
+public enum SessionManagerError: LocalizedError {
+    case unknownProfile(String)
+    case notAGitRepository(String)
+    case unknownSession
+    case failed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unknownProfile(let p): return "Unknown agent profile: \(p)"
+        case .notAGitRepository(let p): return "Not a git repository: \(p)"
+        case .unknownSession: return "Unknown session"
+        case .failed(let m): return m
+        }
+    }
+}
+
+/// Owns all agent sessions of a project: worktrees, ACP clients, transcripts, status and the run queue.
+@MainActor
+public final class SessionManager {
+    public private(set) var sessions: [AgentSessionRecord] = []
+    public var onChange: ((UUID) -> Void)?
+    public var fileProvider: ((String) -> String?)?
+    public var fileWritten: ((String) -> Void)?
+
+    public var counts: (working: Int, needsUser: Int) {
+        (sessions.filter { $0.status == .working }.count, sessions.filter { $0.status.needsUser }.count)
+    }
+
+    private struct PendingTurn {
+        var text: String
+        var attachments: [ContentBlock]
+    }
+
+    private final class Runtime {
+        var transcript = Transcript()
+        var client: ACPClient?
+        var pendingPermissions: [UUID: CheckedContinuation<String?, Never>] = [:]
+        var queued: [PendingTurn] = []
+        var turnTask: Task<Void, Never>?
+        var turnActive = false
+        var stopRequested = false
+        var replaySuppressed = false
+        var exited = false
+        var rawPermission: [String: Any]?
+        var summaryForNextPrompt: String?
+    }
+
+    private let projectRoot: String
+    private let store: SessionStore
+    private let settings: AppSettings
+    private let projectSettings: ProjectSettings
+    private let profiles: [AgentProfile]
+    private var runtimes: [UUID: Runtime] = [:]
+    private var waiting: [UUID] = []
+    private var isShutDown = false
+
+    public init(projectRoot: String, store: SessionStore, settings: AppSettings,
+                projectSettings: ProjectSettings, profiles: [AgentProfile]) {
+        self.projectRoot = canonicalPath(projectRoot)
+        self.store = store
+        self.settings = settings
+        self.projectSettings = projectSettings
+        self.profiles = profiles
+        var loaded = store.load()
+        var repaired = false
+        for i in loaded.indices {
+            if loaded[i].status.isActive {
+                loaded[i].status = .idle
+                loaded[i].interrupted = true
+                repaired = true
+            }
+            let rt = Runtime()
+            for line in store.transcript(session: loaded[i].id) {
+                if let e = TranscriptEvent(line: line) { rt.transcript.apply(e) }
+            }
+            runtimes[loaded[i].id] = rt
+        }
+        sessions = loaded
+        if repaired { store.save(sessions) }
+    }
+
+    // MARK: Queries
+
+    public func transcript(_ id: UUID) -> Transcript { runtimes[id]?.transcript ?? Transcript() }
+
+    // MARK: Start
+
+    public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
+                      isolate: Bool) async throws -> UUID {
+        guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
+        guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
+        let resolvedTitle = Self.makeTitle(title, prompt: prompt)
+        let base = await GitOperations(root: projectRoot).currentBranch() ?? "HEAD"
+        let worktree: String
+        let branch: String
+        if isolate {
+            let existing = Set((try? await repo.localBranches()) ?? [])
+            branch = BranchNaming.branch(for: resolvedTitle, existing: existing)
+            let w = try await repo.createWorktree(WorktreeCreateRequest(mode: .newBranch(name: branch, base: base), path: nil),
+                                                  settings: projectSettings)
+            worktree = canonicalPath(w.path)
+        } else {
+            worktree = projectRoot
+            branch = base
+        }
+        let rec = AgentSessionRecord(title: resolvedTitle, profileID: profileID, worktreePath: worktree,
+                                     branch: branch, baseBranch: base, status: .starting)
+        runtimes[rec.id] = Runtime()
+        sessions.append(rec)
+        persist()
+        changed(rec.id)
+        if isolate { await prepareWorktree(rec.id, repo: repo, path: worktree) }
+        enqueue(rec.id, prompt: prompt, attachments: attachments)
+        return rec.id
+    }
+
+    private static func makeTitle(_ title: String?, prompt: String) -> String {
+        let explicit = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let source = explicit.isEmpty ? prompt : explicit
+        let first = source.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let trimmed = first.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? "New session" : String(trimmed.prefix(80))
+    }
+
+    private func prepareWorktree(_ id: UUID, repo: GitRepository, path: String) async {
+        do { _ = try repo.copyUntrackedFiles(projectSettings.worktreeCopyFiles, to: path) }
+        catch { record(id, .error(text: "Copying files into the worktree failed: \(error.localizedDescription)")) }
+        guard let cmd = projectSettings.worktreeSetupCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty else { return }
+        do {
+            let r = try await runSetupCommand(cmd, in: path)
+            if !r.succeeded {
+                let out = (r.stderr.isEmpty ? r.stdout : r.stderr + "\n" + r.stdout).trimmingCharacters(in: .whitespacesAndNewlines)
+                record(id, .error(text: "Setup command failed (exit \(r.exitCode)): \(String(out.suffix(2000)))"))
+            }
+        } catch {
+            record(id, .error(text: "Setup command failed: \(error.localizedDescription)"))
+        }
+    }
+
+    // MARK: Turns and queue
+
+    public func send(_ id: UUID, prompt: String, attachments: [ContentBlock]) async {
+        guard sessions.contains(where: { $0.id == id }), !isShutDown else { return }
+        enqueue(id, prompt: prompt, attachments: attachments)
+    }
+
+    private func enqueue(_ id: UUID, prompt: String, attachments: [ContentBlock]) {
+        guard let rt = runtimes[id] else { return }
+        let names = attachments.map(Self.attachmentName)
+        record(id, .user(text: prompt, attachments: names))
+        rt.queued.append(PendingTurn(text: prompt, attachments: attachments))
+        if !rt.turnActive {
+            if let s = status(id), !s.isActive || s == .starting { setStatus(id, .starting) }
+            if !waiting.contains(id) { waiting.append(id) }
+        }
+        pump()
+    }
+
+    private static func attachmentName(_ b: ContentBlock) -> String {
+        switch b {
+        case .text(let t): return String(t.prefix(40))
+        case .resourceLink(_, let name): return name
+        case .resource(let uri, _, _): return (uri as NSString).lastPathComponent
+        }
+    }
+
+    private func isBusy(_ s: SessionStatus) -> Bool { s == .working || s == .needsApproval || s == .needsInput }
+
+    private func pump() {
+        guard !isShutDown else { return }
+        let limit = max(1, settings.maxConcurrentAgents)
+        while !waiting.isEmpty, sessions.filter({ isBusy($0.status) }).count < limit {
+            let id = waiting.removeFirst()
+            guard let rt = runtimes[id], !rt.turnActive, !rt.queued.isEmpty else { continue }
+            launchTurn(id, rt)
+        }
+    }
+
+    private func launchTurn(_ id: UUID, _ rt: Runtime) {
+        var turn = rt.queued.removeFirst()
+        rt.turnActive = true
+        rt.stopRequested = false
+        setStatus(id, nextStatus(status(id) ?? .idle, .promptSent, hasChanges: false))
+        rt.turnTask = Task { [weak self] in
+            guard let self else { return }
+            await self.runTurn(id, rt, &turn)
+        }
+    }
+
+    private func runTurn(_ id: UUID, _ rt: Runtime, _ turn: inout PendingTurn) async {
+        do {
+            let client = try await ensureClient(id)
+            var blocks = turn.attachments
+            var text = turn.text
+            if let summary = rt.summaryForNextPrompt { text = summary + "\n\n" + text; rt.summaryForNextPrompt = nil }
+            blocks.insert(.text(text), at: 0)
+            let reason = try await client.prompt(blocks)
+            guard !isShutDown else { return }
+            await finishTurn(id, rt, reason)
+        } catch {
+            guard !isShutDown else { return }
+            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
+            let msg = (error as? JSONRPCError)?.message ?? error.localizedDescription
+            if msg.contains("agent exited") {
+                // The exit callback carries stderr; give it a moment to land before reporting.
+                for _ in 0..<100 where !rt.exited { try? await Task.sleep(nanoseconds: 20_000_000) }
+            }
+            if !rt.exited {
+                answerAllPending(id, rt)
+                record(id, .error(text: msg))
+                rt.client?.stop(); rt.client = nil
+                setStatus(id, nextStatus(status(id) ?? .failed, .processExited, hasChanges: false))
+                if status(id) != .failed { setStatus(id, .failed) }
+            }
+            endTurn(id, rt)
+        }
+    }
+
+    private func finishTurn(_ id: UUID, _ rt: Runtime, _ reason: StopReason) async {
+        let changes = await hasChanges(id)
+        answerAllPending(id, rt)
+        if let cur = status(id) {
+            var next = nextStatus(cur == .needsApproval ? .working : cur, .turnEnded(reason), hasChanges: changes)
+            if cur == .failed || cur == .done { next = cur }
+            setStatus(id, next)
+        }
+        mutate(id) { r in
+            if r.status == .doneUnreviewed || r.status == .idle { r.unread = true }
+            if r.status == .doneUnreviewed { r.reviewed = false }
+        }
+        if rt.stopRequested { rt.client?.stop(); rt.client = nil }
+        endTurn(id, rt)
+        await refreshDiffStat(id)
+    }
+
+    private func endTurn(_ id: UUID, _ rt: Runtime) {
+        rt.turnActive = false
+        rt.stopRequested = false
+        rt.turnTask = nil
+        if !rt.queued.isEmpty, !waiting.contains(id) { waiting.append(id) }
+        pump()
+    }
+
+    // MARK: Client management
+
+    private func ensureClient(_ id: UUID) async throws -> ACPClient {
+        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        if let c = rt.client { return c }
+        guard let profile = profiles.first(where: { $0.id == rec.profileID }) else { throw SessionManagerError.unknownProfile(rec.profileID) }
+        let client = ACPClient(profile: profile, cwd: rec.worktreePath)
+        rt.exited = false
+        client.readFile = { [weak self] p in self?.fileProvider?(p) }
+        client.writeFile = { [weak self] p, _ in self?.fileWritten?(p) }
+        client.onRawUpdate = { [weak self, weak rt] raw in
+            guard let self, let rt, !rt.replaySuppressed else { return }
+            self.record(id, .update(raw))
+        }
+        client.onRawPermission = { [weak rt] raw in rt?.rawPermission = raw }
+        client.onPermission = { [weak self, weak rt] req in
+            guard let self, let rt else { return nil }
+            return await self.requestPermission(id, rt, req)
+        }
+        client.onExit = { [weak self, weak rt, weak client] msg in
+            guard let self, let rt, let client, rt.client === client else { return }
+            self.handleExit(id, rt, msg)
+        }
+        rt.client = client
+        do {
+            try await client.start()
+            if let existing = rec.agentSessionID, client.supportsLoad {
+                rt.replaySuppressed = true
+                defer { rt.replaySuppressed = false }
+                try await client.loadSession(existing)
+            } else {
+                let newID = try await client.newSession()
+                if rec.agentSessionID != nil { rt.summaryForNextPrompt = summary(id) }
+                mutate(id, save: true) { $0.agentSessionID = newID }
+            }
+        } catch {
+            if rt.client === client { rt.client = nil }
+            client.stop()
+            throw error
+        }
+        return client
+    }
+
+    private func summary(_ id: UUID) -> String {
+        let lines: [String] = transcript(id).items.suffix(20).compactMap { item in
+            switch item {
+            case .user(_, let t, _): return "User: \(t)"
+            case .agent(_, let t): return "Agent: \(t)"
+            case .thought: return nil
+            case .tool(let info): return "Tool: \(info.title) (\(info.status.rawValue))"
+            case .plan: return nil
+            case .permission(_, let r, let a): return "Permission: \(r.toolCall.title) -> \(a ?? "pending")"
+            case .error(_, let t): return "Error: \(t)"
+            }
+        }
+        return "Continue the task. Previous conversation summary:\n" + lines.joined(separator: "\n")
+    }
+
+    private func handleExit(_ id: UUID, _ rt: Runtime, _ msg: String) {
+        rt.exited = true
+        rt.client = nil
+        answerAllPending(id, rt)
+        guard let s = status(id) else { return }
+        if s.isActive {
+            record(id, .error(text: msg))
+            setStatus(id, nextStatus(s, .processExited, hasChanges: false))
+        }
+    }
+
+    public func resume(_ id: UUID) async throws {
+        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        mutate(id, save: true) { $0.interrupted = false }
+        if rt.client != nil || rt.turnActive { return }
+        let hadSession = rec.agentSessionID != nil
+        let client = try await ensureClient(id)
+        if hadSession, !client.supportsLoad, let s = rt.summaryForNextPrompt {
+            rt.summaryForNextPrompt = nil
+            rt.queued.append(PendingTurn(text: s, attachments: []))
+            if !waiting.contains(id) { waiting.append(id) }
+            pump()
+        }
+    }
+
+    // MARK: Permissions
+
+    private func requestPermission(_ id: UUID, _ rt: Runtime, _ req: PermissionRequest) async -> String? {
+        let pid = UUID()
+        let raw = rt.rawPermission ?? Self.params(of: req)
+        rt.rawPermission = nil
+        record(id, .permission(id: pid, params: raw))
+        if let s = status(id), s != .needsApproval { setStatus(id, nextStatus(s, .permissionAsked, hasChanges: false)) }
+        mutate(id) { $0.unread = true }
+        return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+            if rt.stopRequested || isShutDown { c.resume(returning: nil); record(id, .answer(id: pid, option: nil)); return }
+            rt.pendingPermissions[pid] = c
+        }
+    }
+
+    private static func params(of req: PermissionRequest) -> [String: Any] {
+        ["toolCall": ["toolCallId": req.toolCall.id, "title": req.toolCall.title, "kind": req.toolCall.kind.rawValue,
+                      "status": req.toolCall.status.rawValue],
+         "options": req.options.map { ["optionId": $0.id, "name": $0.name, "kind": $0.kind] }]
+    }
+
+    public func answer(_ id: UUID, permission: UUID, optionId: String?) {
+        guard let rt = runtimes[id], let c = rt.pendingPermissions.removeValue(forKey: permission) else { return }
+        record(id, .answer(id: permission, option: optionId))
+        c.resume(returning: optionId)
+        if rt.pendingPermissions.isEmpty, let s = status(id), s == .needsApproval {
+            setStatus(id, nextStatus(s, .permissionAnswered, hasChanges: false))
+        }
+    }
+
+    private func answerAllPending(_ id: UUID, _ rt: Runtime) {
+        let pending = rt.pendingPermissions
+        rt.pendingPermissions = [:]
+        for (pid, c) in pending {
+            record(id, .answer(id: pid, option: nil))
+            c.resume(returning: nil)
+        }
+        if !pending.isEmpty, let s = status(id), s == .needsApproval {
+            setStatus(id, nextStatus(s, .permissionAnswered, hasChanges: false))
+        }
+    }
+
+    // MARK: Cancel / stop
+
+    public func cancel(_ id: UUID) {
+        guard let rt = runtimes[id] else { return }
+        answerAllPending(id, rt)
+        rt.client?.cancel()
+        dropQueued(id, rt)
+    }
+
+    public func stop(_ id: UUID) {
+        guard let rt = runtimes[id] else { return }
+        rt.stopRequested = true
+        answerAllPending(id, rt)
+        dropQueued(id, rt)
+        guard let client = rt.client else {
+            if status(id) == .starting { setStatus(id, .idle) }
+            return
+        }
+        rt.client = nil
+        if rt.turnActive {
+            // Let the agent see the cancellation (and finish the turn) before the process is terminated.
+            client.cancel()
+            Task { try? await Task.sleep(nanoseconds: 250_000_000); client.stop() }
+        } else {
+            client.stop()
+        }
+    }
+
+    private func dropQueued(_ id: UUID, _ rt: Runtime) {
+        rt.queued.removeAll()
+        waiting.removeAll { $0 == id }
+        if !rt.turnActive, status(id) == .starting { setStatus(id, .idle) }
+    }
+
+    public func shutdown() {
+        isShutDown = true
+        for (id, rt) in runtimes {
+            rt.stopRequested = true
+            let pending = rt.pendingPermissions
+            rt.pendingPermissions = [:]
+            for (pid, c) in pending { record(id, .answer(id: pid, option: nil)); c.resume(returning: nil) }
+            rt.client?.cancel()
+            rt.client?.stop()
+            rt.client = nil
+            rt.queued.removeAll()
+        }
+        waiting.removeAll()
+        for i in sessions.indices where sessions[i].status.isActive {
+            sessions[i].status = .idle
+            sessions[i].interrupted = true
+        }
+        persist()
+    }
+
+    // MARK: Simple mutations
+
+    public func rename(_ id: UUID, to title: String) {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        mutate(id, save: true) { $0.title = t }
+    }
+
+    public func markDone(_ id: UUID) {
+        guard let s = status(id) else { return }
+        setStatus(id, nextStatus(s, .markedDone, hasChanges: false))
+        mutate(id, save: true) { $0.reviewed = true }
+    }
+
+    public func markRead(_ id: UUID) {
+        guard let s = status(id) else { return }
+        mutate(id, save: true) { r in
+            r.unread = false
+            if s == .doneUnreviewed { r.reviewed = true }
+        }
+        if s == .doneUnreviewed { setStatus(id, nextStatus(s, .reviewed, hasChanges: false)) }
+    }
+
+    public func delete(_ id: UUID, removeWorktree: Bool) async throws {
+        guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        stop(id)
+        if removeWorktree, rec.worktreePath != projectRoot {
+            if let repo = await GitRepository.discover(path: projectRoot) {
+                try? await repo.removeWorktree(path: rec.worktreePath, force: true)
+                try? await repo.prune()
+            }
+            if FileManager.default.fileExists(atPath: rec.worktreePath) {
+                throw SessionManagerError.failed("Could not remove worktree \(rec.worktreePath)")
+            }
+            try? await GitOperations(root: projectRoot).deleteBranch(name: rec.branch, force: true)
+        }
+        sessions.removeAll { $0.id == id }
+        runtimes[id] = nil
+        waiting.removeAll { $0 == id }
+        store.delete(session: id)
+        persist()
+        changed(id)
+        pump()
+    }
+
+    // MARK: Git state
+
+    private func hasChanges(_ id: UUID) async -> Bool {
+        guard let rec = sessions.first(where: { $0.id == id }) else { return false }
+        if let st = try? await GitOperations(root: rec.worktreePath).status(), !st.isEmpty { return true }
+        guard rec.branch != rec.baseBranch else { return false }
+        let out = try? await Shell.output("git", ["rev-list", "--count", "\(rec.baseBranch)..\(rec.branch)"], cwd: rec.worktreePath)
+        return (Int(out?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0) > 0
+    }
+
+    public func refreshDiffStat(_ id: UUID) async {
+        guard let rec = sessions.first(where: { $0.id == id }) else { return }
+        var added = 0, removed = 0, files = 0
+        if let out = try? await Shell.output("git", ["diff", "--numstat", rec.baseBranch], cwd: rec.worktreePath) {
+            for line in out.split(separator: "\n") {
+                let f = line.split(separator: "\t")
+                guard f.count >= 3 else { continue }
+                files += 1
+                added += Int(f[0]) ?? 0
+                removed += Int(f[1]) ?? 0
+            }
+        }
+        if let st = try? await GitOperations(root: rec.worktreePath).status() {
+            files += st.filter(\.isUntracked).count
+        }
+        mutate(id, save: true) { $0.diffStat = DiffStat(added: added, removed: removed, files: files) }
+    }
+
+    // MARK: Plumbing
+
+    private func status(_ id: UUID) -> SessionStatus? { sessions.first { $0.id == id }?.status }
+
+    private func setStatus(_ id: UUID, _ s: SessionStatus) {
+        guard let cur = status(id), cur != s else { return }
+        mutate(id, save: true) { $0.status = s }
+        pump()
+    }
+
+    private func mutate(_ id: UUID, save: Bool = false, _ f: (inout AgentSessionRecord) -> Void) {
+        guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        f(&sessions[i])
+        sessions[i].lastActivity = Date()
+        if save { persist() }
+        changed(id)
+    }
+
+    private func record(_ id: UUID, _ e: TranscriptEvent) {
+        guard let rt = runtimes[id] else { return }
+        rt.transcript.apply(e)
+        store.appendTranscript(e.data(), session: id)
+        if let i = sessions.firstIndex(where: { $0.id == id }) { sessions[i].lastActivity = Date() }
+        changed(id)
+    }
+
+    private func changed(_ id: UUID) { onChange?(id) }
+    private func persist() { store.save(sessions) }
+}

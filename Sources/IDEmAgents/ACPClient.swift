@@ -20,6 +20,10 @@ func raceTimeout<T>(_ seconds: Double, onTimeout: @escaping () -> Error,
 /// Agent Client Protocol client over a spawned agent process.
 public final class ACPClient: @unchecked Sendable {
     public var onUpdate: ((SessionUpdate) -> Void)?
+    /// The raw `update` object of each `session/update` (delivered right after `onUpdate`, on the main thread).
+    public var onRawUpdate: (([String: Any]) -> Void)?
+    /// The raw params of each permission request (called on the main actor just before `onPermission`).
+    public var onRawPermission: (([String: Any]) -> Void)?
     public var onPermission: ((PermissionRequest) async -> String?)?
     public var onExit: ((String) -> Void)?
     public var readFile: ((String) -> String?)?
@@ -135,7 +139,10 @@ public final class ACPClient: @unchecked Sendable {
     private func handleNotification(_ method: String, _ params: [String: Any]) {
         guard method == "session/update", let u = params["update"] as? [String: Any] else { return }
         let update = SessionUpdate.parse(u)
-        DispatchQueue.main.async { [weak self] in self?.onUpdate?(update) }
+        DispatchQueue.main.async { [weak self] in
+            self?.onUpdate?(update)
+            self?.onRawUpdate?(u)
+        }
     }
 
     private func handleRequest(_ method: String, _ params: [String: Any]) async -> Result<Any, JSONRPCError> {
@@ -143,8 +150,12 @@ public final class ACPClient: @unchecked Sendable {
         case "session/request_permission":
             let req = PermissionRequest.parse(params)
             let handler = onPermission
+            let rawHook = onRawPermission
             let choice: String? = await MainActor.run { () -> Task<String?, Never> in
-                Task { @MainActor in await handler?(req) }
+                Task { @MainActor in
+                    rawHook?(params)
+                    return await handler?(req)
+                }
             }.value
             if let choice { return .success(["outcome": ["outcome": "selected", "optionId": choice]]) }
             return .success(["outcome": ["outcome": "cancelled"]])
