@@ -323,6 +323,27 @@ import IDEmCore
         if let p = pendingGoTo, leftScroll.contentView.bounds.height > 0 { goTo(p) }
     }
 
+    /// Scrolls to a line of the new version (1-based) and selects it, e.g. the line a review finding is about.
+    /// Returns false when the line is not in the diff.
+    @discardableResult
+    public func reveal(newLine: Int) -> Bool {
+        let rows = mode == .unified ? model.left : model.right
+        guard let row = rows.firstIndex(where: { $0.new == newLine - 1 }) else { return false }   // rows count from 0
+        let view = mode == .unified ? leftView : rightView
+        guard row < view.lineStarts.count, let lm = view.layoutManager, let tc = view.textContainer,
+              let scroll = view.enclosingScrollView else { return false }
+        pendingGoTo = nil
+        lm.ensureLayout(for: tc)
+        let start = view.lineStarts[row]
+        let rect = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: start), effectiveRange: nil)
+        let visible = scroll.contentView.bounds.height
+        let y = max(0, min(rect.minY - max(40, visible / 3), view.frame.height - visible))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        view.setSelectedRange(NSRange(location: start, length: (rows[row].text as NSString).length))
+        return true
+    }
+
     @objc public func nextChange() {
         if let past = onNavigatePastEnd, current >= model.hunks.count - 1 { past(true); return }
         goTo(current + 1)

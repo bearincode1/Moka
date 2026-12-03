@@ -113,8 +113,11 @@ public enum ReviewContract {
 
     public static func decode(_ text: String) throws -> ReviewReply {
         guard text.utf8.count <= maxPayloadBytes else { throw ReviewContractError.payloadTooLarge }
+        // Strict first; then JSON5, which forgives what agents often slip into long replies (trailing commas, comments,
+        // single quotes) instead of throwing a whole batch of findings away.
         guard let json = extractJSON(text), let data = json.data(using: .utf8),
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+              let root = ((try? JSONSerialization.jsonObject(with: data))
+                          ?? (try? JSONSerialization.jsonObject(with: data, options: .json5Allowed))) as? [String: Any] else {
             throw ReviewContractError.invalidJSON
         }
         if let version = (root["schema_version"] as? NSNumber)?.intValue, version != 1 {

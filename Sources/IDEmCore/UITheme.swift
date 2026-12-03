@@ -356,6 +356,13 @@ public final class FlatTabBar: ThemedView {
 
     @objc private func tapped(_ sender: NSButton) { select(sender.tag, notify: true) }
 
+    /// Renames a tab, e.g. to show a count ("Changes  12").
+    public func setTitle(_ title: String, at i: Int) {
+        guard buttons.indices.contains(i), buttons[i].title != title else { return }
+        buttons[i].title = title
+        select(selectedIndex, notify: false)
+    }
+
     public func select(_ i: Int, notify: Bool = true) {
         selectedIndex = i
         let t = ChromeTheme.current(for: self)

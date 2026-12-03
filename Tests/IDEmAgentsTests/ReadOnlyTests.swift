@@ -68,10 +68,10 @@ final class ReadOnlyTests: XCTestCase {
         let options = [PermissionOption(id: "allow", name: "Allow once", kind: "allow_once"),
                        PermissionOption(id: "always", name: "Always", kind: "allow_always"),
                        PermissionOption(id: "reject", name: "Reject", kind: "reject_once")]
-        for kind in [ToolKind.read, .search, .fetch, .think] {
+        for kind in [ToolKind.read, .search, .think] {
             XCTAssertEqual(optionID(kind: kind, options: options), "allow", "\(kind)")
         }
-        for kind in [ToolKind.edit, .delete, .move, .execute, .switch_mode, .other] {
+        for kind in [ToolKind.fetch, .edit, .delete, .move, .execute, .switch_mode, .other] {
             XCTAssertEqual(optionID(kind: kind, options: options), "reject", "\(kind)")
         }
     }

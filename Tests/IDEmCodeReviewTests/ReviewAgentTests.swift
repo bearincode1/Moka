@@ -65,4 +65,26 @@ final class ReviewAgentTests: XCTestCase {
             guard case .emptyResponse = error else { return XCTFail("wrong case \(error)") }
         }
     }
+
+    func testTimeoutDoesNotFireAfterTheOperationFinished() async throws {
+        let fired = TextBuffer()
+        _ = try await withThrowingTimeout(0.2, onTimeout: { fired.append("x") }) { 1 }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(fired.text, "", "a finished prompt must not stop the shared client later")
+    }
+
+    func testCancellingTheCallerReachesTheOperation() async throws {
+        let cancelled = TextBuffer()
+        let task = Task {
+            try await withThrowingTimeout(30) {
+                try await withTaskCancellationHandler {
+                    try await Task.sleep(nanoseconds: 20_000_000_000)
+                } onCancel: { cancelled.append("x") }
+            }
+        }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        task.cancel()
+        _ = try? await task.value
+        XCTAssertEqual(cancelled.text, "x")
+    }
 }

@@ -22,4 +22,19 @@ import IDEmCore
         v.themeDidChange()   // same generation: skipped
         XCTAssertEqual(v.leftScroll.contentView.bounds.origin.y, 900, accuracy: 0.5)
     }
+
+    func testRevealSelectsTheOneBasedLineOfTheNewVersion() {
+        let view = FileDiffView(title: "a.swift", leftTitle: "Base", left: "a\nb\nc\n", rightTitle: "Head", right: "a\nX\nc\n",
+                                language: .plain, settings: AppSettings(), showsToolbar: false)
+        view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        view.layoutSubtreeIfNeeded()
+        for mode in [FileDiffView.Mode.sideBySide, .unified] {
+            view.mode = mode
+            view.layoutSubtreeIfNeeded()
+            XCTAssertTrue(view.reveal(newLine: 2))
+            let tv = mode == .unified ? view.leftView : view.rightView
+            XCTAssertEqual((tv.string as NSString).substring(with: tv.selectedRange()), "X", "\(mode)")
+            XCTAssertFalse(view.reveal(newLine: 99))
+        }
+    }
 }

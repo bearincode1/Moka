@@ -84,11 +84,11 @@ final class PanelTests: XCTestCase {
         let sections = ReviewOverviewView.summarySections(review)
         XCTAssertEqual(sections.map(\.title), ["What changed · 1", "Risks · 1", "Test gaps · 1"])
         XCTAssertEqual(sections[1].items, ["cross-tenant"])
-        XCTAssertEqual(ReviewOverviewView.color(for: ScorecardReadiness.needsChanges), .systemRed)
-        XCTAssertEqual(ReviewOverviewView.color(for: MonitorLevel.low), .systemGreen)
-        XCTAssertEqual(ReviewOverviewView.color(for: MonitorLevel.waiting), .systemYellow)
-        XCTAssertEqual(ReviewOverviewView.color(for: 0), .systemGreen)
-        XCTAssertEqual(ReviewOverviewView.color(for: 100), .systemPurple)
+        XCTAssertTrue(ReviewOverviewView.color(for: ScorecardReadiness.needsChanges) === RV.red)
+        XCTAssertTrue(ReviewOverviewView.color(for: MonitorLevel.low) === RV.green)
+        XCTAssertTrue(ReviewOverviewView.color(for: MonitorLevel.waiting) === RV.yellow)
+        XCTAssertTrue(ReviewOverviewView.riskColor(0) === RV.green)
+        XCTAssertTrue(ReviewOverviewView.riskColor(100) === RV.red)
     }
 
     func testScoreCellShowsTheScoreOnlyForReviewedRequests() {
@@ -104,8 +104,8 @@ final class PanelTests: XCTestCase {
     }
 
 
-    func testChangesListShowsFilesAndFindings() throws {
-        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 380, height: 400))
+    func testChangesListShowsFilesAndPreviewsTheOneWithFindings() async throws {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
         let diff = ReviewDiffParser.parse("""
         diff --git a/src/a.php b/src/a.php
         index 1111111..2222222 100644
@@ -115,17 +115,30 @@ final class PanelTests: XCTestCase {
          <?php
         -$old = 1;
         +$new = 1;
+        diff --git a/src/b.php b/src/b.php
+        index 1111111..2222222 100644
+        --- a/src/b.php
+        +++ b/src/b.php
+        @@ -1,2 +1,2 @@
+         <?php
+        -$x = 1;
+        +$y = 1;
         """)
-        let finding = ReviewFinding(id: "f", file: "src/a.php", line: 2, title: "T", comment: "C", rationale: "",
+        let finding = ReviewFinding(id: "f", file: "src/b.php", line: 2, title: "T", comment: "C", rationale: "",
                                     nextAction: "", severity: .high, category: .security, anchored: true)
+        var loaded: [String] = []
+        view.loadContents = { file in loaded.append(file.path); return ("<?php\n$x = 1;\n", "<?php\n$y = 1;\n") }
         view.update(diff: diff, findings: [finding], message: nil)
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.fileCount, 1)
-        XCTAssertEqual(view.findingCount, 1)
-        let list = try XCTUnwrap(view.subviews.compactMap { $0 as? NSStackView }.first?
-            .arrangedSubviews.compactMap { $0 as? ReviewRowsList }.first)
-        XCTAssertEqual(list.rowCount, 1)
-        XCTAssertGreaterThan(list.frame.height, 40, "the file list has no height")
+        XCTAssertEqual(view.fileCount, 2)
+        XCTAssertEqual(view.fileRowCount, 2)
+        XCTAssertEqual(view.selectedIndex, 1, "starts on the file that has a finding")
+        XCTAssertEqual(view.shownFindingCount, 1)
+        for _ in 0..<20 where loaded.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(loaded, ["src/b.php"])
+
+        view.select(0)
+        XCTAssertEqual(view.shownFindingCount, 0)
     }
 
     func testChangesListOpensTheFileAtItsFirstChange() {
@@ -143,7 +156,7 @@ final class PanelTests: XCTestCase {
         +$new = 1;
         """), findings: [], message: nil)
         view.openFile(0)
-        XCTAssertEqual(opened?.0, "src/a.php")
+        XCTAssertEqual(opened?.0, "src/a.php", "double-click / open in editor goes to the first change")
         XCTAssertEqual(opened?.1, 2)
     }
 
@@ -161,6 +174,13 @@ final class PanelTests: XCTestCase {
         XCTAssertFalse(diffView.isHidden, "the Changes tab stayed hidden")
         XCTAssertGreaterThan(diffView.frame.height, 100, "the Changes tab collapsed")
         XCTAssertGreaterThan(diffView.frame.width, 200, "the Changes tab collapsed horizontally")
+
+        p.selectTab(2)
+        p.layoutSubtreeIfNeeded()
+        let discussion = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? NSSplitView }.first)
+        XCTAssertFalse(discussion.isHidden, "the Discussion tab stayed hidden")
+        XCTAssertTrue(diffView.isHidden)
+        XCTAssertGreaterThan(discussion.frame.height, 100, "the Discussion tab collapsed")
     }
 
     func testCardHeightGrowsWithText() {
@@ -168,7 +188,52 @@ final class PanelTests: XCTestCase {
                                   nextAction: "", severity: .low, category: .correctness, anchored: true)
         var long = short
         long.comment = String(repeating: "A much longer comment that wraps across several lines. ", count: 6)
-        XCTAssertGreaterThan(FindingCardView.height(for: long, width: 320),
-                             FindingCardView.height(for: short, width: 320))
+        func height(_ f: ReviewFinding) -> CGFloat {
+            let card = FindingBlockView(finding: f, expanded: true, collapsible: false, wrapWidth: 320)
+            card.layoutSubtreeIfNeeded()
+            return card.fittingSize.height
+        }
+        XCTAssertGreaterThan(height(long), height(short))
+    }
+
+    func testBriefGroupsFindingsBlockersFirstAndShowsTheirCode() throws {
+        let diff = ReviewDiffParser.parse("""
+        diff --git a/a.php b/a.php
+        --- a/a.php
+        +++ b/a.php
+        @@ -1,3 +1,4 @@
+         <?php
+        -$a = 1;
+        +$a = $_GET['a'];
+        +eval($a);
+         return 1;
+        """)
+        func finding(_ id: String, _ severity: FindingSeverity, status: FindingStatus = .pending) -> ReviewFinding {
+            var f = ReviewFinding(id: id, file: "a.php", line: 3, title: id, comment: "c", rationale: "",
+                                  nextAction: "n", severity: severity, category: .security, anchored: true)
+            f.status = status
+            return f
+        }
+        XCTAssertEqual(FindingGroup.grouped([finding("nit", .low), finding("bad", .critical), finding("meh", .medium),
+                                             finding("gone", .high, status: .rejected)]).map { $0.0 },
+                       [.blockers, .shouldFix, .advisory, .dismissed])
+        let lines = CodeSnippetView.lines(in: try XCTUnwrap(diff.file(path: "a.php")), start: nil, line: 3)
+        XCTAssertEqual(lines.filter(\.target).map(\.new), [3])
+        XCTAssertEqual(lines.map(\.kind), [.context, .deletion, .addition, .addition, .context])
+    }
+
+    func testEffortGrowsWithTheChange() {
+        XCTAssertEqual(ReviewEffort.estimate(additions: 10, deletions: 2, files: 1).level, 1)
+        XCTAssertEqual(ReviewEffort.estimate(additions: 300, deletions: 50, files: 12).level, 3)
+        XCTAssertEqual(ReviewEffort.estimate(additions: 5597, deletions: 656, files: 57).level, 5)
+    }
+
+    func testFixPromptNamesTheLocationAndTheChange() {
+        let f = ReviewFinding(id: "a", file: "src/a.php", line: 4, title: "SQL injection", comment: "Raw input in query",
+                              rationale: "", nextAction: "Use a prepared statement", severity: .high,
+                              category: .security, anchored: true)
+        let prompt = FindingBlockView.fixPrompt(f)
+        XCTAssertTrue(prompt.contains("src/a.php:4"))
+        XCTAssertTrue(prompt.contains("Use a prepared statement"))
     }
 }

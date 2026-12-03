@@ -322,8 +322,7 @@ public struct ReviewEngine: Sendable {
         if !sourceBranch.isEmpty { refs.append(sourceBranch) }
         var fetched: String?
         for ref in refs {
-            guard let result = try? await Shell.run("git", ["fetch", "--no-tags", "--quiet", "origin", ref], cwd: root),
-                  result.succeeded, let sha = try? await revParse("FETCH_HEAD", root: root), !sha.isEmpty else { continue }
+            guard let sha = try? await fetchPrivately(ref, root: root).get(), !sha.isEmpty else { continue }
             fetched = sha
             break
         }
@@ -335,12 +334,29 @@ public struct ReviewEngine: Sendable {
 
     static func fetchRef(_ branch: String, root: String) async throws -> String {
         guard !branch.isEmpty else { throw ReviewEngineError.fetchFailed("The target branch is unknown.") }
-        let result = try await Shell.run("git", ["fetch", "--no-tags", "--quiet", "origin", branch], cwd: root)
-        guard result.succeeded else {
-            let detail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch try await fetchPrivately(branch, root: root) {
+        case .success(let sha): return sha
+        case .failure(let failure):
+            let detail = failure.detail
             throw ReviewEngineError.fetchFailed("origin/\(branch): \(detail.isEmpty ? "fetch failed" : detail)")
         }
-        return try await revParse("FETCH_HEAD", root: root)
+    }
+
+    struct FetchFailure: Error { let detail: String }
+
+    /// Fetches `ref` from origin into a ref of its own and returns its commit. FETCH_HEAD is shared by every fetch in the
+    /// repository (a review, the Changes tab, the user's terminal), so reading it could return another fetch's revision.
+    /// The refspec starts with "+", so a branch name can never be read as a git option.
+    static func fetchPrivately(_ ref: String, root: String) async throws -> Result<String, FetchFailure> {
+        let local = "refs/idem/review-fetch/\(UUID().uuidString)"
+        let result = try await Shell.run("git", ["fetch", "--no-tags", "--quiet", "origin", "+\(ref):\(local)"], cwd: root)
+        guard result.succeeded else {
+            return .failure(FetchFailure(detail: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let sha = try? await revParse(local, root: root)
+        _ = try? await Shell.run("git", ["update-ref", "-d", local], cwd: root)
+        guard let sha else { throw ReviewEngineError.revisionMissing(ref) }
+        return .success(sha)
     }
 
     static func resolveBase(forgeBase: String?, targetTip: String, head: String, root: String) async throws -> String {

@@ -1,161 +1,66 @@
 import AppKit
 import IDEmCore
 
-/// A selectable card row used by the review lists.
+/// A selectable row of the review lists: drawn, with hover and selection fills that follow the theme.
 @MainActor class ReviewRowView: NSView {
     var onClick: (() -> Void)?
-    var isSelected = false { didSet { applyAppearance() } }
+    var isSelected = false { didSet { needsDisplay = true } }
+    private var hovering = false { didSet { needsDisplay = true } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.borderWidth = 1
         translatesAutoresizingMaskIntoConstraints = false
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); applyAppearance() }
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func applyAppearance() {
+    override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        layer?.backgroundColor = (isSelected ? t.hover : t.panel).cgColor
-        layer?.borderColor = (isSelected ? NSColor.controlAccentColor : t.border).cgColor
+        guard isSelected || hovering else { return }
+        (isSelected ? t.selected : t.hover).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        if isSelected {
+            t.accent.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 0, y: 6, width: 3, height: bounds.height - 12), xRadius: 1.5, yRadius: 1.5).fill()
+        }
     }
-
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
     override func mouseDown(with event: NSEvent) { onClick?() }
-}
-
-/// Severity as a small tinted chip.
-@MainActor func severityChip(_ severity: FindingSeverity) -> NSTextField {
-    let l = NSTextField(labelWithString: "  \(severity.displayName.uppercased())  ")
-    l.font = .systemFont(ofSize: 9, weight: .bold)
-    l.textColor = ReviewColors.severity(severity)
-    l.wantsLayer = true
-    l.layer?.cornerRadius = 3
-    l.layer?.backgroundColor = ReviewColors.severity(severity).withAlphaComponent(0.16).cgColor
-    l.drawsBackground = false
-    return l
-}
-
-@MainActor final class FindingRowView: ReviewRowView {
-    init(finding: ReviewFinding) {
-        super.init(frame: .zero)
-        let title = NSTextField(wrappingLabelWithString: finding.heading)
-        title.font = .systemFont(ofSize: 12, weight: .medium)
-        title.setContentCompressionResistancePriority(.init(250), for: .horizontal)
-        let location = NSTextField(labelWithString: finding.anchored ? finding.locationLabel
-                                                                     : finding.locationLabel + " · not anchored")
-        location.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
-        location.textColor = finding.anchored ? .secondaryLabelColor : .systemOrange
-        let status = NSTextField(labelWithString: finding.status.displayName)
-        status.font = .systemFont(ofSize: 10)
-        status.textColor = .secondaryLabelColor
-        let top = NSStackView(views: [severityChip(finding.severity), title])
-        top.orientation = .horizontal
-        top.alignment = .firstBaseline
-        top.spacing = 6
-        let bottom = NSStackView(views: [location, status])
-        bottom.orientation = .horizontal
-        bottom.spacing = 8
-        let stack = NSStackView(views: [top, bottom])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 3
-        stack.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
-    required init?(coder: NSCoder) { fatalError() }
-}
-
-@MainActor final class FileRowView: ReviewRowView {
-    init(file: ReviewDiffFile, findings: Int) {
-        super.init(frame: .zero)
-        let path = NSTextField(labelWithString: file.path)
-        path.font = .systemFont(ofSize: 12)
-        path.lineBreakMode = .byTruncatingMiddle
-        path.setContentCompressionResistancePriority(.init(250), for: .horizontal)
-        let added = NSTextField(labelWithString: "+\(file.additions)")
-        added.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        added.textColor = .systemGreen
-        let removed = NSTextField(labelWithString: "−\(file.deletions)")
-        removed.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        removed.textColor = .systemRed
-        let counts = NSStackView(views: [added, removed])
-        counts.orientation = .horizontal
-        counts.spacing = 6
-        let badge = NSTextField(labelWithString: findings == 0 ? "" : "  \(findings)  ")
-        badge.font = .systemFont(ofSize: 10, weight: .bold)
-        badge.textColor = findings == 0 ? .tertiaryLabelColor : .systemOrange
-        badge.wantsLayer = true
-        badge.layer?.cornerRadius = 8
-        badge.layer?.backgroundColor = (findings == 0 ? NSColor.clear : NSColor.systemOrange)
-            .withAlphaComponent(findings == 0 ? 0 : 0.16).cgColor
-        badge.drawsBackground = false
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [path, spacer, counts, badge])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        row.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
-    required init?(coder: NSCoder) { fatalError() }
 }
 
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
 
-/// The score pill of a request: the score in its readiness colour, "…" while a review runs, nothing otherwise.
-@MainActor func scorePill(_ attributed: NSAttributedString) -> NSView {
-    let l = NSTextField(labelWithString: "")
-    l.attributedStringValue = attributed
-    l.wantsLayer = true
-    l.layer?.cornerRadius = 9
-    l.drawsBackground = false
-    l.setContentHuggingPriority(.required, for: .horizontal)
-    return l
-}
-
-/// One request in the review list: title, author and branches, and the score pill on the right.
+/// One request in the review list: number and title, branches and author, and the score badge on the right.
 @MainActor final class RequestRowView: ReviewRowView {
-    init(title: NSAttributedString, subtitle: NSAttributedString, pill: NSView) {
+    init(title: NSAttributedString, subtitle: NSAttributedString, badge: NSView?) {
         super.init(frame: .zero)
         let titleLabel = NSTextField(labelWithString: "")
         titleLabel.attributedStringValue = title
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 2
+        titleLabel.cell?.wraps = true
+        titleLabel.cell?.truncatesLastVisibleLine = true
         titleLabel.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         let subtitleLabel = NSTextField(labelWithString: "")
-        subtitleLabel.attributedStringValue = subtitle
+        // An attributed value replaces the field's line break mode, so truncation goes in the string itself.
+        let single = NSMutableAttributedString(attributedString: subtitle)
+        let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
+        single.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: single.length))
+        subtitleLabel.attributedStringValue = single
+        subtitleLabel.maximumNumberOfLines = 1
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         let text = NSStackView(views: [titleLabel, subtitleLabel])
         text.orientation = .vertical
         text.alignment = .leading
-        text.spacing = 2
-        let row = NSStackView(views: [text, pill])
+        text.spacing = 3
+        let row = NSStackView(views: [text] + (badge.map { [$0] } ?? []))
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
-        row.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        row.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 8)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
@@ -166,42 +71,6 @@ final class FlippedView: NSView { override var isFlipped: Bool { true } }
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
-}
-
-/// One monitor as a padded card: its name and its level with a colour dot.
-@MainActor final class MonitorCardView: ReviewRowView {
-    private let kind: MonitorKind
-    private let value = NSTextField(labelWithString: "")
-
-    init(kind: MonitorKind) {
-        self.kind = kind
-        super.init(frame: .zero)
-        let label = NSTextField(labelWithString: kind.displayName.uppercased())
-        label.font = .systemFont(ofSize: 9, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-        value.font = .systemFont(ofSize: 12, weight: .semibold)
-        let stack = NSStackView(views: [label, value])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 3
-        stack.edgeInsets = NSEdgeInsets(top: 7, left: 9, bottom: 7, right: 9)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 46),
-        ])
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func configure(monitor: ScorecardMonitor?) {
-        let level = monitor?.level ?? .unavailable
-        value.stringValue = "●  " + level.displayName
-        value.textColor = ReviewColors.level(level)
-    }
 }
 
 /// A vertical list of card rows in a scroll view, with single selection.
@@ -218,7 +87,7 @@ final class FlippedView: NSView { override var isFlipped: Bool { true } }
         super.init(frame: .zero)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 5
+        stack.spacing = 1
         stack.translatesAutoresizingMaskIntoConstraints = false
         if scrolls {
             document.translatesAutoresizingMaskIntoConstraints = false

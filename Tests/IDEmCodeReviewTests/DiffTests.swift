@@ -55,6 +55,11 @@ final class DiffTests: XCTestCase {
         XCTAssertEqual(diff.deletions, 1)
     }
 
+    func testTrailingNewlineOfGitOutputIsNotALine() {
+        let diff = ReviewDiffParser.parse(sample + "\n")
+        XCTAssertEqual(diff.files[1].headLines.map(\.newLine), [1, 2], "no phantom line 3 to anchor a finding on")
+    }
+
     func testHeadLinesExcludeDeletions() {
         let a = ReviewDiffParser.parse(sample).files[0]
         XCTAssertEqual(a.headLines.map(\.newLine), [1, 2, 3, 4])

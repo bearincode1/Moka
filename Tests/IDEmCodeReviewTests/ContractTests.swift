@@ -39,6 +39,15 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(try ReviewContract.decode(prose).risk, 75)
     }
 
+    func testForgivesTrailingCommas() throws {
+        let reply = try ReviewContract.decode("""
+        {"schema_version": 1, "summary": {"verdict": "clear", "headline": "ok",}, "risk": 0,
+         "findings": [{"file": "a.php", "line": 2, "comment": "c", "severity": "low",},],}
+        """)
+        XCTAssertEqual(reply.summary.headline, "ok")
+        XCTAssertEqual(reply.findings.count, 1)
+    }
+
     func testRejectsNonJSON() {
         XCTAssertThrowsError(try ReviewContract.decode("I could not review this.")) {
             XCTAssertEqual($0 as? ReviewContractError, .invalidJSON)

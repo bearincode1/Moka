@@ -120,9 +120,8 @@ import IDEmGit
 
     private func applyAnnotations() {
         var items = findings.map { finding -> EditorAnnotation in
-            let card = FindingCardView(frame: .zero)
-            card.widthAnchor.constraint(equalToConstant: 520).isActive = true
-            card.configure(finding, readOnly: false)
+            let card = FindingBlockView(finding: finding, expanded: true, collapsible: false, showsLocation: false,
+                                        wrapWidth: 560, canOpen: false)
             card.onStatus = { [weak self] status in self?.onStatus?(finding.id, status, nil) }
             card.onEdit = { [weak self] in self?.onEdit?(finding) }
             return EditorAnnotation(line: max(0, finding.line - 1), view: card)
@@ -143,38 +142,33 @@ import IDEmGit
     var onSubmit: ((String) -> Void)?
     var onCancel: (() -> Void)?
 
-    private let title = NSTextField(labelWithString: "")
+    private let title = lineLabel(font: RV.mono(11), color: RV.secondary)
     private let text = NSTextView()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.5).cgColor
-        title.font = .systemFont(ofSize: 11, weight: .medium)
-        title.textColor = .secondaryLabelColor
         text.isRichText = false
-        text.font = .systemFont(ofSize: 12)
+        text.font = RV.sans(UI.Font.base)
+        text.drawsBackground = false
         text.isVerticallyResizable = true
         text.autoresizingMask = [.width]
-        let scroll = NSScrollView()
+        text.textContainerInset = NSSize(width: 4, height: 6)
+        let scroll = FlatScrollView()
         scroll.documentView = text
         scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        let add = NSButton(title: "Add comment", target: self, action: #selector(submit))
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel))
-        for b in [add, cancel] { b.bezelStyle = .rounded; b.controlSize = .small; b.font = .systemFont(ofSize: 11) }
-        let buttons = NSStackView(views: [add, cancel])
+        let add = FlatButton(title: "Add comment", style: .primary, size: .small, target: self, action: #selector(submit))
+        let cancel = FlatButton(title: "Cancel", style: .secondary, size: .small, target: self, action: #selector(cancel))
+        let hint = lineLabel("⌘↩ to add", font: RV.mono(10), color: RV.dim)
+        let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let buttons = NSStackView(views: [add, cancel, spacer, hint])
         buttons.orientation = .horizontal
         buttons.spacing = 6
         let stack = NSStackView(views: [title, scroll, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -182,16 +176,33 @@ import IDEmGit
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.heightAnchor.constraint(equalToConstant: 70),
-            widthAnchor.constraint(equalToConstant: 520),
+            scroll.heightAnchor.constraint(equalToConstant: 72),
+            scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24),
+            buttons.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24),
+            widthAnchor.constraint(equalToConstant: 560),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(start: Int, end: Int) {
-        title.stringValue = start == end ? "Comment on line \(end)" : "Comment on lines \(start)–\(end)"
+        let s = NSMutableAttributedString()
+        s.append(RV.attributed("✎ ", RV.mono(11), RV.accent))
+        s.append(RV.attributed(start == end ? "Comment on line \(end)" : "Comment on lines \(start)–\(end)", RV.mono(11), RV.secondary))
+        title.attributedStringValue = s
         text.string = ""
         DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(self?.text) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        t.panel.setFill(); path.fill()
+        t.accent.withAlphaComponent(0.6).setStroke(); path.lineWidth = 1; path.stroke()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "\r" { submit(); return true }
+        return super.performKeyEquivalent(with: event)
     }
 
     @objc private func submit() { onSubmit?(text.string) }

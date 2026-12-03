@@ -133,6 +133,8 @@ public enum ReviewDiffParser {
                 builder!.deletions += 1
             } else if line.hasPrefix("\\") {
                 continue   // "\ No newline at end of file"
+            } else if line.isEmpty {
+                continue   // the end of git's output; a real context line always starts with a space
             } else {
                 let content = line.hasPrefix(" ") ? String(line.dropFirst()) : line
                 builder!.hunks[builder!.hunks.count - 1].lines.append(

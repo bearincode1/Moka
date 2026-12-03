@@ -57,14 +57,14 @@ final class CodeReviewIntegrationTests: XCTestCase {
     func testInlineCardButtonsSendTheirStatus() {
         let finding = ReviewFinding(id: "f1", file: "src/a.php", line: 3, title: "T", comment: "C", rationale: "",
                                     nextAction: "", severity: .high, category: .security, anchored: true)
-        let card = ReviewInlineCardView(finding: finding, stale: true, width: 420)
         var received: FindingStatus?
-        card.onStatus = { received = $0 }
+        let card = ReviewCards.inline(finding: finding, file: nil, stale: true, width: 420,
+                                      onStatus: { received = $0 }, onEdit: {})
         func buttons(_ view: NSView) -> [NSButton] {
             (view as? NSButton).map { [$0] } ?? [] + view.subviews.flatMap { buttons($0) }
         }
-        let all = buttons(card)
-        XCTAssertEqual(all.count, 3, "expected Accept, Edit and Reject")
+        let all = buttons(card).filter { !($0 is ToolbarIconButton) }
+        XCTAssertEqual(all.map(\.title), ["Accept", "Edit…", "Dismiss"])
         XCTAssertTrue(all.allSatisfy(\.isEnabled), "a stale review must not disable the decisions")
         all[0].performClick(nil)
         XCTAssertEqual(received, .accepted)

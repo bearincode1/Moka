@@ -123,6 +123,12 @@ final class ACPClientTests: XCTestCase {
     func testLoadSession() async throws {
         let dir = try tempDir()
         let client = ACPClient(profile: try profile("load"), cwd: dir)
+        let callbacks = expectation(description: "Config callbacks on main")
+        callbacks.expectedFulfillmentCount = 1
+        client.onConfigOptionsChanged = { _ in
+            XCTAssertTrue(Thread.isMainThread)
+            callbacks.fulfill()
+        }
         let rec = Recorder()
         client.onUpdate = { rec.add($0) }
         defer { client.stop() }
@@ -132,10 +138,17 @@ final class ACPClientTests: XCTestCase {
             try await client.loadSession("s1")
         }
         XCTAssertEqual(rec.updates.count, 2)
+        await fulfillment(of: [callbacks], timeout: 1)
     }
 
     func testReadsAndChangesSessionConfigOptions() async throws {
         let client = ACPClient(profile: try profile("config"), cwd: try tempDir())
+        let callbacks = expectation(description: "Config callbacks on main")
+        callbacks.expectedFulfillmentCount = 2
+        client.onConfigOptionsChanged = { _ in
+            XCTAssertTrue(Thread.isMainThread)
+            callbacks.fulfill()
+        }
         defer { client.stop() }
         try await withTimeout(10) {
             try await client.start()
@@ -150,6 +163,7 @@ final class ACPClientTests: XCTestCase {
 
         try await client.setConfigOption(id: "model", value: "model-a")
         XCTAssertEqual(client.configOptions.first?.currentValue, "model-a")
+        await fulfillment(of: [callbacks], timeout: 1)
     }
 
     func testStartFailsWhenAgentCrashes() async throws {

@@ -1,364 +1,355 @@
 import AppKit
 import IDEmCore
 
-/// The Overview tab: score header, monitors, the agent's own assessment, a short summary and the findings list.
+/// The Overview tab, a review brief: the score and what drives it, then the findings in the order a reviewer works
+/// through them (blockers first, each showing the code it is about), then the walkthrough, folded.
 @MainActor final class ReviewOverviewView: NSView {
     var onRun: (() -> Void)?
     var onCancel: (() -> Void)?
     var onPost: (() -> Void)?
+    /// Open the finding's line in the editor.
     var onSelectFinding: ((ReviewFinding) -> Void)?
     var onStatus: ((String, FindingStatus, String?) -> Void)?
+    var onEditFinding: ((ReviewFinding) -> Void)?
 
-    private let gauge = ScoreGaugeView()
-    private let readinessLabel = NSTextField(labelWithString: "")
-    private let captionLabel = NSTextField(wrappingLabelWithString: "")
-    private let progressLabel = NSTextField(wrappingLabelWithString: "")
-    private let runButton = NSButton(title: "Run AI Review", target: nil, action: nil)
-    private let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
-    private let postButton = NSButton(title: "Post selected", target: nil, action: nil)
-    private let staleLabel = NSTextField(wrappingLabelWithString: "")
-
-    private let monitorGrid = NSGridView()
-    private var monitorButtons: [MonitorKind: MonitorCardView] = [:]
-    private let reasonsBox = NSView()
-    private let reasonsLabel = NSTextField(wrappingLabelWithString: "")
-
-    private let bandLabel = NSTextField(labelWithString: "")
-    private let riskBar = RiskBarView()
-    private let riskValue = NSTextField(labelWithString: "")
-    private let rationaleLabel = NSTextField(wrappingLabelWithString: "")
-    private let limitations = DisclosureSection(title: "Limitations", items: [], expanded: false)
-
-    private let verdictChip = NSTextField(labelWithString: "")
-    private let headlineLabel = NSTextField(wrappingLabelWithString: "")
-    private let sections = NSStackView()
-
-    private let findingsTitle = NSTextField(labelWithString: "")
-    private let findingsList = ReviewRowsList(scrolls: false)
-    private let acceptButton = NSButton(title: "Accept", target: nil, action: nil)
-    private let editButton = NSButton(title: "Edit…", target: nil, action: nil)
-    private let rejectButton = NSButton(title: "Reject", target: nil, action: nil)
-
-    private var findings: [ReviewFinding] = []
-    private var selectedFindingID: String?
-    private var readOnly = false
+    private let scroll = NSScrollView()
+    private let column = NSStackView()
+    private var review: StoredReview?
     private var scorecard: ReviewScorecard?
+    private var diff: ReviewDiff?
+    private var stale = false, busy = false, posting = false
+    private var postable = 0
+    private var progress = ""
     private var selectedMonitor: MonitorKind?
+    /// Finding cards the reviewer opened or closed, so a rebuild keeps them that way.
+    private var expanded: [String: Bool] = [:]
+    /// Folded sections the reviewer opened or closed.
+    private var folds: [String: Bool] = [:]
+    private weak var progressLabel: NSTextField?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        build()
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    // MARK: Layout
-
-    private func build() {
-        for b in [runButton, cancelButton, acceptButton, editButton, rejectButton, postButton] {
-            b.bezelStyle = .rounded
-            b.controlSize = .small
-            b.font = .systemFont(ofSize: 11)
-            b.target = self
-        }
-        runButton.action = #selector(runTapped)
-        cancelButton.action = #selector(cancelTapped)
-        acceptButton.action = #selector(acceptTapped)
-        editButton.action = #selector(editTapped)
-        rejectButton.action = #selector(rejectTapped)
-        postButton.action = #selector(postTapped)
-
-        // Score header
-        readinessLabel.font = .systemFont(ofSize: 15, weight: .bold)
-        captionLabel.font = .systemFont(ofSize: 10)
-        captionLabel.textColor = .secondaryLabelColor
-        progressLabel.font = .systemFont(ofSize: 11)
-        progressLabel.textColor = .secondaryLabelColor
-        staleLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        staleLabel.textColor = .systemOrange
-        staleLabel.isHidden = true
-        let actions = NSStackView(views: [runButton, cancelButton, postButton])
-        actions.orientation = .horizontal
-        actions.spacing = 6
-        let scoreText = NSStackView(views: [readinessLabel, captionLabel, progressLabel, actions])
-        scoreText.orientation = .vertical
-        scoreText.alignment = .leading
-        scoreText.spacing = 3
-        let scoreRow = NSStackView(views: [gauge, scoreText])
-        scoreRow.orientation = .horizontal
-        scoreRow.alignment = .centerY
-        scoreRow.spacing = 12
-
-        // Monitors
-        let kinds = MonitorKind.allCases
-        monitorGrid.rowSpacing = 6
-        monitorGrid.columnSpacing = 6
-        monitorGrid.addRow(with: kinds.prefix(3).map { monitorCell($0) })
-        monitorGrid.addRow(with: kinds.dropFirst(3).map { monitorCell($0) })
-        reasonsLabel.font = .systemFont(ofSize: 11)
-        reasonsLabel.textColor = .secondaryLabelColor
-        reasonsBox.wantsLayer = true
-        reasonsBox.layer?.cornerRadius = 5
-        reasonsBox.isHidden = true
-        reasonsLabel.translatesAutoresizingMaskIntoConstraints = false
-        reasonsBox.addSubview(reasonsLabel)
-        NSLayoutConstraint.activate([
-            reasonsLabel.leadingAnchor.constraint(equalTo: reasonsBox.leadingAnchor, constant: 9),
-            reasonsLabel.trailingAnchor.constraint(equalTo: reasonsBox.trailingAnchor, constant: -9),
-            reasonsLabel.topAnchor.constraint(equalTo: reasonsBox.topAnchor, constant: 7),
-            reasonsLabel.bottomAnchor.constraint(equalTo: reasonsBox.bottomAnchor, constant: -7),
-        ])
-
-        // AI assessment
-        bandLabel.font = .systemFont(ofSize: 13, weight: .bold)
-        riskBar.translatesAutoresizingMaskIntoConstraints = false
-        riskBar.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
-        riskValue.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        riskValue.textColor = .secondaryLabelColor
-        let riskRow = NSStackView(views: [bandLabel, riskBar, riskValue])
-        riskRow.orientation = .horizontal
-        riskRow.alignment = .centerY
-        riskRow.spacing = 10
-        rationaleLabel.font = .systemFont(ofSize: 11)
-        rationaleLabel.textColor = .secondaryLabelColor
-        let assessment = card(title: "AI assessment", views: [riskRow, rationaleLabel, limitations])
-
-        // Summary
-        verdictChip.font = .systemFont(ofSize: 10, weight: .bold)
-        verdictChip.wantsLayer = true
-        verdictChip.layer?.cornerRadius = 8
-        verdictChip.drawsBackground = false
-        verdictChip.isBezeled = false
-        headlineLabel.font = .systemFont(ofSize: 12)
-        let headlineRow = NSStackView(views: [verdictChip, headlineLabel])
-        headlineRow.orientation = .horizontal
-        headlineRow.alignment = .firstBaseline
-        headlineRow.spacing = 8
-        sections.orientation = .vertical
-        sections.alignment = .leading
-        sections.spacing = 4
-        let summary = card(title: "Summary", views: [headlineRow, sections])
-
-        // Findings
-        findingsTitle.font = .systemFont(ofSize: 10, weight: .semibold)
-        findingsTitle.textColor = .secondaryLabelColor
-        findingsList.onSelect = { [weak self] row in
-            guard let self else { return }
-            self.selectedFindingID = row.flatMap { $0 < self.findings.count ? self.findings[$0].id : nil }
-            self.updateButtons()
-            if let row, row < self.findings.count { self.onSelectFinding?(self.findings[row]) }
-        }
-        findingsList.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
-        let decisions = NSStackView(views: [acceptButton, editButton, rejectButton])
-        decisions.orientation = .horizontal
-        decisions.spacing = 6
-
-        let scoreCard = cardBox([scoreRow])
-        let stack = NSStackView(views: [scoreCard, staleLabel, monitorGrid, reasonsBox, assessment, summary,
-                                        findingsTitle, findingsList, decisions])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.distribution = .fill
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 12, right: 10)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        // The whole column scrolls, so nothing is hidden when the tool window is short.
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 18
+        column.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 24, right: 16)
+        column.translatesAutoresizingMaskIntoConstraints = false
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(stack)
-        let scroll = NSScrollView()
+        document.addSubview(column)
         scroll.documentView = document
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: document.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            column.topAnchor.constraint(equalTo: document.topAnchor), column.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            column.trailingAnchor.constraint(equalTo: document.trailingAnchor), column.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
-        for v in [scoreCard, staleLabel, monitorGrid, reasonsBox, assessment, summary, findingsTitle,
-                  findingsList, decisions] as [NSView] {
-            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
-        }
-        updateButtons()
+        rebuild()
     }
-
-    private func monitorCell(_ kind: MonitorKind) -> NSView {
-        let card = MonitorCardView(kind: kind)
-        card.onClick = { [weak self] in self?.selectMonitor(kind) }
-        monitorButtons[kind] = card
-        return card
-    }
-
-    /// A themed card without a title, for the score header.
-    private func cardBox(_ views: [NSView]) -> NSView {
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-        let box = NSView()
-        box.wantsLayer = true
-        box.layer?.cornerRadius = 6
-        box.layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        box.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: box.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-        ])
-        for v in views { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true }
-        return box
-    }
-
-    private func card(title: String, views: [NSView]) -> NSView {
-        let label = NSTextField(labelWithString: title.uppercased())
-        label.font = .systemFont(ofSize: 10, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-        let stack = NSStackView(views: [label] + views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
-        let box = NSView()
-        box.wantsLayer = true
-        box.layer?.cornerRadius = 6
-        box.layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        box.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: box.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-        ])
-        for v in views { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true }
-        return box
-    }
+    required init?(coder: NSCoder) { fatalError() }
 
     // MARK: State
 
-    func update(review: StoredReview?, scorecard: ReviewScorecard?, stale: Bool, busy: Bool, postable: Int) {
-        self.scorecard = scorecard
-        findings = review?.findings ?? []
-        readOnly = stale
-        if let id = selectedFindingID, !findings.contains(where: { $0.id == id }) { selectedFindingID = nil }
+    func update(review: StoredReview?, scorecard: ReviewScorecard?, stale: Bool, busy: Bool, postable: Int,
+                posting: Bool = false, diff: ReviewDiff? = nil) {
+        if review?.key != self.review?.key { expanded = [:]; selectedMonitor = nil }
+        self.review = review; self.scorecard = scorecard; self.stale = stale; self.busy = busy
+        self.postable = postable; self.posting = posting; self.diff = diff ?? self.diff
+        if !busy { progress = "" }
+        rebuild()
+    }
 
-        gauge.score = scorecard?.score
-        gauge.color = Self.color(for: scorecard?.readiness ?? .unavailable)
-        readinessLabel.stringValue = review == nil ? "No AI review yet"
-            : (scorecard?.readiness.displayName ?? "Not scored")
-        readinessLabel.textColor = Self.color(for: scorecard?.readiness ?? .unavailable)
+    func setProgress(_ text: String) {
+        progress = text
+        if let progressLabel { progressLabel.attributedStringValue = progressText() } else { rebuild() }
+    }
+
+    /// Finding cards shown (tests).
+    var findingCards: [FindingBlockView] {
+        func walk(_ v: NSView) -> [FindingBlockView] { ((v as? FindingBlockView).map { [$0] } ?? []) + v.subviews.flatMap(walk) }
+        return walk(column)
+    }
+
+    // MARK: Building
+
+    private func put(_ v: NSView, spacingAfter: CGFloat? = nil) {
+        v.translatesAutoresizingMaskIntoConstraints = false
+        column.addArrangedSubview(v)
+        v.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -(column.edgeInsets.left + column.edgeInsets.right)).isActive = true
+        if let spacingAfter { column.setCustomSpacing(spacingAfter, after: v) }
+    }
+
+    private func rebuild() {
+        let origin = scroll.contentView.bounds.origin
+        column.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        progressLabel = nil
+        put(hero())
         if let review {
-            let when = RelativeDateTimeFormatter().localizedString(for: review.run.completedAt, relativeTo: Date())
-            captionLabel.stringValue = "Advisory · not calibrated · \(review.run.profileName) · \(when)"
-        } else {
-            captionLabel.stringValue = "Run an AI review to get a score, a summary and inline findings."
+            put(headline(review))
+            for (group, items) in FindingGroup.grouped(review.findings) { put(findingsSection(group, items)) }
+            if review.findings.isEmpty { put(bulletRow("The agent reported no findings.", color: RV.green, textColor: RV.secondary)) }
+            put(walkthrough(review))
         }
-        captionLabel.isHidden = false
-        progressLabel.stringValue = ""
-        runButton.isEnabled = !busy
-        runButton.title = review == nil ? "Run AI Review" : "Run AI Review Again"
-        cancelButton.isEnabled = busy
-        postButton.title = "Post selected (\(postable))"
-        postButton.isEnabled = !busy && !stale && postable > 0
+        column.layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: origin)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
 
-        staleLabel.stringValue = "Reviewed on an older revision. You can still decide on findings; rerun the review before posting."
-        staleLabel.isHidden = !stale
+    // MARK: Score
 
-        for (kind, card) in monitorButtons {
-            card.configure(monitor: scorecard?.monitor(kind))
-            card.isSelected = kind == selectedMonitor
-        }
-        showReasons()
+    private func hero() -> NSView {
+        let readiness = scorecard?.readiness ?? .unavailable
+        let color = review == nil ? RV.secondary : RV.readiness(readiness)
+        let ring = ScoreRingView(side: 76)
+        ring.score = review == nil ? nil : scorecard?.score
+        ring.color = color
 
+        let word = lineLabel(review == nil ? "No AI review yet" : Self.readinessWord(readiness),
+                             font: RV.sans(UI.Font.title + 3, .bold), color: review == nil ? RV.text : color)
+        var lines: [NSView] = [word]
         if let review {
-            bandLabel.stringValue = review.riskLabel
-            bandLabel.textColor = Self.color(for: review.risk)
-            riskBar.value = Double(review.risk)
-            riskBar.color = Self.color(for: review.risk)
-            riskValue.stringValue = "\(review.risk) / 100"
-            rationaleLabel.stringValue = review.riskRationale
-            rationaleLabel.isHidden = review.riskRationale.isEmpty
-            limitations.set(title: "\(review.summary.limitations.count) limitation"
-                            + (review.summary.limitations.count == 1 ? "" : "s"),
-                            items: review.summary.limitations)
-            verdictChip.stringValue = "  \(review.summary.verdict.displayName.uppercased())  "
-            verdictChip.textColor = Self.color(for: scorecard?.readiness ?? .unavailable)
-            verdictChip.layer?.backgroundColor = Self.color(for: scorecard?.readiness ?? .unavailable)
-                .withAlphaComponent(0.16).cgColor
-            headlineLabel.stringValue = review.summary.headline
-            headlineLabel.isHidden = review.summary.headline.isEmpty
-            sections.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            for (index, section) in Self.summarySections(review).enumerated() {
-                sections.addArrangedSubview(DisclosureSection(title: section.title, items: section.items,
-                                                              expanded: index == 0))
+            let groups = Dictionary(grouping: review.findings, by: FindingGroup.of)
+            let counts = NSMutableAttributedString()
+            for (i, g) in [FindingGroup.blockers, .shouldFix, .advisory].enumerated() {
+                let n = groups[g]?.count ?? 0
+                if i > 0 { counts.append(RV.attributed("  ·  ", RV.mono(12), RV.dim)) }
+                counts.append(RV.attributed("\(n) ", RV.mono(12, bold: true), n == 0 ? RV.dim : g.color))
+                counts.append(RV.attributed(g.title.lowercased(), RV.mono(12), RV.secondary))
             }
+            let countLabel = lineLabel(); countLabel.attributedStringValue = counts
+            lines.append(countLabel)
+            let effort = ReviewEffort.estimate(additions: review.stats.additions, deletions: review.stats.deletions, files: review.stats.files)
+            let e = NSMutableAttributedString(attributedString: effortDots(effort.level, color: RV.accent))
+            e.append(RV.attributed("  \(effort.label.lowercased()) · \(effort.duration) · \(review.stats.files) files  ",
+                                   RV.mono(11), RV.secondary))
+            e.append(RV.attributed("+\(review.stats.additions)", RV.mono(11), RV.green))
+            e.append(RV.attributed(" −\(review.stats.deletions)", RV.mono(11), RV.red))
+            let effortLabel = lineLabel(); effortLabel.attributedStringValue = e
+            effortLabel.toolTip = "Estimated review effort from the size of the change (1 trivial – 5 very complex)"
+            lines.append(effortLabel)
+            let when = RelativeDateTimeFormatter().localizedString(for: review.run.completedAt, relativeTo: Date())
+            lines.append(lineLabel("\(review.run.profileName) · \(when)", font: RV.mono(11), color: RV.dim))
+            ring.toolTip = "Advisory score from the six signals below; not calibrated against real outcomes."
         } else {
-            bandLabel.stringValue = "—"
-            bandLabel.textColor = .secondaryLabelColor
-            riskBar.value = 0
-            riskValue.stringValue = ""
-            rationaleLabel.stringValue = ""
-            rationaleLabel.isHidden = true
-            limitations.set(title: "0 limitations", items: [])
-            verdictChip.stringValue = ""
-            verdictChip.layer?.backgroundColor = NSColor.clear.cgColor
-            headlineLabel.stringValue = ""
-            headlineLabel.isHidden = true
-            sections.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            lines.append(WrapLabel(busy ? "Reviewing…" : "Run an AI review to get a score, the findings that need your attention and a walkthrough of the change.",
+                                   font: RV.sans(UI.Font.base), color: RV.secondary))
         }
+        let text = NSStackView(views: lines)
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 5
+        text.setHuggingPriority(.init(1), for: .horizontal)
 
-        findingsTitle.stringValue = "FINDINGS · \(findings.count)"
-        findingsList.setRows(findings.map { FindingRowView(finding: $0) })
-        if let id = selectedFindingID, let row = findings.firstIndex(where: { $0.id == id }) {
-            findingsList.select(row)
+        let run = FlatButton(title: review == nil ? "Run AI Review" : "Re-run", style: review == nil ? .primary : .secondary,
+                             size: .small, target: self, action: #selector(runTapped))
+        run.isEnabled = !busy
+        var buttons: [NSView] = []
+        if busy {
+            let cancel = FlatButton(title: "Cancel", style: .secondary, size: .small, target: self, action: #selector(cancelTapped))
+            buttons.append(cancel)
+        } else { buttons.append(run) }
+        if review != nil {
+            let post = FlatButton(title: posting ? "Posting…" : "Post \(postable)", style: postable > 0 ? .primary : .secondary,
+                                  size: .small, target: self, action: #selector(postTapped))
+            post.isEnabled = !busy && !stale && !posting && postable > 0
+            post.toolTip = stale ? "Run the review again before posting: the request has new commits."
+                : "Post the accepted and edited findings as comments on their lines"
+            buttons.insert(post, at: 0)
         }
-        updateButtons()
+        let actions = NSStackView(views: buttons)
+        actions.orientation = .horizontal
+        actions.spacing = 6
+        actions.setContentHuggingPriority(.required, for: .horizontal)
+
+        // The buttons share the readiness line, so the stats lines under it get the whole width.
+        let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let wordRow = NSStackView(views: [word, spacer, actions])
+        wordRow.orientation = .horizontal
+        wordRow.alignment = .centerY
+        text.insertArrangedSubview(wordRow, at: 0)
+        wordRow.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
+        let top = NSStackView(views: [ring, text])
+        top.orientation = .horizontal
+        top.alignment = .top
+        top.spacing = 16
+
+        let island = ReviewIsland([top])
+        if busy || !progress.isEmpty {
+            let label = lineLabel()
+            label.attributedStringValue = progressText()
+            progressLabel = label
+            island.add(label)
+        }
+        if stale {
+            island.add(bulletRow("The request has new commits since this review. Decisions are kept; run it again before posting.",
+                                 color: RV.orange, textColor: RV.orange, symbol: "▲"))
+        }
+        if let scorecard, review != nil {
+            let chips = scorecard.monitors.map { monitor -> NSView in
+                let chip = SignalChip(monitor: monitor)
+                chip.isSelected = monitor.kind == selectedMonitor
+                chip.onClick = { [weak self] in
+                    guard let self else { return }
+                    self.selectedMonitor = self.selectedMonitor == monitor.kind ? nil : monitor.kind
+                    self.rebuild()
+                }
+                return chip
+            }
+            island.add(FlowRow(chips))
+            if let kind = selectedMonitor, let monitor = scorecard.monitor(kind) {
+                let box = NSStackView()
+                box.orientation = .vertical
+                box.alignment = .leading
+                box.spacing = 4
+                let head = NSMutableAttributedString()
+                head.append(RV.attributed(kind.displayName, RV.sans(UI.Font.body, .semibold), RV.text))
+                head.append(RV.attributed("  weight \(kind.weight) · \(SignalChip.levelWord(monitor.level))", RV.mono(11), RV.level(monitor.level)))
+                let h = lineLabel(); h.attributedStringValue = head
+                box.addArrangedSubview(h)
+                for reason in monitor.reasons {
+                    let row = bulletRow(reason, color: RV.level(monitor.level), textColor: RV.secondary, symbol: "└")
+                    box.addArrangedSubview(row)
+                    row.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
+                }
+                island.add(box)
+            }
+        }
+        return island
     }
 
-    func setProgress(_ text: String) { progressLabel.stringValue = text }
+    private func progressText() -> NSAttributedString {
+        let s = NSMutableAttributedString()
+        s.append(RV.attributed("✻ ", RV.mono(12, bold: true), RV.accent))
+        s.append(RV.attributed(progress.isEmpty ? "Reviewing…" : progress, RV.mono(12), RV.accent))
+        s.append(RV.attributed("  (esc to cancel)", RV.mono(11), RV.dim))
+        return s
+    }
 
-    private func selectMonitor(_ kind: MonitorKind) {
-        selectedMonitor = selectedMonitor == kind ? nil : kind
-        for (k, card) in monitorButtons {
-            card.configure(monitor: scorecard?.monitor(k))
-            card.isSelected = k == selectedMonitor
+    static func readinessWord(_ r: ScorecardReadiness) -> String {
+        switch r {
+        case .ready: return "Looks good"
+        case .waiting: return "Waiting for checks"
+        case .needsAttention: return "Needs attention"
+        case .needsChanges: return "Needs changes"
+        case .unavailable: return "Not scored"
         }
-        showReasons()
     }
 
-    private func showReasons() {
-        guard let kind = selectedMonitor, let monitor = scorecard?.monitor(kind) else {
-            reasonsBox.isHidden = true
-            return
+    // MARK: Headline
+
+    private func headline(_ review: StoredReview) -> NSView {
+        let verdictColor: NSColor = {
+            switch review.summary.verdict {
+            case .clear: return RV.green
+            case .needsAttention: return RV.orange
+            case .needsChanges: return RV.red
+            case .incomplete, .unknown: return RV.secondary
+            }
+        }()
+        let tag = TagView(review.summary.verdict.displayName.uppercased(), color: verdictColor)
+        let text = WrapLabel(review.summary.headline.isEmpty ? "The agent gave no headline." : review.summary.headline,
+                             font: RV.sans(UI.Font.title, .medium), color: RV.text)
+        let row = NSStackView(views: [tag, text])
+        row.orientation = .horizontal
+        row.alignment = .firstBaseline
+        row.spacing = 10
+        return row
+    }
+
+    // MARK: Findings
+
+    private func findingsSection(_ group: FindingGroup, _ items: [ReviewFinding]) -> NSView {
+        let key = "group-\(group.rawValue)"
+        let section = FoldSection(title: group.title, count: "\(items.count)", color: group.color,
+                                  expanded: folds[key] ?? (group != .dismissed))
+        section.onToggle = { [weak self] open in self?.folds[key] = open; self?.rebuild() }
+        section.content.spacing = 2
+        for finding in items {
+            let open = expanded[finding.id] ?? (group == .blockers)
+            let lines = open ? snippet(for: finding) : []
+            let card = FindingBlockView(finding: finding, snippet: lines, expanded: open, readOnly: stale,
+                                        canOpen: finding.anchored)
+            card.onToggle = { [weak self] now in self?.expanded[finding.id] = now; self?.rebuild() }
+            card.onStatus = { [weak self] status in self?.onStatus?(finding.id, status, nil) }
+            card.onEdit = { [weak self] in self?.onEditFinding?(finding) }
+            card.onOpen = { [weak self] in self?.onSelectFinding?(finding) }
+            section.add(card)
         }
-        reasonsBox.isHidden = false
-        reasonsBox.layer?.backgroundColor = Self.color(for: monitor.level).withAlphaComponent(0.10).cgColor
-        reasonsLabel.stringValue = "\(kind.displayName) · \(monitor.level.displayName)\n"
-            + monitor.reasons.joined(separator: "\n")
+        return section
     }
 
-    private func updateButtons() {
-        let finding = findings.first { $0.id == selectedFindingID }
-        let decided = finding?.status == .posted
-        acceptButton.isEnabled = finding != nil && !decided && finding?.status != .accepted
-        editButton.isEnabled = finding != nil && !decided
-        rejectButton.isEnabled = finding != nil && !decided && finding?.status != .rejected
+    private func snippet(for finding: ReviewFinding) -> [CodeSnippetView.Line] {
+        guard finding.anchored, let file = diff?.file(path: finding.file) else { return [] }
+        return CodeSnippetView.lines(in: file, start: finding.startLine, line: finding.line)
     }
 
-    // MARK: Presentation helpers
+    // MARK: Walkthrough
+
+    private func walkthrough(_ review: StoredReview) -> NSView {
+        let box = NSStackView()
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.spacing = 14
+        func fold(_ key: String, _ title: String, _ items: [String], color: NSColor = RV.dim, symbol: String = "●") {
+            guard !items.isEmpty else { return }
+            let section = FoldSection(title: title, count: "\(items.count)", color: RV.secondary, expanded: folds[key] ?? false,
+                                      views: items.map { bulletRow($0, color: color, symbol: symbol) })
+            section.onToggle = { [weak self] open in self?.folds[key] = open; self?.rebuild() }
+            box.addArrangedSubview(section)
+            section.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
+        }
+        let rule = ThemedView(); rule.fill = { $0.selected }
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        box.addArrangedSubview(rule)
+        rule.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
+
+        fold("changed", "What changed", review.summary.changeOverview, color: RV.green)
+        fold("risks", "Risks", review.summary.risks, color: RV.orange, symbol: "▲")
+        fold("gaps", "Test gaps", review.summary.testGaps, color: RV.yellow, symbol: "○")
+
+        let band = NSMutableAttributedString()
+        band.append(RV.attributed("Risk \(review.riskLabel.lowercased())", RV.sans(UI.Font.base, .semibold), Self.riskColor(review.risk)))
+        band.append(RV.attributed("  \(review.risk)/100 · the agent's own estimate, separate from the score", RV.mono(11), RV.dim))
+        let bandLabel = lineLabel(); bandLabel.attributedStringValue = band
+        let assessment = FoldSection(title: "Agent's assessment", count: review.riskLabel.lowercased(), color: Self.riskColor(review.risk),
+                                     expanded: folds["assessment"] ?? false,
+                                     views: [bandLabel] + (review.riskRationale.isEmpty ? [] :
+                                        review.riskRationale.components(separatedBy: "\n\n").map { WrapLabel($0, font: RV.sans(UI.Font.base), color: RV.secondary) }))
+        assessment.onToggle = { [weak self] open in self?.folds["assessment"] = open; self?.rebuild() }
+        box.addArrangedSubview(assessment)
+        assessment.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
+
+        fold("limits", "Limitations", review.summary.limitations, color: RV.dim, symbol: "○")
+        fold("run", "Run details", runDetails(review), color: RV.dim, symbol: "└")
+        return box
+    }
+
+    private func runDetails(_ review: StoredReview) -> [String] {
+        let df = DateFormatter(); df.dateStyle = .medium; df.timeStyle = .short
+        let seconds = Int(review.run.completedAt.timeIntervalSince(review.run.startedAt))
+        var out = [
+            "\(review.run.profileName) · \(df.string(from: review.run.startedAt)) · \(seconds / 60)m \(seconds % 60)s",
+            "\(review.run.batchCount) batch\(review.run.batchCount == 1 ? "" : "es") · \(review.run.inputCharacters / 1000)k characters sent · \(review.run.contextMode.replacingOccurrences(of: "_", with: " "))",
+            "\(review.coverage.reviewedFiles) of \(review.coverage.totalFiles) files reviewed · head \(String(review.headSHA.prefix(8))) · base \(String(review.baseSHA.prefix(8)))",
+        ]
+        out += review.coverage.skipped.map { "Skipped \($0.path): \($0.reason)" }
+        out += review.coverage.failedBatches.map { failure in
+            let line = failure.components(separatedBy: ":").first ?? failure
+            return "\(line) failed: its reply could not be read"
+        }
+        return out
+    }
+
+    // MARK: Presentation helpers (kept for the request list and tests)
 
     static func summarySections(_ review: StoredReview) -> [(title: String, items: [String])] {
         var out: [(String, [String])] = []
@@ -372,33 +363,14 @@ import IDEmCore
         return out
     }
 
-    static func color(for readiness: ScorecardReadiness) -> NSColor {
-        switch readiness {
-        case .ready: return .systemGreen
-        case .waiting: return .systemYellow
-        case .needsAttention: return .systemOrange
-        case .needsChanges: return .systemRed
-        case .unavailable: return .secondaryLabelColor
-        }
-    }
-
-    static func color(for level: MonitorLevel) -> NSColor {
-        switch level {
-        case .low: return .systemGreen
-        case .medium: return .systemOrange
-        case .high: return .systemRed
-        case .waiting: return .systemYellow
-        case .unavailable: return .secondaryLabelColor
-        }
-    }
-
-    static func color(for risk: Int) -> NSColor {
+    static func color(for readiness: ScorecardReadiness) -> NSColor { RV.readiness(readiness) }
+    static func color(for level: MonitorLevel) -> NSColor { RV.level(level) }
+    static func riskColor(_ risk: Int) -> NSColor {
         switch risk {
-        case ..<13: return .systemGreen
-        case ..<38: return .systemYellow
-        case ..<63: return .systemOrange
-        case ..<88: return .systemRed
-        default: return .systemPurple
+        case ..<13: return RV.green
+        case ..<38: return RV.yellow
+        case ..<63: return RV.orange
+        default: return RV.red
         }
     }
 
@@ -407,143 +379,6 @@ import IDEmCore
     @objc private func runTapped() { onRun?() }
     @objc private func cancelTapped() { onCancel?() }
     @objc private func postTapped() { onPost?() }
-    @objc private func acceptTapped() { if let id = selectedFindingID { onStatus?(id, .accepted, nil) } }
-    @objc private func rejectTapped() { if let id = selectedFindingID { onStatus?(id, .rejected, nil) } }
 
-    @objc private func editTapped() {
-        guard let id = selectedFindingID, let finding = findings.first(where: { $0.id == id }) else { return }
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 140))
-        let text = NSTextView(frame: scroll.bounds)
-        text.isRichText = false
-        text.font = .systemFont(ofSize: 12)
-        text.string = finding.comment
-        text.isVerticallyResizable = true
-        text.autoresizingMask = [.width]
-        scroll.documentView = text
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        let alert = NSAlert()
-        alert.messageText = "Edit the comment for \(finding.locationLabel)"
-        alert.accessoryView = scroll
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = text
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let edited = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !edited.isEmpty else { return }
-        onStatus?(id, .edited, edited)
-    }
-}
-
-/// One monitor in the grid: an uppercase name and its level with a colour dot.
-@MainActor final class MonitorCardButton: NSButton {
-    var onTap: (() -> Void)?
-    private let kind: MonitorKind
-
-    init(kind: MonitorKind) {
-        self.kind = kind
-        super.init(frame: .zero)
-        isBordered = false
-        alignment = .left
-        wantsLayer = true
-        target = self
-        action = #selector(tap)
-        heightAnchor.constraint(equalToConstant: 38).isActive = true
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func configure(monitor: ScorecardMonitor?, selected: Bool) {
-        let level = monitor?.level ?? .unavailable
-        let title = NSMutableAttributedString()
-        title.append(NSAttributedString(string: kind.displayName.uppercased(), attributes: [
-            .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor]))
-        title.append(NSAttributedString(string: "\n●  " + level.displayName, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: ReviewOverviewView.color(for: level)]))
-        attributedTitle = title
-        layer?.cornerRadius = 5
-        layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
-        layer?.borderWidth = selected ? 1 : 0
-        layer?.borderColor = NSColor.controlAccentColor.cgColor
-    }
-
-    @objc private func tap() { onTap?() }
-}
-
-/// A titled, collapsible list.
-@MainActor final class DisclosureSection: NSView {
-    private let button = NSButton(title: "", target: nil, action: nil)
-    private let content = NSStackView()
-    private var items: [String] = []
-    var isExpanded: Bool { didSet { refresh() } }
-
-    init(title: String, items: [String], expanded: Bool) {
-        self.items = items
-        self.isExpanded = expanded
-        super.init(frame: .zero)
-        button.isBordered = false
-        button.alignment = .left
-        button.font = .systemFont(ofSize: 11, weight: .medium)
-        button.contentTintColor = .secondaryLabelColor
-        button.target = self
-        button.action = #selector(toggle)
-        content.orientation = .vertical
-        content.alignment = .leading
-        content.spacing = 2
-        let stack = NSStackView(views: [button, content])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 3
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        set(title: title, items: items)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func set(title: String, items: [String]) {
-        self.items = items
-        self.title = title
-        refresh()
-    }
-
-    private var title = ""
-
-    private func refresh() {
-        button.title = (isExpanded ? "▾ " : "▸ ") + title
-        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for item in items {
-            let label = NSTextField(wrappingLabelWithString: "• " + item)
-            label.font = .systemFont(ofSize: 11)
-            label.textColor = .secondaryLabelColor
-            label.preferredMaxLayoutWidth = 320
-            content.addArrangedSubview(label)
-        }
-        content.isHidden = !isExpanded || items.isEmpty
-    }
-
-    @objc private func toggle() { isExpanded.toggle() }
-}
-
-/// A thin 0–100 bar in the risk band's colour.
-@MainActor final class RiskBarView: NSView {
-    var value: Double = 0 { didSet { needsDisplay = true } }
-    var color: NSColor = .systemOrange { didSet { needsDisplay = true } }
-
-    override var intrinsicContentSize: NSSize { NSSize(width: 120, height: 6) }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.tertiaryLabelColor.withAlphaComponent(0.35).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 3, yRadius: 3).fill()
-        let width = bounds.width * CGFloat(max(0, min(1, value / 100)))
-        guard width > 0 else { return }
-        color.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: width, height: bounds.height),
-                     xRadius: 3, yRadius: 3).fill()
-    }
+    override func cancelOperation(_ sender: Any?) { if busy { onCancel?() } else { super.cancelOperation(sender) } }
 }

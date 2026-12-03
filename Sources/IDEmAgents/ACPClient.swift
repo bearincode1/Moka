@@ -26,7 +26,7 @@ public final class ACPClient: @unchecked Sendable {
     /// The raw params of each permission request (called on the main actor just before `onPermission`).
     public var onRawPermission: (([String: Any]) -> Void)?
     public var onPermission: ((PermissionRequest) async -> String?)?
-    public var onConfigOptionsChanged: (([AgentConfigOption]) -> Void)?
+    public var onConfigOptionsChanged: (@MainActor ([AgentConfigOption]) -> Void)?
     public var onExit: ((String) -> Void)?
     public var readFile: ((String) -> String?)?
     public var writeFile: ((String, String) -> Void)?
@@ -94,11 +94,11 @@ public final class ACPClient: @unchecked Sendable {
         let r = try await conn().request("session/new", ["cwd": cwd, "mcpServers": [Any]()]) as? [String: Any]
         guard let id = r?["sessionId"] as? String else { throw JSONRPCError(code: -32603, message: "session/new returned no sessionId") }
         setSession(id)
-        readSessionState(r)
+        await readSessionState(r)
         return id
     }
 
-    private func readSessionState(_ r: [String: Any]?) {
+    @MainActor private func readSessionState(_ r: [String: Any]?) {
         let modeInfo = r?["modes"] as? [String: Any]
         let available = modeInfo?["availableModes"] as? [[String: Any]] ?? []
         let parsed: [(id: String, name: String)] = available.compactMap { m in
@@ -106,7 +106,6 @@ public final class ACPClient: @unchecked Sendable {
             return (i, m["name"] as? String ?? i)
         }
         configOptions = AgentConfigOption.parse(r?["configOptions"] as? [[String: Any]] ?? [])
-        onConfigOptionsChanged?(configOptions)
         if !parsed.isEmpty { modes = parsed }
         if let cur = modeInfo?["currentModeId"] as? String { currentMode = cur }
         let modelInfo = r?["models"] as? [String: Any]
@@ -115,13 +114,14 @@ public final class ACPClient: @unchecked Sendable {
             let name = list.first { $0["modelId"] as? String == cur }?["name"] as? String
             currentModel = name ?? cur
         }
+        onConfigOptionsChanged?(configOptions)
     }
 
     public func loadSession(_ id: String) async throws {
         setSession(id)
         let c = try conn()
         let r = try await c.request("session/load", ["sessionId": id, "cwd": cwd, "mcpServers": [Any]()]) as? [String: Any]
-        readSessionState(r)
+        await readSessionState(r)
         await MainActor.run {}  // flush replayed updates queued on the main thread
     }
 
@@ -141,7 +141,7 @@ public final class ACPClient: @unchecked Sendable {
         _ = try await conn().request("session/set_mode", ["sessionId": currentSession(), "modeId": id])
     }
 
-    public func setConfigOption(id: String, value: String) async throws {
+    @MainActor public func setConfigOption(id: String, value: String) async throws {
         _ = try await conn().request("session/set_config_option", [
             "sessionId": currentSession(), "configId": id, "value": value,
         ])
@@ -238,9 +238,11 @@ public final class ACPClient: @unchecked Sendable {
         }
     }
 
-    /// Read-only policy for review runs: allow read-like tools, reject everything else.
+    /// Read-only policy for review runs: allow reading, searching and thinking, reject everything else. Network fetches
+    /// are rejected too: the reviewed diff is untrusted input, and an injected instruction must not be able to send the
+    /// repository to an outside host.
     static func autoAnswer(_ request: PermissionRequest) -> Result<Any, JSONRPCError> {
-        let allowed: Set<ToolKind> = [.read, .search, .fetch, .think]
+        let allowed: Set<ToolKind> = [.read, .search, .think]
         let option = PermissionOption.preferred(in: request.options, allow: allowed.contains(request.toolCall.kind))
         if let option { return .success(["outcome": ["outcome": "selected", "optionId": option]]) }
         return .success(["outcome": ["outcome": "cancelled"]])

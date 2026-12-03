@@ -109,32 +109,20 @@ final class TextBuffer: @unchecked Sendable {
     var text: String { lock.lock(); defer { lock.unlock() }; return value }
 }
 
-/// Runs `op`, giving up after `seconds`. The abandoned operation is not awaited, so a hung call cannot block the caller.
+/// Runs `op`, giving up after `seconds`: then `onTimeout` runs (it should make `op` return, e.g. by stopping the client)
+/// and `timedOut` is thrown. `onTimeout` runs only when the timer wins, never after `op` has finished. Cancelling the
+/// caller cancels `op`, so a cancellation handler inside it is reached.
 func withThrowingTimeout<T: Sendable>(_ seconds: TimeInterval, onTimeout: @escaping @Sendable () -> Void = {},
                                       _ op: @escaping @Sendable () async throws -> T) async throws -> T {
-    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
-        let state = TimeoutState()
-        Task {
-            do { state.resume(cont, .success(try await op())) }
-            catch { state.resume(cont, .failure(error)) }
-        }
-        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+    try await withThrowingTaskGroup(of: T.self) { group in
+        group.addTask { try await op() }
+        group.addTask {
+            try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
             onTimeout()
-            state.resume(cont, .failure(ReviewAgentError.timedOut(seconds)))
+            throw ReviewAgentError.timedOut(seconds)
         }
-    }
-}
-
-private final class TimeoutState: @unchecked Sendable {
-    private let lock = NSLock()
-    private var done = false
-
-    func resume<T>(_ cont: CheckedContinuation<T, Error>, _ result: Result<T, Error>) {
-        lock.lock()
-        let first = !done
-        done = true
-        lock.unlock()
-        guard first else { return }
-        cont.resume(with: result)
+        defer { group.cancelAll() }
+        guard let value = try await group.next() else { throw CancellationError() }
+        return value
     }
 }
