@@ -24,18 +24,25 @@ final class FakeSessionHost: FlowSessionHost {
     var replies: [UUID: String] = [:]
     var cancelled: [UUID] = []
     var xalProfiles: Set<String> = []
+    /// Like `SessionManager.enqueue`: notify with the previous turn's status before switching to working.
+    var staleCallbackOnSend = false
+    /// Holds `startSession` until `releaseStart()`.
+    var holdStarts = false
+    var pendingStarts: [CheckedContinuation<Void, Never>] = []
     private var callbacks: [(UUID) -> Void] = []
 
     func startSession(title: String, prompt: String, choice: FlowStageChoice, worktree: FlowWorktree, readOnly: Bool,
                       taskOrigin: TaskOrigin?) async throws -> UUID {
         let id = UUID()
         starts.append(Start(id: id, title: title, prompt: prompt, choice: choice, worktree: worktree, readOnly: readOnly))
+        if holdStarts { await withCheckedContinuation { pendingStarts.append($0) } }
         statuses[id] = .working
         return id
     }
 
     func send(_ id: UUID, prompt: String) async {
         sends.append((id, prompt))
+        if staleCallbackOnSend { for c in callbacks { c(id) } }
         statuses[id] = .working
     }
 
@@ -56,6 +63,8 @@ final class FakeSessionHost: FlowSessionHost {
         statuses[id] = status
         for c in callbacks { c(id) }
     }
+
+    func releaseStart() { pendingStarts.removeFirst().resume() }
 
     var planner: UUID { starts[0].id }
     var coder: UUID { starts[1].id }
@@ -91,6 +100,9 @@ final class FakeReviewer: FlowReviewer {
 final class FakeWorkspace: FlowWorkspace {
     var made: [String] = []
     var removed: [String] = []
+    var holdDiff = false
+    var pendingDiffs: [CheckedContinuation<Void, Never>] = []
+    func releaseDiff() { pendingDiffs.removeFirst().resume() }
 
     func makePlannerWorktree(base: String) async throws -> String {
         let p = "/planner/\(made.count + 1)"
@@ -98,7 +110,10 @@ final class FakeWorkspace: FlowWorkspace {
         return p
     }
     func removePlannerWorktree(_ path: String) async { removed.append(path) }
-    func diffStat(base: String, worktree: String) async -> String { "1 file changed, 3 insertions(+)" }
+    func diffStat(base: String, worktree: String) async -> String {
+        if holdDiff { await withCheckedContinuation { pendingDiffs.append($0) } }
+        return "1 file changed, 3 insertions(+)"
+    }
     func headCommit() async throws -> String { "base123" }
     func isDirty() async -> Bool { false }
 }
@@ -155,6 +170,12 @@ final class OrchestratorTests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while !cond(), Date() < deadline { try? await Task.sleep(nanoseconds: 2_000_000) }
         XCTAssertTrue(cond(), "Timed out waiting for \(what)", file: file, line: line)
+    }
+
+    /// Lets queued tasks run.
+    private func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+        try? await Task.sleep(nanoseconds: 20_000_000)
     }
 
     private func create(pause: Bool = false, maxRounds: Int = 3) async throws -> UUID {
@@ -365,8 +386,10 @@ final class OrchestratorTests: XCTestCase {
         XCTAssertTrue(reviewer.calls.isEmpty)
         XCTAssertEqual(flow(id).events.last?.level, "error")
 
+        host.staleCallbackOnSend = true // the old .failed status must not fail the resumed turn
         orch.resume(id)
         await waitUntil("resent") { host.sends.count == 1 }
+        await settle()
         XCTAssertEqual(host.sends[0].id, host.coder)
         XCTAssertEqual(host.sends[0].prompt, host.starts[1].prompt)
         XCTAssertEqual(flow(id).status, .coding)
@@ -478,5 +501,142 @@ final class OrchestratorTests: XCTestCase {
         await waitUntil("worktree removed") { ws.removed == ["/planner/1"] }
         XCTAssertEqual(flow(id).status, .finished("Discarded"))
         XCTAssertNil(flow(id).plannerWorktree)
+    }
+
+    // MARK: Fix round 1
+
+    func testStaleIdleDuringSendDoesNotEndTheTurn() async throws {
+        host.staleCallbackOnSend = true
+        reviewer.results = [.success([high()]), .success([])]
+        let id = try await create()
+        host.complete(host.planner, "## Questions\n1. Which DB? — Guess: SQLite")
+        await waitUntil("questions") { flow(id).status == .needsUser(.questions) }
+
+        orch.answerQuestions(id, answers: [nil])
+        await waitUntil("answers sent") { host.sends.count == 1 }
+        await settle()
+        XCTAssertEqual(flow(id).status, .planning)
+        XCTAssertEqual(flow(id).specVersions, 0)
+        host.complete(host.planner, "spec one")
+        await waitUntil("v1") { flow(id).specVersions == 1 && flow(id).status == .needsUser(.specApproval) }
+
+        orch.requestChanges(id, feedback: "shorter")
+        await waitUntil("revise sent") { host.sends.count == 2 }
+        await settle()
+        XCTAssertEqual(flow(id).status, .planning)
+        XCTAssertEqual(flow(id).specVersions, 1)
+        host.complete(host.planner, "spec two")
+        await waitUntil("v2") { flow(id).specVersions == 2 && flow(id).status == .needsUser(.specApproval) }
+        XCTAssertEqual(orch.spec(id), "spec two")
+
+        orch.approveSpec(id)
+        await waitUntil("coder start") { host.starts.count == 2 }
+        finishCoderTurn(id)
+        await waitUntil("fix sent") { host.sends.count == 3 }
+        await settle()
+        XCTAssertEqual(flow(id).status, .coding)
+        XCTAssertEqual(reviewer.calls.count, 1)
+        finishCoderTurn(id)
+        await waitUntil("passed") { flow(id).status == .passed }
+        XCTAssertEqual(reviewer.calls.count, 2)
+    }
+
+    func testStaleCallbacksForNonAwaitedSessionsAreIgnored() async throws {
+        reviewer.hang = true
+        let id = try await create()
+        await reachCoding(id)
+        host.set(host.planner, .idle)
+        host.set(host.planner, .failed)
+        await settle()
+        XCTAssertEqual(flow(id).status, .coding)
+        XCTAssertEqual(host.starts.count, 2)
+
+        finishCoderTurn(id)
+        await waitUntil("reviewing") { reviewer.calls.count == 1 }
+        host.set(host.coder, .idle)
+        host.set(host.coder, .done)
+        host.set(host.coder, .needsApproval)
+        await settle()
+        XCTAssertEqual(flow(id).status, .reviewing)
+        XCTAssertEqual(reviewer.calls.count, 1)
+        orch.stop(id)
+    }
+
+    func testRepeatedCallsAreNoOps() async throws {
+        let id = try await create(pause: true)
+        await writeSpec(id, "spec")
+        orch.approveSpec(id)
+        orch.approveSpec(id)
+        XCTAssertEqual(flow(id).status, .paused)
+        orch.continueFlow(id)
+        orch.continueFlow(id)
+        await waitUntil("coder start") { host.starts.count == 2 }
+        await settle()
+        XCTAssertEqual(host.starts.count, 2)
+
+        orch.stop(id)
+        orch.resume(id)
+        orch.resume(id)
+        await waitUntil("resent") { host.sends.count == 1 }
+        await settle()
+        XCTAssertEqual(host.sends.count, 1)
+        XCTAssertEqual(flow(id).status, .coding)
+
+        // Approve twice without pause starts one coder.
+        host = FakeSessionHost()
+        orch = makeOrchestrator()
+        let id2 = try await create()
+        await writeSpec(id2, "spec")
+        orch.approveSpec(id2)
+        orch.approveSpec(id2)
+        await waitUntil("coder start") { host.starts.count == 2 }
+        await settle()
+        XCTAssertEqual(host.starts.count, 2)
+    }
+
+    func testStopDuringSessionStartThenResumeKeepsOneSession() async throws {
+        let id = try await create()
+        await writeSpec(id, "spec")
+        host.holdStarts = true
+        orch.approveSpec(id)
+        await waitUntil("first coder starting") { host.pendingStarts.count == 1 }
+        orch.stop(id)
+        XCTAssertEqual(flow(id).status, .stopped)
+        XCTAssertEqual(flow(id).stage(.code)?.state, .interrupted)
+        orch.resume(id)
+        await waitUntil("second coder starting") { host.pendingStarts.count == 2 }
+        let stale = host.starts[1].id, live = host.starts[2].id
+
+        host.releaseStart()
+        await waitUntil("stale session cancelled") { host.cancelled == [stale] }
+        XCTAssertNil(flow(id).stage(.code)?.sessionID)
+        host.releaseStart()
+        await waitUntil("live session attached") { flow(id).stage(.code)?.sessionID == live }
+        XCTAssertEqual(flow(id).status, .coding)
+        XCTAssertEqual(host.cancelled, [stale])
+
+        host.complete(stale, "late")
+        await settle()
+        XCTAssertEqual(flow(id).status, .coding)
+        host.complete(live, "done")
+        await waitUntil("passed") { flow(id).status == .passed }
+        XCTAssertEqual(reviewer.calls.first?.worktree, "/wt/\(live.uuidString)")
+    }
+
+    func testStopWhileXalDiffRunsSendsNoStaleFixPrompt() async throws {
+        host.xalProfiles = ["p-code"]
+        ws.holdDiff = true
+        reviewer.results = [.success([high()]), .success([])]
+        let id = try await create()
+        await reachCoding(id)
+        finishCoderTurn(id)
+        await waitUntil("diff running") { ws.pendingDiffs.count == 1 }
+        orch.stop(id)
+        orch.resume(id)
+        await waitUntil("resent") { host.sends.count == 1 }
+        ws.releaseDiff()
+        await settle()
+        XCTAssertEqual(host.sends.count, 1)
+        XCTAssertEqual(flow(id).status, .coding)
     }
 }

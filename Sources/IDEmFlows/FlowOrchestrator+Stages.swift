@@ -7,7 +7,7 @@ extension FlowOrchestrator {
     // MARK: Sessions
 
     /// Makes the planner worktree if needed and starts the planner session. The plan stage must already be running.
-    func launchPlanner(_ id: UUID) async {
+    func launchPlanner(_ id: UUID, launch: UUID) async {
         guard let flow = flow(id), let stage = flow.stage(.plan) else { return }
         do {
             let path: String
@@ -15,17 +15,17 @@ extension FlowOrchestrator {
                 path = p
             } else {
                 let p = try await workspace.makePlannerWorktree(base: flow.baseCommit)
-                guard self.flow(id) != nil else { await workspace.removePlannerWorktree(p); return }
+                guard self.flow(id) != nil else { await workspace.removePlannerWorktree(p); return } // deleted
                 update(id) { $0.plannerWorktree = p }
                 path = p
             }
-            guard isRunning(id, .plan) else { return }
+            guard isCurrent(id, launch), isRunning(id, .plan) else { return }
             let sid = try await sessions.startSession(
                 title: "\(flow.title) · Plan", prompt: FlowPrompts.plan(task: flow.task, allowQuestions: flow.questions.isEmpty),
                 choice: stage.choice, worktree: .readOnlyAt(path: path), readOnly: true, taskOrigin: flow.taskOrigin)
-            attach(id, .plan, sid)
+            attach(id, .plan, sid, launch: launch)
         } catch {
-            guard isRunning(id, .plan) else { return }
+            guard isCurrent(id, launch), isRunning(id, .plan) else { return }
             fail(id, .plan, error.localizedDescription)
         }
     }
@@ -33,12 +33,13 @@ extension FlowOrchestrator {
     func startCode(_ id: UUID) {
         guard let choice = flow(id)?.stage(.code)?.choice else { return }
         begin(id, .code, event: "Code started · \(Self.label(choice))")
-        Task { await launchCoder(id) }
+        let launch = newLaunch(id)
+        Task { await launchCoder(id, launch: launch) }
     }
 
     /// Starts the coder in its own worktree from the base commit, with the latest saved spec.
-    private func launchCoder(_ id: UUID) async {
-        guard let flow = flow(id), let stage = flow.stage(.code), isRunning(id, .code) else { return }
+    private func launchCoder(_ id: UUID, launch: UUID) async {
+        guard isCurrent(id, launch), let flow = flow(id), let stage = flow.stage(.code), isRunning(id, .code) else { return }
         guard let spec = spec(id) else { return fail(id, .code, "The approved spec is missing") }
         let prompt = FlowPrompts.code(task: flow.task, spec: spec)
         lastCoderPrompt[id] = prompt
@@ -46,27 +47,32 @@ extension FlowOrchestrator {
             let sid = try await sessions.startSession(
                 title: "\(flow.title) · Code", prompt: prompt, choice: stage.choice,
                 worktree: .isolatedFrom(commit: flow.baseCommit), readOnly: false, taskOrigin: flow.taskOrigin)
-            attach(id, .code, sid)
+            attach(id, .code, sid, launch: launch)
         } catch {
-            guard isRunning(id, .code) else { return }
+            guard isCurrent(id, launch), isRunning(id, .code) else { return }
             fail(id, .code, error.localizedDescription)
         }
     }
 
-    /// Records a freshly started session on its stage and starts awaiting its turn.
-    private func attach(_ id: UUID, _ kind: FlowStageKind, _ sid: UUID) {
-        guard flow(id) != nil else { sessions.cancel(sid); return } // deleted while starting
+    /// Records a freshly started session on its stage and starts awaiting its turn. A session whose launch is no
+    /// longer current (stopped, resumed, failed or deleted while it started) is cancelled and not recorded.
+    private func attach(_ id: UUID, _ kind: FlowStageKind, _ sid: UUID, launch: UUID) {
+        guard isCurrent(id, launch), flow(id) != nil, isRunning(id, kind) else { sessions.cancel(sid); return }
         update(id) { f in f.update(kind) { $0.sessionID = sid } }
-        guard isRunning(id, kind) else { sessions.cancel(sid); return } // stopped while starting
-        awaiting[id] = Awaited(session: sid, stage: kind)
+        // A fresh session has no earlier turn, so any status it reports belongs to this one.
+        awaiting[id] = Awaited(session: sid, stage: kind, begun: true)
         sessionChanged(sid) // the turn may have moved on while the session started
     }
 
-    /// Sends `prompt` and awaits the turn, unless the stage was stopped meanwhile.
-    func sendTurn(_ id: UUID, session: UUID, stage: FlowStageKind, prompt: String) async {
-        guard isRunning(id, stage) else { return }
-        awaiting[id] = Awaited(session: session, stage: stage)
+    /// Sends `prompt` and awaits the turn, unless the launch is stale (stopped/resumed meanwhile).
+    func sendTurn(_ id: UUID, session: UUID, stage: FlowStageKind, prompt: String, launch: UUID) async {
+        guard isCurrent(id, launch), isRunning(id, stage) else { return }
+        awaiting[id] = Awaited(session: session, stage: stage, begun: false)
         await sessions.send(session, prompt: prompt)
+        // `send` may set .starting without a change callback; that still counts as the turn having begun.
+        if awaiting[id]?.session == session, awaiting[id]?.begun == false, sessions.status(session)?.isActive == true {
+            awaiting[id]?.begun = true
+        }
     }
 
     func sessionChanged(_ sid: UUID) {
@@ -74,20 +80,24 @@ extension FlowOrchestrator {
               let flow = flow(id), let status = sessions.status(sid) else { return }
         switch status {
         case .starting, .working:
+            awaiting[id]?.begun = true
             if flow.status == .needsUser(.agentWaiting) {
                 update(id, event: ("The \(a.stage.agentName) is working again", "info")) {
                     $0.status = Self.runningStatus(a.stage)
                 }
             }
         case .needsApproval, .needsInput:
+            awaiting[id]?.begun = true
             if flow.status != .needsUser(.agentWaiting) {
                 update(id, event: ("The \(a.stage.agentName) is waiting for you", "warn")) {
                     $0.status = .needsUser(.agentWaiting)
                 }
             }
         case .failed:
+            guard a.begun else { return } // the previous turn's failure, still showing while the prompt is queued
             fail(id, a.stage, "The \(a.stage.agentName) session failed")
         case .idle, .doneUnreviewed, .done:
+            guard a.begun else { return } // the previous turn's end, still showing while the prompt is queued
             awaiting[id] = nil
             switch a.stage {
             case .plan: planTurnEnded(id, reply: sessions.lastReply(sid) ?? "")
@@ -205,8 +215,9 @@ extension FlowOrchestrator {
         guard let flow = flow(id), let code = flow.stage(.code) else { return }
         guard let sid = code.sessionID else { return fail(id, .code, "The coder session is missing") }
         begin(id, .code, event: "Coder fixing review findings")
+        let launch = newLaunch(id)
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.isCurrent(id, launch) else { return }
             let prompt: String
             if blocking.isEmpty {
                 prompt = self.resumePrompt(flow)
@@ -217,8 +228,9 @@ extension FlowOrchestrator {
             } else {
                 prompt = FlowPrompts.fixFindings(blocking, fullContext: nil)
             }
+            guard self.isCurrent(id, launch) else { return } // stopped or resumed while the diff ran
             self.lastCoderPrompt[id] = prompt
-            await self.sendTurn(id, session: sid, stage: .code, prompt: prompt)
+            await self.sendTurn(id, session: sid, stage: .code, prompt: prompt, launch: launch)
         }
     }
 

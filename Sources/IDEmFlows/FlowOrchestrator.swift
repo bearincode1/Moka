@@ -28,8 +28,13 @@ public final class FlowOrchestrator {
     let log = Logger(subsystem: "IDEm", category: "FlowOrchestrator")
 
     /// The session turn a flow is waiting on.
-    struct Awaited { let session: UUID; let stage: FlowStageKind }
+    /// `begun` turns true once the session is seen starting/working (or waiting on the user) after the prompt, so a
+    /// stale idle status from the previous turn never ends the new one.
+    struct Awaited { let session: UUID; let stage: FlowStageKind; var begun: Bool }
     var awaiting: [UUID: Awaited] = [:]
+    /// The current launch (session start or prompt send) per flow. A start or send whose token is no longer current —
+    /// the flow was stopped, resumed, failed or deleted meanwhile — is dropped (and a started session cancelled).
+    var launches: [UUID: UUID] = [:]
     var reviewTasks: [UUID: Task<Void, Never>] = [:]
     /// Last prompt sent to each flow's coder, resent on resume. In memory only.
     var lastCoderPrompt: [UUID: String] = [:]
@@ -72,7 +77,7 @@ public final class FlowOrchestrator {
         persist(flow)
         onChange?(flow.id)
         begin(flow.id, .plan, event: "Plan started · \(Self.label(stages[0].choice))")
-        await launchPlanner(flow.id)
+        await launchPlanner(flow.id, launch: newLaunch(flow.id))
         return flow.id
     }
 
@@ -83,7 +88,8 @@ public final class FlowOrchestrator {
         for i in qs.indices where i < answers.count { qs[i].answer = answers[i] }
         update(id) { $0.questions = qs }
         begin(id, .plan, event: "Answers sent to the planner")
-        Task { await sendTurn(id, session: sid, stage: .plan, prompt: FlowPrompts.answers(qs)) }
+        let launch = newLaunch(id)
+        Task { await sendTurn(id, session: sid, stage: .plan, prompt: FlowPrompts.answers(qs), launch: launch) }
     }
 
     /// Approves the latest spec version as saved on disk (so edits made in the editor count).
@@ -106,7 +112,8 @@ public final class FlowOrchestrator {
         guard let flow = flow(id), flow.status == .needsUser(.specApproval),
               let sid = flow.stage(.plan)?.sessionID else { return }
         begin(id, .plan, event: "Changes requested on spec v\(flow.specVersions)")
-        Task { await sendTurn(id, session: sid, stage: .plan, prompt: FlowPrompts.revise(feedback: feedback)) }
+        let launch = newLaunch(id)
+        Task { await sendTurn(id, session: sid, stage: .plan, prompt: FlowPrompts.revise(feedback: feedback), launch: launch) }
     }
 
     /// Leaves `paused`: starts Code, or the first review if Code is done.
@@ -153,18 +160,20 @@ public final class FlowOrchestrator {
         switch stage.kind {
         case .plan:
             begin(id, .plan, event: "Plan resumed")
+            let launch = newLaunch(id)
             guard let sid = stage.sessionID, flow.plannerWorktree != nil else {
-                Task { await launchPlanner(id) }
+                Task { await launchPlanner(id, launch: launch) }
                 return
             }
             let prompt = FlowPrompts.plan(task: flow.task, allowQuestions: flow.questions.isEmpty)
-            Task { await sendTurn(id, session: sid, stage: .plan, prompt: prompt) }
+            Task { await sendTurn(id, session: sid, stage: .plan, prompt: prompt, launch: launch) }
         case .code:
             guard let sid = stage.sessionID else { return startCode(id) }
             let prompt = lastCoderPrompt[id] ?? resumePrompt(flow)
             lastCoderPrompt[id] = prompt
             begin(id, .code, event: "Code resumed")
-            Task { await sendTurn(id, session: sid, stage: .code, prompt: prompt) }
+            let launch = newLaunch(id)
+            Task { await sendTurn(id, session: sid, stage: .code, prompt: prompt, launch: launch) }
         case .review:
             startReview(id)
         }
@@ -228,7 +237,8 @@ public final class FlowOrchestrator {
 
     func fail(_ id: UUID, _ kind: FlowStageKind, _ message: String) {
         awaiting[id] = nil
-        reviewTasks[id] = nil
+        launches[id] = nil
+        reviewTasks.removeValue(forKey: id)?.cancel()
         update(id, event: ("\(kind.title) failed · \(message)", "error")) { f in
             f.update(kind) { $0.state = .failed; $0.endedAt = Date() }
             f.status = .failed(message)
@@ -237,9 +247,18 @@ public final class FlowOrchestrator {
 
     /// Cancels the session turn and review task a flow is running, if any.
     func cancelWork(_ id: UUID) {
+        launches[id] = nil
         reviewTasks.removeValue(forKey: id)?.cancel()
         if let a = awaiting.removeValue(forKey: id) { sessions.cancel(a.session) }
     }
+
+    func newLaunch(_ id: UUID) -> UUID {
+        let token = UUID()
+        launches[id] = token
+        return token
+    }
+
+    func isCurrent(_ id: UUID, _ launch: UUID) -> Bool { launches[id] == launch }
 
     private func persist(_ flow: Flow) {
         do { try store.save(flow) } catch { log.error("Could not save flow: \(error.localizedDescription)") }
