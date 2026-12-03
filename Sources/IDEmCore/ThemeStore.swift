@@ -89,6 +89,17 @@ public final class ThemeStore: @unchecked Sendable {
         reload()
     }
 
+    /// Converts the VS Code theme file at `url` and saves it as `<slug>.json`; the result carries the import report.
+    @discardableResult
+    public func importVSCode(url: URL) throws -> ImportResult {
+        let h = try FileHandle(forReadingFrom: url)
+        defer { try? h.close() }
+        let data = try h.read(upToCount: VSCodeThemeImport.maxBytes + 1) ?? Data()
+        let result = try VSCodeThemeImport.parse(data: data, fileName: url.lastPathComponent)
+        try save(result.theme)
+        return result
+    }
+
     public func delete(id: String) throws {
         try lock.withLock {
             let u = try targetURL(id)

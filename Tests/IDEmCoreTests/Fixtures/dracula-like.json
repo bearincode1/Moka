@@ -1,0 +1,29 @@
+{
+  // Hand-written approximation of the public Dracula palette (not the original file).
+  "name": "Dracula Like",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#282A36",
+    "editor.foreground": "#F8F8F2",
+    "sideBar.background": "#21222C",
+    "panel.border": "#191A21",
+    "list.hoverBackground": "#44475A75",
+    "list.activeSelectionBackground": "#44475A",
+    "focusBorder": "#6272A4",
+    "foreground": "#F8F8F2",
+    "descriptionForeground": "#9AA0B8",
+    "editorLineNumber.foreground": "#6272A4",
+    "editor.selectionBackground": "#44475A",
+    "editor.lineHighlightBackground": "#44475A75",
+    "editorError.foreground": "#FF5555",
+    "homepage": "https://example.com/dracula",
+  },
+  "tokenColors": [
+    { "scope": ["comment"], "settings": { "foreground": "#6272A4" } },
+    { "scope": "keyword, storage", "settings": { "foreground": "#FF79C6" } },
+    { "scope": ["string"], "settings": { "foreground": "#F1FA8C" } },
+    { "scope": ["constant.numeric"], "settings": { "foreground": "#BD93F9" } },
+    { "scope": ["entity.name.function", "support.function"], "settings": { "foreground": "#50FA7B" } },
+    { "scope": ["entity.name.type", "support.type"], "settings": { "foreground": "#8BE9FD" } },
+  ],
+}
