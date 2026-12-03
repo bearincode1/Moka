@@ -22,6 +22,8 @@ final class FileNode: NSObject {
         let fm = FileManager.default
         let names = (try? fm.contentsOfDirectory(atPath: path)) ?? []
         var dirs: [FileNode] = [], files: [FileNode] = []
+        var previous: [String: FileNode] = [:]
+        for c in children ?? [] { previous[c.path] = c }
         for n in names {
             if n == ".DS_Store" || excluded.contains(n) { continue }
             let p = (path as NSString).appendingPathComponent(n)
@@ -31,7 +33,7 @@ final class FileNode: NSObject {
             fm.fileExists(atPath: p, isDirectory: &isDir)
             let node = FileNode(path: p, isDirectory: isDir.boolValue, parent: self)
             // Keep previously loaded subtrees when refreshing.
-            if let old = children?.first(where: { $0.path == p }), old.isDirectory == node.isDirectory {
+            if let old = previous[p], old.isDirectory == node.isDirectory {
                 node.children = old.children
             }
             if isDir.boolValue { dirs.append(node) } else { files.append(node) }
@@ -131,6 +133,18 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         }
     }
 
+    /// Finds the node for a path without loading anything; nil if any directory on the way isn't loaded.
+    func loadedNode(path: String) -> FileNode? {
+        guard let root, path.hasPrefix(root.path) else { return nil }
+        if path == root.path { return root }
+        var current = root
+        for comp in path.dropFirst(root.path.count + 1).split(separator: "/") {
+            guard let next = current.children?.first(where: { $0.name == comp }) else { return nil }
+            current = next
+        }
+        return current
+    }
+
     /// Finds (loading as needed) the node for a path.
     func find(path: String) -> FileNode? {
         guard let root, path.hasPrefix(root.path) else { return nil }
@@ -159,12 +173,14 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     }
 
     /// Refreshes directories touched by file-system events, keeping expansion.
+    /// Only directories that are already loaded are refreshed: an event deep inside a folder the
+    /// user never expanded must not load that folder's whole chain (build output streams thousands).
     func refresh(changedPaths: [String]) {
         guard let root else { return }
         let dirs = Set(changedPaths.map { ($0 as NSString).deletingLastPathComponent })
         var touched = false
         for d in dirs {
-            if let node = d == root.path ? root : find(path: d), node.children != nil {
+            if let node = loadedNode(path: d), node.children != nil {
                 let expanded = expandedPaths
                 node.loadChildren(excluded: excluded, root: root.path)
                 outline.reloadItem(node === root ? nil : node, reloadChildren: true)
