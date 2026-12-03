@@ -72,6 +72,7 @@ public final class SessionManager {
     }
 
     private let projectRoot: String
+    public var projectRootPath: String { projectRoot }
     private let store: SessionStore
     private var settings: AppSettings
     private let projectSettings: ProjectSettings

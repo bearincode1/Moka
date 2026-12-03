@@ -29,6 +29,9 @@ import IDEmCore
     var onFinish: ((UUID) -> Void)?
     var onReview: ((UUID) -> Void)?
     var onOpenInWindow: ((UUID) -> Void)?
+    var onResumeExternal: ((ExternalSession) -> Void)?
+    private(set) var externalSession: ExternalSession?
+    private let resumeButton = FlatButton(title: "Resume in Terminal", style: .primary, target: nil, action: nil)
 
     private let manager: SessionManager
     private let settings: AppSettings
@@ -39,6 +42,7 @@ import IDEmCore
     private let worktreeButton: ToolbarIconButton
     private let stopButton: ToolbarIconButton
     private let windowButton: ToolbarIconButton
+    private var divider: ThemedView!
     private let placeholder = oneLineLabel(size: 13, color: .secondaryLabelColor)
     private let headerBox = ThemedView()
     private let content: ThemedView = { let v = ThemedView(); v.fill = { $0.editor }; return v }()
@@ -88,10 +92,11 @@ import IDEmCore
         titles.setContentHuggingPriority(.init(100), for: .horizontal)
         titles.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         // One compact strip: [title / subtitle ... Review Finish | folder stop window], all controls 28pt tall.
-        let divider = ThemedView(); divider.fill = { $0.selected }; divider.translatesAutoresizingMaskIntoConstraints = false
+        let divider = ThemedView(); self.divider = divider; divider.fill = { $0.selected }; divider.translatesAutoresizingMaskIntoConstraints = false
         divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
         divider.heightAnchor.constraint(equalToConstant: 16).isActive = true
-        let controls = NSStackView(views: [reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton])
+        resumeButton.target = self; resumeButton.action = #selector(resumeTapped); resumeButton.isHidden = true
+        let controls = NSStackView(views: [resumeButton, reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton])
         controls.orientation = .horizontal; controls.spacing = 4; controls.alignment = .centerY
         controls.setCustomSpacing(6, after: reviewButton); controls.setCustomSpacing(8, after: finishButton); controls.setCustomSpacing(8, after: divider)
         controls.translatesAutoresizingMaskIntoConstraints = false
@@ -184,7 +189,7 @@ import IDEmCore
                 for u in users.suffix(n) { queued.insert(u.id) }
             }
         }
-        return TranscriptContext(font: .systemFont(ofSize: 13), codeFont: editorFont, worktree: rec?.worktreePath ?? "",
+        return TranscriptContext(font: .systemFont(ofSize: 13), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
                                  queuedUserIDs: queued,
                                  onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
                                  onAnswer: { [weak self] pid, opt in
@@ -197,14 +202,39 @@ import IDEmCore
 
     /// Shows a session (nil clears the view).
     public func show(_ id: UUID?) {
-        let changed = id != sessionID
+        let changed = id != sessionID || externalSession != nil
         sessionID = id
+        if externalSession != nil {
+            externalSession = nil
+            resumeButton.isHidden = true
+            for v in [reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton] as [NSView] { v.isHidden = false }
+        }
         let has = record != nil
         for v in [headerBox, content, composerBox] as [NSView] { v.isHidden = !has }
         placeholder.isHidden = has
         if changed { transcriptView.reset(); composer.string = "" }
         refresh(forceBottom: changed)
     }
+
+    /// Shows a Claude Code CLI session read-only, with a Resume in Terminal button instead of the composer.
+    func showExternal(_ session: ExternalSession, items: [TranscriptItem]) {
+        sessionID = nil
+        externalSession = session
+        for v in [headerBox, content] as [NSView] { v.isHidden = false }
+        composerBox.isHidden = true
+        placeholder.isHidden = true
+        for v in [reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton] as [NSView] { v.isHidden = true }
+        resumeButton.isHidden = false
+        titleLabel.stringValue = session.title
+        subtitleLabel.stringValue = "Ran in Claude Code CLI · read-only" + (session.branch.map { " · \($0)" } ?? "")
+        transcriptView.reset()
+        transcriptView.update(items, forceBottom: true)
+    }
+
+    var headerNote: String { subtitleLabel.stringValue }
+    var isReadOnlyExternal: Bool { externalSession != nil && composerBox.isHidden }
+    var resumeVisible: Bool { !resumeButton.isHidden }
+    @objc private func resumeTapped() { if let s = externalSession { onResumeExternal?(s) } }
 
     /// Re-reads the record and transcript; cheap when nothing changed.
     func refresh(forceBottom: Bool = false) {

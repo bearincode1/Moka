@@ -672,7 +672,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             }
             return databasePanel ?? NSView()
         case .agents:
-            return makeAgentsPanel()?.listPane ?? NSView()
+            let panel = makeAgentsPanel()
+            panel?.refreshExternalInBackground()
+            return panel?.listPane ?? NSView()
         case .debug:
             _ = ensureDebugSession()
             return debugPanel ?? NSView()
