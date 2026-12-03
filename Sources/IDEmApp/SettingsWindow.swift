@@ -12,8 +12,8 @@ final class SettingsModel: ObservableObject {
 
     func refreshInstalled() {
         var m: [String: Bool] = [:]
-        for exe in [settings.phpServer.executable, settings.pythonServer.executable, settings.jsServer.executable, "php", "rg", "git"] {
-            m[exe] = Shell.which(exe) != nil
+        for exe in [settings.phpServer.executable, settings.pythonServer.executable, settings.jsServer.executable, settings.swiftServer.executable, "php", "rg", "git"] {
+            m[exe] = Shell.resolveServer(exe) != nil
         }
         installed = m
     }
@@ -135,6 +135,9 @@ struct SettingsView: View {
             }
             Section("JavaScript / TypeScript") {
                 status(model.settings.jsServer.executable, install: "npm install -g typescript typescript-language-server")
+            }
+            Section("Swift") {
+                status(model.settings.swiftServer.executable, install: "xcode-select --install")
             }
             Section("Tools") {
                 status("rg", install: "brew install ripgrep")

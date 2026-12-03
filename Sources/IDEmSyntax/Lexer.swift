@@ -30,6 +30,7 @@ final class Lexer {
         case .css: m = .css
         case .javascript, .typescript, .json: m = .js
         case .python: m = .py
+        case .swift: m = .swiftCode
         case .yaml: m = .yaml
         case .markdown: m = .md
         case .shell: m = .sh
@@ -80,6 +81,9 @@ final class Lexer {
             case .shDQ: scanShDQ(i)
             case .shSQ: scanShSQ(i)
             case .sql: lexSQL()
+            case .swiftCode: lexSwiftCode()
+            case .swiftString: lexSwiftString()
+            case .swiftComment: lexSwiftComment()
             }
         }
     }
@@ -193,6 +197,13 @@ struct LangTables {
                 types = "string number boolean any never unknown object bigint symbol"
             }
             t.kw = KindTable([(.keyword, kws), (.type, types), (.constant, "true false null undefined NaN Infinity")])
+        case .swift:
+            t.kw = KindTable([
+                (.keyword, "associatedtype class deinit enum extension fileprivate func import init inout internal let operator private precedencegroup protocol public rethrows static struct subscript typealias var break case catch continue default defer do else fallthrough for guard if in repeat return throw switch where while as await is throws try self Self super Any convenience dynamic final indirect mutating nonmutating override unowned weak nonisolated isolated consuming borrowing sending willSet didSet associativity"),
+                (.constant, "true false nil")])
+            // Contextual words that are legitimate identifiers elsewhere (see `swiftWord`).
+            t.kw2 = KindTable([
+                (.keyword, "async actor get set some any each package open macro lazy required prefix postfix infix")])
         case .json:
             t.kw = KindTable([(.constant, "true false null")])
         case .python:

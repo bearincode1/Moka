@@ -21,6 +21,7 @@ struct Tok {
 enum Mode: UInt8 {
     case plain, html, tag, attrDQ, attrSQ, tmplComment, js, template, css, php, phpDQ, phpSQ, heredoc, nowdoc
     case blockComment, docComment, twig, py, pyTriple, yaml, yamlBlock, md, mdFence, sh, shDQ, shSQ, sql
+    case swiftCode, swiftString, swiftComment
 }
 
 /// Lexer state at a line boundary. `sub` low nibble = flavour/flags, high nibble = brace depth.

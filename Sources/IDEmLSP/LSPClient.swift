@@ -100,6 +100,7 @@ public actor LSPClient {
         case "pyright-langserver": return "npm i -g pyright"
         case "pylsp": return "pip install python-lsp-server"
         case "typescript-language-server": return "npm i -g typescript-language-server typescript"
+        case "sourcekit-lsp": return "xcode-select --install   (sourcekit-lsp ships with Xcode / the Swift toolchain)"
         default: return "Install '\(executable)' and make sure it is on your PATH"
         }
     }
@@ -113,7 +114,7 @@ public actor LSPClient {
         }
         signal(SIGPIPE, SIG_IGN)
         setStatus(.starting)
-        guard let exe = Shell.which(command.executable) else {
+        guard let exe = Shell.resolveServer(command.executable) else {
             let hint = Self.installHint(for: command.executable)
             setStatus(.notInstalled(hint: hint))
             throw LSPError.notInstalled(hint)

@@ -5,6 +5,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case phpIntelligence        // PHP language server (Intelephense / Phpactor)
     case pythonIntelligence     // Python language server (Pyright / pylsp)
     case jsIntelligence         // typescript-language-server
+    case swiftIntelligence      // sourcekit-lsp
     case symbolIndex            // IDEm's own PHP symbol index (Go to Symbol, shared across worktrees)
     case frameworkNavigation    // Laravel / Symfony awareness (routes, config, services, templates)
     case diagnostics            // Errors/warnings while typing
@@ -19,6 +20,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .phpIntelligence: return "PHP Intelligence"
         case .pythonIntelligence: return "Python Intelligence"
         case .jsIntelligence: return "JavaScript / TypeScript Intelligence"
+        case .swiftIntelligence: return "Swift Intelligence"
         case .symbolIndex: return "Project Symbol Index"
         case .frameworkNavigation: return "Laravel & Symfony Navigation"
         case .diagnostics: return "Live Diagnostics"
@@ -33,6 +35,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .phpIntelligence: return "Completion, go to definition, find usages and hover via a PHP language server."
         case .pythonIntelligence: return "Completion and navigation for Python via Pyright or pylsp."
         case .jsIntelligence: return "Completion and navigation for JS/TS via typescript-language-server."
+        case .swiftIntelligence: return "Completion, go to definition, hover and diagnostics for Swift packages via sourcekit-lsp (ships with the Swift toolchain / Xcode)."
         case .symbolIndex: return "Fast project-wide symbol search. Index is shared between worktrees."
         case .frameworkNavigation: return "Jump from route(), config(), view(), services and Twig/Blade templates to their source."
         case .diagnostics: return "Show errors and warnings from language servers and `php -l` as you type."
@@ -45,7 +48,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     /// Rough cost hint shown in settings.
     public var cost: String {
         switch self {
-        case .phpIntelligence, .pythonIntelligence, .jsIntelligence: return "High (separate process, 100–400 MB)"
+        case .phpIntelligence, .pythonIntelligence, .jsIntelligence, .swiftIntelligence: return "High (separate process, 100–400 MB)"
         case .symbolIndex: return "Medium (background indexing)"
         case .frameworkNavigation, .diagnostics: return "Low"
         case .gitIntegration: return "Low"
@@ -54,7 +57,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         }
     }
 
-    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents]
+    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .swiftIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents]
 }
 
 /// Command used to launch a language server.
@@ -68,6 +71,8 @@ public struct LanguageServerCommand: Codable, Hashable, Sendable {
     public static let pyright = LanguageServerCommand(executable: "pyright-langserver", arguments: ["--stdio"])
     public static let pylsp = LanguageServerCommand(executable: "pylsp", arguments: [])
     public static let typescript = LanguageServerCommand(executable: "typescript-language-server", arguments: ["--stdio"])
+    /// Resolved via PATH, falling back to `xcrun --find sourcekit-lsp` (see `Shell.resolveServer`).
+    public static let sourcekit = LanguageServerCommand(executable: "sourcekit-lsp", arguments: [])
 }
 
 /// Global, per-user settings. Stored in ~/Library/Application Support/IDEm/settings.json.
@@ -85,6 +90,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var phpServer: LanguageServerCommand = .intelephense
     public var pythonServer: LanguageServerCommand = .pyright
     public var jsServer: LanguageServerCommand = .typescript
+    public var swiftServer: LanguageServerCommand = .sourcekit
     public var intelephenseLicenceKey: String? = nil
     public var terminalShell: String = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
     public var excludedFolders: [String] = [".git", "node_modules", ".idea", ".idem", "var/cache", "storage/framework", ".DS_Store"]
@@ -130,6 +136,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         phpServer = (try? c.decode(LanguageServerCommand.self, forKey: .phpServer)) ?? d.phpServer
         pythonServer = (try? c.decode(LanguageServerCommand.self, forKey: .pythonServer)) ?? d.pythonServer
         jsServer = (try? c.decode(LanguageServerCommand.self, forKey: .jsServer)) ?? d.jsServer
+        swiftServer = (try? c.decode(LanguageServerCommand.self, forKey: .swiftServer)) ?? d.swiftServer
         intelephenseLicenceKey = try? c.decode(String.self, forKey: .intelephenseLicenceKey)
         terminalShell = (try? c.decode(String.self, forKey: .terminalShell)) ?? d.terminalShell
         excludedFolders = (try? c.decode([String].self, forKey: .excludedFolders)) ?? d.excludedFolders

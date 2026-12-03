@@ -268,6 +268,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             case .javascript: symbol = "j.square.fill"; tint = .systemYellow
             case .typescript: symbol = "t.square.fill"; tint = .systemBlue
             case .python: symbol = "p.circle.fill"; tint = .systemTeal
+            case .swift: symbol = "swift"; tint = .systemOrange
             case .css: symbol = "number.square.fill"; tint = .systemPurple
             case .json, .yaml, .xml: symbol = "curlybraces.square"; tint = .systemGray
             case .markdown: symbol = "text.alignleft"

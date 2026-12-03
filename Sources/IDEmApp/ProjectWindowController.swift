@@ -936,6 +936,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case .php, .blade: return settings.phpServer.executable
         case .python: return settings.pythonServer.executable
         case .javascript, .typescript: return settings.jsServer.executable
+        case .swift: return settings.swiftServer.executable
         default: return ""
         }
     }
