@@ -98,6 +98,33 @@ final class AdapterTests: XCTestCase {
         XCTAssertFalse(list.contains(path), list)
     }
 
+    func testRemovalOnlyTouchesPlannerWorktreesUnderFlows() async throws {
+        let ws = workspace()
+        let real = try await ws.makePlannerWorktree(base: base)
+
+        let outside = tempRoot + "/user-dir"
+        try FileManager.default.createDirectory(atPath: outside, withIntermediateDirectories: true)
+        try "keep".write(toFile: outside + "/file.txt", atomically: true, encoding: .utf8)
+        _ = try await Shell.output("chmod", ["a-w", outside + "/file.txt"])
+        await ws.removePlannerWorktree(outside)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outside + "/file.txt"))
+        let perms = try FileManager.default.attributesOfItem(atPath: outside + "/file.txt")[.posixPermissions] as? Int
+        XCTAssertEqual((perms ?? 0) & 0o200, 0, "chmod u+w must not run on a foreign path")
+
+        let notUUID = canonicalPath(tempRoot + "/worktrees/flows") + "/not-a-uuid"
+        try FileManager.default.createDirectory(atPath: notUUID, withIntermediateDirectories: true)
+        try "keep".write(toFile: notUUID + "/file.txt", atomically: true, encoding: .utf8)
+        await ws.removePlannerWorktree(notUUID)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: notUUID + "/file.txt"))
+
+        // A `..` escape out of flows/ is refused too.
+        await ws.removePlannerWorktree(real + "/../../../user-dir")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outside + "/file.txt"))
+
+        await ws.removePlannerWorktree(real)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: real))
+    }
+
     func testDirtyCheckoutIsReported() async throws {
         let ws = workspace()
         let clean = await ws.isDirty()

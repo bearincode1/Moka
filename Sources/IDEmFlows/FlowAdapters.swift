@@ -3,6 +3,7 @@ import IDEmAgents
 import IDEmCodeReview
 import IDEmCore
 import IDEmTasks
+import os
 
 // MARK: - Sessions
 
@@ -214,6 +215,7 @@ public final class EngineFlowReviewer: FlowReviewer {
 public final class GitFlowWorkspace: FlowWorkspace {
     private let projectRoot: String
     private let worktreeRoot: URL
+    private let log = Logger(subsystem: "IDEm", category: "GitFlowWorkspace")
 
     public init(projectRoot: String, worktreeRoot: URL) {
         self.projectRoot = projectRoot
@@ -235,11 +237,28 @@ public final class GitFlowWorkspace: FlowWorkspace {
         return path
     }
 
+    /// Removes a planner worktree. The path comes from persisted flow state, so anything that is not a direct
+    /// `<uuid>` child of `<worktreeRoot>/flows` (after resolving symlinks and `..`) is refused untouched.
     public func removePlannerWorktree(_ path: String) async {
+        guard let path = plannerWorktreePath(path) else {
+            log.error("Refusing to remove \(path, privacy: .public): not a planner worktree")
+            return
+        }
         _ = try? await Shell.run("chmod", ["-R", "u+w", path])
         _ = try? await Shell.run("git", ["worktree", "remove", "--force", path], cwd: projectRoot)
         try? FileManager.default.removeItem(atPath: path)
         _ = try? await Shell.run("git", ["worktree", "prune"], cwd: projectRoot)
+    }
+
+    /// The canonical form of `path` when it is a direct child of the canonical flows directory named by a UUID.
+    func plannerWorktreePath(_ path: String) -> String? {
+        let flows = canonicalPath(worktreeRoot.appendingPathComponent("flows", isDirectory: true).path)
+        let candidate = canonicalPath(path)
+        let url = URL(fileURLWithPath: candidate)
+        guard url.deletingLastPathComponent().path == flows, UUID(uuidString: url.lastPathComponent) != nil else {
+            return nil
+        }
+        return candidate
     }
 
     /// `git diff --stat <base>` in the worktree plus the untracked files, kept short.
