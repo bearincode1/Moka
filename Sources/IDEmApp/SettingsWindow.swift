@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import IDEmCore
 import IDEmAgents
+import IDEmCodeReview
 import IDEmTasks
 
 @MainActor
@@ -102,7 +103,7 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsTabBar(titles: ["Appearance", "Editor", "Plugins", "Language Servers", "Agents", "Tasks & Jira"], selection: $tab)
+            SettingsTabBar(titles: ["Appearance", "Editor", "Plugins", "Language Servers", "Agents", "Review", "Tasks & Jira"], selection: $tab)
             Group {
                 switch tab {
                 case 0: AppearanceSettingsView(model: appearance)
@@ -110,6 +111,7 @@ struct SettingsView: View {
                 case 2: pluginsTab.padding(UI.Space.l)
                 case 3: serversTab
                 case 4: AgentsSettingsView(model: model)
+                case 5: ReviewSettingsView(model: model)
                 default: TaskManagerSettingsView(model: model)
                 }
             }
@@ -315,6 +317,42 @@ struct AgentsSettingsView: View {
             results[p.id] = err ?? "OK"
             checking.remove(p.id)
         }
+    }
+}
+
+/// Settings › Review: which agent runs AI reviews, and the guidelines sent with every review.
+struct ReviewSettingsView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section("AI review") {
+                Picker("Review agent", selection: Binding(
+                    get: { model.settings.reviewAgentProfileID ?? "" },
+                    set: { model.settings.reviewAgentProfileID = $0.isEmpty ? nil : $0 })) {
+                    Text("Default agent").tag("")
+                    ForEach(model.settings.effectiveAgentProfiles) { Text($0.name).tag($0.id) }
+                }
+                Text("A review runs the agent once, read-only, in a temporary worktree of the request's head revision. Nothing is posted unless you post it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Review guidelines") {
+                Text(ReviewGuidelines.fileURL.path)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                HStack {
+                    Button("Open in Editor") { NSWorkspace.shared.open(ReviewGuidelines.fileURL) }
+                    Button("Reset to Default") {
+                        try? ReviewGuidelines.resetToDefault()
+                        NSWorkspace.shared.activateFileViewerSelecting([ReviewGuidelines.fileURL])
+                    }
+                }
+                Text("Sent with every review prompt. Edit it to change what the reviewer flags and how it writes.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { _ = ReviewGuidelines.load() }
     }
 }
 

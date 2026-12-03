@@ -12,6 +12,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case gitIntegration         // Branch status, worktrees, gutter changes
     case staticAnalysis         // PHPStan / Psalm on save (uses the project's own vendor/bin tools)
     case agents                 // Parallel AI agent sessions (ACP), each in its own worktree
+    case codeReview             // Review tab for GitHub/GitLab requests, with an optional AI review
     case taskManager            // Local and Jira task boards
     case jiraIntegration        // Jira Cloud issue provider for Task Manager
 
@@ -29,6 +30,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Git & Worktrees"
         case .staticAnalysis: return "PHPStan / Psalm Inspections"
         case .agents: return "AI Agent Sessions"
+        case .codeReview: return "Code Review"
         case .taskManager: return "Task Manager"
         case .jiraIntegration: return "Jira Integration"
         }
@@ -46,6 +48,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Branch indicator, worktree switcher, changed-line markers."
         case .staticAnalysis: return "Runs the project's PHPStan or Psalm on the saved file and shows findings inline (respects phpstan.neon / psalm.xml)."
         case .agents: return "Run Claude Code, Codex, Copilot and other agents in parallel sessions, each in its own worktree."
+        case .codeReview: return "Review GitHub pull requests and GitLab merge requests in a tool window, with an AI review that scores the change and drafts inline comments."
         case .taskManager: return "Track local tasks and start agent sessions directly from a task."
         case .jiraIntegration: return "Connect a Jira Cloud project as a task board and start agent sessions from issues."
         }
@@ -60,11 +63,12 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Low"
         case .staticAnalysis: return "Medium (runs on save only)"
         case .agents: return "Medium (one agent process per session)"
+        case .codeReview: return "Low (one agent process per AI review)"
         case .taskManager, .jiraIntegration: return "Low"
         }
     }
 
-    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .swiftIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents, .taskManager]
+    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .swiftIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents, .codeReview, .taskManager]
 }
 
 /// Command used to launch a language server.
@@ -127,6 +131,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var agentProfiles: [AgentProfile]? = nil
     /// Set once the Agents plugin has been switched on by default for a settings file that predates it.
     public var agentsPluginMigrated: Bool = true
+    /// Code review: the agent profile that runs AI reviews (nil = the default agent profile).
+    public var reviewAgentProfileID: String? = nil
+    /// Set once the Code Review plugin has been switched on by default for a settings file that predates it.
+    public var codeReviewPluginMigrated: Bool = true
     /// Same, for the Swift Intelligence plugin.
     public var swiftPluginMigrated: Bool = true
     public var taskManagerPluginMigrated: Bool = true
@@ -183,6 +191,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         agentProfiles = try? c.decode([AgentProfile].self, forKey: .agentProfiles)
         agentsPluginMigrated = (try? c.decode(Bool.self, forKey: .agentsPluginMigrated)) ?? false
         if !agentsPluginMigrated { enabledPlugins.insert(.agents); agentsPluginMigrated = true }   // new default-on plugin
+        reviewAgentProfileID = try? c.decode(String.self, forKey: .reviewAgentProfileID)
+        codeReviewPluginMigrated = (try? c.decode(Bool.self, forKey: .codeReviewPluginMigrated)) ?? false
+        if !codeReviewPluginMigrated { enabledPlugins.insert(.codeReview); codeReviewPluginMigrated = true }
         swiftPluginMigrated = (try? c.decode(Bool.self, forKey: .swiftPluginMigrated)) ?? false
         if !swiftPluginMigrated { enabledPlugins.insert(.swiftIntelligence); swiftPluginMigrated = true }
         taskManagerPluginMigrated = (try? c.decode(Bool.self, forKey: .taskManagerPluginMigrated)) ?? false

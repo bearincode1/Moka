@@ -123,6 +123,7 @@ final class EditorArea: ThemedView {
     private var tabs: [TabItemView] = []
     private let doc = FlippedView()
     private var current: NSView?
+    private var overlay: NSView?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -264,4 +265,23 @@ final class ClosureMenuItem: NSMenuItem {
     }
     required init(coder: NSCoder) { fatalError() }
     @objc private func fire() { handler() }
+}
+
+extension EditorArea {
+    /// Shows `view` over the document area while keeping the tab strip usable; pass nil to remove it.
+    func setOverlay(_ view: NSView?) {
+        overlay?.removeFromSuperview()
+        overlay = view
+        current?.isHidden = view != nil
+        emptyState.isHidden = current != nil || view != nil
+        guard let view else { return }
+        view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: container.topAnchor),
+            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+    }
 }

@@ -10,7 +10,12 @@ extension ProjectWindowController {
             guard docs.indices.contains(i) else { return nil }
             return current.documents.firstIndex { $0 === docs[i] }
         }
-        area.onSelect = { [weak self] i in if let g = global(i) { self?.activateTab(g) } }
+        area.onSelect = { [weak self] i in
+            if let g = global(i) {
+                self?.activateTab(g)
+                self?.syncReviewCompare()
+            }
+        }
         area.onClose = { [weak self] i in
             guard let self, let g = global(i) else { return }
             let d = self.current.documents[g]

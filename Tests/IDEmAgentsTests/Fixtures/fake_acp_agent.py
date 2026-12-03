@@ -88,6 +88,28 @@ def prompt_escape(rid):
     respond(rid, {"stopReason": "end_turn"})
 
 
+def prompt_readonly_write(rid):
+    resp = call_client("fs/write_text_file", {"sessionId": "s1", "path": os.path.join(cwd, "written.txt"),
+                                             "content": "x"})
+    if "error" in resp:
+        chunk("write refused: " + resp["error"].get("message", ""))
+    else:
+        chunk("write accepted")
+    respond(rid, {"stopReason": "end_turn"})
+
+
+def prompt_readonly_permission(rid):
+    for tool_id, kind in (("t3", "edit"), ("t4", "read")):
+        resp = call_client("session/request_permission", {
+            "sessionId": "s1",
+            "toolCall": {"toolCallId": tool_id, "title": kind + " a.php", "kind": kind, "status": "pending"},
+            "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+                        {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]})
+        outcome = (resp.get("result") or {}).get("outcome", {})
+        chunk(kind + " " + (outcome.get("optionId") or outcome.get("outcome", "none")))
+    respond(rid, {"stopReason": "end_turn"})
+
+
 def prompt_flood(rid):
     for i in range(5000):
         chunk("chunk %d" % i)
@@ -135,7 +157,8 @@ def main():
                 not established or (msg.get("params") or {}).get("sessionId") != "s1"):
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "no established session"}})
         elif method == "session/prompt":
-            {"permission": prompt_permission, "escape": prompt_escape, "flood": prompt_flood}.get(
+            {"permission": prompt_permission, "escape": prompt_escape, "flood": prompt_flood,
+             "readonly-write": prompt_readonly_write, "readonly-permission": prompt_readonly_permission}.get(
                 scenario, prompt_basic)(rid)
         elif method == "session/cancel":
             pass

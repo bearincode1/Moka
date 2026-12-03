@@ -10,6 +10,7 @@ import IDEmDatabase
 import IDEmDebug
 import IDEmReview
 import IDEmAgents
+import IDEmCodeReview
 import IDEmTasks
 
 /// One window per project. A project is a folder; if it is a git repository, all of its worktrees
@@ -33,6 +34,15 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let editorArea = EditorArea()
     let editorArea2 = EditorArea()
     let workspace = NSView()
+    /// Shown above the editor while a review worktree is the active one.
+    let reviewBanner = ReviewBannerView()
+    var reviewBannerHeight: NSLayoutConstraint!
+    /// The worktree to return to when leaving a review worktree.
+    var reviewReturnPath: String?
+    /// The review view shown inside the editor area; it is the default view of a review file.
+    var reviewCodeView: ReviewCodeView?
+    /// How a review file is shown: the unified diff, the side-by-side diff, or the plain editor.
+    var reviewViewMode: ReviewViewMode = .unified
     let conversationReviewSplit = ThemedSplitView()
     let editorSplit = ThemedSplitView()
     let statusBar = StatusBar()
@@ -91,7 +101,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var lastRunCommand: String?
     var httpWindows: [NSWindow] = []
     var testResultsPanel: TestResultsPanel?
-    var reviewPanel: ReviewToolWindow?
+    var reviewPanel: CodeReviewPanel?
     var testProcess: Process?
     var lastTestRun: (file: String?, filter: String?, python: Bool)?
     var autoSaveObserver: Any?
@@ -113,6 +123,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         window.delegate = self
         buildLayout()
         updateAgentsStripe()
+        codeReviewSettingsChanged()
         if let frame = state.windowFrame { window.setFrame(NSRectFromString(frame), display: false) } else { window.center() }
         window.setFrameAutosaveName("")
         installMonitors()
@@ -154,9 +165,29 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         editorSplit.addArrangedSubview(editorArea)
         editorSplit.addArrangedSubview(editorArea2)
         editorArea2.isHidden = true
-        editorSplit.frame = workspace.bounds
-        editorSplit.autoresizingMask = [.width, .height]
+        editorSplit.translatesAutoresizingMaskIntoConstraints = false
         workspace.addSubview(editorSplit)
+        reviewBanner.translatesAutoresizingMaskIntoConstraints = false
+        reviewBanner.isHidden = true
+        reviewBanner.onBack = { [weak self] in self?.leaveReviewWorktree() }
+        reviewBanner.onNavigate = { [weak self] direction in self?.reviewPanel?.navigate(direction) }
+        reviewBanner.onMode = { [weak self] mode in
+            self?.reviewViewMode = mode
+            self?.syncReviewCompare()
+            self?.updateReviewBanner()
+        }
+        workspace.addSubview(reviewBanner)
+        reviewBannerHeight = reviewBanner.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            reviewBanner.topAnchor.constraint(equalTo: workspace.topAnchor),
+            reviewBanner.leadingAnchor.constraint(equalTo: workspace.leadingAnchor),
+            reviewBanner.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
+            reviewBannerHeight,
+            editorSplit.topAnchor.constraint(equalTo: reviewBanner.bottomAnchor),
+            editorSplit.leadingAnchor.constraint(equalTo: workspace.leadingAnchor),
+            editorSplit.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
+            editorSplit.bottomAnchor.constraint(equalTo: workspace.bottomAnchor),
+        ])
         conversationReviewSplit.isVertical = true
         conversationReviewSplit.dividerStyle = .thin
         conversationReviewSplit.addArrangedSubview(workspace)
@@ -399,7 +430,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         switchToWorktree(path: target, restoring: true)
         taskManagerSettingsChanged()
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
-        if let tool = Self.initialLeftTool(saved: saved, agentsAvailable: agentsEnabled && repository != nil,
+        let restored = saved == "Pull Requests" ? StatusBar.Tool.review.rawValue : saved   // the tool was renamed
+        if let tool = Self.initialLeftTool(saved: restored, agentsAvailable: agentsEnabled && repository != nil,
                                            taskManagerAvailable: taskManagerEnabled) { showTool(tool) }
         refreshGitStatus()
     }
@@ -467,7 +499,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         refreshEditorArea()
         terminalPanel.show(worktreePath: path, createIfEmpty: activeTool == .terminal)
         gitPanel?.setWorktree(path)
-        reviewPanel?.setWorktree(path)
+        // The review panel stays on a real project worktree: a review worktree is a temporary checkout and is removed
+        // when the review ends, so it must never become the folder the panel runs gh/glab in.
+        if !isReviewWorktree(path) { reviewPanel?.setWorktree(path) }
 
         watcher?.stop()
         watcher = FileWatcher(path: path) { [weak self] paths in self?.filesChanged(paths) }
@@ -476,6 +510,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         refreshGitStatus()
         if !restoring { scheduleStateSave() }
         ctx.activeDocument?.editor.focus()
+        updateReviewBanner()
     }
 
     func updateWindowTitle() {
@@ -557,6 +592,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 return v
             })
         }
+        syncReviewCompare()
         let showSecond = !current.documents(inPane: 1).isEmpty
         if editorArea2.isHidden == showSecond {
             editorArea2.isHidden = !showSecond
@@ -762,10 +798,22 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case .tests:
             return testsPanel
         case .review:
-            if reviewPanel == nil, let current {
-                let r = ReviewToolWindow(worktreePath: current.path, settings: settings)
+            if reviewPanel == nil, let current, codeReviewEnabled {
+                let r = CodeReviewPanel(worktreePath: current.path, projectID: project.id.uuidString,
+                                        settings: settings, storeDirectory: reviewStoreDirectory)
                 r.onOpenFile = { [weak self] p, l in self?.openFile(p, line: l) }
                 r.onCheckoutInWorktree = { [weak self] branch, remoteRef in self?.checkoutReviewBranch(branch, remoteRef: remoteRef) }
+                r.onOpenReviewFile = { [weak self] path, line, base in self?.openReviewFile(path, line: line, baseSHA: base) }
+                r.onContextChanged = { [weak self] in
+                    self?.updateReviewBanner()
+                    self?.applyReviewAnnotations()
+                    self?.syncReviewCompare()
+                }
+                r.descriptionRenderer = { text, baseDir in
+                    let preview = MarkdownPreviewView(frame: .zero)
+                    preview.render(text, baseDir: baseDir, immediately: true)
+                    return preview
+                }
                 reviewPanel = r
             }
             return reviewPanel ?? NSView()
@@ -774,6 +822,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func showTool(_ tool: StatusBar.Tool) {
         if tool == .agents && !agentsEnabled { return }
+        if tool == .review && !codeReviewEnabled { return }
         if tool == .taskManager && !taskManagerEnabled { return }
         let anchor = tool.anchor
         let d = dock(for: anchor)
@@ -1079,6 +1128,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         databasePanel?.apply(settings: s)
         reviewPanel?.apply(settings: s)
         agentSettingsChanged()
+        codeReviewSettingsChanged()
         taskManagerSettingsChanged()
         updateStatusBar()
     }
@@ -1165,6 +1215,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         ]
         if let a = item.action, editorActions.contains(a) { return current?.activeDocument != nil }
         if let enabled = agentMenuEnabled(item.action) { return enabled }
+        if let enabled = reviewMenuEnabled(item.action) { return enabled }
         if item.action == #selector(newWorktree(_:)) || item.action == #selector(showWorktreeSwitcher(_:)) { return repository != nil }
         if item.action == #selector(navigateBack(_:)) { return !(current?.backStack.isEmpty ?? true) }
         if item.action == #selector(navigateForward(_:)) { return !(current?.forwardStack.isEmpty ?? true) }

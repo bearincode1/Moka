@@ -1,0 +1,253 @@
+import XCTest
+import IDEmCore
+import IDEmGit
+import IDEmReview
+@testable import IDEmCodeReview
+
+/// Answers prompts from a canned list; one reply is reused for every prompt.
+final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var replies: [String]
+    private var _prompts: [String] = []
+    private var _cwds: [String] = []
+    var openError: Error?
+    var askError: Error?
+
+    init(replies: [String]) { self.replies = replies }
+
+    var prompts: [String] { lock.lock(); defer { lock.unlock() }; return _prompts }
+    var cwds: [String] { lock.lock(); defer { lock.unlock() }; return _cwds }
+
+    func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
+        lock.lock(); _cwds.append(cwd); lock.unlock()
+        if let openError { throw openError }
+        return StubSession(runner: self)
+    }
+
+    func next(for prompt: String) throws -> String {
+        if let askError { throw askError }
+        return try lock.withLock {
+            _prompts.append(prompt)
+            if replies.count == 1 { return replies[0] }
+            guard !replies.isEmpty else { throw ReviewAgentError.emptyResponse("") }
+            return replies.removeFirst()
+        }
+    }
+}
+
+final class StubSession: ReviewAgentSession, @unchecked Sendable {
+    private let runner: StubRunner
+    init(runner: StubRunner) { self.runner = runner }
+    func ask(_ prompt: String) async throws -> String { try runner.next(for: prompt) }
+    func close() {}
+}
+
+final class EngineTests: XCTestCase {
+    private var root = "", repo = "", head = "", mainSHA = ""
+
+    override func setUp() async throws {
+        try await super.setUp()
+        root = NSTemporaryDirectory() + "review-engine-\(UUID().uuidString)"
+        let origin = root + "/origin.git"
+        repo = root + "/proj"
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        _ = try await Shell.run("git", ["init", "--bare", "-b", "main", origin], cwd: root)
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        for args in [["init", "-b", "main"], ["config", "user.name", "T"], ["config", "user.email", "t@example.com"],
+                     ["config", "commit.gpgsign", "false"], ["remote", "add", "origin", origin]] {
+            _ = try await Shell.run("git", args, cwd: repo)
+        }
+        try "<?php\n".write(toFile: repo + "/base.php", atomically: true, encoding: .utf8)
+        try await git(["add", "-A"])
+        try await git(["commit", "-m", "init"])
+        try await git(["push", "-u", "origin", "main"])
+        try await git(["checkout", "-b", "feature"])
+        try "<?php\n$a = 1;\n$b = 2;\n".write(toFile: repo + "/app.php", atomically: true, encoding: .utf8)
+        try "<?php\n$c = 3;\n".write(toFile: repo + "/app2.php", atomically: true, encoding: .utf8)
+        try await git(["add", "-A"])
+        try await git(["commit", "-m", "feature"])
+        try await git(["push", "-u", "origin", "feature"])
+        head = try await Shell.run("git", ["rev-parse", "HEAD"], cwd: repo).stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        mainSHA = try await Shell.run("git", ["rev-parse", "main"], cwd: repo).stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(atPath: root)
+        try await super.tearDown()
+    }
+
+    @discardableResult
+    private func git(_ args: [String]) async throws -> String {
+        let r = try await Shell.run("git", args, cwd: repo)
+        XCTAssertTrue(r.succeeded, "git \(args.joined(separator: " ")): \(r.stderr)")
+        return r.stdout
+    }
+
+    private func engine(runner: StubRunner, budget: Int = 80_000) -> ReviewEngine {
+        ReviewEngine(backend: StubBackend(head: head), projectRoot: repo, projectID: "project",
+                     profile: AgentProfile(id: "stub", name: "Stub agent", icon: "x", command: "true"),
+                     runner: runner, store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")),
+                     guidelines: "", batchBudget: budget,
+                     worktreeRoot: URL(fileURLWithPath: root + "/worktrees"))
+    }
+
+    private var request: PullRequestSummary {
+        PullRequestSummary(number: 1, title: "Feature", author: "dev", sourceBranch: "feature",
+                           targetBranch: "main", state: "open", isDraft: false, url: "", checksStatus: "success")
+    }
+
+    private let cleanReply = """
+    {"schema_version":1,"summary":{"verdict":"clear","headline":"Adds two files","change_overview":["new files"],
+     "risks":[],"test_gaps":[],"limitations":[]},"risk":0,"risk_rationale":"nothing","findings":[]}
+    """
+
+    private let findingReply = """
+    {"schema_version":1,"summary":{"verdict":"needs_attention","headline":"Hardcoded value","change_overview":["new file"],
+     "risks":[],"test_gaps":["no test covers app.php"],"limitations":[]},"risk":50,"risk_rationale":"one issue",
+     "findings":[{"file":"app.php","line":2,"title":"Hardcoded value","comment":"This value is hardcoded.",
+      "rationale":"r","next_action":"read the config","severity":"medium","category":"maintainability",
+      "confidence":0.8,"excerpt":"$a = 1;"}]}
+    """
+
+    func testRunAnchorsFindingsScoresAndCleansUp() async throws {
+        let runner = StubRunner(replies: [findingReply])
+        let engine = self.engine(runner: runner)
+        var stages: [ReviewProgress.Stage] = []
+        let stored = try await engine.run(number: 1, summary: request) { progress in
+            if stages.last != progress.stage { stages.append(progress.stage) }
+        }
+
+        XCTAssertEqual(stored.headSHA, head)
+        XCTAssertEqual(stored.key, "github|1")
+        XCTAssertEqual(stored.risk, 50)
+        XCTAssertEqual(stored.summary.verdict, .needsAttention)
+        XCTAssertEqual(stored.summary.testGaps, ["no test covers app.php"])
+        XCTAssertEqual(stored.ciStatus, "success")
+        XCTAssertEqual(stored.stats.files, 2)
+        XCTAssertEqual(stored.stats.testFiles, 0)
+        XCTAssertEqual(stored.coverage.totalFiles, 2)
+        XCTAssertEqual(stored.coverage.reviewedFiles, 2)
+        XCTAssertEqual(stored.run.batchCount, 1)
+        XCTAssertEqual(stored.run.profileName, "Stub agent")
+        XCTAssertEqual(stages.first, .preparing)
+        XCTAssertEqual(stages.last, .saving)
+
+        XCTAssertEqual(stored.findings.count, 1)
+        let finding = stored.findings[0]
+        XCTAssertTrue(finding.anchored)
+        XCTAssertEqual(finding.file, "app.php")
+        XCTAssertEqual(finding.line, 2)
+        XCTAssertEqual(finding.status, .pending)
+        XCTAssertEqual(finding.severity, .medium)
+
+        // The prompt carried the diff and the policy, and the agent ran inside the review worktree.
+        XCTAssertTrue(runner.prompts.count == 1)
+        XCTAssertTrue(runner.prompts[0].contains("Security-first review policy v2"))
+        XCTAssertTrue(runner.prompts[0].contains("FILE: app.php"))
+        XCTAssertEqual(runner.cwds.count, 1)
+        XCTAssertTrue(runner.cwds[0].contains("worktrees/project/"))
+
+        // Persisted, and nothing left behind.
+        XCTAssertEqual(ReviewStore(directory: URL(fileURLWithPath: root + "/store")).review(key: "github|1")?.headSHA, head)
+        let worktrees = try await git(["worktree", "list", "--porcelain"])
+        XCTAssertFalse(worktrees.contains("worktrees/project"), worktrees)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root + "/worktrees/project").isEmpty)
+    }
+
+    func testScorecardOfARun() async throws {
+        let stored = try await engine(runner: StubRunner(replies: [findingReply])).run(number: 1, summary: request) { _ in }
+        let card = ReviewScorecardBuilder.build(findings: stored.findings, summary: stored.summary,
+                                                coverage: stored.coverage, stats: stored.stats, ciStatus: stored.ciStatus)
+        XCTAssertEqual(card.monitor(.risk)?.level, .medium)
+        XCTAssertEqual(card.monitor(.tests)?.level, .high)      // gaps and no test files
+        XCTAssertEqual(card.monitor(.ci)?.level, .low)
+        XCTAssertEqual(card.score, 70)                           // 100 − 15 (risk) − 15 (tests)
+        XCTAssertEqual(card.readiness, .needsChanges)
+    }
+
+    func testFailedBatchIsRecordedAsALimitation() async throws {
+        let runner = StubRunner(replies: [])
+        runner.askError = ReviewAgentError.emptyResponse("agent said nothing")
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertTrue(stored.findings.isEmpty)
+        XCTAssertEqual(stored.coverage.failedBatches.count, 1)
+        XCTAssertTrue(stored.coverage.failedBatches[0].contains("agent said nothing"))
+        XCTAssertTrue(stored.summary.limitations.contains { $0.contains("1 review batch(es) failed") })
+        let card = ReviewScorecardBuilder.build(findings: stored.findings, summary: stored.summary,
+                                                coverage: stored.coverage, stats: stored.stats, ciStatus: stored.ciStatus)
+        XCTAssertEqual(card.monitor(.coverage)?.level, .high)
+    }
+
+    func testAgentThatCannotStartFailsTheRun() async {
+        let runner = StubRunner(replies: [])
+        runner.openError = ReviewAgentError.emptyResponse("not logged in")
+        do {
+            _ = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+            XCTFail("expected a failure")
+        } catch {
+            XCTAssertTrue("\(error)".contains("not logged in"))
+        }
+        let worktrees = try? await Shell.run("git", ["worktree", "list", "--porcelain"], cwd: repo).stdout
+        XCTAssertFalse(worktrees?.contains("worktrees/project") ?? true)
+    }
+
+    func testUnparsableReplyIsRetriedOnceThenFailsTheBatch() async throws {
+        let runner = StubRunner(replies: ["I am afraid I cannot do that.", "Still not JSON."])
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(runner.prompts.count, 2)
+        XCTAssertTrue(runner.prompts[1].contains("Return only the JSON object"))
+        XCTAssertEqual(stored.coverage.failedBatches.count, 1)
+        XCTAssertTrue(stored.coverage.failedBatches[0].contains("Still not JSON"))
+    }
+
+    func testRetrySucceedsInTheSameSession() async throws {
+        let runner = StubRunner(replies: ["prose first", cleanReply])
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(runner.prompts.count, 2)
+        XCTAssertTrue(stored.coverage.failedBatches.isEmpty)
+        XCTAssertEqual(stored.summary.verdict, .clear)
+    }
+
+    func testLargeDiffIsSplitIntoBatchesWithALimitation() async throws {
+        let runner = StubRunner(replies: [cleanReply])
+        let stored = try await engine(runner: runner, budget: 260).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.run.batchCount, 2)
+        XCTAssertEqual(runner.prompts.count, 2)
+        XCTAssertTrue(stored.summary.limitations.contains("Cross-batch interactions were not assessed together."))
+    }
+
+    func testUnknownForgeHeadFallsBackToTheFetchedBranch() async throws {
+        // The forge reports a head the local repository does not have: the engine reviews the fetched branch head.
+        let backend = StubBackend(head: "0000000000000000000000000000000000000000")
+        let engine = ReviewEngine(backend: backend, projectRoot: repo, projectID: "project",
+                                  profile: AgentProfile(id: "stub", name: "Stub", icon: "x", command: "true"),
+                                  runner: StubRunner(replies: [cleanReply]),
+                                  store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")),
+                                  guidelines: "", worktreeRoot: URL(fileURLWithPath: root + "/worktrees"))
+        let stored = try await engine.run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.headSHA, head)
+    }
+
+    func testRequestWithoutChangesFails() async throws {
+        let backend = StubBackend(head: mainSHA)
+        let engine = ReviewEngine(backend: backend, projectRoot: repo, projectID: "project",
+                                  profile: AgentProfile(id: "stub", name: "Stub", icon: "x", command: "true"),
+                                  runner: StubRunner(replies: [cleanReply]),
+                                  store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")),
+                                  guidelines: "", worktreeRoot: URL(fileURLWithPath: root + "/worktrees"))
+        let same = PullRequestSummary(number: 3, title: "Nothing", author: "dev", sourceBranch: "main",
+                                      targetBranch: "main", state: "open", isDraft: false, url: "")
+        do {
+            _ = try await engine.run(number: 3, summary: same) { _ in }
+            XCTFail("expected a failure")
+        } catch let error as ReviewEngineError {
+            guard case .noReviewableFiles = error else { return XCTFail("wrong error \(error)") }
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
+        let worktrees = try await git(["worktree", "list", "--porcelain"])
+        XCTAssertFalse(worktrees.contains("worktrees/project"), worktrees)
+    }
+}

@@ -228,7 +228,7 @@ enum MainMenu {
         git.addItem(.separator())
         git.addItem(item("Open File on GitHub/GitLab", #selector(ProjectActions.openOnRemote(_:)), ""))
         git.addItem(item("Copy GitHub/GitLab Link", #selector(ProjectActions.copyRemoteLink(_:)), ""))
-        git.addItem(item("Pull / Merge Requests", #selector(ProjectActions.showReviewTool(_:)), "p", [.command, .control]))
+        git.addItem(item("Code Review", #selector(ProjectActions.showReviewTool(_:)), "p", [.command, .control]))
         git.addItem(item("Create Pull / Merge Request…", #selector(ProjectActions.createPullRequest(_:)), ""))
         git.addItem(.separator())
         git.addItem(item("Local History…", #selector(ProjectActions.showLocalHistory(_:)), "h", [.command, .option]))

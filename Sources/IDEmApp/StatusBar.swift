@@ -8,7 +8,7 @@ final class StatusBar: ThemedView {
     convenience init() { self.init(frame: .zero) }
     /// Tool windows. The raw value is the title shown in headers and tooltips.
     enum Tool: String, CaseIterable {
-        case project = "Project", git = "Commit", review = "Pull Requests", structure = "Structure"
+        case project = "Project", git = "Commit", review = "Review", structure = "Structure"
         case terminal = "Terminal", find = "Find", problems = "Problems", tests = "Run", debug = "Debug"
         case database = "Database", agents = "Agents", taskManager = "Task Manager"
     }

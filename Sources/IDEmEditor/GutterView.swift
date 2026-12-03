@@ -96,6 +96,12 @@ final class GutterView: NSView {
                 color(for: sev, theme).setFill()
                 NSBezierPath(ovalIn: NSRect(x: 4, y: y + h / 2 - 3, width: 6, height: 6)).fill()
             }
+            if editor.onCommentRequested != nil, line == caretLine {
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 13, weight: .bold),
+                    .foregroundColor: NSColor.controlAccentColor]
+                ("+" as NSString).draw(at: NSPoint(x: 4, y: y + (h - 15) / 2), withAttributes: attrs)
+            }
             for c in changes where c.kind != .deleted && line >= c.line && line < c.line + c.count {
                 (c.kind == .added ? theme.addedColor : theme.modifiedColor).setFill()
                 NSRect(x: w - 4, y: y, width: 3, height: h).fill()
@@ -150,7 +156,14 @@ final class GutterView: NSView {
     /// Click in the gutter toggles a breakpoint on that line; the fold marker area toggles folding.
     override func mouseDown(with event: NSEvent) {
         guard let tv = scrollView?.documentView as? NSTextView else { return }
-        if convert(event.locationInWindow, from: nil).x >= bounds.width - 24 {
+        let point = convert(event.locationInWindow, from: nil)
+        if editor.onCommentRequested != nil, point.x <= 18 {
+            let p = tv.convert(event.locationInWindow, from: nil)
+            let idx = tv.characterIndexForInsertion(at: NSPoint(x: 0, y: p.y))
+            editor.onCommentRequested?(editor.lineTable.line(of: idx))
+            return
+        }
+        if point.x >= bounds.width - 24 {
             let p = tv.convert(event.locationInWindow, from: nil)
             let idx = tv.characterIndexForInsertion(at: NSPoint(x: 0, y: p.y))
             editor.toggleFold(line: editor.lineTable.line(of: idx))

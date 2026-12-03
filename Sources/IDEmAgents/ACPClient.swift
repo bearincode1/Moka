@@ -32,6 +32,9 @@ public final class ACPClient: @unchecked Sendable {
     public var writeFile: ((String, String) -> Void)?
     public private(set) var supportsLoad = false
     public private(set) var modes: [(id: String, name: String)] = []
+    /// Review mode: no file writes are advertised or served, and permission requests are answered automatically —
+    /// read-like tools are allowed, everything else is rejected. Set before `start()`.
+    public var readOnly = false
     public private(set) var configOptions: [AgentConfigOption] = []
     /// The model the agent reports for the session (`models.currentModelId`), when it reports one.
     public private(set) var currentModel: String?
@@ -70,7 +73,7 @@ public final class ACPClient: @unchecked Sendable {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1"
         let params: [String: Any] = [
             "protocolVersion": 1,
-            "clientCapabilities": ["fs": ["readTextFile": true, "writeTextFile": true], "terminal": false],
+            "clientCapabilities": ["fs": ["readTextFile": true, "writeTextFile": !readOnly], "terminal": false],
             "clientInfo": ["name": "IDEm", "version": version],
         ]
         do {
@@ -185,6 +188,7 @@ public final class ACPClient: @unchecked Sendable {
         switch method {
         case "session/request_permission":
             let req = PermissionRequest.parse(params)
+            if readOnly { return Self.autoAnswer(req) }
             let handler = onPermission
             let rawHook = onRawPermission
             let choice: String? = await MainActor.run { () -> Task<String?, Never> in
@@ -214,6 +218,7 @@ public final class ACPClient: @unchecked Sendable {
             }
             return .success(["content": content])
         case "fs/write_text_file":
+            if readOnly { return .failure(JSONRPCError(code: -32602, message: "read-only review session")) }
             guard let path = params["path"] as? String, let content = params["content"] as? String else {
                 return .failure(Self.invalid("missing path or content"))
             }
@@ -231,6 +236,14 @@ public final class ACPClient: @unchecked Sendable {
         default:
             return .failure(JSONRPCError(code: -32601, message: "Method not found: \(method)"))
         }
+    }
+
+    /// Read-only policy for review runs: allow read-like tools, reject everything else.
+    static func autoAnswer(_ request: PermissionRequest) -> Result<Any, JSONRPCError> {
+        let allowed: Set<ToolKind> = [.read, .search, .fetch, .think]
+        let option = PermissionOption.preferred(in: request.options, allow: allowed.contains(request.toolCall.kind))
+        if let option { return .success(["outcome": ["outcome": "selected", "optionId": option]]) }
+        return .success(["outcome": ["outcome": "cancelled"]])
     }
 
     private static let outside = JSONRPCError(code: -32602, message: "path outside session worktree")

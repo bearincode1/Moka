@@ -151,6 +151,10 @@ public struct GitHubBackend: ReviewBackend {
     }
 
     public func diff(number: Int) async throws -> String { try await cli.run(Self.diffArguments(number)) }
+    public func revisions(number: Int) async throws -> (base: String?, head: String) {
+        let head = try await cli.run(Self.headShaArguments(number)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (nil, head)
+    }
     public func comment(number: Int, body: String) async throws { _ = try await cli.run(Self.commentArguments(number, body: body)) }
     public func approve(number: Int) async throws { _ = try await cli.run(Self.approveArguments(number)) }
     public func merge(number: Int, method: MergeMethod) async throws { _ = try await cli.run(Self.mergeArguments(number, method: method)) }

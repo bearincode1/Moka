@@ -74,7 +74,7 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
 
 Everything beyond plain editing can be switched off, so each developer chooses how much smartness to trade for lightness:
 PHP / Python / JS intelligence (language servers), Project Symbol Index, Laravel & Symfony Navigation, Live Diagnostics,
-Git & Worktrees. The Database and Git tool windows load only when you open them.
+Git & Worktrees, AI Agent Sessions and Code Review. The Database and Git tool windows load only when you open them.
 
 ## Keyboard (PhpStorm-style, macOS keymap)
 
@@ -203,6 +203,7 @@ Auto-save (on tab, window or app switch, and after 15 s idle; can be turned off)
 
 ```sh
 swift build && swift test          # 300+ tests (run it to see the current count)
+IDEM_LIVE_REVIEW=1 swift test --filter LiveReviewTests   # one review with a real agent (spends quota)
 swift run IDEm ~/code/project      # debug build
 ```
 
@@ -247,10 +248,20 @@ It is off unless that variable is set. See `Sources/IDEmApp/AutomationHarness.sw
 - **Tests tool window (⌘4):** Run Test at Cursor (⌃⇧R), Run Tests in File (⌃⇧T) and Run All Tests (⌃⌥T) with PHPUnit, Pest or
   pytest. Results show as a pass/fail tree with timings and failure messages. Double-click jumps to the failing line, and
   you can rerun all or only the failed tests.
-- **Pull / Merge Requests tool window (⌃⌘P):** GitHub (through `gh`) and GitLab (through `glab`). Filter by Open, Mine,
-  Review requested or Closed. Shows the description, changed files with side-by-side diffs, comments and line comments.
+- **Code Review tool window (⌃⌘P):** GitHub (through `gh`) and GitLab (through `glab`). Filter by Open, Mine,
+  Review requested or Closed. The selected request has three tabs: **Overview** (score, AI assessment, summary,
+  findings), **Changes** (the diff, with AI findings shown under the lines they point at) and **Comments**.
   Comment, Approve, Merge (merge/squash/rebase), and **Check Out in Worktree**, which opens the PR branch as a new
   worktree in the same window.
+
+  **AI review.** *Run AI Review* checks the request's exact head revision out into a temporary read-only worktree and
+  runs your agent profile over it once (read, search and glob only) with a security-first policy and a strict JSON
+  contract. You get a deterministic 0–100 score from six monitors (risk, security, tests, CI, coverage, size) next to
+  the agent's own advisory risk band. Findings that cannot be anchored to a changed line are kept but not postable.
+  Accept, edit or reject, then **Post selected** sends them as inline comments; nothing is posted automatically, and a
+  review goes stale when the head revision moves. Reviews live in
+  `~/Library/Application Support/IDEm/projects/<project-id>-reviews/`; the guidelines sent with every review are in
+  `~/Library/Application Support/IDEm/review-guidelines.md` (Settings › Review).
 
 ## Xdebug with Docker
 
@@ -260,7 +271,11 @@ Your compose volumes are turned into path mappings automatically, and symlinked 
 ## Known limitations
 
 - Merge-request line comments and some `glab` flags have only been checked against recorded CLI output, not a live GitLab server.
-- The diff view inside the review window opens as a separate window.
+- AI review posts single-line comments on head-side lines only; a finding about a deleted line stays unanchored.
+- An AI review has been run end to end with a real agent (Copilot) against a local repository. It has not been run
+  against a live GitHub or GitLab request: listing, revisions and posting are covered by unit tests only.
+- The review list shows `gh`'s own error in projects whose `origin` is an SSH host alias or whose repository the
+  signed-in account cannot see.
 
 ## Architecture
 
