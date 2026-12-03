@@ -21,3 +21,15 @@ final class SwiftSupportTests: XCTestCase {
         XCTAssertEqual(rt, AppSettings())
     }
 }
+
+final class SwiftPluginMigrationTests: XCTestCase {
+    func testOldExplicitPluginListGetsSwiftOnce() throws {
+        let old = #"{"enabledPlugins": ["diagnostics"], "agentsPluginMigrated": true}"#
+        var s = try JSONDecoder().decode(AppSettings.self, from: Data(old.utf8))
+        XCTAssertTrue(s.isEnabled(.swiftIntelligence))
+        XCTAssertTrue(s.swiftPluginMigrated)
+        s.enabledPlugins.remove(.swiftIntelligence)
+        let again = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertFalse(again.isEnabled(.swiftIntelligence))
+    }
+}

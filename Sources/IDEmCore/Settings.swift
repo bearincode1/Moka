@@ -108,6 +108,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var agentProfiles: [AgentProfile]? = nil
     /// Set once the Agents plugin has been switched on by default for a settings file that predates it.
     public var agentsPluginMigrated: Bool = true
+    /// Same, for the Swift Intelligence plugin.
+    public var swiftPluginMigrated: Bool = true
 
     /// Profiles in effect: the edited list, or the built-ins.
     public var effectiveAgentProfiles: [AgentProfile] {
@@ -150,6 +152,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         agentProfiles = try? c.decode([AgentProfile].self, forKey: .agentProfiles)
         agentsPluginMigrated = (try? c.decode(Bool.self, forKey: .agentsPluginMigrated)) ?? false
         if !agentsPluginMigrated { enabledPlugins.insert(.agents); agentsPluginMigrated = true }   // new default-on plugin
+        swiftPluginMigrated = (try? c.decode(Bool.self, forKey: .swiftPluginMigrated)) ?? false
+        if !swiftPluginMigrated { enabledPlugins.insert(.swiftIntelligence); swiftPluginMigrated = true }
     }
     private static func makeDefault() -> AppSettings { AppSettings() }
 }
