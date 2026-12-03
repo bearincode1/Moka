@@ -81,6 +81,7 @@ import IDEmSyntax
     }
 
     public var rowCount: Int { rows.count }
+    var tableView: NSTableView { table }
     public var selectedRange: ClosedRange<Int>? { selection }
     public var composerRange: ClosedRange<Int>? { composer }
 
@@ -259,14 +260,19 @@ import IDEmSyntax
             l.translatesAutoresizingMaskIntoConstraints = false
             l.widthAnchor.constraint(equalToConstant: 34).isActive = true
         }
-        plus.bezelStyle = .inline
-        plus.controlSize = .small
-        plus.font = .systemFont(ofSize: 12, weight: .bold)
-        plus.contentTintColor = .tertiaryLabelColor
+        plus.isBordered = false
+        plus.wantsLayer = true
+        plus.layer?.cornerRadius = 4
+        plus.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor
+        plus.attributedTitle = NSAttributedString(string: "+", attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .bold),
+            .foregroundColor: NSColor.controlAccentColor])
+        plus.toolTip = "Comment on this line (shift-click a second line to cover a range)"
         plus.target = self
         plus.action = #selector(commentTapped)
         plus.translatesAutoresizingMaskIntoConstraints = false
-        plus.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        plus.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        plus.heightAnchor.constraint(equalToConstant: 18).isActive = true
         code.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         code.maximumNumberOfLines = 0
         code.isSelectable = true
@@ -276,7 +282,7 @@ import IDEmSyntax
         addSubview(background)
         let row = NSStackView(views: [oldNumber, newNumber, plus, code])
         row.orientation = .horizontal
-        row.alignment = .firstBaseline
+        row.alignment = .centerY
         row.spacing = 6
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
@@ -293,9 +299,13 @@ import IDEmSyntax
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The "+" that starts a comment. Hidden on deleted lines, which have no head line to anchor to.
+    var commentButton: NSButton { plus }
+
     func configure(line: ReviewDiffLine, code attributed: NSAttributedString, selected: Bool) {
         oldNumber.stringValue = line.oldLine.map(String.init) ?? ""
         newNumber.stringValue = line.newLine.map(String.init) ?? ""
+        plus.isHidden = line.newLine == nil
         code.attributedStringValue = attributed
         code.preferredMaxLayoutWidth = max(200, bounds.width - 130)
         let tint: NSColor

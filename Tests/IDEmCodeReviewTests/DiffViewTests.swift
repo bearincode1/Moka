@@ -85,6 +85,23 @@ final class DiffViewTests: XCTestCase {
         XCTAssertEqual(v.rowCount, 0)
     }
 
+    func testLineRowsShowACommentButtonThatOpensTheComposer() throws {
+        let v = view()
+        v.update(file: file, findings: [], language: .php)
+        v.layoutSubtreeIfNeeded()
+        // Row 0 is the hunk header, 1 a context line, 2 a deletion, 3 the first addition (head line 2).
+        let addition = try XCTUnwrap(v.tableView.view(atColumn: 0, row: 3, makeIfNecessary: true) as? DiffLineRowView)
+        let plus = addition.commentButton
+        XCTAssertFalse(plus.isHidden, "the + is hidden on a head line")
+        XCTAssertTrue(plus.isEnabled)
+        XCTAssertGreaterThan(plus.frame.width, 10, "the + has no width")
+        plus.performClick(nil)
+        XCTAssertEqual(v.composerRange, 2...2)
+
+        let deletion = try XCTUnwrap(v.tableView.view(atColumn: 0, row: 2, makeIfNecessary: true) as? DiffLineRowView)
+        XCTAssertTrue(deletion.commentButton.isHidden, "a deleted line cannot carry a comment")
+    }
+
     func testFindingRangeLabel() {
         XCTAssertEqual(finding(line: 5).locationLabel, "src/a.php:5")
         XCTAssertEqual(finding(line: 5, startLine: 3).locationLabel, "src/a.php:3–5")
