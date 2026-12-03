@@ -111,6 +111,8 @@ import IDEmCore
     private let chips = NSStackView()
     private let modelChip = FlatChipButton()
     private let modeButton = FlatChipButton(title: "Mode")
+    private let modelButton = FlatChipButton()
+    private let effortButton = FlatChipButton()
     private var modeNames: [String] = []
     private var modeIndex = 0
     private let sendButton = SendButton()
@@ -118,6 +120,7 @@ import IDEmCore
     private var transcriptView: TranscriptView!
     private var modeIDs: [String] = []
     private var shownModes: [String] = []
+    private var configMenuChoices: [(id: String, value: String)] = []
 
     public init(manager: SessionManager, settings: AppSettings) {
         self.manager = manager
@@ -205,6 +208,10 @@ import IDEmCore
         attachButton.target = self; attachButton.action = #selector(attachTapped)
         modeButton.target = self; modeButton.action = #selector(showModeMenu)
         modeButton.toolTip = "Agent mode"
+        modelButton.target = self; modelButton.action = #selector(showModelMenu)
+        modelButton.toolTip = "Model used by this agent session"
+        effortButton.target = self; effortButton.action = #selector(showEffortMenu)
+        effortButton.toolTip = "Thinking effort used by this agent session"
         for b in [modelChip, modeButton] {
             b.isBordered = false
             b.translatesAutoresizingMaskIntoConstraints = false
@@ -219,7 +226,7 @@ import IDEmCore
         bar.translatesAutoresizingMaskIntoConstraints = false
         chips.orientation = .horizontal; chips.spacing = 14; chips.alignment = .centerY
         chips.translatesAutoresizingMaskIntoConstraints = false
-        chips.addArrangedSubview(modelChip); chips.addArrangedSubview(modeButton)
+        for button in [modelChip, modelButton, effortButton, modeButton] { chips.addArrangedSubview(button) }
         composerFrame.addSubview(composerScroll); composerFrame.addSubview(bar)
         composerBox.addSubview(composerFrame); composerBox.addSubview(chips)
         composerHeight = composerScroll.heightAnchor.constraint(equalToConstant: Self.composerMinHeight)
@@ -366,10 +373,18 @@ import IDEmCore
         reviewButton.isEnabled = true  // Files and Info remain available without pending changes.
         worktreeButton.isEnabled = !rec.worktreeRemoved
         stopButton.isEnabled = rec.status.isActive
-        composer.isEditable = !rec.worktreeRemoved
-        sendButton.isEnabled = !rec.worktreeRemoved
-        modeButton.isEnabled = !rec.worktreeRemoved
-        composer.placeholder = rec.worktreeRemoved ? "The worktree was removed; start a new session to continue." : Self.composerPlaceholder
+        let isXal = manager.profile(rec.profileID)?.runner == .xalHeadless
+        composer.isEditable = !rec.worktreeRemoved && !isXal
+        sendButton.isEnabled = !rec.worktreeRemoved && !isXal
+        modeButton.isEnabled = !rec.worktreeRemoved && !isXal
+        if rec.worktreeRemoved {
+            composer.placeholder = "The worktree was removed; start a new session to continue."
+        } else if isXal {
+            composer.placeholder = "Xal runs one task per session. Start a new Xal session for another task."
+        } else {
+            composer.placeholder = Self.composerPlaceholder
+        }
+        attachButton.isEnabled = composer.isEditable
         composer.needsDisplay = true
         finishButton.isEnabled = !rec.worktreeRemoved && (rec.finish == .none || rec.status != .done)
         let active = rec.status.isActive
@@ -377,6 +392,9 @@ import IDEmCore
         sendButton.toolTip = active ? "Queue message (Enter)" : "Send (Enter)"
         sendButton.needsDisplay = true
         refreshModes()
+        refreshConfigControls()
+        if !modelButton.isHidden { modelChip.isHidden = true }
+        chips.isHidden = [modelChip, modelButton, effortButton, modeButton].allSatisfy(\.isHidden)
         transcriptView.update(manager.transcript(rec.id).items, forceBottom: forceBottom, running: active)
     }
 
@@ -416,6 +434,28 @@ import IDEmCore
         b.needsDisplay = true
     }
 
+    private func refreshConfigControls() {
+        guard let id = sessionID else {
+            modelButton.isHidden = true
+            effortButton.isHidden = true
+            return
+        }
+        let options = manager.configOptions(id)
+        updateConfigButton(modelButton, option: options.first { $0.category.lowercased() == "model" })
+        updateConfigButton(effortButton, option: options.first {
+            ["effort", "thought_level"].contains($0.category.lowercased())
+        })
+    }
+
+    private func updateConfigButton(_ button: NSButton, option: AgentConfigOption?) {
+        guard let option else { button.isHidden = true; return }
+        button.isHidden = option.options.isEmpty
+        let title = option.options.first { $0.value == option.currentValue }?.name ?? option.currentValue
+        button.title = title + "  ▾"
+        button.invalidateIntrinsicContentSize()
+        button.needsDisplay = true
+    }
+
     // MARK: Actions
 
     @objc private func review() { if let id = sessionID { onReview?(id) } }
@@ -433,6 +473,45 @@ import IDEmCore
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: modeButton.bounds.height + 2), in: modeButton)
+    }
+
+    @objc private func showModelMenu() { showConfigMenu(category: "model", from: modelButton) }
+    @objc private func showEffortMenu() { showConfigMenu(category: "effort", from: effortButton) }
+
+    private func showConfigMenu(category: String, from button: NSButton) {
+        guard let id = sessionID else { return }
+        let aliases = category == "model" ? ["model"] : ["effort", "thought_level"]
+        let options = manager.configOptions(id).filter { aliases.contains($0.category.lowercased()) }
+        let choices = options.flatMap { option in option.options.map { (id: option.id, value: $0.value, name: $0.name) } }
+        guard !choices.isEmpty else { return }
+        configMenuChoices = choices.map { (id: $0.id, value: $0.value) }
+        let menu = NSMenu()
+        for (index, choice) in choices.enumerated() {
+            let item = NSMenuItem(title: choice.name, action: #selector(configOptionPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
+    }
+
+    @objc private func configOptionPicked(_ item: NSMenuItem) {
+        guard configMenuChoices.indices.contains(item.tag) else { return }
+        let choice = configMenuChoices[item.tag]
+        Task { await selectConfigOption(configID: choice.id, value: choice.value) }
+    }
+
+    func selectConfigOption(category: String, value: String) async {
+        guard let id = sessionID else { return }
+        let aliases = category == "model" ? ["model"] : [category, "thought_level"]
+        guard let option = manager.configOptions(id).first(where: { aliases.contains($0.category.lowercased()) }) else { return }
+        await selectConfigOption(configID: option.id, value: value)
+    }
+
+    private func selectConfigOption(configID: String, value: String) async {
+        guard let id = sessionID else { return }
+        await manager.setConfigOption(id, configID: configID, value: value)
+        refreshConfigControls()
     }
 
     @objc private func modePicked(_ item: NSMenuItem) {
@@ -468,4 +547,6 @@ import IDEmCore
     var transcript: TranscriptView { transcriptView }
     /// Test hook.
     var composerText: String { get { composer.string } set { composer.string = newValue } }
+    var composerEnabledForTesting: Bool { composer.isEditable && sendButton.isEnabled }
+    var composerPlaceholderForTesting: String { composer.placeholder }
 }
