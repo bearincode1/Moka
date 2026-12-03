@@ -1,5 +1,6 @@
 import AppKit
 import IDEmCore
+import IDEmGit
 
 /// The Agents tool window: a grouped session list plus the selected session's transcript.
 /// Side by side when wide, list above detail when narrow.
@@ -10,6 +11,10 @@ import IDEmCore
     public var onActivate: ((AgentSessionRecord) -> Void)?
     private let hosted: Bool
     public var onNewSession: (() -> Void)?
+    /// Runs `claude --resume <id>` in the IDEm terminal for a CLI session.
+    public var onResumeExternal: ((ExternalSession) -> Void)? { didSet { detail.onResumeExternal = onResumeExternal } }
+    /// A CLI session was selected (the host shows the conversation pane).
+    public var onActivateExternal: ((ExternalSession) -> Void)?
     /// False when a host (the tool window dock) already shows the "Agents" title.
     public var showsTitle = true { didSet { applyTitleVisibility() } }
     public var onFinish: ((UUID) -> Void)? { didSet { detail.onFinish = onFinish } }
@@ -23,9 +28,13 @@ import IDEmCore
         case reviewGroup(String)
         case file(UUID, PendingReviewFile)
         case session(AgentSessionRecord, PendingPermission?)
+        case externalHeader(Int, Bool)
+        case external(ExternalSession)
         var height: CGFloat {
             switch self {
             case .header: return 26
+            case .externalHeader: return 26
+            case .external: return 42
             case .reviewGroup, .file: return 24
             case .session(_, let p): return p != nil ? SessionRowView.approvalHeight : SessionRowView.baseHeight
             }
@@ -53,6 +62,11 @@ import IDEmCore
     private var didPositionSplit = false
     private var rows: [Row] = []
     private var selectedID: UUID?
+    private var selectedExternalID: String?
+    private let scanner: ExternalSessionScanner?
+    private var externalSessions: [ExternalSession] = []
+    private var externalExpanded = false
+    private var externalRefreshing = false
     private var lastFire: [UUID: Date] = [:]
     private var scheduled: Set<UUID> = []
     private var detachedWindows: [(window: NSWindow, view: SessionDetailView, closeToken: NSObjectProtocol)] = []
@@ -61,8 +75,9 @@ import IDEmCore
     private var observer: SessionManager.ObserverToken?
     static let throttle: TimeInterval = 0.05
 
-    public init(manager: SessionManager, settings: AppSettings, hosted: Bool = false) {
+    public init(manager: SessionManager, settings: AppSettings, hosted: Bool = false, externalScanner: ExternalSessionScanner? = ExternalSessionScanner()) {
         self.hosted = hosted
+        self.scanner = externalScanner
         self.manager = manager
         self.settings = settings
         detail = SessionDetailView(manager: manager, settings: settings)
@@ -92,7 +107,20 @@ import IDEmCore
     public var detailPane: NSView { rightPane }
     var isSideBySide: Bool { split.isVertical }
     var headerText: String { countsLabel.stringValue }
-    var sectionTitles: [String] { rows.compactMap { if case .header(let t, _) = $0 { return t }; return nil } }
+    var sectionTitles: [String] {
+        rows.compactMap {
+            switch $0 {
+            case .header(let t, _): return t
+            case .externalHeader: return Self.externalTitle
+            default: return nil
+            }
+        }
+    }
+    static let externalTitle = "Claude Code (outside IDEm)"
+    var externalRowTitles: [String] { rows.compactMap { if case .external(let e) = $0 { return e.title }; return nil } }
+    var externalExpandedState: Bool { get { externalExpanded } set { externalExpanded = newValue; refreshRows(force: true) } }
+    var selectedExternalSessionID: String? { selectedExternalID }
+    var detailView: SessionDetailView { detail }
     var rowTitles: [String] { rows.compactMap { if case .session(let r, _) = $0 { return r.title }; return nil } }
 
     private func applyTitleVisibility() {
@@ -230,6 +258,7 @@ import IDEmCore
         if filter == .active, manager.sessions.first(where: { $0.id == id })?.status == .done { filter = .all }
         if filter == .done, manager.sessions.first(where: { $0.id == id })?.status != .done { filter = .all }
         selectedID = id
+        selectedExternalID = nil
         manager.markRead(id)
         detail.show(id)
         onActivate?(record)
@@ -305,7 +334,49 @@ import IDEmCore
                 }
             }
         }
+        if !externalSessions.isEmpty {
+            out.append(.externalHeader(externalSessions.count, externalExpanded))
+            if externalExpanded { out.append(contentsOf: externalSessions.map { .external($0) }) }
+        }
         return out
+    }
+
+    // MARK: Claude Code sessions that ran outside IDEm
+
+    /// Re-scans in the background; cheap because summaries are cached by file mtime.
+    public func refreshExternalInBackground() { Task { @MainActor in await refreshExternal() } }
+
+    public func refreshExternal() async {
+        guard let scanner, settings.isEnabled(.agents), !externalRefreshing else {
+            if scanner == nil || !settings.isEnabled(.agents) { applyExternal([]) }
+            return
+        }
+        externalRefreshing = true
+        defer { externalRefreshing = false }
+        let root = manager.projectRootPath
+        var paths: [String] = []
+        if let repo = await GitRepository.discover(path: root), let wts = try? await repo.worktrees() { paths = wts.map(\.path) }
+        let found = await Task.detached(priority: .utility) { scanner.scan(projectRoot: root, worktrees: paths) }.value
+        let own = Set(manager.sessions.compactMap(\.agentSessionID))
+        applyExternal(found.filter { !own.contains($0.id) })
+    }
+
+    private func applyExternal(_ list: [ExternalSession]) {
+        guard list != externalSessions else { return }
+        externalSessions = list
+        if let id = selectedExternalID, !list.contains(where: { $0.id == id }) { selectedExternalID = nil; detail.show(nil) }
+        refreshRows(force: true)
+    }
+
+    private func selectExternal(_ s: ExternalSession) {
+        selectedID = nil
+        selectedExternalID = s.id
+        let events = scanner?.events(for: s) ?? []
+        var t = Transcript()
+        for e in events { t.apply(e) }
+        detail.showExternal(s, items: t.items)
+        onActivateExternal?(s)
+        refreshRows(force: true)
     }
 
     private func refreshRows(force: Bool) {
@@ -324,6 +395,8 @@ import IDEmCore
             case (.file(let x, let f), .file(let y, let g)): return x == y && f.path == g.path
             case (.header(let x, _), .header(let y, _)): return x == y
             case (.session(let x, let p), .session(let y, let q)): return x.id == y.id && (p != nil) == (q != nil)
+            case (.externalHeader, .externalHeader): return true
+            case (.external(let x), .external(let y)): return x.id == y.id
             default: return false
             }
         }
@@ -335,7 +408,9 @@ import IDEmCore
         } else {
             table.reloadData()
         }
-        if let id = selectedID, let i = rows.firstIndex(where: { if case .session(let r, _) = $0 { return r.id == id }; return false }) {
+        if let id = selectedExternalID, let i = rows.firstIndex(where: { if case .external(let e) = $0 { return e.id == id }; return false }) {
+            if table.selectedRow != i { suppressSelection = true; table.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false); suppressSelection = false }
+        } else if let id = selectedID, let i = rows.firstIndex(where: { if case .session(let r, _) = $0 { return r.id == id }; return false }) {
             if table.selectedRow != i { suppressSelection = true; table.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false); suppressSelection = false }
         } else if table.selectedRow >= 0 {
             suppressSelection = true; table.deselectAll(nil); suppressSelection = false
@@ -348,7 +423,12 @@ import IDEmCore
     public func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rows[row].height }
     public func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { if case .header = rows[row] { return true }; return false }
-    public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { if case .session = rows[row] { return true }; return false }
+    public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        switch rows[row] {
+        case .session, .external, .externalHeader: return true
+        default: return false
+        }
+    }
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         if case .header = rows[row] { return NSTableRowView() }
         return FlatRowView()
@@ -366,6 +446,18 @@ import IDEmCore
                 l.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -3),
             ])
             return v
+        case .externalHeader(let n, let open):
+            let l = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
+            l.stringValue = "\(open ? "▾" : "▸") \(Self.externalTitle.uppercased())  \(n)"
+            let v = NSView()
+            v.addSubview(l)
+            NSLayoutConstraint.activate([
+                l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 14), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
+                l.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            ])
+            return v
+        case .external(let e):
+            return externalCell(e)
         case .reviewGroup(let title):
             let label = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
             label.stringValue = title
@@ -376,6 +468,7 @@ import IDEmCore
             button.alignment = .left
             button.font = .systemFont(ofSize: 12)
             button.cell?.lineBreakMode = .byTruncatingMiddle
+            button.attributedTitle = FileChangeStyle.attributed(path: file.path, oldPath: file.change.oldPath, kind: file.change.kind, font: .systemFont(ofSize: 12))
             button.toolTip = file.path
             return childCell(button, inset: 42)
         case .session(let r, let p):
@@ -390,6 +483,29 @@ import IDEmCore
             }
             return v
         }
+    }
+
+    private func externalCell(_ e: ExternalSession) -> NSView {
+        let icon = NSImageView(image: SessionFormat.symbol("terminal") ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let title = oneLineLabel(size: 13)
+        title.stringValue = e.title
+        let sub = oneLineLabel(size: 11, color: .secondaryLabelColor)
+        sub.stringValue = ([SessionFormat.relative(e.lastActivity)] + [e.branch].compactMap { $0 }).joined(separator: " · ")
+        let texts = NSStackView(views: [title, sub])
+        texts.orientation = .vertical; texts.alignment = .leading; texts.spacing = 1
+        texts.translatesAutoresizingMaskIntoConstraints = false
+        let v = NSView()
+        v.toolTip = "Ran in Claude Code CLI\n\(e.cwd)"
+        v.addSubview(icon); v.addSubview(texts)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 14), icon.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            texts.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8), texts.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
+            texts.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+        ])
+        return v
     }
 
     private func childCell(_ content: NSView, inset: CGFloat) -> NSView {
@@ -418,8 +534,15 @@ import IDEmCore
     public func tableViewSelectionDidChange(_ notification: Notification) {
         guard !suppressSelection else { return }
         let i = table.selectedRow
-        guard i >= 0, case .session(let r, _) = rows[i] else { return }
-        select(r.id)
+        guard i >= 0 else { return }
+        switch rows[i] {
+        case .session(let r, _): select(r.id)
+        case .external(let e): selectExternal(e)
+        case .externalHeader:
+            externalExpanded.toggle()
+            refreshRows(force: true)
+        default: break
+        }
     }
 
     // MARK: Context menu

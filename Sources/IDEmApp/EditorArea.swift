@@ -65,6 +65,7 @@ final class TabItemView: NSView {
             case .javascript: return ("j.square.fill", .systemYellow)
             case .typescript: return ("t.square.fill", .systemBlue)
             case .python: return ("p.circle.fill", .systemTeal)
+            case .swift: return ("swift", .systemOrange)
             case .css: return ("number.square.fill", .systemPurple)
             case .sql: return ("cylinder", .systemGray)
             default: return ("doc", .secondaryLabelColor)

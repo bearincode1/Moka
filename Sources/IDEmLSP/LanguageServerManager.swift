@@ -4,7 +4,7 @@ import IDEmCore
 /// Owns language-server clients for one project worktree root.
 @MainActor
 public final class LanguageServerManager {
-    private enum Group: Hashable { case php, python, js }
+    private enum Group: Hashable { case php, python, js, swift }
 
     public let rootPath: String
     private var settings: AppSettings
@@ -33,6 +33,7 @@ public final class LanguageServerManager {
         case .php: return .php
         case .python: return .python
         case .javascript, .typescript: return .js
+        case .swift: return .swift
         default: return nil
         }
     }
@@ -42,6 +43,7 @@ public final class LanguageServerManager {
         case .php: return [.php]
         case .python: return [.python]
         case .js: return [.javascript, .typescript]
+        case .swift: return [.swift]
         }
     }
 
@@ -50,6 +52,7 @@ public final class LanguageServerManager {
         case .php: return .phpIntelligence
         case .python: return .pythonIntelligence
         case .js: return .jsIntelligence
+        case .swift: return .swiftIntelligence
         }
     }
 
@@ -58,6 +61,7 @@ public final class LanguageServerManager {
         case .php: return s.phpServer
         case .python: return s.pythonServer
         case .js: return s.jsServer
+        case .swift: return s.swiftServer
         }
     }
 
@@ -80,7 +84,7 @@ public final class LanguageServerManager {
     public func update(settings new: AppSettings, disabledPlugins newDisabled: Set<PluginID>) {
         settings = new
         disabledPlugins = newDisabled
-        for g in [Group.php, .python, .js] {
+        for g in [Group.php, .python, .js, .swift] {
             let changed = commands[g] != nil && commands[g] != command(of: g, new)
                 || (g == .php && licence != new.intelephenseLicenceKey)
             if !isEnabled(g) || changed {
@@ -124,7 +128,7 @@ public final class LanguageServerManager {
     }
 
     private func launch(_ g: Group, _ cmd: LanguageServerCommand, _ gen: Int) async -> LSPClient? {
-        if Shell.which(cmd.executable) == nil {
+        if Shell.resolveServer(cmd.executable) == nil {
             setStatus(g, .notInstalled(hint: LSPClient.installHint(for: cmd.executable)))
             starting.removeValue(forKey: g)
             return nil
@@ -142,7 +146,7 @@ public final class LanguageServerManager {
                 "exclude": ["**/.git/**", "**/node_modules/**", "**/var/cache/**", "**/storage/framework/**"],
             ]]]
         }
-        let client = LSPClient(command: cmd, rootPath: rootPath, languages: languages(of: g),
+        let client = LSPClient(command: cmd, rootPath: g == .swift ? Self.swiftPackageRoot(for: rootPath) : rootPath, languages: languages(of: g),
                                initializationOptions: initOptions, workspaceSettings: wsSettings)
         let diagnosticsOn = settings.isEnabled(.diagnostics)
         await client.setDiagnosticsHandler { [weak self] path, diags in
@@ -176,9 +180,33 @@ public final class LanguageServerManager {
         return client
     }
 
+    /// SwiftPM root for sourcekit-lsp: the nearest `Package.swift` — `root` itself, then a package up to two
+    /// levels below it (monorepos), then an ancestor. Falls back to `root`.
+    public nonisolated static func swiftPackageRoot(for root: String) -> String {
+        let fm = FileManager.default
+        func hasPkg(_ d: String) -> Bool { fm.fileExists(atPath: d + "/Package.swift") }
+        if hasPkg(root) { return root }
+        let skip: Set<String> = [".build", ".git", "node_modules", "vendor", ".swiftpm", "DerivedData"]
+        func subdirs(_ d: String) -> [String] {
+            ((try? fm.contentsOfDirectory(atPath: d)) ?? []).sorted().filter { n in
+                var isDir: ObjCBool = false
+                return !n.hasPrefix(".") && !skip.contains(n) && fm.fileExists(atPath: d + "/" + n, isDirectory: &isDir) && isDir.boolValue
+            }.map { d + "/" + $0 }
+        }
+        let l1 = subdirs(root)
+        if let hit = l1.first(where: hasPkg) { return hit }
+        for d in l1 { if let hit = subdirs(d).first(where: hasPkg) { return hit } }
+        var dir = (root as NSString).deletingLastPathComponent
+        while dir.count > 1 {
+            if hasPkg(dir) { return dir }
+            dir = (dir as NSString).deletingLastPathComponent
+        }
+        return root
+    }
+
     public func stopAll() async {
         let all = clients
-        for g in [Group.php, .python, .js] {
+        for g in [Group.php, .python, .js, .swift] {
             generation[g, default: 0] += 1
             starting.removeValue(forKey: g)?.cancel()
             if statuses[g] != nil { setStatus(g, .stopped) }

@@ -29,6 +29,9 @@ import IDEmCore
     var onFinish: ((UUID) -> Void)?
     var onReview: ((UUID) -> Void)?
     var onOpenInWindow: ((UUID) -> Void)?
+    var onResumeExternal: ((ExternalSession) -> Void)?
+    private(set) var externalSession: ExternalSession?
+    private let resumeButton = FlatButton(title: "Resume in Terminal", style: .primary, target: nil, action: nil)
 
     private let manager: SessionManager
     private let settings: AppSettings
@@ -39,13 +42,16 @@ import IDEmCore
     private let worktreeButton: ToolbarIconButton
     private let stopButton: ToolbarIconButton
     private let windowButton: ToolbarIconButton
+    private var divider: ThemedView!
     private let placeholder = oneLineLabel(size: 13, color: .secondaryLabelColor)
     private let headerBox = ThemedView()
-    private let content = NSView()
+    private let content: ThemedView = { let v = ThemedView(); v.fill = { $0.editor }; return v }()
     private let composerBox = ThemedView()
     private let composerScroll = NSScrollView()
     private let composer = ComposerTextView()
-    private let modePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let modeButton = FlatButton(title: "Mode", style: .secondary, target: nil, action: nil)
+    private var modeNames: [String] = []
+    private var modeIndex = 0
     private let sendButton = FlatButton(title: "Send", style: .primary, target: nil, action: nil)
     private let cancelButton = FlatButton(title: "Cancel", style: .secondary, target: nil, action: nil)
     private var transcriptView: TranscriptView!
@@ -83,19 +89,27 @@ import IDEmCore
         let titles = NSStackView(views: [titleLabel, subtitleLabel])
         titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 1
         titles.translatesAutoresizingMaskIntoConstraints = false
-        let spacer = NSView(); spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let buttons = NSStackView(views: [reviewButton, finishButton, spacer, worktreeButton, stopButton, windowButton])
-        buttons.orientation = .horizontal; buttons.spacing = 6; buttons.alignment = .centerY
-        buttons.translatesAutoresizingMaskIntoConstraints = false
-        headerBox.addSubview(titles); headerBox.addSubview(buttons)
+        titles.setContentHuggingPriority(.init(100), for: .horizontal)
+        titles.setContentCompressionResistancePriority(.init(100), for: .horizontal)
+        // One compact strip: [title / subtitle ... Review Finish | folder stop window], all controls 28pt tall.
+        let divider = ThemedView(); self.divider = divider; divider.fill = { $0.selected }; divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        divider.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        resumeButton.target = self; resumeButton.action = #selector(resumeTapped); resumeButton.isHidden = true
+        let controls = NSStackView(views: [resumeButton, reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton])
+        controls.orientation = .horizontal; controls.spacing = 4; controls.alignment = .centerY
+        controls.setCustomSpacing(6, after: reviewButton); controls.setCustomSpacing(8, after: finishButton); controls.setCustomSpacing(8, after: divider)
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        controls.setContentHuggingPriority(.required, for: .horizontal)
+        controls.setContentCompressionResistancePriority(.init(900), for: .horizontal)
+        let strip = NSStackView(views: [titles, controls])
+        strip.orientation = .horizontal; strip.spacing = 12; strip.alignment = .centerY
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        headerBox.addSubview(strip)
         titleLabel.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         NSLayoutConstraint.activate([
-            titles.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), titles.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -14),
-            titles.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 10),
-            buttons.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), buttons.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -10),
-            buttons.topAnchor.constraint(equalTo: titles.bottomAnchor, constant: 8), buttons.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -10),
-            titleLabel.trailingAnchor.constraint(equalTo: titles.trailingAnchor), subtitleLabel.trailingAnchor.constraint(equalTo: titles.trailingAnchor),
+            strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -10),
+            strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 8), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -8),
         ])
 
         transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: 13), codeFont: .monospacedSystemFont(ofSize: 12, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
@@ -128,11 +142,11 @@ import IDEmCore
         composerScroll.translatesAutoresizingMaskIntoConstraints = false
         sendButton.target = self; sendButton.action = #selector(sendTapped)
         cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
-        modePopup.controlSize = .small
-        modePopup.font = .systemFont(ofSize: 11)
-        modePopup.target = self; modePopup.action = #selector(modeChanged)
-        modePopup.translatesAutoresizingMaskIntoConstraints = false
-        let bar = NSStackView(views: [modePopup, NSView(), cancelButton, sendButton])
+        modeButton.target = self; modeButton.action = #selector(showModeMenu)
+        modeButton.toolTip = "Agent mode"
+        let barSpacer = NSView(); barSpacer.translatesAutoresizingMaskIntoConstraints = false
+        barSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let bar = NSStackView(views: [modeButton, barSpacer, cancelButton, sendButton])
         bar.orientation = .horizontal; bar.spacing = 6; bar.alignment = .centerY
         bar.translatesAutoresizingMaskIntoConstraints = false
         composerBox.addSubview(composerScroll); composerBox.addSubview(bar)
@@ -175,7 +189,7 @@ import IDEmCore
                 for u in users.suffix(n) { queued.insert(u.id) }
             }
         }
-        return TranscriptContext(font: .systemFont(ofSize: 13), codeFont: editorFont, worktree: rec?.worktreePath ?? "",
+        return TranscriptContext(font: .systemFont(ofSize: 13), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
                                  queuedUserIDs: queued,
                                  onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
                                  onAnswer: { [weak self] pid, opt in
@@ -188,14 +202,39 @@ import IDEmCore
 
     /// Shows a session (nil clears the view).
     public func show(_ id: UUID?) {
-        let changed = id != sessionID
+        let changed = id != sessionID || externalSession != nil
         sessionID = id
+        if externalSession != nil {
+            externalSession = nil
+            resumeButton.isHidden = true
+            for v in [reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton] as [NSView] { v.isHidden = false }
+        }
         let has = record != nil
         for v in [headerBox, content, composerBox] as [NSView] { v.isHidden = !has }
         placeholder.isHidden = has
         if changed { transcriptView.reset(); composer.string = "" }
         refresh(forceBottom: changed)
     }
+
+    /// Shows a Claude Code CLI session read-only, with a Resume in Terminal button instead of the composer.
+    func showExternal(_ session: ExternalSession, items: [TranscriptItem]) {
+        sessionID = nil
+        externalSession = session
+        for v in [headerBox, content] as [NSView] { v.isHidden = false }
+        composerBox.isHidden = true
+        placeholder.isHidden = true
+        for v in [reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton] as [NSView] { v.isHidden = true }
+        resumeButton.isHidden = false
+        titleLabel.stringValue = session.title
+        subtitleLabel.stringValue = "Ran in Claude Code CLI · read-only" + (session.branch.map { " · \($0)" } ?? "")
+        transcriptView.reset()
+        transcriptView.update(items, forceBottom: true)
+    }
+
+    var headerNote: String { subtitleLabel.stringValue }
+    var isReadOnlyExternal: Bool { externalSession != nil && composerBox.isHidden }
+    var resumeVisible: Bool { !resumeButton.isHidden }
+    @objc private func resumeTapped() { if let s = externalSession { onResumeExternal?(s) } }
 
     /// Re-reads the record and transcript; cheap when nothing changed.
     func refresh(forceBottom: Bool = false) {
@@ -218,7 +257,7 @@ import IDEmCore
         stopButton.isEnabled = rec.status.isActive
         composer.isEditable = !rec.worktreeRemoved
         sendButton.isEnabled = !rec.worktreeRemoved
-        modePopup.isEnabled = !rec.worktreeRemoved
+        modeButton.isEnabled = !rec.worktreeRemoved
         composer.placeholder = rec.worktreeRemoved ? "The worktree was removed; start a new session to continue." : "Message the agent — ⌘↩ to send, ⎋ to cancel"
         composer.needsDisplay = true
         finishButton.isEnabled = !rec.worktreeRemoved && (rec.finish == .none || rec.status != .done)
@@ -235,12 +274,19 @@ import IDEmCore
         guard let id = sessionID else { return }
         let modes = manager.modes(id)
         let ids = modes.map(\.id)
-        modePopup.isHidden = modes.isEmpty
+        modeButton.isHidden = modes.isEmpty
         guard ids != shownModes else { return }
         shownModes = ids
         modeIDs = ids
-        modePopup.removeAllItems()
-        modePopup.addItems(withTitles: modes.map(\.name))
+        modeNames = modes.map(\.name)
+        modeIndex = min(modeIndex, max(0, ids.count - 1))
+        updateModeTitle()
+    }
+
+    private func updateModeTitle() {
+        modeButton.title = (modeNames.indices.contains(modeIndex) ? modeNames[modeIndex] : "Mode") + "  ▾"
+        modeButton.invalidateIntrinsicContentSize()
+        modeButton.needsDisplay = true
     }
 
     // MARK: Actions
@@ -252,9 +298,21 @@ import IDEmCore
     @objc private func openWindow() { if let id = sessionID { onOpenInWindow?(id) } }
     @objc private func sendTapped() { send() }
     @objc private func cancelTapped() { cancelTurn() }
-    @objc private func modeChanged() {
-        guard let id = sessionID, modeIDs.indices.contains(modePopup.indexOfSelectedItem) else { return }
-        let m = modeIDs[modePopup.indexOfSelectedItem]
+    @objc private func showModeMenu() {
+        let menu = NSMenu()
+        for (i, n) in modeNames.enumerated() {
+            let item = NSMenuItem(title: n, action: #selector(modePicked(_:)), keyEquivalent: "")
+            item.target = self; item.tag = i; item.state = i == modeIndex ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: modeButton.bounds.height + 2), in: modeButton)
+    }
+
+    @objc private func modePicked(_ item: NSMenuItem) {
+        guard let id = sessionID, modeIDs.indices.contains(item.tag) else { return }
+        modeIndex = item.tag
+        updateModeTitle()
+        let m = modeIDs[item.tag]
         Task { await manager.setMode(id, m) }
     }
 

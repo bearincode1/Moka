@@ -231,11 +231,23 @@ extension ProjectWindowController {
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
         p.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
         p.onNewSession = { [weak self] in self?.presentNewSession() }
+        p.onActivateExternal = { [weak self] _ in self?.displayConversation(true) }
+        p.onResumeExternal = { [weak self] session in self?.resumeInTerminal(session) }
         p.onReview = { [weak self] id in self?.showAgentReview(id) }
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         agentsPanel = p
         return p
+    }
+
+    /// Continues a Claude Code CLI session in the IDEm terminal, in the directory it ran in.
+    func resumeInTerminal(_ session: ExternalSession) {
+        let dir = FileManager.default.fileExists(atPath: session.cwd) ? session.cwd : current.path
+        let id = session.id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" } ? session.id : shellQuote(session.id)
+        displayConversation(false)
+        setBottomTool(.terminal)
+        terminalPanel.show(worktreePath: dir, createIfEmpty: false)
+        terminalPanel.runInDedicatedTab(named: "Claude", command: "claude --resume \(id)", reuse: false)
     }
 
     private func showAgentReview(_ id: UUID, file: PendingReviewFile? = nil) {
