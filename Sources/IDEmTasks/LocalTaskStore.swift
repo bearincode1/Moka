@@ -19,10 +19,15 @@ public final class LocalTaskStore: TaskProvider {
     }
 
     public func create(title: String, description: String) async throws -> TaskRecord {
-        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        try insert(TaskRecord(title: title, description: description))
+    }
+
+    public func insert(_ record: TaskRecord) throws -> TaskRecord {
+        var task = record
+        let cleanTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty else { throw TaskProviderError.invalidTitle }
         try loadIfNeeded()
-        let task = TaskRecord(title: cleanTitle, description: description)
+        task.title = cleanTitle
         cached?.append(task)
         try save()
         return task
