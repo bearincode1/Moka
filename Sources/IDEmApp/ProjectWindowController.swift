@@ -813,8 +813,25 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     // MARK: File system events
 
+    /// Build output that must never drive the UI, whatever the user's excluded-folders list says.
+    static let alwaysIgnoredFolders: Set<String> = [".build", ".swiftpm", "DerivedData", "node_modules", ".gradle", ".idea"]
+
+    /// True when a changed path lies inside an excluded or build-output folder of the worktree.
+    static func isIgnoredChange(_ path: String, root: String, excluded: Set<String>) -> Bool {
+        guard path.hasPrefix(root + "/") else { return false }
+        let rel = String(path.dropFirst(root.count + 1))
+        let comps = rel.split(separator: "/").map(String.init)
+        if comps.dropLast().contains(where: { alwaysIgnoredFolders.contains($0) || excluded.contains($0) }) { return true }
+        if let first = comps.first, comps.count > 1, alwaysIgnoredFolders.contains(first) { return true }
+        // Multi-component excludes such as "var/cache" or "storage/framework".
+        return excluded.contains { $0.contains("/") && (rel == $0 || rel.hasPrefix($0 + "/")) }
+    }
+
     func filesChanged(_ rawPaths: [String]) {
-        let paths = rawPaths.map(canonicalPath)
+        let root = canonicalPath(current.path)
+        let excluded = Set(settings.excludedFolders + projectSettings.excludedFolders)
+        let paths = rawPaths.map(canonicalPath).filter { !Self.isIgnoredChange($0, root: root, excluded: excluded) }
+        guard !paths.isEmpty else { return }
         let relevant = paths.filter { !$0.contains("/.git/") || $0.hasSuffix("/HEAD") || $0.hasSuffix("/index") }
         let gitInternal = paths.contains { $0.contains("/.git/") || $0.contains("/.git") }
         let visible = relevant.filter { !$0.contains("/.git/") }

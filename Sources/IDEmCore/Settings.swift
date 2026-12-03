@@ -93,7 +93,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var swiftServer: LanguageServerCommand = .sourcekit
     public var intelephenseLicenceKey: String? = nil
     public var terminalShell: String = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-    public var excludedFolders: [String] = [".git", "node_modules", ".idea", ".idem", "var/cache", "storage/framework", ".DS_Store"]
+    public var excludedFolders: [String] = [".git", "node_modules", ".idea", ".idem", "var/cache", "storage/framework", ".DS_Store", ".build", ".swiftpm", "DerivedData"]
     /// PhpStorm-style auto-save: save files when switching tabs/windows or the app loses focus.
     public var autoSave: Bool = true
     /// Show git blame for the caret line in the status bar.
