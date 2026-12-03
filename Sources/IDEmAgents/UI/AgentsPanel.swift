@@ -19,23 +19,28 @@ import IDEmGit
     public var showsTitle = true { didSet { applyTitleVisibility() } }
     public var onFinish: ((UUID) -> Void)? { didSet { detail.onFinish = onFinish } }
     public var onReview: ((UUID) -> Void)? { didSet { detail.onReview = onReview } }
+    /// The agent profile an outside Claude Code session continues with inside IDEm.
+    public var continueProfileID = "claude"
+    /// An outside session was brought into IDEm (the host may want to refresh worktrees).
+    public var onContinuedExternal: ((UUID) -> Void)?
 
     public enum Filter: Int { case active, done, all }
     var filter: Filter = .active { didSet { if filter != oldValue { filterBar.select(filter.rawValue, notify: false); refreshRows(force: true) } } }
 
     private enum Row: Equatable {
+        case project(String)
         case header(String, Int)
-        case reviewGroup(String)
         case file(UUID, PendingReviewFile)
         case session(AgentSessionRecord, PendingPermission?)
         case externalHeader(Int, Bool)
         case external(ExternalSession)
         var height: CGFloat {
             switch self {
-            case .header: return 26
-            case .externalHeader: return 26
-            case .external: return 42
-            case .reviewGroup, .file: return 24
+            case .project: return 38
+            case .header: return 28
+            case .externalHeader: return 30
+            case .external: return 32
+            case .file: return 26
             case .session(_, let p): return p != nil ? SessionRowView.approvalHeight : SessionRowView.baseHeight
             }
         }
@@ -54,6 +59,9 @@ import IDEmGit
     private let tableScroll = NSScrollView()
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")
     private let detail: SessionDetailView
+    private let tabBar = SessionTabBar()
+    private var openTabs: [UUID] = []
+    private var expandedIDs: Set<UUID> = []
     private let split = ThemedSplitView()
     private let leftPane = ThemedView()
     private let rightPane = ThemedView()
@@ -121,6 +129,14 @@ import IDEmGit
     var externalExpandedState: Bool { get { externalExpanded } set { externalExpanded = newValue; refreshRows(force: true) } }
     var selectedExternalSessionID: String? { selectedExternalID }
     var detailView: SessionDetailView { detail }
+    var externalSessionsForTesting: [ExternalSession] { externalSessions }
+    var tabTitles: [String] { tabBar.titles }
+    var tabBarView: NSView { tabBar }
+    func closeTab(at i: Int) { tabBar.closeTab(at: i) }
+    func selectTab(at i: Int) { tabBar.selectTab(at: i) }
+    var fileRowNames: [String] { rows.compactMap { if case .file(_, let f) = $0 { return (f.path as NSString).lastPathComponent }; return nil } }
+    var projectRowTitles: [String] { rows.compactMap { if case .project(let n) = $0 { return n }; return nil } }
+    func continueExternalSession(_ s: ExternalSession) async -> UUID? { await continueExternal(s) }
     var rowTitles: [String] { rows.compactMap { if case .session(let r, _) = $0 { return r.title }; return nil } }
 
     private func applyTitleVisibility() {
@@ -191,13 +207,21 @@ import IDEmGit
 
         rightPane.fill = { $0.editor }
         detail.translatesAutoresizingMaskIntoConstraints = false
+        tabBar.translatesAutoresizingMaskIntoConstraints = false
+        tabBar.isHidden = true
+        tabBar.onSelect = { [weak self] id in self?.select(id) }
+        tabBar.onClose = { [weak self] id in self?.closeTab(id) }
+        rightPane.addSubview(tabBar)
         rightPane.addSubview(detail)
         NSLayoutConstraint.activate([
+            tabBar.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor), tabBar.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
+            tabBar.topAnchor.constraint(equalTo: rightPane.topAnchor),
             detail.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor), detail.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
-            detail.topAnchor.constraint(equalTo: rightPane.topAnchor), detail.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
+            detail.topAnchor.constraint(equalTo: tabBar.bottomAnchor), detail.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
         ])
         detail.onOpenFile = onOpenFile
         detail.onOpenInWindow = { [weak self] id in self?.openInWindow(id) }
+        detail.onContinueExternal = { [weak self] s in Task { @MainActor in _ = await self?.continueExternal(s) } }
         for st in [leftPane, rightPane] as [NSView] {
             st.translatesAutoresizingMaskIntoConstraints = false
             st.setContentHuggingPriority(.defaultLow, for: .horizontal); st.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -259,10 +283,39 @@ import IDEmGit
         if filter == .done, manager.sessions.first(where: { $0.id == id })?.status != .done { filter = .all }
         selectedID = id
         selectedExternalID = nil
+        if !openTabs.contains(id) { openTabs.append(id) }
+        expandedIDs.insert(id)
         manager.markRead(id)
         detail.show(id)
+        refreshTabs()
         onActivate?(record)
         refreshRows(force: true)
+    }
+
+    private func closeTab(_ id: UUID) {
+        guard let i = openTabs.firstIndex(of: id) else { return }
+        openTabs.remove(at: i)
+        if selectedID == id {
+            if let next = openTabs.indices.contains(i) ? openTabs[i] : openTabs.last {
+                select(next)
+            } else {
+                selectedID = nil
+                detail.show(nil)
+                refreshRows(force: true)
+            }
+        }
+        refreshTabs()
+    }
+
+    private func refreshTabs() {
+        openTabs.removeAll { id in !manager.sessions.contains { $0.id == id } }
+        let tabs = openTabs.compactMap { id -> SessionTabBar.Tab? in
+            guard let r = manager.sessions.first(where: { $0.id == id }) else { return nil }
+            let profile = manager.profile(r.profileID) ?? AgentProfile.builtIns.first { $0.id == r.profileID }
+            return SessionTabBar.Tab(id: id, title: r.title, profileID: r.profileID, symbol: profile?.icon ?? "sparkles",
+                                     working: r.status == .working || r.status == .starting, needsYou: r.status.needsUser)
+        }
+        tabBar.set(tabs, selected: selectedID)
     }
 
     @objc private func newSession() { onNewSession?() }
@@ -288,6 +341,7 @@ import IDEmGit
         if !manager.sessions.contains(where: { $0.id == id }) { lastFire[id] = nil; scheduled.remove(id) } else { lastFire[id] = Date() }
         if id == selectedID { manager.markRead(id) }   // activity while visible is not "unread"
         refreshRows(force: false)
+        refreshTabs()
         if id == selectedID {
             if manager.sessions.contains(where: { $0.id == id }) { detail.refresh() } else { selectedID = nil; detail.show(nil) }
         }
@@ -313,6 +367,7 @@ import IDEmGit
             ("Ready for review", [.doneUnreviewed]), ("Idle", [.idle]), ("Failed", [.failed]), ("Done", [.done]),
         ]
         var out: [Row] = []
+        var projectAdded = false
         for (title, statuses) in groups {
             switch filter {
             case .active: if title == "Done" { continue }
@@ -321,17 +376,13 @@ import IDEmGit
             }
             let recs = manager.sessions.filter { statuses.contains($0.status) }.sorted { $0.lastActivity > $1.lastActivity }
             if recs.isEmpty { continue }
+            if !projectAdded { out.append(.project((manager.projectRootPath as NSString).lastPathComponent)); projectAdded = true }
             out.append(.header(title, recs.count))
             for record in recs {
                 out.append(.session(record, pending(record)))
-                guard record.id == selectedID else { continue }
+                guard expandedIDs.contains(record.id) else { continue }
                 let files = manager.pendingFiles(record.id)
-                for lastTurn in [true, false] {
-                    let group = files.filter { $0.isLastTurn == lastTurn }
-                    guard !group.isEmpty else { continue }
-                    out.append(.reviewGroup(lastTurn ? "Last turn" : "Earlier · needs review"))
-                    out.append(contentsOf: group.map { .file(record.id, $0) })
-                }
+                out.append(contentsOf: (files.filter(\.isLastTurn) + files.filter { !$0.isLastTurn }).map { .file(record.id, $0) })
             }
         }
         if !externalSessions.isEmpty {
@@ -368,6 +419,30 @@ import IDEmGit
         refreshRows(force: true)
     }
 
+    /// Brings an outside session into IDEm: an in-place session seeded with its transcript, resumed through `session/load`.
+    private func continueExternal(_ s: ExternalSession) async -> UUID? {
+        guard manager.profile(continueProfileID) != nil else {
+            let a = NSAlert()
+            a.messageText = "Claude Code is not configured"
+            a.informativeText = "Add the \"\(continueProfileID)\" agent profile in Settings to continue this session in IDEm, or resume it in the terminal."
+            present(a) { _ in }
+            return nil
+        }
+        let events = scanner?.events(for: s) ?? []
+        do {
+            let id = try await manager.adoptExternal(s, events: events, profileID: continueProfileID)
+            externalSessions.removeAll { $0.id == s.id }
+            if selectedExternalID == s.id { selectedExternalID = nil }
+            select(id)
+            onContinuedExternal?(id)
+            Task { @MainActor [manager] in try? await manager.resume(id) }
+            return id
+        } catch {
+            present(NSAlert(error: error)) { _ in }
+            return nil
+        }
+    }
+
     private func selectExternal(_ s: ExternalSession) {
         selectedID = nil
         selectedExternalID = s.id
@@ -391,7 +466,7 @@ import IDEmGit
         if new == rows, !force { return }
         let sameShape = new.count == rows.count && zip(new, rows).allSatisfy { a, b in
             switch (a, b) {
-            case (.reviewGroup(let x), .reviewGroup(let y)): return x == y
+            case (.project(let x), .project(let y)): return x == y
             case (.file(let x, let f), .file(let y, let g)): return x == y && f.path == g.path
             case (.header(let x, _), .header(let y, _)): return x == y
             case (.session(let x, let p), .session(let y, let q)): return x.id == y.id && (p != nil) == (q != nil)
@@ -436,53 +511,94 @@ import IDEmGit
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch rows[row] {
+        case .project(let name):
+            return projectCell(name)
         case .header(let title, let n):
-            let l = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
-            l.stringValue = "\(title.uppercased())  \(n)"
-            let v = NSView()
-            v.addSubview(l)
-            NSLayoutConstraint.activate([
-                l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 14), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
-                l.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -3),
-            ])
-            return v
+            return groupCell(title: title, count: n)
         case .externalHeader(let n, let open):
             let l = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
             l.stringValue = "\(open ? "▾" : "▸") \(Self.externalTitle.uppercased())  \(n)"
             let v = NSView()
             v.addSubview(l)
             NSLayoutConstraint.activate([
-                l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 14), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
+                l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 18), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
                 l.centerYAnchor.constraint(equalTo: v.centerYAnchor),
             ])
             return v
         case .external(let e):
             return externalCell(e)
-        case .reviewGroup(let title):
-            let label = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
-            label.stringValue = title
-            return childCell(label, inset: 30)
         case .file(_, let file):
             let button = NSButton(title: file.path, target: self, action: #selector(openReviewFile(_:)))
             button.isBordered = false
             button.alignment = .left
-            button.font = .systemFont(ofSize: 12)
+            button.imagePosition = .imageLeading
+            button.image = FileIcons.icon(for: file.path, size: 15)
+            button.imageHugsTitle = true
+            button.font = .systemFont(ofSize: 13)
             button.cell?.lineBreakMode = .byTruncatingMiddle
-            button.attributedTitle = FileChangeStyle.attributed(path: file.path, oldPath: file.change.oldPath, kind: file.change.kind, font: .systemFont(ofSize: 12))
+            button.attributedTitle = FileChangeStyle.attributed(path: (file.path as NSString).lastPathComponent, oldPath: nil, kind: file.change.kind, font: .systemFont(ofSize: 13))
             button.toolTip = file.path
-            return childCell(button, inset: 42)
+            return childCell(button, inset: 58)
         case .session(let r, let p):
             let v = (tableView.makeView(withIdentifier: .init("row"), owner: nil) as? SessionRowView) ?? {
                 let n = SessionRowView(); n.identifier = .init("row"); return n
             }()
             let profile = manager.profile(r.profileID) ?? AgentProfile.builtIns.first { $0.id == r.profileID }
+            let hasFiles = !manager.pendingFiles(r.id).isEmpty
             v.configure(r, agentName: profile?.name ?? r.profileID, iconName: profile?.icon ?? "sparkles",
-                        permission: p.map { ($0.id, $0.allow, $0.reject, $0.title) })
+                        permission: p.map { ($0.id, $0.allow, $0.reject, $0.title) },
+                        expandable: hasFiles, expanded: expandedIDs.contains(r.id), showsCost: manager.sessions.contains { $0.costUSD != nil })
+            v.onToggle = { [weak self] in
+                guard let self else { return }
+                if self.expandedIDs.contains(r.id) { self.expandedIDs.remove(r.id) } else { self.expandedIDs.insert(r.id) }
+                self.refreshRows(force: true)
+            }
             v.onAnswer = { [weak self] pid, opt in
                 self?.manager.answer(r.id, permission: pid, optionId: opt)
             }
             return v
         }
+    }
+
+    private func projectCell(_ name: String) -> NSView {
+        let badge = NSTextField(labelWithString: String(name.prefix(2)).uppercased())
+        badge.font = .systemFont(ofSize: 10, weight: .bold); badge.textColor = .white; badge.alignment = .center
+        badge.wantsLayer = true
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        let chip = AccentChip(); chip.translatesAutoresizingMaskIntoConstraints = false
+        chip.addSubview(badge)
+        let label = oneLineLabel(size: 13, weight: .semibold)
+        label.stringValue = name
+        let v = NSView()
+        v.addSubview(chip); v.addSubview(label)
+        NSLayoutConstraint.activate([
+            chip.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 16), chip.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            chip.widthAnchor.constraint(equalToConstant: 22), chip.heightAnchor.constraint(equalToConstant: 22),
+            badge.centerXAnchor.constraint(equalTo: chip.centerXAnchor), badge.centerYAnchor.constraint(equalTo: chip.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: chip.trailingAnchor, constant: 8), label.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            label.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
+        ])
+        return v
+    }
+
+    private func groupCell(title: String, count: Int) -> NSView {
+        let icon = NSImageView(image: SessionFormat.symbol("folder") ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
+        icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let l = oneLineLabel(size: 13)
+        let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: TX.text])
+        s.append(NSAttributedString(string: "   \(count) session\(count == 1 ? "" : "s")", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.dim]))
+        l.attributedStringValue = s
+        let v = NSView()
+        v.addSubview(icon); v.addSubview(l)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 22), icon.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            l.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
+            l.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+        ])
+        return v
     }
 
     private func externalCell(_ e: ExternalSession) -> NSView {
@@ -491,19 +607,21 @@ import IDEmGit
         icon.translatesAutoresizingMaskIntoConstraints = false
         let title = oneLineLabel(size: 13)
         title.stringValue = e.title
-        let sub = oneLineLabel(size: 11, color: .secondaryLabelColor)
-        sub.stringValue = ([SessionFormat.relative(e.lastActivity)] + [e.branch].compactMap { $0 }).joined(separator: " · ")
-        let texts = NSStackView(views: [title, sub])
-        texts.orientation = .vertical; texts.alignment = .leading; texts.spacing = 1
-        texts.translatesAutoresizingMaskIntoConstraints = false
+        let rel = SessionFormat.relative(e.lastActivity)
+        let age = oneLineLabel(size: 12, color: TX.dim)
+        age.stringValue = rel == "now" ? rel : rel + " ago"
+        age.alignment = .right
+        age.setContentHuggingPriority(.required, for: .horizontal)
+        age.setContentCompressionResistancePriority(.required, for: .horizontal)
         let v = NSView()
-        v.toolTip = "Ran in Claude Code CLI\n\(e.cwd)"
-        v.addSubview(icon); v.addSubview(texts)
+        v.toolTip = "Ran in Claude Code CLI\n\(e.cwd)" + (e.branch.map { "\nBranch: \($0)" } ?? "")
+        v.addSubview(icon); v.addSubview(title); v.addSubview(age)
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 14), icon.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 36), icon.centerYAnchor.constraint(equalTo: v.centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 16),
-            texts.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8), texts.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
-            texts.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8), title.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: age.leadingAnchor, constant: -8),
+            age.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -12), age.centerYAnchor.constraint(equalTo: v.centerYAnchor),
         ])
         return v
     }
@@ -555,6 +673,15 @@ import IDEmGit
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        let ci = table.clickedRow
+        if rows.indices.contains(ci), case .external(let e) = rows[ci] {
+            for (title, sel) in [("Continue in IDEm", #selector(menuContinueExternal(_:))), ("Resume in Terminal", #selector(menuResumeExternal(_:)))] {
+                let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+                it.target = self; it.representedObject = e.id
+                menu.addItem(it)
+            }
+            return
+        }
         guard let r = menuSession else { return }
         func add(_ title: String, _ sel: Selector, enabled: Bool = true) {
             let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
@@ -573,6 +700,12 @@ import IDEmGit
         menu.addItem(.separator())
         add("Delete", #selector(menuDelete(_:)))
     }
+
+    private func external(_ s: Any?) -> ExternalSession? {
+        (s as? NSMenuItem).flatMap { $0.representedObject as? String }.flatMap { id in externalSessions.first { $0.id == id } }
+    }
+    @objc private func menuContinueExternal(_ s: Any?) { if let e = external(s) { Task { @MainActor in _ = await continueExternal(e) } } }
+    @objc private func menuResumeExternal(_ s: Any?) { if let e = external(s) { onResumeExternal?(e) } }
 
     private func id(_ s: Any?) -> UUID? { (s as? NSMenuItem)?.representedObject as? UUID }
     private func rec(_ s: Any?) -> AgentSessionRecord? { id(s).flatMap { i in manager.sessions.first { $0.id == i } } }

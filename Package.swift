@@ -23,7 +23,7 @@ let package = Package(
         .target(name: "IDEmGitUI", dependencies: ["IDEmCore", "IDEmGit", "IDEmEditor", "IDEmSyntax"]),
         .target(name: "IDEmDebug", dependencies: ["IDEmCore"]),
         .target(name: "IDEmReview", dependencies: ["IDEmCore", "IDEmGit", "IDEmGitUI"]),
-        .target(name: "IDEmAgents", dependencies: ["IDEmCore", "IDEmEditor", "IDEmGit", "IDEmGitUI", "IDEmReview"]),
+        .target(name: "IDEmAgents", dependencies: ["IDEmCore", "IDEmSyntax", "IDEmEditor", "IDEmGit", "IDEmGitUI", "IDEmReview"]),
         .target(name: "IDEmTerminal", dependencies: ["IDEmCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
         .executableTarget(
             name: "IDEmApp",

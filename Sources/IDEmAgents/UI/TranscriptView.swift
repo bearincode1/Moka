@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import IDEmCore
 
 /// Rounded card background that follows light/dark.
@@ -33,14 +34,14 @@ import IDEmCore
     var queuedUserIDs: Set<String>
     var onOpenFile: (String, Int) -> Void
     var onAnswer: (UUID, String?) -> Void
+    /// "All Changes" on a turn card.
+    var onReview: () -> Void = {}
 }
 
-@MainActor private func wrappingLabel(_ size: CGFloat = 13) -> NSTextField {
-    let l = NSTextField(wrappingLabelWithString: "")
+@MainActor private func wrappingLabel(_ size: CGFloat = 13) -> TextBlock {
+    let l = TextBlock()
     l.font = .systemFont(ofSize: size)
-    l.isSelectable = true
-    l.translatesAutoresizingMaskIntoConstraints = false
-    l.setContentCompressionResistancePriority(.init(250), for: .horizontal)
+    l.textColor = TX.text
     return l
 }
 
@@ -58,7 +59,7 @@ import IDEmCore
 // MARK: Items
 
 /// A view that reports clicks (used for the collapsible one-line rows).
-@MainActor private final class ClickRow: NSView {
+@MainActor class ClickRow: NSView {
     var onClick: (() -> Void)?
     override func mouseDown(with event: NSEvent) { onClick?() }
     override func resetCursorRects() { if onClick != nil { addCursorRect(bounds, cursor: .pointingHand) } }
@@ -135,16 +136,21 @@ func stripCodeFences(_ text: String) -> String {
 }
 
 @MainActor final class AgentItemView: NSView, TranscriptItemView {
-    private let text = wrappingLabel()
+    let text = wrappingLabel(14)
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        text.textColor = TX.text
-        installGutter(gutterGlyph("●", color: TX.text, size: 8), content: text, in: self, markerTop: 4)
+        pin(text, in: self, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0))
     }
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .agent(_, let t) = item else { return }
+        let worktree = context.worktree, open = context.onOpenFile
+        text.onLink = { url in
+            guard let (path, line) = MarkdownRenderer.fileTarget(from: url) else { NSWorkspace.shared.open(url); return }
+            let abs = path.hasPrefix("/") ? path : (path.hasPrefix("~") ? (path as NSString).expandingTildeInPath : worktree + "/" + path)
+            open(abs, line)
+        }
         text.attributedStringValue = MarkdownRenderer.render(t, font: context.font, codeFont: context.codeFont)
     }
 }
@@ -558,7 +564,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     private let doc = FlippedView()
     private let stack = NSStackView()
     private let notice = oneLineLabel(size: 11, color: .secondaryLabelColor)
-    private var views: [String: NSView & TranscriptItemView] = [:]
+    private var views: [String: NSView] = [:]
     private var prints: [String: Int] = [:]
     private var kinds: [String: String] = [:]
     private(set) var itemCount = 0
@@ -577,9 +583,9 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         scroll.translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = TX.s4
+        stack.spacing = TX.gap
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.edgeInsets = NSEdgeInsets(top: TX.s4, left: TX.s5, bottom: TX.s4, right: TX.s5)
+        stack.edgeInsets = NSEdgeInsets(top: 28, left: 28, bottom: 28, right: 28)
         doc.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(stack)
         scroll.documentView = doc
@@ -591,7 +597,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             doc.leadingAnchor.constraint(equalTo: clip.leadingAnchor), doc.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
             doc.topAnchor.constraint(equalTo: clip.topAnchor),
-            stack.centerXAnchor.constraint(equalTo: doc.centerXAnchor), stack.widthAnchor.constraint(lessThanOrEqualTo: doc.widthAnchor), stack.widthAnchor.constraint(lessThanOrEqualToConstant: 790),
+            stack.centerXAnchor.constraint(equalTo: doc.centerXAnchor), stack.widthAnchor.constraint(lessThanOrEqualTo: doc.widthAnchor), stack.widthAnchor.constraint(lessThanOrEqualToConstant: TX.column + 56),
             stack.topAnchor.constraint(equalTo: doc.topAnchor), stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
         ])
         stack.setHuggingPriority(.init(100), for: .horizontal)
@@ -640,32 +646,74 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         scroll.reflectScrolledClipView(clip)
     }
 
+    /// One element of the stack: a transcript item or the files-changed card closing a turn.
+    private struct Entry {
+        var id: String
+        var kind: String
+        var fingerprint: Int
+        var make: () -> NSView
+        var apply: (NSView) -> Void
+    }
+
+    /// Files an agent edited during each turn (keyed by the index of the turn's last item): path (as reported) and added lines.
+    static func turnFiles(_ items: [TranscriptItem], running: Bool) -> [Int: [TurnFile]] {
+        var out: [Int: [TurnFile]] = [:]
+        var current: [String: Int] = [:]
+        var order: [String] = []
+        func flush(_ at: Int) {
+            if !order.isEmpty { out[at] = order.map { TurnFile(path: $0, added: current[$0] ?? 0) } }
+            current = [:]; order = []
+        }
+        for (i, item) in items.enumerated() {
+            switch item {
+            case .user: if i > 0 { flush(i - 1) }
+            case .tool(let t):
+                for d in t.diffs {
+                    if current[d.path] == nil { order.append(d.path) }
+                    current[d.path, default: 0] += ToolItemView.counts(old: d.oldText, new: d.newText).added
+                }
+            default: break
+            }
+        }
+        if !running, !items.isEmpty { flush(items.count - 1) }
+        return out
+    }
+
     /// Reconciles the stack with `items`; `forceBottom` is used when a different session was just shown.
-    func update(_ all: [TranscriptItem], forceBottom: Bool = false) {
+    func update(_ all: [TranscriptItem], forceBottom: Bool = false, running: Bool = false) {
         let wasAtBottom = forceBottom || pinned
         pinned = wasAtBottom
         let hidden = max(0, all.count - Self.maxItems)
         let items = Array(all.suffix(Self.maxItems))
         let ctx = context()
+        var entries: [Entry] = []
+        let turns = Self.turnFiles(items, running: running)
+        for (index, item) in items.enumerated() {
+            let id = item.id
+            entries.append(Entry(id: id, kind: Self.kind(item), fingerprint: Self.fingerprint(item, queued: ctx.queuedUserIDs.contains(id)),
+                                 make: { Self.makeView(item) }, apply: { ($0 as? TranscriptItemView)?.configure(item, context: ctx) }))
+            if let files = turns[index] {
+                var h = Hasher(); for f in files { h.combine(f.path); h.combine(f.added) }
+                entries.append(Entry(id: "turn-" + id, kind: "turn", fingerprint: h.finalize(), make: { TurnSummaryView() },
+                                     apply: { ($0 as? TurnSummaryView)?.configure(files: files, context: ctx) }))
+            }
+        }
         var desired: [NSView] = []
         var seen: Set<String> = []
         if hidden > 0 {
             notice.stringValue = "\(hidden) earlier items not shown"
             desired.append(notice)
         }
-        for item in items {
-            let id = item.id
-            seen.insert(id)
-            let kind = Self.kind(item)
-            var view = views[id]
-            if view == nil || kinds[id] != kind {
-                view = Self.makeView(item)
-                views[id] = view; kinds[id] = kind; prints[id] = nil
+        for e in entries {
+            seen.insert(e.id)
+            var view = views[e.id]
+            if view == nil || kinds[e.id] != e.kind {
+                view = e.make()
+                views[e.id] = view; kinds[e.id] = e.kind; prints[e.id] = nil
             }
-            let fp = Self.fingerprint(item, queued: ctx.queuedUserIDs.contains(id))
-            if prints[id] != fp {
-                view!.configure(item, context: ctx)
-                prints[id] = fp
+            if prints[e.id] != e.fingerprint {
+                e.apply(view!)
+                prints[e.id] = e.fingerprint
             }
             desired.append(view!)
         }
@@ -679,6 +727,13 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
                 stack.insertArrangedSubview(v, at: i)
                 if !(v === notice) { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -(stack.edgeInsets.left + stack.edgeInsets.right)).isActive = true }
             }
+        }
+        // Tool calls read as one compact run; prose and cards get the full gap.
+        let toolKinds = Set(["tool", "thought"])
+        for (i, v) in desired.enumerated() where i + 1 < desired.count {
+            let a = entries.indices.contains(i - (hidden > 0 ? 1 : 0)) ? entries[i - (hidden > 0 ? 1 : 0)].kind : ""
+            let b = entries.indices.contains(i + 1 - (hidden > 0 ? 1 : 0)) ? entries[i + 1 - (hidden > 0 ? 1 : 0)].kind : ""
+            stack.setCustomSpacing(toolKinds.contains(a) && toolKinds.contains(b) ? 8 : TX.gap, after: v)
         }
         if wasAtBottom {
             // Layout settles over a pass or two; scroll after it.

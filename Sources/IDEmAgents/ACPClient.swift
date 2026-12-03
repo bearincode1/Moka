@@ -31,6 +31,10 @@ public final class ACPClient: @unchecked Sendable {
     public var writeFile: ((String, String) -> Void)?
     public private(set) var supportsLoad = false
     public private(set) var modes: [(id: String, name: String)] = []
+    /// The model the agent reports for the session (`models.currentModelId`), when it reports one.
+    public private(set) var currentModel: String?
+    /// The current mode id when the agent reports it.
+    public private(set) var currentMode: String?
 
     private let profile: AgentProfile
     private let cwd: String
@@ -85,18 +89,32 @@ public final class ACPClient: @unchecked Sendable {
         let r = try await conn().request("session/new", ["cwd": cwd, "mcpServers": [Any]()]) as? [String: Any]
         guard let id = r?["sessionId"] as? String else { throw JSONRPCError(code: -32603, message: "session/new returned no sessionId") }
         setSession(id)
-        let available = (r?["modes"] as? [String: Any])?["availableModes"] as? [[String: Any]] ?? []
-        modes = available.compactMap { m in
+        readSessionState(r)
+        return id
+    }
+
+    private func readSessionState(_ r: [String: Any]?) {
+        let modeInfo = r?["modes"] as? [String: Any]
+        let available = modeInfo?["availableModes"] as? [[String: Any]] ?? []
+        let parsed: [(id: String, name: String)] = available.compactMap { m in
             guard let i = m["id"] as? String else { return nil }
             return (i, m["name"] as? String ?? i)
         }
-        return id
+        if !parsed.isEmpty { modes = parsed }
+        if let cur = modeInfo?["currentModeId"] as? String { currentMode = cur }
+        let modelInfo = r?["models"] as? [String: Any]
+        if let cur = modelInfo?["currentModelId"] as? String {
+            let list = modelInfo?["availableModels"] as? [[String: Any]] ?? []
+            let name = list.first { $0["modelId"] as? String == cur }?["name"] as? String
+            currentModel = name ?? cur
+        }
     }
 
     public func loadSession(_ id: String) async throws {
         setSession(id)
         let c = try conn()
-        _ = try await c.request("session/load", ["sessionId": id, "cwd": cwd, "mcpServers": [Any]()])
+        let r = try await c.request("session/load", ["sessionId": id, "cwd": cwd, "mcpServers": [Any]()]) as? [String: Any]
+        readSessionState(r)
         await MainActor.run {}  // flush replayed updates queued on the main thread
     }
 

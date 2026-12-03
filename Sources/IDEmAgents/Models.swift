@@ -36,6 +36,8 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var reviewed: Bool
     public var interrupted: Bool
     public var diffStat: DiffStat?
+    /// Spend reported by the agent (`usage_update` cost, USD); nil when the agent reports none.
+    public var costUSD: Double?
     /// Set once the worktree was removed after finishing (the record stays as history). Optional so older stores decode.
     var worktreeGone: Bool?
     public var worktreeRemoved: Bool { worktreeGone ?? false }

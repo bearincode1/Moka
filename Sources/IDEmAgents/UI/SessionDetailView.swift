@@ -1,24 +1,74 @@
 import AppKit
 import IDEmCore
 
-/// Multi-line composer: ⌘↩ sends, ⎋ cancels the running turn.
+/// Multi-line composer: Enter sends, Shift+Enter (or ⌥↩) inserts a newline, ⌘↩ also sends, ⎋ cancels the running turn.
 @MainActor final class ComposerTextView: NSTextView {
     var onSend: (() -> Void)?
     var onEscape: (() -> Void)?
+    var onFocusChange: ((Bool) -> Void)?
     var placeholder = "" { didSet { needsDisplay = true } }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 36 || event.keyCode == 76, event.modifierFlags.contains(.command) { onSend?(); return }
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if isReturn, !hasMarkedText() {
+            let mods = event.modifierFlags.intersection([.shift, .option, .command, .control])
+            if mods.isEmpty || mods == .command { onSend?(); return }
+            if mods == .shift || mods == .option { insertNewline(nil); return }
+        }
         if event.keyCode == 53 { onEscape?(); return }
         super.keyDown(with: event)
     }
+    override func becomeFirstResponder() -> Bool { let r = super.becomeFirstResponder(); if r { onFocusChange?(true) }; return r }
+    override func resignFirstResponder() -> Bool { let r = super.resignFirstResponder(); if r { onFocusChange?(false) }; return r }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
         placeholder.draw(at: NSPoint(x: textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0), y: textContainerInset.height),
-                         withAttributes: [.font: font ?? .systemFont(ofSize: 13), .foregroundColor: NSColor.placeholderTextColor])
+                         withAttributes: [.font: font ?? .systemFont(ofSize: 14), .foregroundColor: TX.secondary])
     }
     override func didChangeText() { super.didChangeText(); needsDisplay = true }
+}
+
+/// The composer's single rounded box; the border turns accent-coloured while the text has focus.
+@MainActor final class ComposerFrame: NSView {
+    var focused = false { didSet { refresh() } }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
+    func refresh() {
+        let t = ChromeTheme.current(for: self)
+        layer?.backgroundColor = t.editor.cgColor
+        layer?.borderWidth = focused ? 1.5 : 1
+        layer?.borderColor = (focused ? t.accent : t.selected).cgColor
+    }
+}
+
+/// Round accent send button.
+@MainActor final class SendButton: NSButton {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBordered = false
+        imagePosition = .imageOnly
+        image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: "Send")?.withSymbolConfiguration(.init(pointSize: 12, weight: .bold))
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 28).isActive = true
+        heightAnchor.constraint(equalToConstant: 28).isActive = true
+        toolTip = "Send (Enter)"
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        (isEnabled ? t.accent : t.selected).setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
+        contentTintColor = .white
+        super.draw(dirtyRect)
+    }
 }
 
 /// Header + transcript + composer for one session. Used in the panel and in detached windows.
@@ -30,8 +80,10 @@ import IDEmCore
     var onReview: ((UUID) -> Void)?
     var onOpenInWindow: ((UUID) -> Void)?
     var onResumeExternal: ((ExternalSession) -> Void)?
+    var onContinueExternal: ((ExternalSession) -> Void)?
     private(set) var externalSession: ExternalSession?
-    private let resumeButton = FlatButton(title: "Resume in Terminal", style: .primary, target: nil, action: nil)
+    private let resumeButton = FlatButton(title: "Resume in Terminal", style: .secondary, target: nil, action: nil)
+    private let continueButton = FlatButton(title: "Continue in IDEm", style: .primary, target: nil, action: nil)
 
     private let manager: SessionManager
     private let settings: AppSettings
@@ -47,13 +99,20 @@ import IDEmCore
     private let headerBox = ThemedView()
     private let content: ThemedView = { let v = ThemedView(); v.fill = { $0.editor }; return v }()
     private let composerBox = ThemedView()
+    private let composerFrame = ComposerFrame()
     private let composerScroll = NSScrollView()
     private let composer = ComposerTextView()
-    private let modeButton = FlatButton(title: "Mode", style: .secondary, target: nil, action: nil)
+    private var composerHeight: NSLayoutConstraint!
+    private let attachButton = ToolbarIconButton(symbol: "plus", tip: "Attach files", target: nil, action: nil)
+    private let attachmentLabel = oneLineLabel(size: 12, color: TX.secondary)
+    private var attachments: [(name: String, block: ContentBlock)] = []
+    private let chips = NSStackView()
+    private let modelChip = NSButton(title: "", target: nil, action: nil)
+    private let modeButton = NSButton(title: "Mode", target: nil, action: nil)
     private var modeNames: [String] = []
     private var modeIndex = 0
-    private let sendButton = FlatButton(title: "Send", style: .primary, target: nil, action: nil)
-    private let cancelButton = FlatButton(title: "Cancel", style: .secondary, target: nil, action: nil)
+    private let sendButton = SendButton()
+    private let cancelButton = ToolbarIconButton(symbol: "stop.circle", tip: "Cancel the running turn (⎋)", target: nil, action: nil)
     private var transcriptView: TranscriptView!
     private var modeIDs: [String] = []
     private var shownModes: [String] = []
@@ -77,7 +136,6 @@ import IDEmCore
         headerBox.fill = { $0.editor }
         headerBox.bottomBorder = true
         composerBox.fill = { $0.editor }
-        composerBox.topBorder = true
         for v in [headerBox, content, composerBox, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         placeholder.stringValue = "Select a session"
         placeholder.alignment = .center
@@ -96,7 +154,8 @@ import IDEmCore
         divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
         divider.heightAnchor.constraint(equalToConstant: 16).isActive = true
         resumeButton.target = self; resumeButton.action = #selector(resumeTapped); resumeButton.isHidden = true
-        let controls = NSStackView(views: [resumeButton, reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton])
+        continueButton.target = self; continueButton.action = #selector(continueTapped); continueButton.isHidden = true
+        let controls = NSStackView(views: [continueButton, resumeButton, reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton])
         controls.orientation = .horizontal; controls.spacing = 4; controls.alignment = .centerY
         controls.setCustomSpacing(6, after: reviewButton); controls.setCustomSpacing(8, after: finishButton); controls.setCustomSpacing(8, after: divider)
         controls.translatesAutoresizingMaskIntoConstraints = false
@@ -118,8 +177,8 @@ import IDEmCore
 
         composer.delegate = self
         composer.isRichText = false
-        composer.font = .systemFont(ofSize: 13)
-        composer.textColor = .labelColor
+        composer.font = .systemFont(ofSize: 14)
+        composer.textColor = TX.text
         composer.drawsBackground = false
         composer.isAutomaticQuoteSubstitutionEnabled = false
         composer.isAutomaticDashSubstitutionEnabled = false
@@ -128,28 +187,39 @@ import IDEmCore
         composer.isHorizontallyResizable = false
         composer.autoresizingMask = [.width]
         composer.textContainer?.widthTracksTextView = true
-        composer.textContainerInset = NSSize(width: 6, height: 6)
-        composer.placeholder = "Message the agent — ⌘↩ to send, ⎋ to cancel"
+        composer.textContainerInset = NSSize(width: 4, height: 4)
+        composer.placeholder = Self.composerPlaceholder
         composer.onSend = { [weak self] in self?.send() }
         composer.onEscape = { [weak self] in self?.cancelTurn() }
+        composer.onFocusChange = { [weak self] f in self?.composerFrame.focused = f }
         composerScroll.documentView = composer
         composerScroll.hasVerticalScroller = true
         composerScroll.autohidesScrollers = true
         composerScroll.drawsBackground = false
-        composerScroll.wantsLayer = true
-        composerScroll.layer?.cornerRadius = 6
-        composerScroll.layer?.borderWidth = 1
         composerScroll.translatesAutoresizingMaskIntoConstraints = false
         sendButton.target = self; sendButton.action = #selector(sendTapped)
         cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
+        attachButton.target = self; attachButton.action = #selector(attachTapped)
         modeButton.target = self; modeButton.action = #selector(showModeMenu)
         modeButton.toolTip = "Agent mode"
+        for b in [modelChip, modeButton] {
+            b.isBordered = false
+            b.translatesAutoresizingMaskIntoConstraints = false
+        }
+        modelChip.isEnabled = false
+        modelChip.toolTip = "Model reported by the agent"
+        attachmentLabel.isHidden = true
         let barSpacer = NSView(); barSpacer.translatesAutoresizingMaskIntoConstraints = false
         barSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bar = NSStackView(views: [modeButton, barSpacer, cancelButton, sendButton])
+        let bar = NSStackView(views: [attachButton, attachmentLabel, barSpacer, cancelButton, sendButton])
         bar.orientation = .horizontal; bar.spacing = 6; bar.alignment = .centerY
         bar.translatesAutoresizingMaskIntoConstraints = false
-        composerBox.addSubview(composerScroll); composerBox.addSubview(bar)
+        chips.orientation = .horizontal; chips.spacing = 14; chips.alignment = .centerY
+        chips.translatesAutoresizingMaskIntoConstraints = false
+        chips.addArrangedSubview(modelChip); chips.addArrangedSubview(modeButton)
+        composerFrame.addSubview(composerScroll); composerFrame.addSubview(bar)
+        composerBox.addSubview(composerFrame); composerBox.addSubview(chips)
+        composerHeight = composerScroll.heightAnchor.constraint(equalToConstant: Self.composerMinHeight)
 
         NSLayoutConstraint.activate([
             headerBox.leadingAnchor.constraint(equalTo: leadingAnchor), headerBox.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -159,25 +229,59 @@ import IDEmCore
             transcriptView.leadingAnchor.constraint(equalTo: content.leadingAnchor), transcriptView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             transcriptView.topAnchor.constraint(equalTo: content.topAnchor), transcriptView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             composerBox.leadingAnchor.constraint(equalTo: leadingAnchor), composerBox.trailingAnchor.constraint(equalTo: trailingAnchor),
-            composerScroll.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor, constant: 12), composerScroll.trailingAnchor.constraint(equalTo: composerBox.trailingAnchor, constant: -12),
-            composerScroll.topAnchor.constraint(equalTo: composerBox.topAnchor, constant: 10), composerScroll.heightAnchor.constraint(equalToConstant: 64),
-            bar.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor, constant: 12), bar.trailingAnchor.constraint(equalTo: composerBox.trailingAnchor, constant: -12),
-            bar.topAnchor.constraint(equalTo: composerScroll.bottomAnchor, constant: 8), bar.bottomAnchor.constraint(equalTo: composerBox.bottomAnchor, constant: -10),
+            composerFrame.centerXAnchor.constraint(equalTo: composerBox.centerXAnchor),
+            composerFrame.widthAnchor.constraint(lessThanOrEqualToConstant: TX.column),
+            composerFrame.leadingAnchor.constraint(greaterThanOrEqualTo: composerBox.leadingAnchor, constant: 28),
+            composerFrame.topAnchor.constraint(equalTo: composerBox.topAnchor, constant: 8),
+            composerScroll.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 14), composerScroll.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -14),
+            composerScroll.topAnchor.constraint(equalTo: composerFrame.topAnchor, constant: 12), composerHeight,
+            bar.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 10), bar.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -10),
+            bar.topAnchor.constraint(equalTo: composerScroll.bottomAnchor, constant: 6), bar.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -10),
+            chips.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 8),
+            chips.topAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: 8), chips.bottomAnchor.constraint(equalTo: composerBox.bottomAnchor, constant: -10),
             placeholder.centerXAnchor.constraint(equalTo: centerXAnchor), placeholder.centerYAnchor.constraint(equalTo: centerYAnchor),
             placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
         ])
+        let wide = composerFrame.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor, constant: 28)
+        wide.priority = .init(740); wide.isActive = true
+        let fill = composerFrame.trailingAnchor.constraint(equalTo: composerBox.trailingAnchor, constant: -28)
+        fill.priority = .init(740); fill.isActive = true
         // The split hands the pane a zero-height frame before its first layout; let the edge pin give way then.
         let bottomPin = composerBox.bottomAnchor.constraint(equalTo: bottomAnchor)
         bottomPin.priority = .init(750)
         bottomPin.isActive = true
-        refreshComposerBorder()
         show(nil)
     }
 
-    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refreshComposerBorder() }
-    private func refreshComposerBorder() {
-        composerScroll.layer?.borderColor = ChromeTheme.current(for: self).selected.cgColor
+    static let composerPlaceholder = "Type a message and press Enter (Shift+Enter for a new line)"
+    static let composerMinHeight: CGFloat = 52
+    static let composerMaxHeight: CGFloat = 200
+
+    public func textDidChange(_ notification: Notification) {
+        guard notification.object as? NSTextView === composer, let lm = composer.layoutManager, let tc = composer.textContainer else { return }
+        lm.ensureLayout(for: tc)
+        let h = lm.usedRect(for: tc).height + composer.textContainerInset.height * 2
+        composerHeight.constant = min(Self.composerMaxHeight, max(Self.composerMinHeight, ceil(h)))
     }
+
+    @objc private func attachTapped() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowsMultipleSelection = true
+        panel.prompt = "Attach"
+        let apply: (NSApplication.ModalResponse) -> Void = { [weak self] r in
+            guard r == .OK, let self else { return }
+            self.attach(panel.urls)
+        }
+        if let w = window { panel.beginSheetModal(for: w, completionHandler: apply) } else { apply(panel.runModal()) }
+    }
+
+    /// Adds files to the next message (sent as resource links).
+    func attach(_ urls: [URL]) {
+        for u in urls { attachments.append((u.lastPathComponent, .resourceLink(uri: u.absoluteString, name: u.lastPathComponent))) }
+        attachmentLabel.stringValue = "📎 " + attachments.map(\.name).joined(separator: ", ")
+        attachmentLabel.isHidden = attachments.isEmpty
+    }
+    var pendingAttachmentNames: [String] { attachments.map(\.name) }
 
     private func makeContext() -> TranscriptContext {
         let rec = record
@@ -189,7 +293,7 @@ import IDEmCore
                 for u in users.suffix(n) { queued.insert(u.id) }
             }
         }
-        return TranscriptContext(font: .systemFont(ofSize: 13), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
+        return TranscriptContext(font: .systemFont(ofSize: 14), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
                                  queuedUserIDs: queued,
                                  onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
                                  onAnswer: { [weak self] pid, opt in
@@ -206,7 +310,7 @@ import IDEmCore
         sessionID = id
         if externalSession != nil {
             externalSession = nil
-            resumeButton.isHidden = true
+            resumeButton.isHidden = true; continueButton.isHidden = true
             for v in [reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton] as [NSView] { v.isHidden = false }
         }
         let has = record != nil
@@ -224,7 +328,7 @@ import IDEmCore
         composerBox.isHidden = true
         placeholder.isHidden = true
         for v in [reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton] as [NSView] { v.isHidden = true }
-        resumeButton.isHidden = false
+        resumeButton.isHidden = false; continueButton.isHidden = false
         titleLabel.stringValue = session.title
         subtitleLabel.stringValue = "Ran in Claude Code CLI · read-only" + (session.branch.map { " · \($0)" } ?? "")
         transcriptView.reset()
@@ -234,7 +338,9 @@ import IDEmCore
     var headerNote: String { subtitleLabel.stringValue }
     var isReadOnlyExternal: Bool { externalSession != nil && composerBox.isHidden }
     var resumeVisible: Bool { !resumeButton.isHidden }
+    var continueVisible: Bool { !continueButton.isHidden }
     @objc private func resumeTapped() { if let s = externalSession { onResumeExternal?(s) } }
+    @objc private func continueTapped() { if let s = externalSession { onContinueExternal?(s) } }
 
     /// Re-reads the record and transcript; cheap when nothing changed.
     func refresh(forceBottom: Bool = false) {
@@ -258,16 +364,15 @@ import IDEmCore
         composer.isEditable = !rec.worktreeRemoved
         sendButton.isEnabled = !rec.worktreeRemoved
         modeButton.isEnabled = !rec.worktreeRemoved
-        composer.placeholder = rec.worktreeRemoved ? "The worktree was removed; start a new session to continue." : "Message the agent — ⌘↩ to send, ⎋ to cancel"
+        composer.placeholder = rec.worktreeRemoved ? "The worktree was removed; start a new session to continue." : Self.composerPlaceholder
         composer.needsDisplay = true
         finishButton.isEnabled = !rec.worktreeRemoved && (rec.finish == .none || rec.status != .done)
         let active = rec.status.isActive
         cancelButton.isHidden = !active
-        sendButton.title = active ? "Queue" : "Send"
-        sendButton.invalidateIntrinsicContentSize()
+        sendButton.toolTip = active ? "Queue message (Enter)" : "Send (Enter)"
         sendButton.needsDisplay = true
         refreshModes()
-        transcriptView.update(manager.transcript(rec.id).items, forceBottom: forceBottom)
+        transcriptView.update(manager.transcript(rec.id).items, forceBottom: forceBottom, running: active)
     }
 
     private func refreshModes() {
@@ -275,7 +380,13 @@ import IDEmCore
         let modes = manager.modes(id)
         let ids = modes.map(\.id)
         modeButton.isHidden = modes.isEmpty
-        guard ids != shownModes else { return }
+        let model = manager.currentModel(id) ?? chipsOverride?.model
+        modelChip.isHidden = model == nil
+        if let model { styleChip(modelChip, model, symbol: "cpu") }
+        if modes.isEmpty, let m = chipsOverride?.mode { modeButton.isHidden = false; styleChip(modeButton, m, symbol: "shield.lefthalf.filled", chevron: true) }
+        if let cur = manager.currentMode(id), let i = ids.firstIndex(of: cur) { modeIndex = i }
+        chips.isHidden = modeButton.isHidden && model == nil
+        guard ids != shownModes else { updateModeTitle(); return }
         shownModes = ids
         modeIDs = ids
         modeNames = modes.map(\.name)
@@ -284,9 +395,20 @@ import IDEmCore
     }
 
     private func updateModeTitle() {
-        modeButton.title = (modeNames.indices.contains(modeIndex) ? modeNames[modeIndex] : "Mode") + "  ▾"
-        modeButton.invalidateIntrinsicContentSize()
-        modeButton.needsDisplay = true
+        styleChip(modeButton, modeNames.indices.contains(modeIndex) ? modeNames[modeIndex] : "Mode", symbol: "shield.lefthalf.filled", chevron: true)
+    }
+
+    /// A small "icon label" chip under the composer.
+    private func styleChip(_ b: NSButton, _ text: String, symbol: String, chevron: Bool = false) {
+        let s = NSMutableAttributedString()
+        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .regular)) {
+            let att = NSTextAttachment(); att.image = img.tinted(TX.secondary)
+            s.append(NSAttributedString(attachment: att)); s.append(NSAttributedString(string: " "))
+        }
+        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.secondary]))
+        b.attributedTitle = s
+        b.invalidateIntrinsicContentSize()
+        b.needsDisplay = true
     }
 
     // MARK: Actions
@@ -322,7 +444,11 @@ import IDEmCore
         guard !text.isEmpty else { return }
         composer.string = ""
         composer.needsDisplay = true
-        Task { await manager.send(id, prompt: text, attachments: []) }
+        composerHeight.constant = Self.composerMinHeight
+        let blocks = attachments.map(\.block)
+        attachments = []
+        attachmentLabel.isHidden = true
+        Task { await manager.send(id, prompt: text, attachments: blocks) }
     }
 
     func cancelTurn() {
@@ -330,6 +456,11 @@ import IDEmCore
         manager.cancel(id)
     }
 
+    /// Snapshot hook: model / mode chips as an agent would report them.
+    var chipsOverride: (model: String?, mode: String?)?
+    var composerView: NSTextView { composer }
+    var composerPlaceholderText: String { composer.placeholder }
+    var transcript: TranscriptView { transcriptView }
     /// Test hook.
     var composerText: String { get { composer.string } set { composer.string = newValue } }
 }
