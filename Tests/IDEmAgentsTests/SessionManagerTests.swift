@@ -71,6 +71,48 @@ final class SessionManagerTests: XCTestCase {
         return (u, a, tl, errs, at)
     }
 
+    func testReadOnlySessionAutoRejectsWrites() async throws {
+        let m = try manager("permission")
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake", readOnly: true)
+        try await waitFor("done") { self.status(m, id) == .doneUnreviewed || self.status(m, id) == .idle }
+        XCTAssertEqual(m.sessions.first?.readOnly, true)
+        XCTAssertNotEqual(status(m, id), .needsApproval)
+        let pending = m.transcript(id).items.contains { if case .permission(_, _, nil) = $0 { return true }; return false }
+        XCTAssertFalse(pending)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: (m.sessions.first?.worktreePath ?? "") + "/approved.txt"))
+    }
+
+    func testModelIsAppliedBeforeTheFirstPrompt() async throws {
+        let m = try manager("config")
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake", acpModel: "model-a")
+        try await waitFor("done") { self.status(m, id) == .doneUnreviewed }
+        XCTAssertEqual(m.configOptions(id).first { $0.category == "model" }?.currentValue, "model-a")
+    }
+
+    func testUnknownModelIsIgnored() async throws {
+        let m = try manager("config")
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake", acpModel: "nope")
+        try await waitFor("done") { self.status(m, id) == .doneUnreviewed }
+        XCTAssertEqual(m.configOptions(id).first { $0.category == "model" }?.currentValue, "model-b")
+    }
+
+    func testLastAgentReplyIsTheFinalMessage() async throws {
+        let m = try manager("basic")
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("done") { self.status(m, id) == .doneUnreviewed }
+        XCTAssertEqual(m.lastAgentReply(id), "Hello from fake agent")
+    }
+
+    func testAdvertisedModelsAreCachedPerProfile() async throws {
+        UserDefaults.standard.removeObject(forKey: "IDEm.advertisedModels.fake")
+        let m = try manager("config")
+        XCTAssertTrue(m.advertisedModels(profileID: "fake").isEmpty)
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("done") { self.status(m, id) == .doneUnreviewed }
+        XCTAssertEqual(m.advertisedModels(profileID: "fake").map(\.value), ["model-a", "model-b"])
+        UserDefaults.standard.removeObject(forKey: "IDEm.advertisedModels.fake")
+    }
+
     func testKeepPersistsAndStaleKeepDoesNotApproveLaterEdit() async throws {
         let m = try manager("basic")
         let id = try await m.start(title: nil, prompt: "review", attachments: [], profileID: "fake")

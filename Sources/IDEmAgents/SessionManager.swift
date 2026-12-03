@@ -72,6 +72,7 @@ public final class SessionManager {
         var xalRunner: XalRunner?
         var xalProvider: String?
         var xalModel: String?
+        var acpModel: String?
         var xalFailedMessage: String?
         var xalFailureRecorded = false
         var connecting: Task<ACPClient, Error>?
@@ -168,6 +169,40 @@ public final class SessionManager {
     /// Session config options advertised by the connected ACP agent.
     public func configOptions(_ id: UUID) -> [AgentConfigOption] { runtimes[id]?.client?.configOptions ?? [] }
 
+    /// Text of the last agent message after the last user prompt; nil when there is none.
+    public func lastAgentReply(_ id: UUID) -> String? {
+        var reply: String?
+        for item in transcript(id).items {
+            switch item {
+            case .user: reply = nil
+            case .agent(_, let t): reply = t
+            default: break
+            }
+        }
+        return reply
+    }
+
+    private static func advertisedModelsKey(_ profileID: String) -> String { "IDEm.advertisedModels.\(profileID)" }
+
+    /// Models the profile's agent advertised the last time a session of it connected; empty when never seen.
+    public func advertisedModels(profileID: String) -> [AgentConfigChoice] {
+        guard let rows = UserDefaults.standard.array(forKey: Self.advertisedModelsKey(profileID)) as? [[String: String]] else { return [] }
+        return rows.compactMap { r in
+            guard let v = r["value"] else { return nil }
+            return AgentConfigChoice(value: v, name: r["name"] ?? v, description: r["description"])
+        }
+    }
+
+    private func cacheAdvertisedModels(_ profileID: String, _ options: [AgentConfigOption]) {
+        guard let opt = options.first(where: { $0.category.lowercased() == "model" }), !opt.options.isEmpty else { return }
+        let rows: [[String: String]] = opt.options.map {
+            var r = ["value": $0.value, "name": $0.name]
+            if let d = $0.description { r["description"] = d }
+            return r
+        }
+        UserDefaults.standard.set(rows, forKey: Self.advertisedModelsKey(profileID))
+    }
+
     /// Switches the agent's mode; a no-op when not connected.
     public func setMode(_ id: UUID, _ modeId: String) async {
         guard let c = runtimes[id]?.client else { return }
@@ -202,7 +237,8 @@ public final class SessionManager {
 
     public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
                       isolate: Bool = true, inPlaceRoot: String? = nil, taskOrigin: TaskOrigin? = nil,
-                      branchTitle: String? = nil, provider: String? = nil, model: String? = nil) async throws -> UUID {
+                      branchTitle: String? = nil, provider: String? = nil, model: String? = nil,
+                      readOnly: Bool = false, acpModel: String? = nil) async throws -> UUID {
         guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
         guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
         let resolvedTitle = Self.makeTitle(title, prompt: prompt)
@@ -235,7 +271,9 @@ public final class SessionManager {
         var rec = AgentSessionRecord(title: resolvedTitle, profileID: profileID, worktreePath: worktree,
                                      branch: branch, baseBranch: base, status: .starting)
         rec.taskOrigin = taskOrigin
+        if readOnly { rec.readOnly = true }
         let runtime = Runtime()
+        runtime.acpModel = acpModel
         runtime.xalProvider = provider
         runtime.xalModel = model
         runtimes[rec.id] = runtime
@@ -581,6 +619,7 @@ public final class SessionManager {
         guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
         guard let profile = profiles.first(where: { $0.id == rec.profileID }) else { throw SessionManagerError.unknownProfile(rec.profileID) }
         let client = ACPClient(profile: profile, cwd: rec.worktreePath)
+        client.readOnly = rec.readOnly ?? false
         rt.exited = false
         client.readFile = { [weak self] p in self?.fileProvider?(p) }
         client.writeFile = { [weak self] p, _ in self?.fileWritten?(p) }
@@ -615,6 +654,12 @@ public final class SessionManager {
                 let newID = try await client.newSession()
                 if rec.agentSessionID != nil { rt.summaryForNextPrompt = summary(id) }
                 mutate(id, save: true) { $0.agentSessionID = newID }
+            }
+            cacheAdvertisedModels(profile.id, client.configOptions)
+            if let wanted = rt.acpModel, !(rec.agentSessionID != nil && client.supportsLoad),
+               let opt = client.configOptions.first(where: { $0.category.lowercased() == "model" }),
+               opt.options.contains(where: { $0.value == wanted }), opt.currentValue != wanted {
+                try? await client.setConfigOption(id: opt.id, value: wanted)
             }
         } catch {
             client.stop()

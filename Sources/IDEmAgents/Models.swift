@@ -38,6 +38,8 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var interrupted: Bool
     public var diffStat: DiffStat?
     public var taskOrigin: TaskOrigin?
+    /// A read-only session (flow planner): the client refuses writes and auto-answers permissions. nil = false.
+    public var readOnly: Bool?
     /// Spend reported by the agent (`usage_update` cost, USD); nil when the agent reports none.
     public var costUSD: Double?
     /// Set once the worktree was removed after finishing (the record stays as history). Optional so older stores decode.
