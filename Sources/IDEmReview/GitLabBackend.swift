@@ -128,6 +128,14 @@ public struct GitLabBackend: ReviewBackend {
     }
 
     public func diff(number: Int) async throws -> String { try await cli.run(Self.diffArguments(number)) }
+    public func revisions(number: Int) async throws -> (base: String?, head: String) {
+        let view = try await cli.run(Self.viewArguments(number))
+        guard let o = try jsonObject(view) as? [String: Any], let refs = o["diff_refs"] as? [String: Any],
+              let head = refs["head_sha"] as? String else {
+            throw ReviewError.failed("Merge request has no diff refs; cannot resolve its revision.")
+        }
+        return (refs["base_sha"] as? String, head)
+    }
     public func comment(number: Int, body: String) async throws { _ = try await cli.run(Self.commentArguments(number, body: body)) }
     public func approve(number: Int) async throws { _ = try await cli.run(Self.approveArguments(number)) }
     public func merge(number: Int, method: MergeMethod) async throws { _ = try await cli.run(Self.mergeArguments(number, method: method)) }

@@ -1,0 +1,68 @@
+import XCTest
+import IDEmCore
+@testable import IDEmCodeReview
+
+/// The ACP glue: the review agent must advertise no writes, refuse them, and hand back the agent's text.
+final class ReviewAgentTests: XCTestCase {
+    private var dir = ""
+
+    override func setUp() {
+        super.setUp()
+        dir = NSTemporaryDirectory() + "review-agent-\(UUID().uuidString)"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(atPath: dir)
+        super.tearDown()
+    }
+
+    private func agent(_ scenario: String, timeout: TimeInterval = 30) throws -> ACPReviewAgent {
+        let path = try XCTUnwrap(Bundle.module.path(forResource: "fake_review_agent", ofType: "py", inDirectory: "Fixtures"))
+        return ACPReviewAgent(profile: AgentProfile(id: "fake", name: "Fake", icon: "x", command: "/usr/bin/env",
+                                                     args: ["python3", path, scenario]),
+                              timeout: timeout)
+    }
+
+    func testAdvertisesNoWritesAndReturnsTheReply() async throws {
+        let session = try await agent("review").open(cwd: dir) { _ in }
+        defer { session.close() }
+        let text = try await session.ask("review this change")
+        XCTAssertTrue(text.contains("\"writeTextFile\": false"), text)
+        XCTAssertTrue(text.contains("\"readTextFile\": true"), text)
+        let reply = try ReviewContract.decode(text)
+        XCTAssertEqual(reply.summary.verdict, .clear)
+        XCTAssertEqual(reply.risk, 0)
+    }
+
+    func testWritesAreRefused() async throws {
+        let session = try await agent("write").open(cwd: dir) { _ in }
+        defer { session.close() }
+        let text = try await session.ask("review this change")
+        XCTAssertTrue(text.contains("write refused"), text)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/written.txt"))
+    }
+
+    func testTimeoutStopsTheAgent() async throws {
+        // The "silent" scenario answers initialize and session/new but never the prompt.
+        let session = try await agent("silent", timeout: 0.3).open(cwd: dir) { _ in }
+        defer { session.close() }
+        do {
+            _ = try await session.ask("review this change")
+            XCTFail("expected a timeout")
+        } catch let error as ReviewAgentError {
+            guard case .timedOut = error else { return XCTFail("wrong case \(error)") }
+        }
+    }
+
+    func testTimeoutHelperResolvesOnce() async throws {
+        let value = try await withThrowingTimeout(5) { 42 }
+        XCTAssertEqual(value, 42)
+        do {
+            _ = try await withThrowingTimeout(5) { throw ReviewAgentError.emptyResponse("x") }
+            XCTFail("expected the operation's error")
+        } catch let error as ReviewAgentError {
+            guard case .emptyResponse = error else { return XCTFail("wrong case \(error)") }
+        }
+    }
+}

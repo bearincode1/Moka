@@ -144,6 +144,8 @@ public protocol ReviewBackend: Sendable {
     func list(state: ReviewListFilter) async throws -> [PullRequestSummary]
     func details(number: Int) async throws -> PullRequestDetails
     func diff(number: Int) async throws -> String
+    /// The forge's base and head revisions for a request; `base` is nil when the forge does not report one.
+    func revisions(number: Int) async throws -> (base: String?, head: String)
     func comment(number: Int, body: String) async throws
     func lineComment(number: Int, path: String, line: Int, body: String) async throws
     func approve(number: Int) async throws

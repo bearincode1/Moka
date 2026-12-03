@@ -10,6 +10,7 @@ import IDEmDatabase
 import IDEmDebug
 import IDEmReview
 import IDEmAgents
+import IDEmCodeReview
 
 /// One window per project. A project is a folder; if it is a git repository, all of its worktrees
 /// are views inside this same window (switch with ⌃⌘T or the title bar button).
@@ -85,7 +86,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var lastRunCommand: String?
     var httpWindows: [NSWindow] = []
     var testResultsPanel: TestResultsPanel?
-    var reviewPanel: ReviewToolWindow?
+    var reviewPanel: CodeReviewPanel?
     var testProcess: Process?
     var lastTestRun: (file: String?, filter: String?, python: Bool)?
     var autoSaveObserver: Any?
@@ -107,6 +108,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         window.delegate = self
         buildLayout()
         updateAgentsStripe()
+        codeReviewSettingsChanged()
         if let frame = state.windowFrame { window.setFrame(NSRectFromString(frame), display: false) } else { window.center() }
         window.setFrameAutosaveName("")
         installMonitors()
@@ -355,7 +357,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if repository != nil, !worktrees.contains(where: { $0.path == target }), target != root { target = root }
         switchToWorktree(path: target, restoring: true)
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
-        if let tool = Self.initialLeftTool(saved: saved, agentsAvailable: agentsEnabled && repository != nil) { showTool(tool) }
+        let restored = saved == "Pull Requests" ? StatusBar.Tool.review.rawValue : saved   // the tool was renamed
+        if let tool = Self.initialLeftTool(saved: restored, agentsAvailable: agentsEnabled && repository != nil) { showTool(tool) }
         refreshGitStatus()
     }
 
@@ -679,8 +682,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case .tests:
             return testsPanel
         case .review:
-            if reviewPanel == nil, let current {
-                let r = ReviewToolWindow(worktreePath: current.path, settings: settings)
+            if reviewPanel == nil, let current, codeReviewEnabled {
+                let r = CodeReviewPanel(worktreePath: current.path, projectID: project.id.uuidString,
+                                        settings: settings, storeDirectory: reviewStoreDirectory)
                 r.onOpenFile = { [weak self] p, l in self?.openFile(p, line: l) }
                 r.onCheckoutInWorktree = { [weak self] branch, remoteRef in self?.checkoutReviewBranch(branch, remoteRef: remoteRef) }
                 reviewPanel = r
@@ -691,6 +695,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func showTool(_ tool: StatusBar.Tool) {
         if tool == .agents && !agentsEnabled { return }
+        if tool == .review && !codeReviewEnabled { return }
         let anchor = tool.anchor
         let d = dock(for: anchor)
         d.show(tool, view: view(for: tool))
@@ -975,6 +980,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         databasePanel?.apply(settings: s)
         reviewPanel?.apply(settings: s)
         agentSettingsChanged()
+        codeReviewSettingsChanged()
         updateStatusBar()
     }
 
@@ -1059,6 +1065,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         ]
         if let a = item.action, editorActions.contains(a) { return current?.activeDocument != nil }
         if let enabled = agentMenuEnabled(item.action) { return enabled }
+        if let enabled = reviewMenuEnabled(item.action) { return enabled }
         if item.action == #selector(newWorktree(_:)) || item.action == #selector(showWorktreeSwitcher(_:)) { return repository != nil }
         if item.action == #selector(navigateBack(_:)) { return !(current?.backStack.isEmpty ?? true) }
         if item.action == #selector(navigateForward(_:)) { return !(current?.forwardStack.isEmpty ?? true) }

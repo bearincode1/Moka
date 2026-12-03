@@ -303,14 +303,4 @@ final class ReviewTests: XCTestCase {
         catch { XCTAssertEqual(error as? ReviewError, .failed("Pull request is not mergeable")) }
     }
 
-    @MainActor func testWindowSmoke() {
-        let w = ReviewToolWindow(worktreePath: "/nonexistent", settings: AppSettings())
-        w.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThan(w.frame.width, 0)
-        let cell = ReviewToolWindow.listCell(PullRequestSummary(number: 1, title: "T", author: "a", sourceBranch: "s",
-                                                                targetBranch: "t", state: "open", isDraft: true, url: "u",
-                                                                reviewDecision: "approved", checksStatus: "success"))
-        XCTAssertTrue(cell.string.contains("DRAFT"))
-        XCTAssertTrue(cell.string.contains("s → t"))
-    }
 }

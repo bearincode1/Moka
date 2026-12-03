@@ -1,0 +1,120 @@
+import XCTest
+import IDEmCore
+import IDEmReview
+@testable import IDEmCodeReview
+
+@MainActor
+final class PanelTests: XCTestCase {
+    private var dir = ""
+
+    override func setUp() {
+        super.setUp()
+        dir = NSTemporaryDirectory() + "review-panel-\(UUID().uuidString)"
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(atPath: dir)
+        super.tearDown()
+    }
+
+    private func panel() -> CodeReviewPanel {
+        let p = CodeReviewPanel(worktreePath: "/nonexistent", projectID: "project", settings: AppSettings(),
+                                storeDirectory: URL(fileURLWithPath: dir))
+        p.frame = NSRect(x: 0, y: 0, width: 900, height: 520)
+        p.layoutSubtreeIfNeeded()
+        return p
+    }
+
+    func testEmptyPanelBuildsAndReportsItsState() {
+        let p = panel()
+        XCTAssertGreaterThan(p.frame.width, 0)
+        let state = p.automationState()
+        XCTAssertTrue(state.contains("selected=none"), state)
+        XCTAssertTrue(state.contains("review=none"), state)
+        XCTAssertTrue(state.contains("stale=false"), state)
+    }
+
+    func testWorktreeSwitchResetsThePanel() {
+        let p = panel()
+        p.setWorktree("/nonexistent/other")
+        XCTAssertTrue(p.automationState().contains("selected=none"))
+    }
+
+    func testListCellShowsDraftChecksAndBranches() {
+        let cell = CodeReviewPanel.listCell(
+            PullRequestSummary(number: 7, title: "Add filter", author: "dev", sourceBranch: "feature",
+                               targetBranch: "main", state: "open", isDraft: true, url: "https://example.com",
+                               reviewDecision: "approved", checksStatus: "success"))
+        XCTAssertTrue(cell.string.contains("#7"))
+        XCTAssertTrue(cell.string.contains("DRAFT"))
+        XCTAssertTrue(cell.string.contains("approved"))
+        XCTAssertTrue(cell.string.contains("feature → main"))
+    }
+
+    func testCommentsTextLinksPaths() {
+        let text = CodeReviewPanel.commentsText(
+            [ReviewComment(id: "1", author: "dev", body: "**bold** note", path: "src/a.php", line: 12)],
+            worktree: "/repo")
+        XCTAssertTrue(text.string.contains("dev"))
+        XCTAssertTrue(text.string.contains("src/a.php:12"))
+        XCTAssertTrue(text.string.contains("bold note"))
+        XCTAssertTrue(CodeReviewPanel.commentsText([], worktree: "/repo").string.contains("no comments"))
+    }
+
+    func testSummaryTextAndColours() {
+        let review = StoredReview(
+            key: "github|1", provider: "github", number: 1, headSHA: "abcdef1234", baseSHA: "base",
+            summary: ReviewSummary(verdict: .needsChanges, headline: "Guard removed", changeOverview: ["drops a check"],
+                                   risks: ["cross-tenant"], testGaps: ["no test"]),
+            risk: 75, riskRationale: "r", findings: [],
+            coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
+            stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
+            run: ReviewRunMetadata(runID: "r", profileID: "claude", profileName: "Claude Code", startedAt: Date(),
+                                   completedAt: Date(), batchCount: 1, contextMode: "worktree_agent",
+                                   inputCharacters: 10),
+            ciStatus: "success")
+        let text = ReviewOverviewView.summaryText(review)
+        XCTAssertTrue(text.contains("Needs changes — Guard removed"))
+        XCTAssertTrue(text.contains("• drops a check"))
+        XCTAssertTrue(text.contains("• Risk: cross-tenant"))
+        XCTAssertTrue(text.contains("• Test gap: no test"))
+        XCTAssertTrue(text.contains("Claude Code"))
+        XCTAssertTrue(text.contains("abcdef12"))
+        XCTAssertEqual(ReviewOverviewView.color(for: ScorecardReadiness.needsChanges), .systemRed)
+        XCTAssertEqual(ReviewOverviewView.color(for: MonitorLevel.low), .systemGreen)
+        XCTAssertEqual(ReviewOverviewView.color(for: MonitorLevel.waiting), .systemYellow)
+    }
+
+    func testDiffViewRendersLinesAndCards() {
+        let view = ReviewDiffView(frame: NSRect(x: 0, y: 0, width: 700, height: 400))
+        let diff = ReviewDiffParser.parse("""
+        diff --git a/src/a.php b/src/a.php
+        index 1111111..2222222 100644
+        --- a/src/a.php
+        +++ b/src/a.php
+        @@ -1,2 +1,2 @@
+         <?php
+        -$old = 1;
+        +$new = 1;
+        """)
+        let finding = ReviewFinding(id: "f", file: "src/a.php", line: 2, title: "T", comment: "C", rationale: "",
+                                    nextAction: "", severity: .high, category: .security, anchored: true)
+        view.update(diff: diff, findings: [], readOnly: false)
+        XCTAssertEqual(view.numberOfRows(in: NSTableView()), 4)   // header + 3 lines
+        view.update(diff: diff, findings: [finding], readOnly: false)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.numberOfRows(in: NSTableView()), 5)   // the card under line 2
+        view.select(file: "src/a.php", line: 2)
+        XCTAssertEqual(view.numberOfRows(in: NSTableView()), 5)
+        XCTAssertTrue(ReviewDiffView.lineText(diff.files[0].hunks[0].lines[2]).contains("+ $new = 1;"))
+    }
+
+    func testCardHeightGrowsWithText() {
+        let short = ReviewFinding(id: "a", file: "a.php", line: 1, title: "T", comment: "Short", rationale: "",
+                                  nextAction: "", severity: .low, category: .correctness, anchored: true)
+        var long = short
+        long.comment = String(repeating: "A much longer comment that wraps across several lines. ", count: 6)
+        XCTAssertGreaterThan(FindingCardView.height(for: long, width: 320),
+                             FindingCardView.height(for: short, width: 320))
+    }
+}

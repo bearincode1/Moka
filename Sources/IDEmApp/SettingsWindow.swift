@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import IDEmCore
 import IDEmAgents
+import IDEmCodeReview
 
 @MainActor
 final class SettingsModel: ObservableObject {
@@ -60,6 +61,7 @@ struct SettingsView: View {
             pluginsTab.tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
             serversTab.tabItem { Label("Language Servers", systemImage: "server.rack") }
             AgentsSettingsView(model: model).tabItem { Label("Agents", systemImage: "sparkles") }
+            ReviewSettingsView(model: model).tabItem { Label("Review", systemImage: "arrow.triangle.pull") }
         }
         .padding(16)
         .frame(width: 620, height: 520)
@@ -233,6 +235,42 @@ struct AgentsSettingsView: View {
             results[p.id] = err ?? "OK"
             checking.remove(p.id)
         }
+    }
+}
+
+/// Settings › Review: which agent runs AI reviews, and the guidelines sent with every review.
+struct ReviewSettingsView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section("AI review") {
+                Picker("Review agent", selection: Binding(
+                    get: { model.settings.reviewAgentProfileID ?? "" },
+                    set: { model.settings.reviewAgentProfileID = $0.isEmpty ? nil : $0 })) {
+                    Text("Default agent").tag("")
+                    ForEach(model.settings.effectiveAgentProfiles) { Text($0.name).tag($0.id) }
+                }
+                Text("A review runs the agent once, read-only, in a temporary worktree of the request's head revision. Nothing is posted unless you post it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Review guidelines") {
+                Text(ReviewGuidelines.fileURL.path)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                HStack {
+                    Button("Open in Editor") { NSWorkspace.shared.open(ReviewGuidelines.fileURL) }
+                    Button("Reset to Default") {
+                        try? ReviewGuidelines.resetToDefault()
+                        NSWorkspace.shared.activateFileViewerSelecting([ReviewGuidelines.fileURL])
+                    }
+                }
+                Text("Sent with every review prompt. Edit it to change what the reviewer flags and how it writes.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { _ = ReviewGuidelines.load() }
     }
 }
 

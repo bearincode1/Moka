@@ -15,6 +15,7 @@ final class MockBackend: ReviewBackend, @unchecked Sendable {
     func list(state: ReviewListFilter) async throws -> [PullRequestSummary] { [] }
     func details(number: Int) async throws -> PullRequestDetails { throw ReviewError.failed("unused") }
     func diff(number: Int) async throws -> String { "" }
+    func revisions(number: Int) async throws -> (base: String?, head: String) { (nil, "head") }
     func comment(number: Int, body: String) async throws {}
     func lineComment(number: Int, path: String, line: Int, body: String) async throws {}
     func approve(number: Int) async throws {}

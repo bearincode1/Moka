@@ -11,6 +11,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case gitIntegration         // Branch status, worktrees, gutter changes
     case staticAnalysis         // PHPStan / Psalm on save (uses the project's own vendor/bin tools)
     case agents                 // Parallel AI agent sessions (ACP), each in its own worktree
+    case codeReview             // Review tab for GitHub/GitLab requests, with an optional AI review
 
     public var id: String { rawValue }
 
@@ -25,6 +26,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Git & Worktrees"
         case .staticAnalysis: return "PHPStan / Psalm Inspections"
         case .agents: return "AI Agent Sessions"
+        case .codeReview: return "Code Review"
         }
     }
 
@@ -39,6 +41,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Branch indicator, worktree switcher, changed-line markers."
         case .staticAnalysis: return "Runs the project's PHPStan or Psalm on the saved file and shows findings inline (respects phpstan.neon / psalm.xml)."
         case .agents: return "Run Claude Code, Codex, Copilot and other agents in parallel sessions, each in its own worktree."
+        case .codeReview: return "Review GitHub pull requests and GitLab merge requests in a tool window, with an AI review that scores the change and drafts inline comments."
         }
     }
 
@@ -51,10 +54,11 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Low"
         case .staticAnalysis: return "Medium (runs on save only)"
         case .agents: return "Medium (one agent process per session)"
+        case .codeReview: return "Low (one agent process per AI review)"
         }
     }
 
-    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents]
+    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents, .codeReview]
 }
 
 /// Command used to launch a language server.
@@ -99,6 +103,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var agentProfiles: [AgentProfile]? = nil
     /// Set once the Agents plugin has been switched on by default for a settings file that predates it.
     public var agentsPluginMigrated: Bool = true
+    /// Code review: the agent profile that runs AI reviews (nil = the default agent profile).
+    public var reviewAgentProfileID: String? = nil
+    /// Set once the Code Review plugin has been switched on by default for a settings file that predates it.
+    public var codeReviewPluginMigrated: Bool = true
 
     /// Profiles in effect: the edited list, or the built-ins.
     public var effectiveAgentProfiles: [AgentProfile] {
@@ -138,6 +146,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         agentProfiles = try? c.decode([AgentProfile].self, forKey: .agentProfiles)
         agentsPluginMigrated = (try? c.decode(Bool.self, forKey: .agentsPluginMigrated)) ?? false
         if !agentsPluginMigrated { enabledPlugins.insert(.agents); agentsPluginMigrated = true }   // new default-on plugin
+        reviewAgentProfileID = try? c.decode(String.self, forKey: .reviewAgentProfileID)
+        codeReviewPluginMigrated = (try? c.decode(Bool.self, forKey: .codeReviewPluginMigrated)) ?? false
+        if !codeReviewPluginMigrated { enabledPlugins.insert(.codeReview); codeReviewPluginMigrated = true }
     }
     private static func makeDefault() -> AppSettings { AppSettings() }
 }

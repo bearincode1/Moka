@@ -2,79 +2,35 @@ import AppKit
 import IDEmCore
 import IDEmGit
 import IDEmGitUI
+import IDEmReview
 
-/// Minimal multi-column, attributed-text table used by the review panel.
-@MainActor final class TextTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
-    let table = NSTableView()
-    var rows: [[NSAttributedString]] = [] { didSet { table.reloadData() } }
-    var onSelect: ((Int?) -> Void)?
-    var onDoubleClick: ((Int) -> Void)?
-
-    init(columns: [(title: String, width: CGFloat)], rowHeight: CGFloat, header: Bool = true) {
-        super.init(frame: .zero)
-        for (i, c) in columns.enumerated() {
-            let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c\(i)"))
-            col.title = c.title
-            col.width = c.width
-            col.resizingMask = i == columns.count - 1 ? .autoresizingMask : .userResizingMask
-            table.addTableColumn(col)
-        }
-        table.headerView = header ? NSTableHeaderView() : nil
-        table.rowHeight = rowHeight
-        table.usesAlternatingRowBackgroundColors = true
-        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        table.dataSource = self
-        table.delegate = self
-        table.target = self
-        table.doubleAction = #selector(doubleClicked)
-        documentView = table
-        hasVerticalScroller = true
-        borderType = .bezelBorder
-        translatesAutoresizingMaskIntoConstraints = false
-        setContentHuggingPriority(.defaultLow, for: .vertical)
-        setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let tableColumn, let idx = Int(tableColumn.identifier.rawValue.dropFirst()), row < rows.count,
-              idx < rows[row].count else { return nil }
-        let id = NSUserInterfaceItemIdentifier("cell")
-        let f: NSTextField
-        if let r = tableView.makeView(withIdentifier: id, owner: nil) as? NSTextField { f = r }
-        else {
-            f = NSTextField(labelWithString: "")
-            f.identifier = id
-            f.lineBreakMode = .byTruncatingTail
-            f.maximumNumberOfLines = 0
-            f.cell?.wraps = false
-            f.cell?.truncatesLastVisibleLine = true
-        }
-        f.attributedStringValue = rows[row][idx]
-        return f
-    }
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        let r = table.selectedRow
-        onSelect?(r >= 0 ? r : nil)
-    }
-    @objc private func doubleClicked() { if table.clickedRow >= 0 { onDoubleClick?(table.clickedRow) } }
-}
-
-@MainActor public final class ReviewToolWindow: NSView, NSTextViewDelegate, NSSplitViewDelegate {
+/// The review tool window: the request list on the left, and Overview · Changes · Comments for the selected request.
+@MainActor public final class CodeReviewPanel: NSView, NSTextViewDelegate, NSSplitViewDelegate {
     public var onOpenFile: ((String, Int) -> Void)?
     public var onCheckoutInWorktree: ((_ branch: String, _ remoteRef: String) -> Void)?
 
     private var worktree: String
     private var settings: AppSettings
+    private let projectID: String
+    private let store: ReviewStore
+
     private var backend: ReviewBackend?
     private var backendLoaded = false
-    private var prs: [PullRequestSummary] = []
+    private var requests: [PullRequestSummary] = []
     private var selected: PullRequestSummary?
     private var details: PullRequestDetails?
     private var filter: ReviewListFilter = .open
     private var loadToken = 0, detailToken = 0
     private var busyCount = 0
+    private var stored: StoredReview?
+    private var diff: ReviewDiff?
+    private var currentHead = ""
+    private var diffLoading = false
+    private var diffFailed = false
+    private var runTask: Task<Void, Never>?
+    /// Bumped whenever the selection or worktree changes, so a run that finishes late cannot land on another request.
+    private var selectionToken = 0
+    private var tab = 0
 
     private let filterControl = NSPopUpButton(frame: .zero, pullsDown: false)
     private let split = ThemedSplitView()
@@ -82,44 +38,60 @@ import IDEmGitUI
     private var didPositionSplit = false
     private var listWidthPref: NSLayoutConstraint!
     private var listHeightPref: NSLayoutConstraint!
-    private let listTable = TextTable(columns: [("Pull Requests", 300)], rowHeight: 40, header: false)
+    private let listTable = ReviewTextTable(columns: [("Requests", 300)], rowHeight: 40, header: false)
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let spinner = NSProgressIndicator()
-    private let titleLabel = NSTextField(wrappingLabelWithString: "Select a pull request")
+    private let titleLabel = NSTextField(wrappingLabelWithString: "Select a request")
     private let metaLabel = NSTextField(labelWithString: "")
-    private let descView = NSTextView()
-    private let descScroll = NSScrollView()
-    private let filesTable = TextTable(columns: [("", 28), ("File", 420), ("+/-", 90)], rowHeight: 18)
+    private let tabs = NSSegmentedControl(labels: ["Overview", "Changes", "Comments"], trackingMode: .selectOne,
+                                          target: nil, action: nil)
+    private let overview = ReviewOverviewView(frame: .zero)
+    private let changes = ReviewDiffView(frame: .zero)
     private let commentsView = NSTextView()
     private let commentsScroll = NSScrollView()
-    private var buttons: [NSButton] = []
+    private let descView = NSTextView()
+    private let descScroll = NSScrollView()
     private var browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn, refreshBtn: NSButton!
 
-    public init(worktreePath: String, settings: AppSettings) {
+    public init(worktreePath: String, projectID: String, settings: AppSettings, storeDirectory: URL) {
         self.worktree = worktreePath
+        self.projectID = projectID
         self.settings = settings
+        self.store = ReviewStore(directory: storeDirectory)
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 520))
         build()
+        wire()
     }
+    required init?(coder: NSCoder) { fatalError() }
 
     private var didInitialLoad = false
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil, !didInitialLoad { didInitialLoad = true; refresh() }
+        if window != nil, !didInitialLoad {
+            didInitialLoad = true
+            refresh()
+            let root = worktree, id = projectID
+            Task { await ReviewWorktreeSweeper.sweep(projectRoot: root, worktreeRoot: ReviewEngine.defaultWorktreeRoot, projectID: id) }
+        }
     }
-    required init?(coder: NSCoder) { fatalError() }
 
     // MARK: Public API
+
     public func setWorktree(_ path: String) {
         guard path != worktree else { return }
+        cancelReview()
+        selectionToken += 1
         worktree = path
         backend = nil; backendLoaded = false
-        prs = []; selected = nil; details = nil
+        requests = []; selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""
         reloadListUI(); showDetails()
         refresh()
     }
 
     public func apply(settings: AppSettings) { self.settings = settings }
+
+    /// Stops a running review; called when the tool window goes away.
+    public func cancelReview() { runTask?.cancel(); runTask = nil }
 
     public func refresh() {
         loadToken += 1
@@ -128,7 +100,7 @@ import IDEmGitUI
         setStatus("Loading…")
         begin()
         Task { [weak self] in
-            var be = await self?.currentBackend()
+            var be = self?.backend
             if be == nil, let s = self, !s.backendLoaded {
                 be = await ReviewBackendFactory.detect(worktree: wt)
             }
@@ -136,7 +108,7 @@ import IDEmGitUI
             guard token == self.loadToken else { self.end(); return }
             if be != nil { self.backend = be; self.backendLoaded = true }
             guard let be else {
-                self.end(); self.prs = []; self.reloadListUI()
+                self.end(); self.requests = []; self.reloadListUI()
                 self.backendLoaded = true
                 self.setStatus("No GitHub or GitLab \"origin\" remote was detected for this worktree.")
                 return
@@ -144,7 +116,7 @@ import IDEmGitUI
             do {
                 let list = try await be.list(state: f)
                 guard token == self.loadToken else { self.end(); return }
-                self.prs = list
+                self.requests = list
                 self.reloadListUI()
                 self.setStatus(list.isEmpty ? "No \(be.provider.requestNoun.lowercased()) found." : "")
                 self.titleLabel.stringValue = "Select a \(be.provider == .github ? "pull request" : "merge request")"
@@ -154,16 +126,15 @@ import IDEmGitUI
                 }
             } catch {
                 guard token == self.loadToken else { self.end(); return }
-                self.prs = []; self.reloadListUI()
+                self.requests = []; self.reloadListUI()
                 self.setStatus(error.localizedDescription)
             }
             self.end()
         }
     }
 
-    private func currentBackend() -> ReviewBackend? { backend }
-
     // MARK: Layout
+
     private func build() {
         filterControl.addItems(withTitles: ReviewListFilter.allCases.map(\.title))
         filterControl.selectItem(at: 0)
@@ -209,42 +180,62 @@ import IDEmGitUI
         metaLabel.font = .systemFont(ofSize: 11)
         metaLabel.lineBreakMode = .byTruncatingTail
 
-        // Compact icon actions (PhpStorm-style) so the row fits a docked side panel.
         browserBtn = ToolbarIconButton(symbol: "safari", tip: "Open in Browser", target: self, action: #selector(openInBrowser))
         checkoutBtn = ToolbarIconButton(symbol: "arrow.triangle.branch", tip: "Check Out in Worktree", target: self, action: #selector(checkoutInWorktree))
         commentBtn = ToolbarIconButton(symbol: "text.bubble", tip: "Comment…", target: self, action: #selector(addComment))
         approveBtn = ToolbarIconButton(symbol: "checkmark.seal", tip: "Approve", target: self, action: #selector(approve))
         mergeBtn = ToolbarIconButton(symbol: "arrow.triangle.merge", tip: "Merge…", target: self, action: #selector(merge))
-        buttons = [browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn, refreshBtn]
-        let buttonRow = NSStackView(views: [browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn])
+        let buttonRow = NSStackView(views: [browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn, tabs])
         buttonRow.orientation = .horizontal
-        buttonRow.spacing = 2
+        buttonRow.spacing = 4
 
-        configureTextView(descView, in: descScroll)
-        configureTextView(commentsView, in: commentsScroll)
+        tabs.target = self
+        tabs.action = #selector(tabChanged)
+        tabs.selectedSegment = 0
+        tabs.controlSize = .small
+        tabs.font = .systemFont(ofSize: 11)
+
+        commentsView.isEditable = false
+        commentsView.isSelectable = true
+        commentsView.drawsBackground = false
+        commentsView.font = .systemFont(ofSize: 12)
+        commentsView.textContainerInset = NSSize(width: 4, height: 4)
+        commentsView.isVerticallyResizable = true
+        commentsView.isHorizontallyResizable = false
+        commentsView.autoresizingMask = [.width]
+        commentsView.textContainer?.widthTracksTextView = true
         commentsView.delegate = self
-        descScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
-        descScroll.setContentHuggingPriority(.init(100), for: .vertical)
-        filesTable.heightAnchor.constraint(greaterThanOrEqualToConstant: 70).isActive = true
-        filesTable.setContentHuggingPriority(.init(100), for: .vertical)
-        commentsScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
-        commentsScroll.setContentHuggingPriority(.init(50), for: .vertical)
-        filesTable.onDoubleClick = { [weak self] row in self?.openDiff(row: row) }
+        commentsScroll.documentView = commentsView
+        commentsScroll.hasVerticalScroller = true
+        commentsScroll.borderType = .bezelBorder
+        commentsScroll.translatesAutoresizingMaskIntoConstraints = false
 
-        let descHeader = sectionLabel("Description"), filesHeader = sectionLabel("Changed files (double-click for diff)")
-        let commentsHeader = sectionLabel("Comments")
-        let right = NSStackView(views: [titleLabel, metaLabel, buttonRow, descHeader, descScroll,
-                                        filesHeader, filesTable, commentsHeader, commentsScroll])
+        descView.isEditable = false
+        descView.isSelectable = true
+        descView.drawsBackground = false
+        descView.font = .systemFont(ofSize: 12)
+        descView.textContainerInset = NSSize(width: 4, height: 4)
+        descView.isVerticallyResizable = true
+        descView.isHorizontallyResizable = false
+        descView.autoresizingMask = [.width]
+        descView.textContainer?.widthTracksTextView = true
+        descScroll.documentView = descView
+        descScroll.hasVerticalScroller = true
+        descScroll.borderType = .bezelBorder
+        descScroll.translatesAutoresizingMaskIntoConstraints = false
+        descScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        descScroll.setContentHuggingPriority(.init(60), for: .vertical)
+
+        let right = NSStackView(views: [titleLabel, metaLabel, descScroll, buttonRow, overview, changes, commentsScroll])
         right.orientation = .vertical
         right.alignment = .leading
         right.distribution = .fill
         right.spacing = 5
         right.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        for v in [titleLabel, metaLabel, descScroll, filesTable, commentsScroll] as [NSView] {
+        for v in [titleLabel, metaLabel, descScroll, overview, changes, commentsScroll] as [NSView] {
             v.widthAnchor.constraint(equalTo: right.widthAnchor, constant: -16).isActive = true
         }
         right.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).withPriority(.init(300)).isActive = true
-        // Stack views hug at 750 by default; let the split (not the content) decide the sizes.
         for st in [left, right, filterRow, buttonRow] {
             st.setHuggingPriority(.defaultLow, for: .horizontal); st.setClippingResistancePriority(.defaultLow, for: .horizontal)
             st.setHuggingPriority(.defaultLow, for: .vertical); st.setClippingResistancePriority(.defaultLow, for: .vertical)
@@ -267,6 +258,22 @@ import IDEmGitUI
             listWidthPref,
         ])
         updateButtons()
+        showTab()
+    }
+
+    private func wire() {
+        overview.onRun = { [weak self] in self?.runReview() }
+        overview.onCancel = { [weak self] in self?.runTask?.cancel() }
+        overview.onPost = { [weak self] in self?.postSelected() }
+        overview.onStatus = { [weak self] id, status, comment in self?.setFindingStatus(id, status, comment: comment) }
+        overview.onSelectFinding = { [weak self] finding in
+            guard let self, finding.anchored else { return }
+            self.tab = 1
+            self.showTab()
+            self.changes.select(file: finding.file, line: finding.line)
+        }
+        changes.onStatus = { [weak self] id, status, comment in self?.setFindingStatus(id, status, comment: comment) }
+        changes.onEdit = { [weak self] finding in self?.editFinding(finding) }
     }
 
     /// Side by side when wide (bottom dock); list above details when docked narrow on the left/right.
@@ -289,66 +296,61 @@ import IDEmGitUI
         if split.isVertical, p.frame.width > 150 { listWidthPref.constant = p.frame.width }
         if !split.isVertical, p.frame.height > 100 { listHeightPref.constant = p.frame.height }
     }
-    public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { splitView.isVertical ? 200 : 100 }
+    public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
+        splitView.isVertical ? 200 : 100
+    }
     public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
         splitView.isVertical ? splitView.bounds.width - 260 : splitView.bounds.height - 200
     }
 
-    private func makeButton(_ title: String, _ action: Selector) -> NSButton {
-        let b = NSButton(title: title, target: self, action: action)
-        b.bezelStyle = .rounded
-        b.controlSize = .small
-        b.font = .systemFont(ofSize: 11)
-        return b
-    }
-    private func sectionLabel(_ s: String) -> NSTextField {
-        let l = NSTextField(labelWithString: s.uppercased())
-        l.font = .systemFont(ofSize: 10, weight: .semibold)
-        l.textColor = .secondaryLabelColor
-        return l
-    }
-    private func configureTextView(_ tv: NSTextView, in scroll: NSScrollView) {
-        tv.isEditable = false
-        tv.isSelectable = true
-        tv.drawsBackground = false
-        tv.font = .systemFont(ofSize: 12)
-        tv.textContainerInset = NSSize(width: 4, height: 4)
-        tv.isVerticallyResizable = true
-        tv.isHorizontallyResizable = false
-        tv.autoresizingMask = [.width]
-        tv.textContainer?.widthTracksTextView = true
-        scroll.documentView = tv
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-    }
-
     // MARK: Busy / status
+
     private func begin() { busyCount += 1; spinner.startAnimation(nil); updateButtons() }
     private func end() { busyCount = max(0, busyCount - 1); if busyCount == 0 { spinner.stopAnimation(nil) }; updateButtons() }
     private func setStatus(_ s: String) { statusLabel.stringValue = s; statusLabel.isHidden = s.isEmpty }
+    private var reviewing: Bool { runTask != nil }
+
     private func updateButtons() {
         let has = selected != nil
-        let idle = busyCount == 0
+        let idle = busyCount == 0 && !reviewing
         let open = selected?.state == "open"
         browserBtn?.isEnabled = has
         checkoutBtn?.isEnabled = has && idle
         commentBtn?.isEnabled = has && idle
         approveBtn?.isEnabled = has && idle && open
         mergeBtn?.isEnabled = has && idle && open
-        refreshBtn?.isEnabled = true
+        refreshBtn?.isEnabled = !reviewing
+    }
+
+    @objc private func tabChanged() { tab = max(0, tabs.selectedSegment); showTab() }
+
+    private func showTab() {
+        tabs.selectedSegment = tab
+        overview.isHidden = tab != 0
+        changes.isHidden = tab != 1
+        commentsScroll.isHidden = tab != 2
+        if tab == 1 { loadDiffIfNeeded() }
     }
 
     // MARK: List
+
     @objc private func filterChanged() {
         filter = ReviewListFilter.allCases[max(0, filterControl.indexOfSelectedItem)]
         refresh()
     }
-    @objc private func refreshPressed() { refresh(); if selected != nil { loadDetails() } }
+
+    @objc private func refreshPressed() {
+        refresh()
+        guard selected != nil else { return }
+        loadDetails()
+        loadHead()
+        diffFailed = false
+        if tab == 1 { loadDiffIfNeeded() }
+    }
 
     private func reloadListUI() {
-        listTable.rows = prs.map { [Self.listCell($0)] }
-        if let s = selected, let row = prs.firstIndex(where: { $0.number == s.number }) {
+        listTable.rows = requests.map { [Self.listCell($0)] }
+        if let s = selected, let row = requests.firstIndex(where: { $0.number == s.number }) {
             listTable.table.selectRowIndexes([row], byExtendingSelection: false)
         }
     }
@@ -380,16 +382,28 @@ import IDEmGitUI
     }
 
     private func selectRow(_ row: Int?) {
-        guard let row, row < prs.count else {
-            selected = nil; details = nil; showDetails(); return
+        guard let row, row < requests.count else {
+            selectionToken += 1
+            selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""
+            diffLoading = false; diffFailed = false
+            showDetails(); return
         }
-        selected = prs[row]
-        details = nil
+        let request = requests[row]
+        // Re-selecting the current request (a list refresh, a click on the same row) must not throw away loaded state
+        // or a review that is still running.
+        if request.number == selected?.number, details != nil || stored != nil || reviewing { return }
+        selectionToken += 1
+        selected = request
+        details = nil; stored = nil; diff = nil; currentHead = ""
+        diffLoading = false; diffFailed = false
         showDetails()
         loadDetails()
+        loadStored()
+        loadHead()
     }
 
     // MARK: Details
+
     private func loadDetails() {
         guard let be = backend, let sel = selected else { return }
         detailToken += 1
@@ -409,12 +423,76 @@ import IDEmGitUI
         }
     }
 
+    /// The forge's current head, for the stale check. Cheap: no git fetch.
+    private func loadHead() {
+        guard let be = backend, let sel = selected else { return }
+        let token = selectionToken
+        Task { [weak self] in
+            guard let self, let revisions = try? await be.revisions(number: sel.number),
+                  token == self.selectionToken else { return }
+            self.currentHead = revisions.head
+            self.refreshReviewViews()
+        }
+    }
+
+    /// Fetches the revision and builds the diff the Changes tab shows. Only done when that tab is opened.
+    private func loadDiffIfNeeded() {
+        guard diff == nil, !diffLoading, !diffFailed, selected != nil, backend != nil else { return }
+        loadDiff()
+    }
+
+    private func loadDiff() {
+        guard let be = backend, let sel = selected else { return }
+        let token = selectionToken
+        let root = worktree
+        diffLoading = true
+        refreshReviewViews()
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let revisions = try await be.revisions(number: sel.number)
+                let head = try await ReviewEngine.resolveHead(provider: be.provider, number: sel.number,
+                                                             sourceBranch: sel.sourceBranch,
+                                                             forgeHead: revisions.head, root: root)
+                let tip = try await ReviewEngine.fetchRef(sel.targetBranch, root: root)
+                let base = try await ReviewEngine.resolveBase(forgeBase: revisions.base, targetTip: tip, head: head,
+                                                              root: root)
+                let raw = try await ReviewEngine.git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                                                      "--unified=3", base, head], cwd: root) { .diffFailed($0) }
+                guard token == self.selectionToken else { return }
+                self.diffLoading = false
+                self.currentHead = head
+                self.diff = ReviewDiffParser.parse(raw)
+                self.showDetails()
+            } catch {
+                guard token == self.selectionToken else { return }
+                self.diffLoading = false
+                self.diffFailed = true
+                self.diff = nil
+                self.setStatus("Could not load the diff: \(error.localizedDescription)")
+                self.showDetails()
+            }
+        }
+    }
+
+    private func loadStored() {
+        guard let sel = selected, let be = backend else { stored = nil; return }
+        stored = store.review(key: StoredReview.key(provider: be.provider.rawValue, number: sel.number))
+    }
+
+    private var isStale: Bool {
+        guard let stored else { return false }
+        return stored.isStale(currentHead: currentHead)
+    }
+
     private func showDetails() {
         updateButtons()
         guard let sel = selected else {
-            titleLabel.stringValue = backend.map { "Select a \($0.provider == .github ? "pull request" : "merge request")" } ?? "Select a pull request"
+            titleLabel.stringValue = backend.map { "Select a \($0.provider == .github ? "pull request" : "merge request")" } ?? "Select a request"
             metaLabel.stringValue = ""
-            descView.string = ""; filesTable.rows = []; commentsView.string = ""
+            descView.string = ""
+            commentsView.string = ""
+            refreshReviewViews()
             return
         }
         let s = details?.summary ?? sel
@@ -424,20 +502,29 @@ import IDEmGitUI
         if let c = s.checksStatus { meta += "  ·  checks: \(c)" }
         if let r = s.reviewDecision { meta += "  ·  \(r.replacingOccurrences(of: "_", with: " "))" }
         metaLabel.stringValue = meta
-        guard let d = details else {
-            descView.string = "Loading…"; filesTable.rows = []; commentsView.string = ""
-            return
+        if let d = details {
+            let body = MarkdownLite.strip(d.body)
+            descView.string = body.isEmpty ? "(no description)" : body
+            commentsView.textStorage?.setAttributedString(Self.commentsText(d.comments, worktree: worktree))
+        } else {
+            descView.string = "Loading…"
+            commentsView.string = "Loading…"
         }
-        let body = MarkdownLite.strip(d.body)
-        descView.string = body.isEmpty ? "(no description)" : body
-        filesTable.rows = d.files.map { f in
-            let color: NSColor = f.status == "A" ? .systemGreen : f.status == "D" ? .systemRed : .systemBlue
-            let counts = NSMutableAttributedString(string: "+\(f.additions) ", attributes: [.foregroundColor: NSColor.systemGreen])
-            counts.append(NSAttributedString(string: "-\(f.deletions)", attributes: [.foregroundColor: NSColor.systemRed]))
-            return [NSAttributedString(string: f.status, attributes: [.foregroundColor: color, .font: NSFont.boldSystemFont(ofSize: 11)]),
-                    NSAttributedString(string: f.path, attributes: [.font: NSFont.systemFont(ofSize: 12)]), counts]
+        refreshReviewViews()
+    }
+
+    private func refreshReviewViews() {
+        let review = stored
+        let ciStatus = details?.summary.checksStatus ?? selected?.checksStatus ?? review?.ciStatus
+        let scorecard = review.map {
+            ReviewScorecardBuilder.build(findings: $0.findings, summary: $0.summary, coverage: $0.coverage,
+                                         stats: $0.stats, ciStatus: ciStatus)
         }
-        commentsView.textStorage?.setAttributedString(Self.commentsText(d.comments, worktree: worktree))
+        overview.update(review: review, scorecard: scorecard, stale: isStale, busy: reviewing,
+                        postable: review?.findings.filter(\.isPostable).count ?? 0)
+        let message: String? = selected == nil ? nil
+            : (diffLoading ? "Loading the diff…" : (diffFailed ? "The diff could not be loaded. Press Refresh to try again." : nil))
+        changes.update(diff: diff, findings: review?.findings ?? [], readOnly: isStale, message: message)
     }
 
     static func commentsText(_ comments: [ReviewComment], worktree: String) -> NSAttributedString {
@@ -481,7 +568,128 @@ import IDEmGitUI
         return true
     }
 
-    // MARK: Actions
+    // MARK: Review
+
+    private var reviewProfile: AgentProfile? {
+        let profiles = settings.effectiveAgentProfiles
+        if let id = settings.reviewAgentProfileID, let p = profiles.first(where: { $0.id == id }) { return p }
+        if let p = profiles.first(where: { $0.id == settings.defaultAgentProfileID }) { return p }
+        return profiles.first
+    }
+
+    private func runReview() {
+        guard let be = backend, let sel = selected else { return }
+        guard let profile = reviewProfile else {
+            showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
+            return
+        }
+        runTask?.cancel()
+        let token = selectionToken
+        let engine = ReviewEngine(backend: be, projectRoot: worktree, projectID: projectID, profile: profile,
+                                  store: store)
+        updateButtons()
+        refreshReviewViews()
+        runTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await engine.run(number: sel.number, summary: sel) { progress in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.selectionToken == token else { return }
+                        self.overview.setProgress(progress.displayMessage)
+                    }
+                }
+                guard self.selectionToken == token else { return }
+                self.stored = result
+                self.currentHead = result.headSHA
+                self.setStatus("")
+                self.refreshReviewViews()
+            } catch is CancellationError {
+                guard self.selectionToken == token else { return }
+                self.setStatus("Review cancelled.")
+                self.refreshReviewViews()
+            } catch {
+                guard self.selectionToken == token else { return }
+                self.showError(error)
+                self.refreshReviewViews()
+            }
+            self.runTask = nil
+            self.updateButtons()
+        }
+    }
+
+    private func setFindingStatus(_ id: String, _ status: FindingStatus, comment: String?) {
+        guard let stored else { return }
+        try? store.update(key: stored.key) { review in
+            guard let i = review.findings.firstIndex(where: { $0.id == id }) else { return }
+            review.findings[i].status = status
+            review.findings[i].postError = nil
+            if let comment { review.findings[i].comment = comment }
+        }
+        self.stored = store.review(key: stored.key)
+        refreshReviewViews()
+    }
+
+    private func editFinding(_ finding: ReviewFinding) {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 140))
+        let text = NSTextView(frame: scroll.bounds)
+        text.isRichText = false
+        text.font = .systemFont(ofSize: 12)
+        text.string = finding.comment
+        text.isVerticallyResizable = true
+        text.autoresizingMask = [.width]
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let alert = NSAlert()
+        alert.messageText = "Edit the comment for \(finding.locationLabel)"
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = text
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let edited = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !edited.isEmpty else { return }
+        setFindingStatus(finding.id, .edited, comment: edited)
+    }
+
+    private func postSelected() {
+        guard let be = backend, let stored, let sel = selected else { return }
+        let poster = ReviewPoster(backend: be)
+        let token = selectionToken
+        begin()
+        Task { [weak self] in
+            defer { self?.end() }
+            do {
+                let outcomes = try await poster.post(number: sel.number, headSHA: stored.headSHA,
+                                                     findings: stored.findings)
+                try? self?.store.update(key: stored.key) { review in
+                    for (id, outcome) in outcomes {
+                        guard let i = review.findings.firstIndex(where: { $0.id == id }) else { continue }
+                        switch outcome {
+                        case .success:
+                            review.findings[i].status = .posted
+                            review.findings[i].postError = nil
+                        case .failure(let error):
+                            review.findings[i].status = .failed
+                            review.findings[i].postError = error.localizedDescription
+                        }
+                    }
+                }
+                guard let self, self.selectionToken == token else { return }
+                let failed = outcomes.values.filter { if case .failure = $0 { return true }; return false }.count
+                self.setStatus(failed == 0 ? "Posted \(outcomes.count) comment(s)." : "\(failed) of \(outcomes.count) comment(s) failed.")
+                self.stored = self.store.review(key: stored.key)
+                self.refreshReviewViews()
+                self.loadDetails()
+            } catch {
+                guard let self, self.selectionToken == token else { return }
+                self.showError(error)
+            }
+        }
+    }
+
+    // MARK: Forge actions
+
     @objc private func openInBrowser() {
         if let s = selected, let u = URL(string: s.url) { NSWorkspace.shared.open(u) }
     }
@@ -543,56 +751,35 @@ import IDEmGitUI
         }
     }
 
+    // MARK: Automation
+
+    /// Harness: start a review of the selected request.
+    public func runReviewForAutomation() { runReview() }
+
+    /// Harness: what the panel currently shows.
+    public func automationState() -> String {
+        [
+            "requests=\(requests.count)",
+            "selected=\(selected.map { "#\($0.number) \($0.title)" } ?? "none")",
+            "head=\(currentHead)",
+            "diffFiles=\(diff?.files.count ?? 0)",
+            "review=\(stored.map { "head \($0.headSHA) risk \($0.risk) findings \($0.findings.count)" } ?? "none")",
+            "stale=\(isStale)",
+            "status=\(statusLabel.stringValue)",
+        ].joined(separator: "\n")
+    }
+
     private func showError(_ error: Error) {
+        showErrorMessage("\(backend?.provider.displayName ?? "Review") operation failed", error.localizedDescription)
+    }
+
+    private func showErrorMessage(_ title: String, _ detail: String) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "\(backend?.provider.displayName ?? "Review") operation failed"
-        alert.informativeText = error.localizedDescription
+        alert.messageText = title
+        alert.informativeText = detail
         alert.addButton(withTitle: "OK")
         if let w = window { alert.beginSheetModal(for: w, completionHandler: nil) } else { alert.runModal() }
-    }
-
-    // MARK: Diff
-    private func openDiff(row: Int) {
-        guard let d = details, row < d.files.count, let be = backend else { return }
-        let file = d.files[row]
-        let s = d.summary
-        let wt = worktree, settings = settings
-        begin()
-        Task { [weak self] in
-            let (left, right, leftTitle, rightTitle) = await Self.loadSides(
-                backend: be, summary: s, file: file, worktree: wt)
-            self?.end()
-            DiffWindow.show(title: "#\(s.number) \(file.path)", leftTitle: leftTitle, left: left,
-                            rightTitle: rightTitle, right: right,
-                            language: Language.detect(path: file.path), settings: settings)
-        }
-    }
-
-    /// Prefers real file contents from git refs (after a read-only fetch); falls back to the unified diff.
-    nonisolated static func loadSides(backend: ReviewBackend, summary s: PullRequestSummary, file: ChangedPRFile,
-                                      worktree: String) async -> (String, String, String, String) {
-        let runner = ShellCLIRunner()
-        func git(_ args: [String]) async -> String? {
-            guard let r = try? await runner.run("git", args, cwd: worktree), r.succeeded else { return nil }
-            return r.stdout
-        }
-        let refSpec = s.sourceBranch
-        if await git(["fetch", "origin", refSpec]) != nil,
-           let head = await git(["rev-parse", "FETCH_HEAD"])?.trimmingCharacters(in: .whitespacesAndNewlines),
-           await git(["fetch", "origin", s.targetBranch]) != nil,
-           let tip = await git(["rev-parse", "FETCH_HEAD"])?.trimmingCharacters(in: .whitespacesAndNewlines),
-           let base = await git(["merge-base", tip, head])?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            let old = file.status == "A" ? "" : (await git(["show", "\(base):\(file.path)"]) ?? "")
-            let new = file.status == "D" ? "" : (await git(["show", "\(head):\(file.path)"]) ?? "")
-            return (old, new, "\(s.targetBranch) (base)", "#\(s.number) (\(s.sourceBranch))")
-        }
-        if let diff = try? await backend.diff(number: s.number),
-           let sec = UnifiedDiff.sections(diff).first(where: { $0.path == file.path }) {
-            let r = UnifiedDiff.reconstruct(sec.text)
-            return (r.old, r.new, "\(s.targetBranch) (diff only)", "#\(s.number) (diff only)")
-        }
-        return ("", "", "base", "head")
     }
 }
 
