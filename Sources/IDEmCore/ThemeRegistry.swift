@@ -81,7 +81,7 @@ public final class ThemeRegistry: @unchecked Sendable {
     public func resolvedChrome(dark: Bool) -> ChromeTheme {
         let (cached, gen) = lock.withLock { (resolvedChrome[dark], _generation) }
         if let cached { return cached }
-        let c = resolvedTheme(dark: dark).chromeTheme
+        let c = resolvedTheme(dark: dark).chromeTheme.withReadableSecondary()
         lock.withLock { if _generation == gen { resolvedChrome[dark] = c } }
         return c
     }

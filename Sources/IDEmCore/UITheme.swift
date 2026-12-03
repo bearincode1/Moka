@@ -77,6 +77,29 @@ public struct ChromeTheme {
          "accent": ThemeColor.hex(accent), "text": ThemeColor.hex(text), "secondaryText": ThemeColor.hex(secondaryText)]
     }
 
+    /// WCAG relative luminance of a colour.
+    static func luminance(_ c: NSColor) -> CGFloat {
+        let s = c.usingColorSpace(.sRGB) ?? c
+        func lin(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(s.redComponent) + 0.7152 * lin(s.greenComponent) + 0.0722 * lin(s.blueComponent)
+    }
+    public static func contrast(_ a: NSColor, _ b: NSColor) -> CGFloat {
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+    /// A copy whose secondary text reaches at least 4.5:1 against both the panel and the editor background (small
+    /// 11-12pt captions), by blending toward the primary text colour. Themes that already pass are unchanged.
+    public func withReadableSecondary(minimum: CGFloat = 4.5) -> ChromeTheme {
+        var c = secondaryText
+        var n = 0
+        while min(ChromeTheme.contrast(c, panel), ChromeTheme.contrast(c, editor)) < minimum, n < 20 {
+            c = c.blended(withFraction: 0.08, of: text) ?? c; n += 1
+        }
+        if n == 0 { return self }
+        return ChromeTheme(isDark: isDark, panel: panel, editor: editor, border: border, hover: hover, selected: selected,
+                           treeSelection: treeSelection, accent: accent, text: text, secondaryText: c)
+    }
+
     public static func hex(_ v: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
     }
@@ -161,7 +184,8 @@ public final class FlatRowView: NSTableRowView {
     public override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         let t = ChromeTheme.current(for: self)
-        let focused = (window?.firstResponder as? NSView)?.isDescendant(of: superview ?? self) ?? false
+        // Every list in an active window uses the same selection colour; grey only when the window is inactive.
+        let focused = window?.isKeyWindow ?? true
         (focused ? t.treeSelection : t.selected).setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
     }
@@ -350,4 +374,159 @@ public enum UIStyle {
         t.intercellSpacing = NSSize(width: 6, height: 0)
         t.usesAlternatingRowBackgroundColors = false
     }
+}
+
+// MARK: - Flat menu button and toggle
+
+/// Pop-up button without the system bezel: themed text, hover highlight and a chevron. API-compatible with
+/// `NSPopUpButton` (items, selection, target/action) so it replaces it everywhere in the chrome.
+open class FlatPopUpButton: NSPopUpButton {
+    public enum Size { case small, regular }
+    public var size: Size = .small { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    /// Cap on the title width; longer titles truncate.
+    public var maxTitleWidth: CGFloat = 220
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    public override init(frame: NSRect, pullsDown: Bool) {
+        super.init(frame: frame, pullsDown: pullsDown)
+        setup()
+    }
+    public convenience init(pullsDown: Bool = false) { self.init(frame: .zero, pullsDown: pullsDown) }
+    public required init?(coder: NSCoder) { super.init(coder: coder); setup() }
+    private func setup() {
+        isBordered = false
+        font = UI.Font.body()
+        translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.required, for: .horizontal)
+        heightAnchor.constraint(equalToConstant: height).isActive = true
+    }
+    private var height: CGFloat { size == .small ? UI.Control.small : UI.Control.regular }
+    private var shownTitle: String { titleOfSelectedItem ?? title }
+    private var attrs: [NSAttributedString.Key: Any] {
+        let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
+        let t = ChromeTheme.current(for: self)
+        return [.font: font ?? UI.Font.body(), .foregroundColor: isEnabled ? t.text : t.secondaryText, .paragraphStyle: p]
+    }
+    open override var intrinsicContentSize: NSSize {
+        let w = (shownTitle as NSString).size(withAttributes: [.font: font ?? UI.Font.body()]).width
+        return NSSize(width: min(ceil(w), maxTitleWidth) + UI.Space.s + UI.Space.xl, height: height)
+    }
+    open override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(tracking!)
+    }
+    open override func mouseEntered(with event: NSEvent) { hovering = true }
+    open override func mouseExited(with event: NSEvent) { hovering = false }
+    open override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        if hovering && isEnabled { t.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
+        let h = (font ?? UI.Font.body()).boundingRectForFont.height
+        (shownTitle as NSString).draw(in: NSRect(x: UI.Space.s, y: (bounds.height - h) / 2, width: max(0, bounds.width - UI.Space.s - UI.Space.xl + UI.Space.xs), height: h), withAttributes: attrs)
+        if let chev = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 8, weight: .semibold)) {
+            let tinted = NSImage(size: chev.size, flipped: false) { r in chev.draw(in: r); t.secondaryText.setFill(); r.fill(using: .sourceIn); return true }
+            tinted.draw(in: NSRect(x: bounds.width - UI.Space.l - 2, y: (bounds.height - 8) / 2, width: 10, height: 8))
+        }
+    }
+    open override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+}
+
+/// Flat checkbox / toggle: rounded box that fills with the accent colour when on, themed label.
+open class FlatToggleButton: NSButton {
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+    public let isRadio: Bool
+    public init(title: String, radio: Bool = false, target: AnyObject?, action: Selector?) {
+        isRadio = radio
+        super.init(frame: .zero)
+        setButtonType(radio ? .radio : .toggle)
+        isBordered = false
+        self.title = title
+        self.target = target; self.action = action
+        font = UI.Font.body()
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: UI.Control.small).isActive = true
+    }
+    public required init?(coder: NSCoder) { fatalError() }
+    open override var intrinsicContentSize: NSSize {
+        let w = (title as NSString).size(withAttributes: [.font: font ?? UI.Font.body()]).width
+        return NSSize(width: ceil(w) + UI.Icon.small + UI.Space.m + UI.Space.xs, height: UI.Control.small)
+    }
+    open override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(tracking!)
+    }
+    open override func mouseEntered(with event: NSEvent) { hovering = true }
+    open override func mouseExited(with event: NSEvent) { hovering = false }
+    open override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        let on = state == .on
+        let box = NSRect(x: UI.Space.xs, y: (bounds.height - UI.Icon.small) / 2, width: UI.Icon.small, height: UI.Icon.small)
+        let path = isRadio ? NSBezierPath(ovalIn: box.insetBy(dx: 0.5, dy: 0.5)) : NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.small, yRadius: UI.Radius.small)
+        if on && isRadio {
+            t.accent.setFill(); path.fill()
+            NSColor.white.setFill(); NSBezierPath(ovalIn: box.insetBy(dx: 4.5, dy: 4.5)).fill()
+        } else if on { t.accent.setFill(); path.fill() } else { (hovering ? t.hover : NSColor.clear).setFill(); path.fill(); t.secondaryText.setStroke(); path.lineWidth = 1; path.stroke() }
+        if on && !isRadio {
+            let c = NSBezierPath()
+            c.move(to: NSPoint(x: box.minX + 3.5, y: box.midY)); c.line(to: NSPoint(x: box.minX + 6, y: box.midY - 2.5)); c.line(to: NSPoint(x: box.maxX - 3.5, y: box.midY + 3))
+            NSColor.white.setStroke(); c.lineWidth = 1.6; c.lineCapStyle = .round; c.lineJoinStyle = .round; c.stroke()
+        }
+        let h = (font ?? UI.Font.body()).boundingRectForFont.height
+        (title as NSString).draw(at: NSPoint(x: box.maxX + UI.Space.s - 2, y: (bounds.height - h) / 2), withAttributes: [.font: font ?? UI.Font.body(), .foregroundColor: isEnabled ? t.text : t.secondaryText])
+    }
+}
+
+/// Borderless text/icon button with the shared hover highlight (status-bar widgets, toolbar widgets, composer chips).
+open class FlatChipButton: NSButton {
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+    public override init(frame: NSRect) { super.init(frame: frame); setup() }
+    public convenience init(title: String = "", target: AnyObject? = nil, action: Selector? = nil) {
+        self.init(frame: .zero)
+        self.title = title; self.target = target; self.action = action
+    }
+    public required init?(coder: NSCoder) { super.init(coder: coder); setup() }
+    private func setup() { isBordered = false; font = UI.Font.body() }
+    open override var title: String { didSet { invalidateIntrinsicContentSize() } }
+    open override var attributedTitle: NSAttributedString { didSet { invalidateIntrinsicContentSize() } }
+    open override var image: NSImage? { didSet { invalidateIntrinsicContentSize() } }
+    open override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(tracking!)
+    }
+    open override func mouseEntered(with event: NSEvent) { hovering = true }
+    open override func mouseExited(with event: NSEvent) { hovering = false }
+    open override func draw(_ dirtyRect: NSRect) {
+        if hovering && isEnabled {
+            ChromeTheme.current(for: self).hover.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
+        }
+        super.draw(dirtyRect)
+    }
+}
+
+/// Scroll view for multi-line inputs: editor fill, 1px theme border and rounded corners (matches `FlatTextBox`).
+open class FlatScrollView: NSScrollView {
+    public override init(frame: NSRect) {
+        super.init(frame: frame)
+        borderType = .noBorder
+        drawsBackground = false
+        wantsLayer = true
+        layer?.cornerRadius = UI.Radius.medium
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+        refresh()
+    }
+    public required init?(coder: NSCoder) { fatalError() }
+    private func refresh() {
+        let t = ChromeTheme.current(for: self)
+        layer?.backgroundColor = t.editor.cgColor
+        layer?.borderColor = t.selected.cgColor
+    }
+    open override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
+    open override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
 }
