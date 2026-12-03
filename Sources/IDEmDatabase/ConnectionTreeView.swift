@@ -139,7 +139,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         let l = NSTextField(wrappingLabelWithString: "No data sources\nClick + to add one, or import from .env")
         l.alignment = .center
         l.textColor = .secondaryLabelColor
-        l.font = .systemFont(ofSize: 12)
+        l.font = .systemFont(ofSize: UI.Font.body)
         l.translatesAutoresizingMaskIntoConstraints = false
         addSubview(l)
         NSLayoutConstraint.activate([l.centerXAnchor.constraint(equalTo: centerXAnchor), l.topAnchor.constraint(equalTo: topAnchor, constant: 40),
@@ -291,7 +291,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             let img = NSImageView(); img.translatesAutoresizingMaskIntoConstraints = false
             let tf = NSTextField(labelWithString: ""); tf.translatesAutoresizingMaskIntoConstraints = false
             tf.lineBreakMode = .byTruncatingTail
-            tf.font = .systemFont(ofSize: 13)
+            tf.font = .systemFont(ofSize: UI.Font.base)
             cell.addSubview(img); cell.addSubview(tf)
             cell.imageView = img; cell.textField = tf
             NSLayoutConstraint.activate([
@@ -338,10 +338,10 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         case .info(let s): title = s; image = symbol("info.circle", DBChrome.secondary)
         }
         let attr = NSMutableAttributedString()
-        if let dot { attr.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: dot, .font: NSFont.systemFont(ofSize: 13)])) }
+        if let dot { attr.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: dot, .font: NSFont.systemFont(ofSize: UI.Font.base)])) }
         let isInfo: Bool = { if case .info = n.kind { return true }; return false }()
-        attr.append(NSAttributedString(string: title, attributes: [.foregroundColor: isInfo ? DBChrome.secondary : DBChrome.text, .font: NSFont.systemFont(ofSize: 13)]))
-        if let sub { attr.append(NSAttributedString(string: "  \(sub)", attributes: [.foregroundColor: DBChrome.secondary, .font: NSFont.systemFont(ofSize: 12)])) }
+        attr.append(NSAttributedString(string: title, attributes: [.foregroundColor: isInfo ? DBChrome.secondary : DBChrome.text, .font: NSFont.systemFont(ofSize: UI.Font.base)]))
+        if let sub { attr.append(NSAttributedString(string: "  \(sub)", attributes: [.foregroundColor: DBChrome.secondary, .font: NSFont.systemFont(ofSize: UI.Font.body)])) }
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         attr.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: attr.length))

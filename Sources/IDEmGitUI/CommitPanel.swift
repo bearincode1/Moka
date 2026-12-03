@@ -82,8 +82,8 @@ final class ChangeCell: NSTableCellView {
     private let ctx: GitContext
     private let outline = CommitOutlineView()
     private let message = PlaceholderTextView()
-    private let amend = NSButton(checkboxWithTitle: "Amend", target: nil, action: nil)
-    private let signoff = NSButton(checkboxWithTitle: "Sign-off", target: nil, action: nil)
+    private let amend = FlatToggleButton(title: "Amend", target: nil, action: nil)
+    private let signoff = FlatToggleButton(title: "Sign-off", target: nil, action: nil)
     private let branchLabel = ThemedLabel("", size: 11, role: .secondary)
     private let emptyView = NSView()
     private var commitButton: FlatButton!
@@ -254,7 +254,7 @@ final class ChangeCell: NSTableCellView {
         let t = ChromeTheme.current(for: self)
         for (b, on) in [(groupButton!, groupByDirectory), (monoButton!, monospaced)] {
             b.wantsLayer = true
-            b.layer?.cornerRadius = 5
+            b.layer?.cornerRadius = UI.Radius.small
             b.layer?.backgroundColor = on ? t.selected.cgColor : nil
         }
         groupButton.image = NSImage(systemSymbolName: groupByDirectory ? "folder.fill" : "folder", accessibilityDescription: "Group by Directory")?
@@ -264,8 +264,8 @@ final class ChangeCell: NSTableCellView {
     func applySettings() {
         let t = ChromeTheme.current(for: self)
         message.font = monospaced
-            ? (NSFont(name: ctx.settings.fontName, size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular))
-            : .systemFont(ofSize: 13)
+            ? (NSFont(name: ctx.settings.fontName, size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular))
+            : .systemFont(ofSize: UI.Font.base)
         message.textColor = t.text
         message.insertionPointColor = t.text
         message.needsDisplay = true
@@ -410,11 +410,11 @@ final class ChangeCell: NSTableCellView {
             cell.icon.isHidden = false
             cell.icon.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 12, weight: .regular).applying(.init(paletteColors: [t.secondaryText])))
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: t.text])
+            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base), .foregroundColor: t.text])
             cell.secondary.stringValue = Self.count(n)
         case .group:
             cell.icon.isHidden = true
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: t.text])
+            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: .medium), .foregroundColor: t.text])
             cell.secondary.stringValue = Self.count(n)
         }
         return cell

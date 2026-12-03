@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 import IDEmGit
 
 /// Shared state for the three tabs: repository root, callbacks, busy status and alert helpers.
@@ -55,7 +56,7 @@ import IDEmGit
         let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 220))
         tv.isEditable = false
         tv.string = text
-        tv.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        tv.font = .monospacedSystemFont(ofSize: UI.Font.caption, weight: .regular)
         tv.autoresizingMask = [.width]
         let sc = GitKit.scroll(tv)
         sc.frame = NSRect(x: 0, y: 0, width: 520, height: 220)

@@ -45,7 +45,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     private let intoButton = NSButton()
     private let outButton = NSButton()
     private let stopButton = NSButton()
-    private let firstLineCheck = NSButton(checkboxWithTitle: "Break at first line", target: nil, action: nil)
+    private let firstLineCheck = FlatToggleButton(title: "Break at first line", target: nil, action: nil)
     private let mappingsButton = FlatButton(title: "Path Mappings…", style: .secondary, size: .small, target: nil, action: nil)
     private let helpButton = NSButton()
     private let statusLabel = NSTextField(labelWithString: "Not listening")

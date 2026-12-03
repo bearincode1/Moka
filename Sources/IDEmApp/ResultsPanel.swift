@@ -19,8 +19,8 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let search = NSSearchField()
-    private let caseBox = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
-    private let regexBox = NSButton(checkboxWithTitle: ".*", target: nil, action: nil)
+    private let caseBox = FlatToggleButton(title: "Aa", target: nil, action: nil)
+    private let regexBox = FlatToggleButton(title: ".*", target: nil, action: nil)
     private let outline = NSOutlineView()
     private var root = ""
     private var groups: [(path: String, lines: [ResultLine])] = []
@@ -155,9 +155,9 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
             let p = groups[g.index].path
             let rel = p.hasPrefix(root + "/") ? String(p.dropFirst(root.count + 1)) : p
             let s = NSMutableAttributedString(string: (rel as NSString).lastPathComponent,
-                                              attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)])
+                                              attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: .medium)])
             s.append(NSAttributedString(string: "  \((rel as NSString).deletingLastPathComponent)  (\(groups[g.index].lines.count))",
-                                        attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+                                        attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: NSColor.secondaryLabelColor]))
             tf.attributedStringValue = s
         } else if let l = item as? Line {
             let r = groups[l.g].lines[l.i]
@@ -165,7 +165,7 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
             let lead = (r.text as NSString).length - (trimmed as NSString).length
             let s = NSMutableAttributedString(string: "\(r.line + 1)  ", attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor])
-            let body = NSMutableAttributedString(string: String(trimmed.prefix(300)), attributes: [.font: NSFont(name: "JetBrainsMono-Regular", size: 12) ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)])
+            let body = NSMutableAttributedString(string: String(trimmed.prefix(300)), attributes: [.font: NSFont(name: "JetBrainsMono-Regular", size: 12) ?? NSFont.monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)])
             let hl = NSRange(location: r.column - lead, length: r.length)
             if hl.location >= 0, NSMaxRange(hl) <= body.length {
                 body.addAttributes([.backgroundColor: ChromeTheme.hex(0x3574F0).withAlphaComponent(0.35)], range: hl)

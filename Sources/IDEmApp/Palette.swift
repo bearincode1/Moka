@@ -62,14 +62,14 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         panel.contentView = effect
 
         field.placeholderString = "Search"
-        field.font = .systemFont(ofSize: 16)
+        field.font = .systemFont(ofSize: UI.Font.title)
         field.focusRingType = .none
         field.isBordered = false
         field.drawsBackground = false
         field.delegate = self
         field.translatesAutoresizingMaskIntoConstraints = false
 
-        hint.font = .systemFont(ofSize: 11)
+        hint.font = .systemFont(ofSize: UI.Font.caption)
         hint.textColor = .secondaryLabelColor
         hint.translatesAutoresizingMaskIntoConstraints = false
 
@@ -185,10 +185,10 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         let icon = NSImageView(image: NSImage(systemSymbolName: item.icon, accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = .secondaryLabelColor
         let title = NSTextField(labelWithString: item.title)
-        title.font = .systemFont(ofSize: 13, weight: .medium)
+        title.font = .systemFont(ofSize: UI.Font.base, weight: .medium)
         title.lineBreakMode = .byTruncatingTail
         let sub = NSTextField(labelWithString: item.subtitle)
-        sub.font = .systemFont(ofSize: 11)
+        sub.font = .systemFont(ofSize: UI.Font.caption)
         sub.textColor = .secondaryLabelColor
         sub.lineBreakMode = .byTruncatingHead
         for x in [icon, title, sub] as [NSView] { x.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(x) }

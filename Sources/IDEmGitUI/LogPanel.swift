@@ -30,12 +30,12 @@ final class SubjectCell: NSView {
             if x + w > limit { break }
             let rect = NSRect(x: x, y: bounds.midY - 8, width: w, height: 16)
             l.color(dark: dark).withAlphaComponent(dark ? 0.22 : 0.16).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+            NSBezierPath(roundedRect: rect, xRadius: UI.Radius.large, yRadius: UI.Radius.large).fill()
             (l.name as NSString).draw(at: NSPoint(x: rect.minX + 6, y: rect.midY - (pillFont.ascender - pillFont.descender) / 2), withAttributes: attrs)
             x += w + 4
         }
         let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
-        let font = NSFont.systemFont(ofSize: 13)
+        let font = NSFont.systemFont(ofSize: UI.Font.base)
         let h = ceil(font.ascender - font.descender)
         (subject as NSString).draw(in: NSRect(x: x + 2, y: bounds.midY - h / 2, width: max(0, bounds.width - x - 4), height: h),
                                    withAttributes: [.font: font, .foregroundColor: t.text, .paragraphStyle: para])
@@ -68,7 +68,7 @@ final class FileRowCell: NSTableCellView {
     private let table = NSTableView()
     private let filesTable = NSTableView()
     private let filter = NSSearchField()
-    private let branchPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let branchPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
     private let subjectLabel = ThemedLabel("", size: 13, weight: .semibold, role: .primary)
     private let metaLabel = ThemedLabel("", size: 12, role: .secondary)
     private let bodyLabel = ThemedLabel("", size: 12, role: .primary)
@@ -105,7 +105,7 @@ final class FileRowCell: NSTableCellView {
         filter.translatesAutoresizingMaskIntoConstraints = false
         filter.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
         branchPopup.isBordered = false
-        branchPopup.font = .systemFont(ofSize: 12)
+        branchPopup.font = .systemFont(ofSize: UI.Font.body)
         branchPopup.target = self
         branchPopup.action = #selector(branchChanged)
         let refresh = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshClicked))
@@ -136,7 +136,7 @@ final class FileRowCell: NSTableCellView {
         subjectLabel.isSelectable = true
         bodyLabel.lineBreakMode = .byWordWrapping; bodyLabel.maximumNumberOfLines = 0
         bodyLabel.isSelectable = true
-        hashLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        hashLabel.font = .monospacedSystemFont(ofSize: UI.Font.caption, weight: .regular)
         hashLabel.lineBreakMode = .byTruncatingMiddle
         hashLabel.isSelectable = true
         copyButton = FlatButton(title: "Copy", style: .secondary, target: self, action: #selector(copyHash))
@@ -269,7 +269,7 @@ final class FileRowCell: NSTableCellView {
         let uid = NSUserInterfaceItemIdentifier(id)
         if let c = tv.makeView(withIdentifier: uid, owner: self) as? NSTextField { return c }
         let c = ThemedLabel("", size: mono ? 11 : 12, role: .secondary)
-        if mono { c.font = .monospacedSystemFont(ofSize: 11, weight: .regular) }
+        if mono { c.font = .monospacedSystemFont(ofSize: UI.Font.caption, weight: .regular) }
         c.identifier = uid
         return c
     }

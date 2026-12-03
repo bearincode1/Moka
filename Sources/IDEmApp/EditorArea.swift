@@ -20,7 +20,7 @@ final class TabItemView: NSView {
         self.path = path
         super.init(frame: .zero)
         label.stringValue = title
-        label.font = .systemFont(ofSize: 13)
+        label.font = .systemFont(ofSize: UI.Font.base)
         label.lineBreakMode = .byTruncatingMiddle
         label.toolTip = path
         close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
@@ -31,7 +31,7 @@ final class TabItemView: NSView {
         close.alphaValue = 0
         dirtyDot.wantsLayer = true
         dirtyDot.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        dirtyDot.layer?.cornerRadius = 3
+        dirtyDot.layer?.cornerRadius = UI.Radius.small
         dirtyDot.isHidden = true
         for v in [label, close, dirtyDot] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         let icon = NSImageView()
@@ -39,7 +39,7 @@ final class TabItemView: NSView {
         icon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(icon)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 30),
+            heightAnchor.constraint(equalToConstant: UI.Control.regular),
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 14),
@@ -97,7 +97,7 @@ final class TabItemView: NSView {
         let t = ChromeTheme.current(for: self)
         if hovering && !isActive {
             t.hover.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 4), xRadius: 4, yRadius: 4).fill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 4), xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
         }
         if isActive {
             t.accent.setFill()
@@ -150,7 +150,7 @@ final class EditorArea: ThemedView {
         for (t, k) in [("Search Everywhere", "Double ⇧"), ("Go to File", "⇧⌘O"), ("Go to Class", "⌘O"),
                        ("Find in Project", "⇧⌘F"), ("Switch Worktree", "⌃⌘T"), ("Terminal", "⌥F12")] {
             let l = NSTextField(labelWithString: "\(t)   \(k)")
-            l.font = .systemFont(ofSize: 13)
+            l.font = .systemFont(ofSize: UI.Font.base)
             l.textColor = .tertiaryLabelColor
             emptyState.addArrangedSubview(l)
         }
@@ -160,7 +160,7 @@ final class EditorArea: ThemedView {
             tabScroll.topAnchor.constraint(equalTo: topAnchor),
             tabScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             tabScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            tabScroll.heightAnchor.constraint(equalToConstant: 30),
+            tabScroll.heightAnchor.constraint(equalToConstant: UI.Control.regular),
             sep.topAnchor.constraint(equalTo: tabScroll.bottomAnchor),
             sep.leadingAnchor.constraint(equalTo: leadingAnchor),
             sep.trailingAnchor.constraint(equalTo: trailingAnchor),

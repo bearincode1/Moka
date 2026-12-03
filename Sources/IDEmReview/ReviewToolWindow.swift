@@ -78,7 +78,7 @@ import IDEmGitUI
     private var loadToken = 0, detailToken = 0
     private var busyCount = 0
 
-    private let filterControl = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let filterControl = FlatPopUpButton(frame: .zero, pullsDown: false)
     private let split = ThemedSplitView()
     private var listPane: NSView!
     private var didPositionSplit = false

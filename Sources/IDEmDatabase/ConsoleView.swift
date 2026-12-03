@@ -97,7 +97,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         limitField.stringValue = "500"
         limitBox.widthAnchor.constraint(equalToConstant: 64).isActive = true
         let limitLabel = NSTextField(labelWithString: "Limit")
-        limitLabel.font = .systemFont(ofSize: 12)
+        limitLabel.font = .systemFont(ofSize: UI.Font.body)
         limitLabel.textColor = DBChrome.secondary
 
         let spacer = NSView()
@@ -115,11 +115,11 @@ final class ConsoleView: NSView, NSMenuDelegate {
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: headerBox.topAnchor), header.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor),
             header.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor), header.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor),
-            headerBox.heightAnchor.constraint(equalToConstant: 34),
+            headerBox.heightAnchor.constraint(equalToConstant: UI.Control.header),
         ])
 
         statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.font = .systemFont(ofSize: 11)
+        statusLabel.font = .systemFont(ofSize: UI.Font.caption)
         statusLabel.textColor = DBChrome.secondary
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         let statusBox = ThemedView()
@@ -130,7 +130,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
             statusLabel.leadingAnchor.constraint(equalTo: statusBox.leadingAnchor, constant: 10),
             statusLabel.trailingAnchor.constraint(equalTo: statusBox.trailingAnchor, constant: -10),
             statusLabel.centerYAnchor.constraint(equalTo: statusBox.centerYAnchor),
-            statusBox.heightAnchor.constraint(equalToConstant: 24),
+            statusBox.heightAnchor.constraint(equalToConstant: UI.Control.small),
         ])
 
         split.isVertical = false
