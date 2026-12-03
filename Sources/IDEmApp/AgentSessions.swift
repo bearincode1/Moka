@@ -5,6 +5,7 @@ import IDEmAgents
 import IDEmGit
 import IDEmGitUI
 import IDEmIndex
+import IDEmTasks
 
 // MARK: - App-wide: dock badge and notifications
 
@@ -385,7 +386,9 @@ extension ProjectWindowController {
 
     // MARK: New session sheet
 
-    func presentNewSession(profileID: String? = nil, attachments: [Attachment] = [], prompt: String = "") {
+    func presentNewSession(profileID: String? = nil, attachments: [Attachment] = [], prompt: String = "",
+                           initialTitle: String? = nil, branchTitle: String? = nil, taskOrigin: TaskOrigin? = nil,
+                           onCreated: ((UUID) -> Void)? = nil) {
         guard let m = ensureAgentManager(), let window else { return }
         _ = m
         guard repository != nil else {
@@ -398,12 +401,13 @@ extension ProjectWindowController {
         let profiles = settings.effectiveAgentProfiles
         let wanted = profileID ?? settings.defaultAgentProfileID
         let sheet = NewSessionSheet(profiles: profiles, defaultProfileID: profiles.contains { $0.id == wanted } ? wanted : (profiles.first?.id ?? ""),
-                                    initialAttachments: attachments, initialPrompt: prompt)
+                                    initialAttachments: attachments, initialPrompt: prompt, initialTitle: initialTitle,
+                                    branchTitle: branchTitle, taskOrigin: taskOrigin)
         sheet.projectRoot = current.path
         sheet.currentBranch = worktrees.first { canonicalPath($0.path) == canonicalPath(current.path) }?.branch
         sheet.selectionProvider = { [weak self] in self?.selectionAttachment() }
         sheet.symbolPicker = { [weak self] done in self?.pickSymbolForAgent(done) }
-        sheet.onStart = { [weak self] req in self?.startAgentSession(req) }
+        sheet.onStart = { [weak self] req in self?.startAgentSession(req, onCreated: onCreated) }
         sheet.present(in: window)
     }
 
@@ -431,12 +435,14 @@ extension ProjectWindowController {
         }
     }
 
-    func startAgentSession(_ req: NewSessionRequest) {
+    func startAgentSession(_ req: NewSessionRequest, onCreated: ((UUID) -> Void)? = nil) {
         guard let m = ensureAgentManager() else { return }
         Task { @MainActor in
             do {
-                let id = try await m.start(title: nil, prompt: req.prompt, attachments: req.attachments.map(\.block),
-                                           profileID: req.profileID, isolate: req.isolate, inPlaceRoot: req.root ?? current?.path)
+                let id = try await m.start(title: req.initialTitle, prompt: req.prompt, attachments: req.attachments.map(\.block),
+                                           profileID: req.profileID, isolate: req.isolate, inPlaceRoot: req.root ?? current?.path,
+                                           taskOrigin: req.taskOrigin, branchTitle: req.branchTitle)
+                onCreated?(id)
                 if let repo = repository { worktrees = (await loadWorktrees(repo)) ?? worktrees }
                 showTool(.agents)
                 agentsPanel?.select(id)

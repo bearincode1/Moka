@@ -23,11 +23,12 @@ let package = Package(
         .target(name: "IDEmGitUI", dependencies: ["IDEmCore", "IDEmGit", "IDEmEditor", "IDEmSyntax"]),
         .target(name: "IDEmDebug", dependencies: ["IDEmCore"]),
         .target(name: "IDEmReview", dependencies: ["IDEmCore", "IDEmGit", "IDEmGitUI"]),
-        .target(name: "IDEmAgents", dependencies: ["IDEmCore", "IDEmEditor", "IDEmGit", "IDEmGitUI", "IDEmReview"]),
+        .target(name: "IDEmAgents", dependencies: ["IDEmCore", "IDEmEditor", "IDEmGit", "IDEmGitUI", "IDEmReview", "IDEmTasks"]),
+        .target(name: "IDEmTasks", dependencies: ["IDEmCore"]),
         .target(name: "IDEmTerminal", dependencies: ["IDEmCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
         .executableTarget(
             name: "IDEmApp",
-            dependencies: ["IDEmCore", "IDEmSyntax", "IDEmEditor", "IDEmLSP", "IDEmIndex", "IDEmGit", "IDEmTerminal", "IDEmDatabase", "IDEmGitUI", "IDEmDebug", "IDEmReview", "IDEmAgents"]
+            dependencies: ["IDEmCore", "IDEmSyntax", "IDEmEditor", "IDEmLSP", "IDEmIndex", "IDEmGit", "IDEmTerminal", "IDEmDatabase", "IDEmGitUI", "IDEmDebug", "IDEmReview", "IDEmAgents", "IDEmTasks"]
         ),
         .testTarget(name: "IDEmCoreTests", dependencies: ["IDEmCore", "IDEmSyntax", "IDEmEditor"], resources: [.copy("Fixtures")]),
         .testTarget(name: "IDEmSyntaxTests", dependencies: ["IDEmSyntax", "IDEmEditor", "IDEmCore"]),

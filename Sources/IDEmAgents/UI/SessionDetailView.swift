@@ -1,5 +1,6 @@
 import AppKit
 import IDEmCore
+import IDEmTasks
 
 /// Multi-line composer: ⌘↩ sends, ⎋ cancels the running turn.
 @MainActor final class ComposerTextView: NSTextView {
@@ -244,7 +245,8 @@ import IDEmCore
         }
         titleLabel.stringValue = rec.title
         let agent = manager.profile(rec.profileID)?.name ?? rec.profileID
-        subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status)) · \(rec.branch)"
+        let task = rec.taskOrigin.map { " · \($0.source == .jira ? "Jira" : "Task") \($0.key)" } ?? ""
+        subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status)) · \(rec.branch)\(task)"
         if let d = rec.diffStat, d.added + d.removed > 0 {
             reviewButton.title = "Review Changes (\(SessionFormat.diffText(d)))"
         } else {

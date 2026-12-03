@@ -2,6 +2,7 @@ import AppKit
 import IDEmCore
 import IDEmGit
 import IDEmGitUI
+import IDEmTasks
 
 /// Something attached to the first prompt of a session.
 public struct Attachment: Hashable {
@@ -49,9 +50,13 @@ public struct NewSessionRequest: Equatable {
     public var mode: String?
     /// The worktree the user is viewing: where a "current worktree" (non-isolated) session works.
     public var root: String?
-    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil, root: String? = nil) {
+    public var initialTitle: String?
+    public var branchTitle: String?
+    public var taskOrigin: TaskOrigin?
+    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil, root: String? = nil,
+                initialTitle: String? = nil, branchTitle: String? = nil, taskOrigin: TaskOrigin? = nil) {
         self.prompt = prompt; self.attachments = attachments; self.profileID = profileID; self.isolate = isolate; self.mode = mode
-        self.root = root
+        self.root = root; self.initialTitle = initialTitle; self.branchTitle = branchTitle; self.taskOrigin = taskOrigin
     }
 }
 
@@ -89,6 +94,9 @@ public final class NewSessionSheet: NSObject {
 
     private let profiles: [AgentProfile]
     private var attachments: [Attachment]
+    private let initialTitle: String?
+    private let branchTitle: String?
+    private let taskOrigin: TaskOrigin?
     private let panel: NSPanel
     private let promptView = NSTextView()
     private let chipStack = NSStackView()
@@ -105,9 +113,13 @@ public final class NewSessionSheet: NSObject {
     private static var presented: [NewSessionSheet] = []
     static var presentedSheets: [NewSessionSheet] { presented }
 
-    public init(profiles: [AgentProfile], defaultProfileID: String, initialAttachments: [Attachment], initialPrompt: String = "") {
+    public init(profiles: [AgentProfile], defaultProfileID: String, initialAttachments: [Attachment], initialPrompt: String = "",
+                initialTitle: String? = nil, branchTitle: String? = nil, taskOrigin: TaskOrigin? = nil) {
         self.profiles = profiles
         self.attachments = initialAttachments
+        self.initialTitle = initialTitle
+        self.branchTitle = branchTitle
+        self.taskOrigin = taskOrigin
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 520), styleMask: [.titled], backing: .buffered, defer: false)
         selectionButton = FlatButton(title: "＋ Selection", style: .secondary, target: nil, action: nil)
         symbolButton = FlatButton(title: "＋ Symbol…", style: .secondary, target: nil, action: nil)
@@ -134,7 +146,8 @@ public final class NewSessionSheet: NSObject {
     public var request: NewSessionRequest? {
         guard let p = selectedProfile else { return nil }
         return NewSessionRequest(prompt: promptView.string.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments,
-                                 profileID: p.id, isolate: newRadio.state == .on, mode: nil, root: projectRoot)
+                                 profileID: p.id, isolate: newRadio.state == .on, mode: nil, root: projectRoot,
+                                 initialTitle: initialTitle, branchTitle: branchTitle, taskOrigin: taskOrigin)
     }
 
     // MARK: UI

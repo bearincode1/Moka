@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import IDEmCore
 import IDEmAgents
+import IDEmTasks
 
 @MainActor
 final class SettingsModel: ObservableObject {
@@ -66,6 +67,7 @@ struct SettingsView: View {
             pluginsTab.tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
             serversTab.tabItem { Label("Language Servers", systemImage: "server.rack") }
             AgentsSettingsView(model: model).tabItem { Label("Agents", systemImage: "sparkles") }
+            TaskManagerSettingsView(model: model).tabItem { Label("Tasks & Jira", systemImage: "checklist") }
         }
         .padding(16)
         .frame(width: 620, height: 520)
