@@ -693,6 +693,11 @@ public final class SessionManager {
 
     // MARK: Git state
 
+    func artifactPaths(_ id: UUID) -> [String] {
+        guard let review = runtimes[id]?.review else { return [] }
+        return Set(review.pending.keys).union(review.kept.keys).sorted()
+    }
+
     public func pendingFiles(_ id: UUID) -> [PendingReviewFile] {
         guard sessions.first(where: { $0.id == id })?.worktreeRemoved != true else { return [] }
         return runtimes[id]?.review.pending.values.map(\.file).sorted { $0.path < $1.path } ?? []
