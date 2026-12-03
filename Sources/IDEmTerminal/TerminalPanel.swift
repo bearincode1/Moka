@@ -168,7 +168,7 @@ public final class TerminalPanel: NSView {
         guard let path = currentPath else { return }
         sessionCounter += 1
         let s = TerminalSession(cwd: path, shell: shell, font: font, index: (groups[path]?.count ?? 0) + 1)
-        s.onChange = { [weak self] in self?.refresh() }
+        s.onChange = { [weak self] in self?.refreshTabLabels() }
         groups[path, default: []].append(s)
         activeIndex[path] = groups[path]!.count - 1
         s.start()
@@ -296,6 +296,25 @@ public final class TerminalPanel: NSView {
                 v.leadingAnchor.constraint(equalTo: container.leadingAnchor),
                 v.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                 v.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            ])
+        }
+    }
+
+    /// A shell can change its OSC title while the user is typing. Update the tab button in place so
+    /// those notifications don't detach and reattach the terminal view (which drops keyboard focus).
+    private func refreshTabLabels() {
+        guard let path = currentPath, let list = groups[path], !list.isEmpty else { return }
+        let active = min(activeIndex[path] ?? 0, list.count - 1)
+        let theme = ChromeTheme.current(for: self)
+        for case let button as NSButton in tabBar.arrangedSubviews {
+            let i = button.tag
+            guard list.indices.contains(i) else { continue }
+            let session = list[i]
+            let title = session.title + (session.isRunning ? "" : " (exited)")
+            button.title = title
+            button.attributedTitle = NSAttributedString(string: title, attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: i == active ? .semibold : .regular),
+                .foregroundColor: i == active ? theme.text : theme.secondaryText,
             ])
         }
     }
