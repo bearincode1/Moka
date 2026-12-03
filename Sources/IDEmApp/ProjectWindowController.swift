@@ -53,7 +53,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var databasePanel: DatabasePanel?
     /// Created lazily the first time the Agents tool or a new session is used (never when the plugin is disabled).
     var agentManager: SessionManager?
-    let sessionInspector = AgentSessionInspector()
+    var sessionInspector: SessionInspectorView?
     var agentReview: ReviewChangesView?
     var agentsPanel: AgentsPanel?
     var agentObserver: SessionManager.ObserverToken?
@@ -241,6 +241,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let style = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
         let theme = registry.resolvedTheme(dark: dark)
         islandLayout.apply(style, theme: theme)
+        if let inspector = sessionInspector {
+            // The details sidebar is added on demand, so it is styled here rather than registered as a fixed island.
+            let tool = IslandLayout.toolColor(editor: theme.chromeTheme.editor, dark: theme.isDark, distinct: style.distinctToolWindowBackground)
+            inspector.fill = style.islands ? { _ in tool } : { $0.panel }
+            inspector.cornerRadius = style.islands ? CGFloat(style.cornerRadius) : 0
+            inspector.leftBorder = !style.islands
+        }
         let opaque = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
         vibrancy?.apply(style, opaqueBackground: opaque)
     }

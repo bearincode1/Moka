@@ -109,22 +109,22 @@ final class BadgeView: NSView {
     private func refresh() { layer?.backgroundColor = ChromeTheme.current(for: self).accent.cgColor }
 }
 
-/// One session in the tree: disclosure chevron, icon, one-line title, then right-aligned columns for the diff stat
-/// (`+1,076 −330` in green / red), cost (when known) and relative age; a spinner / "Needs you" pill replace the diff
-/// while the agent works or waits. Inline Allow / Deny appear on a second line while it waits for approval.
+/// One session in the sidebar: a coloured provider tile, the title with its branch dimmed beside it, then right-aligned
+/// diff stat (`+1,076 −330` in green / red), cost (when known) and relative age. A spinner / "Needs you" pill replace the
+/// diff while the agent works or waits, and inline Allow / Deny appear on a second line while it waits for approval.
+/// A chevron before the tile expands the session's changed files.
 @MainActor final class SessionRowView: NSView {
-    nonisolated static let baseHeight: CGFloat = 30
-    nonisolated static let approvalHeight: CGFloat = 68
-    static let diffColumn: CGFloat = 88, costColumn: CGFloat = 40, ageColumn: CGFloat = 56
+    nonisolated static let baseHeight: CGFloat = 38
+    nonisolated static let approvalHeight: CGFloat = 78
 
     var onAnswer: ((_ permission: UUID, _ option: String) -> Void)?
     var onToggle: (() -> Void)?
     private let chevron = NSButton()
-    private let icon = NSImageView()
+    private let icon = ProviderBadge(size: 22)
     private let title = oneLineLabel(size: 13)
-    private let diff = oneLineLabel(size: 12)
-    private let cost = oneLineLabel(size: 12, color: TX.dim)
-    private let age = oneLineLabel(size: 12, color: TX.dim)
+    private let diff = oneLineLabel(size: 11)
+    private let cost = oneLineLabel(size: 11, color: TX.dim)
+    private let age = oneLineLabel(size: 11, color: TX.dim)
     private let subtitle = oneLineLabel(size: 11, color: .secondaryLabelColor)
     private let spinner = NSProgressIndicator()
     private let badge = BadgeView(text: "Needs you")
@@ -134,7 +134,6 @@ final class BadgeView: NSView {
     private var permission: (id: UUID, allow: String?, reject: String?, title: String)?
     private var allowButton: FlatButton?
     private var denyButton: FlatButton?
-    private var subtitleConstraints: [NSLayoutConstraint] = []
 
     init() {
         super.init(frame: .zero)
@@ -142,9 +141,7 @@ final class BadgeView: NSView {
         chevron.imagePosition = .imageOnly
         chevron.target = self; chevron.action = #selector(toggleTapped)
         chevron.translatesAutoresizingMaskIntoConstraints = false
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.contentTintColor = .secondaryLabelColor
-        icon.symbolConfiguration = .init(pointSize: 14, weight: .regular)
+        chevron.toolTip = "Show changed files"
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
@@ -158,38 +155,42 @@ final class BadgeView: NSView {
             l.setContentHuggingPriority(.required, for: .horizontal)
             l.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
-        diff.widthAnchor.constraint(equalToConstant: Self.diffColumn).isActive = true
-        cost.widthAnchor.constraint(equalToConstant: Self.costColumn).isActive = true
-        age.widthAnchor.constraint(equalToConstant: Self.ageColumn).isActive = true
         trailing.orientation = .horizontal; trailing.spacing = 8; trailing.alignment = .centerY
         trailing.translatesAutoresizingMaskIntoConstraints = false
         trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
         trailing.setContentHuggingPriority(.required, for: .horizontal)
         for v in [spinner, badge, diff, cost, age] as [NSView] { trailing.addArrangedSubview(v) }
         for v in [chevron, icon, title, subtitle, dot, trailing, buttons] as [NSView] { addSubview(v) }
+        let mid = Self.baseHeight / 2
         NSLayoutConstraint.activate([
-            chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18), chevron.widthAnchor.constraint(equalToConstant: 14),
-            chevron.heightAnchor.constraint(equalToConstant: 18), chevron.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.baseHeight / 2),
-            icon.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 4), icon.widthAnchor.constraint(equalToConstant: 18),
-            icon.heightAnchor.constraint(equalToConstant: 18), icon.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
+            chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12), chevron.widthAnchor.constraint(equalToConstant: 12),
+            chevron.heightAnchor.constraint(equalToConstant: 18), chevron.centerYAnchor.constraint(equalTo: topAnchor, constant: mid),
+            icon.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 4), icon.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 7), dot.heightAnchor.constraint(equalToConstant: 7),
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7), dot.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
+            dot.trailingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 2), dot.topAnchor.constraint(equalTo: icon.topAnchor, constant: -2),
             spinner.widthAnchor.constraint(equalToConstant: 14), spinner.heightAnchor.constraint(equalToConstant: 14),
             badge.heightAnchor.constraint(equalToConstant: 16),
-            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), trailing.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8), title.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16), trailing.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10), title.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
             title.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -8),
-            subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor), subtitle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            subtitle.topAnchor.constraint(equalTo: topAnchor, constant: Self.baseHeight - 4),
-            buttons.leadingAnchor.constraint(equalTo: title.leadingAnchor), buttons.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 5),
+            subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor), subtitle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            subtitle.topAnchor.constraint(equalTo: topAnchor, constant: Self.baseHeight - 6),
+            buttons.leadingAnchor.constraint(equalTo: title.leadingAnchor), buttons.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 6),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(_ r: AgentSessionRecord, agentName: String, iconName: String, permission p: (id: UUID, allow: String?, reject: String?, title: String)?,
                    expandable: Bool = false, expanded: Bool = false, showsCost: Bool = false) {
-        title.stringValue = r.title
-        icon.image = ProviderArtwork.image(profileID: r.profileID, symbol: iconName)
+        let t = NSMutableAttributedString(string: r.title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: r.unread ? .semibold : .regular),
+                                                                       .foregroundColor: r.status == .done ? TX.secondary : TX.text])
+        if !r.branch.isEmpty {
+            t.append(NSAttributedString(string: "  " + Self.shortBranch(r.branch), attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.dim]))
+        }
+        title.attributedStringValue = t
+        icon.profileID = r.profileID
+        icon.symbol = iconName
+        icon.muted = r.status == .done
         let working = r.status == .working || r.status == .starting
         let needs = r.status.needsUser
         if working { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
@@ -200,33 +201,37 @@ final class BadgeView: NSView {
         chevron.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
         chevron.contentTintColor = .secondaryLabelColor
-        // Diff column: replaced by the pill while waiting, empty (but still reserving the column) when there is no change.
-        diff.isHidden = needs
+        // Diff: replaced by the pill while waiting, hidden when there is no change.
         if let d = r.diffStat, d.added + d.removed > 0 {
             diff.attributedStringValue = Self.diffString(d)
         } else {
             diff.stringValue = ""
         }
-        cost.isHidden = !showsCost
+        diff.isHidden = needs || diff.stringValue.isEmpty
+        cost.isHidden = !showsCost || r.costUSD == nil
         cost.stringValue = r.costUSD.map { SessionFormat.cost($0) } ?? ""
         let rel = SessionFormat.relative(r.lastActivity)
         age.stringValue = rel == "now" ? rel : rel + " ago"
+        age.isHidden = working
         permission = r.status == .needsApproval ? p : nil
         subtitle.stringValue = permission == nil ? "" : SessionFormat.rowSubtitle(r, agent: agentName, permissionTitle: permission?.title)
         subtitle.isHidden = permission == nil
         buttons.arrangedSubviews.forEach { buttons.removeArrangedSubview($0); $0.removeFromSuperview() }
         allowButton = nil; denyButton = nil
         if let perm = permission {
-            let a = FlatButton(title: "Allow", style: .primary, target: self, action: #selector(allow))
-            let d = FlatButton(title: "Deny", style: .secondary, target: self, action: #selector(deny))
+            let a = FlatButton(title: "Allow", style: .primary, size: .small, target: self, action: #selector(allow))
+            let d = FlatButton(title: "Deny", style: .secondary, size: .small, target: self, action: #selector(deny))
             a.isEnabled = perm.allow != nil; d.isEnabled = perm.reject != nil
             allowButton = a; denyButton = d
             buttons.addArrangedSubview(a); buttons.addArrangedSubview(d)
         }
         buttons.isHidden = permission == nil
-        toolTip = "\(r.title)\n\(SessionFormat.subtitle(r, agent: agentName))"
+        toolTip = "\(r.title)\n\(SessionFormat.subtitle(r, agent: agentName))\n\(r.branch)"
         needsLayout = true
     }
+
+    /// `agent/fix-login-form` → `fix-login-form`: the agent prefix is the same on every row.
+    static func shortBranch(_ b: String) -> String { b.hasPrefix("agent/") ? String(b.dropFirst(6)) : b }
 
     /// `+1,076 −330` with the added count green and the removed count red.
     static func diffString(_ d: DiffStat) -> NSAttributedString {

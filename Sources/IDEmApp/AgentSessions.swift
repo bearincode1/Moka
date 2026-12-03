@@ -163,6 +163,7 @@ extension ProjectWindowController {
     func agentMenuEnabled(_ action: Selector?) -> Bool? {
         switch action {
         case #selector(showAgentsTool(_:)): return agentsEnabled
+        case #selector(toggleSessionDetails(_:)): return agentsEnabled && agentsPanel?.detailPane.isHidden == false && agentsPanel?.selectedSessionID != nil
         case #selector(newAgentSession(_:)), #selector(launchClaudeCode(_:)), #selector(launchCodex(_:)): return agentsEnabled && repository != nil
         case #selector(askAgentAboutSelection(_:)): return agentsEnabled && repository != nil && current?.activeDocument != nil
         default: return nil
@@ -191,8 +192,15 @@ extension ProjectWindowController {
         return m
     }
 
+    static let sessionDetailsKey = "agents.sessionDetailsVisible"
+    /// The user's choice to show the details sidebar beside conversations (default on).
+    var sessionDetailsPreferred: Bool {
+        get { UserDefaults.standard.object(forKey: Self.sessionDetailsKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: Self.sessionDetailsKey) }
+    }
+
     func displayConversation(_ visible: Bool) {
-        sessionInspector.removeFromSuperview()
+        sessionInspector?.removeFromSuperview()
         workspace.isHidden = false
         agentReview?.removeFromSuperview()
         agentReview = nil
@@ -204,19 +212,51 @@ extension ProjectWindowController {
             NSLayoutConstraint.activate([pane.leadingAnchor.constraint(equalTo: workspace.leadingAnchor), pane.trailingAnchor.constraint(equalTo: workspace.trailingAnchor), pane.topAnchor.constraint(equalTo: workspace.topAnchor), pane.bottomAnchor.constraint(equalTo: workspace.bottomAnchor)])
         }
         pane.isHidden = !visible
-        if visible, conversationReviewSplit.bounds.width >= 720, let id = agentsPanel?.selectedSessionID {
-            updateInspector(id)
-            sessionInspector.onChanges = { [weak self] in self?.showAgentReview(id) }
-            conversationReviewSplit.isVertical = true
-            conversationReviewSplit.addArrangedSubview(sessionInspector)
-            conversationReviewSplit.adjustSubviews()
-            conversationReviewSplit.setPosition(conversationReviewSplit.bounds.width - 230, ofDividerAt: 0)
-        }
+        if visible { showSessionDetails(sessionDetailsPreferred) }
     }
 
-    private func updateInspector(_ id: UUID) {
-        guard let manager = agentManager, let r = manager.sessions.first(where: { $0.id == id }) else { return }
-        sessionInspector.update(r, project: project.name, agent: manager.profile(r.profileID)?.name ?? r.profileID, pending: manager.pendingFiles(id).count)
+    /// Adds or removes the details sidebar beside the conversation (not while a review is open; it has its own file list).
+    func showSessionDetails(_ show: Bool) {
+        let id = agentsPanel?.selectedSessionID
+        let canShow = show && agentReview == nil && id != nil && agentsPanel?.detailPane.isHidden == false
+        agentsPanel?.detailView.inspectorShown = canShow
+        guard canShow, let id, let inspector = makeSessionInspector() else {
+            sessionInspector?.removeFromSuperview()
+            conversationReviewSplit.adjustSubviews()
+            return
+        }
+        inspector.show(id)
+        guard inspector.superview == nil else { return }
+        let split = conversationReviewSplit
+        split.isVertical = true
+        split.addArrangedSubview(inspector)
+        // The conversation absorbs window resizes; the sidebar keeps its width.
+        split.setHoldingPriority(.init(250), forSubviewAt: 0)
+        split.setHoldingPriority(.init(270), forSubviewAt: split.arrangedSubviews.count - 1)
+        split.adjustSubviews()
+        split.layoutSubtreeIfNeeded()
+        split.setPosition(split.bounds.width - SessionInspectorView.preferredWidth - split.dividerThickness, ofDividerAt: 0)
+    }
+
+    private func makeSessionInspector() -> SessionInspectorView? {
+        if let i = sessionInspector { return i }
+        guard let m = agentManager else { return nil }
+        let i = SessionInspectorView(manager: m)
+        i.onReview = { [weak self] id in self?.showAgentReview(id) }
+        i.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
+        i.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
+        i.onHide = { [weak self] in self?.toggleSessionDetails(nil) }
+        sessionInspector = i
+        applyIslands()
+        return i
+    }
+
+    @objc func toggleSessionDetails(_ sender: Any?) {
+        guard agentsPanel?.detailPane.isHidden == false, agentsPanel?.selectedSessionID != nil else { return }
+        if agentReview != nil { displayConversation(true) }   // leave the review, back to conversation + details
+        let show = sessionInspector?.superview == nil
+        sessionDetailsPreferred = show
+        showSessionDetails(show)
     }
 
     func makeAgentsPanel() -> AgentsPanel? {
@@ -236,6 +276,7 @@ extension ProjectWindowController {
         p.onReview = { [weak self] id in self?.showAgentReview(id) }
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
+        p.detailView.onToggleInspector = { [weak self] in self?.toggleSessionDetails(nil) }
         agentsPanel = p
         return p
     }
@@ -258,7 +299,8 @@ extension ProjectWindowController {
         } else {
             if agentsPanel?.selectedSessionID != id { agentsPanel?.select(id) }
             displayConversation(true)
-            sessionInspector.removeFromSuperview()
+            sessionInspector?.removeFromSuperview()
+            agentsPanel?.detailView.inspectorShown = false
             review = ReviewChangesView(manager: manager, sessionID: id, settings: settings)
             review.onEdit = { [weak self] path in self?.openAgentFile(path, line: 1) }
             review.onClose = { [weak self] in self?.displayConversation(true) }
@@ -363,7 +405,7 @@ extension ProjectWindowController {
         guard let m = agentManager else { return }
         updateAgentsStripe()
         guard let rec = m.sessions.first(where: { $0.id == id }) else { agentStatuses[id] = nil; return }
-        if sessionInspector.superview != nil, agentsPanel?.selectedSessionID == id { updateInspector(id) }
+        if let i = sessionInspector, i.superview != nil, i.sessionID == id { i.update() }
         let previous = agentStatuses[id]
         agentStatuses[id] = rec.status
         guard previous != rec.status else { return }

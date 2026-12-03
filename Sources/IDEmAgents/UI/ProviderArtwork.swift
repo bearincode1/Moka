@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 
 /// Local vector templates sized for the session row's 20-point icon slot.
 @MainActor enum ProviderArtwork {
@@ -18,5 +19,51 @@ import AppKit
         let image = NSImage(data: Data(svg.utf8))
         image?.isTemplate = true
         return image
+    }
+}
+
+extension ProviderArtwork {
+    /// Brand-ish tile colour per provider; other agents use the theme accent.
+    static func tint(profileID: String, theme: ChromeTheme) -> NSColor {
+        switch profileID {
+        case "claude": return ChromeTheme.hex(0xD97757)
+        case "codex": return theme.isDark ? ChromeTheme.hex(0x3C3F45) : ChromeTheme.hex(0x202123)
+        case "copilot": return ChromeTheme.hex(0x8250DF)
+        case "gemini": return ChromeTheme.hex(0x4C7DF0)
+        default: return theme.accent
+        }
+    }
+}
+
+/// The provider's glyph in white on a rounded, softly shaded colour tile (like an app icon).
+@MainActor final class ProviderBadge: NSView {
+    var profileID = "" { didSet { needsDisplay = true } }
+    var symbol = "sparkles" { didSet { needsDisplay = true } }
+    /// Dimmed for finished sessions so live ones stand out in the list.
+    var muted = false { didSet { needsDisplay = true } }
+    init(size: CGFloat) {
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: size).isActive = true
+        heightAnchor.constraint(equalToConstant: size).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        let base = ProviderArtwork.tint(profileID: profileID, theme: t)
+        let r = bounds.width * 0.26
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: r, yRadius: r)
+        let top = base.blended(withFraction: 0.18, of: .white) ?? base
+        let bottom = base.blended(withFraction: 0.12, of: .black) ?? base
+        NSGradient(starting: muted ? top.withAlphaComponent(0.55) : top, ending: muted ? bottom.withAlphaComponent(0.55) : bottom)?.draw(in: path, angle: -90)
+        NSColor.white.withAlphaComponent(0.12).setStroke(); path.lineWidth = 1; path.stroke()
+        guard let img = ProviderArtwork.image(profileID: profileID, symbol: symbol) else { return }
+        let side = bounds.width * 0.62
+        var rect = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+        let aspect = img.size.width / max(1, img.size.height)
+        if aspect > 1 { rect.size.height = side / aspect; rect.origin.y = bounds.midY - rect.height / 2 }
+        else if aspect < 1 { rect.size.width = side * aspect; rect.origin.x = bounds.midX - rect.width / 2 }
+        img.tinted(NSColor.white.withAlphaComponent(muted ? 0.75 : 1)).draw(in: rect)
     }
 }

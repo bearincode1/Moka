@@ -36,11 +36,11 @@ import IDEmGit
         case external(ExternalSession)
         var height: CGFloat {
             switch self {
-            case .project: return 38
-            case .header: return 28
+            case .project: return 36
+            case .header: return 26
             case .externalHeader: return 30
             case .external: return 32
-            case .file: return 26
+            case .file: return 24
             case .session(_, let p): return p != nil ? SessionRowView.approvalHeight : SessionRowView.baseHeight
             }
         }
@@ -59,8 +59,6 @@ import IDEmGit
     private let tableScroll = NSScrollView()
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")
     private let detail: SessionDetailView
-    private let tabBar = SessionTabBar()
-    private var openTabs: [UUID] = []
     private var expandedIDs: Set<UUID> = []
     private let split = ThemedSplitView()
     private let leftPane = ThemedView()
@@ -128,12 +126,8 @@ import IDEmGit
     var externalRowTitles: [String] { rows.compactMap { if case .external(let e) = $0 { return e.title }; return nil } }
     var externalExpandedState: Bool { get { externalExpanded } set { externalExpanded = newValue; refreshRows(force: true) } }
     var selectedExternalSessionID: String? { selectedExternalID }
-    var detailView: SessionDetailView { detail }
+    public var detailView: SessionDetailView { detail }
     var externalSessionsForTesting: [ExternalSession] { externalSessions }
-    var tabTitles: [String] { tabBar.titles }
-    var tabBarView: NSView { tabBar }
-    func closeTab(at i: Int) { tabBar.closeTab(at: i) }
-    func selectTab(at i: Int) { tabBar.selectTab(at: i) }
     var fileRowNames: [String] { rows.compactMap { if case .file(_, let f) = $0 { return (f.path as NSString).lastPathComponent }; return nil } }
     var projectRowTitles: [String] { rows.compactMap { if case .project(let n) = $0 { return n }; return nil } }
     func continueExternalSession(_ s: ExternalSession) async -> UUID? { await continueExternal(s) }
@@ -207,17 +201,10 @@ import IDEmGit
 
         rightPane.fill = { $0.editor }
         detail.translatesAutoresizingMaskIntoConstraints = false
-        tabBar.translatesAutoresizingMaskIntoConstraints = false
-        tabBar.isHidden = true
-        tabBar.onSelect = { [weak self] id in self?.select(id) }
-        tabBar.onClose = { [weak self] id in self?.closeTab(id) }
-        rightPane.addSubview(tabBar)
         rightPane.addSubview(detail)
         NSLayoutConstraint.activate([
-            tabBar.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor), tabBar.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
-            tabBar.topAnchor.constraint(equalTo: rightPane.topAnchor),
             detail.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor), detail.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
-            detail.topAnchor.constraint(equalTo: tabBar.bottomAnchor), detail.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
+            detail.topAnchor.constraint(equalTo: rightPane.topAnchor), detail.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
         ])
         detail.onOpenFile = onOpenFile
         detail.onOpenInWindow = { [weak self] id in self?.openInWindow(id) }
@@ -283,39 +270,10 @@ import IDEmGit
         if filter == .done, manager.sessions.first(where: { $0.id == id })?.status != .done { filter = .all }
         selectedID = id
         selectedExternalID = nil
-        if !openTabs.contains(id) { openTabs.append(id) }
-        expandedIDs.insert(id)
         manager.markRead(id)
         detail.show(id)
-        refreshTabs()
         onActivate?(record)
         refreshRows(force: true)
-    }
-
-    private func closeTab(_ id: UUID) {
-        guard let i = openTabs.firstIndex(of: id) else { return }
-        openTabs.remove(at: i)
-        if selectedID == id {
-            if let next = openTabs.indices.contains(i) ? openTabs[i] : openTabs.last {
-                select(next)
-            } else {
-                selectedID = nil
-                detail.show(nil)
-                refreshRows(force: true)
-            }
-        }
-        refreshTabs()
-    }
-
-    private func refreshTabs() {
-        openTabs.removeAll { id in !manager.sessions.contains { $0.id == id } }
-        let tabs = openTabs.compactMap { id -> SessionTabBar.Tab? in
-            guard let r = manager.sessions.first(where: { $0.id == id }) else { return nil }
-            let profile = manager.profile(r.profileID) ?? AgentProfile.builtIns.first { $0.id == r.profileID }
-            return SessionTabBar.Tab(id: id, title: r.title, profileID: r.profileID, symbol: profile?.icon ?? "sparkles",
-                                     working: r.status == .working || r.status == .starting, needsYou: r.status.needsUser)
-        }
-        tabBar.set(tabs, selected: selectedID)
     }
 
     @objc private func newSession() { onNewSession?() }
@@ -341,7 +299,6 @@ import IDEmGit
         if !manager.sessions.contains(where: { $0.id == id }) { lastFire[id] = nil; scheduled.remove(id) } else { lastFire[id] = Date() }
         if id == selectedID { manager.markRead(id) }   // activity while visible is not "unread"
         refreshRows(force: false)
-        refreshTabs()
         if id == selectedID {
             if manager.sessions.contains(where: { $0.id == id }) { detail.refresh() } else { selectedID = nil; detail.show(nil) }
         }
@@ -505,8 +462,10 @@ import IDEmGit
         }
     }
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        if case .header = rows[row] { return NSTableRowView() }
-        return FlatRowView()
+        switch rows[row] {
+        case .header, .project, .file: return NSTableRowView()
+        default: return PillRowView()
+        }
     }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -538,7 +497,7 @@ import IDEmGit
             button.cell?.lineBreakMode = .byTruncatingMiddle
             button.attributedTitle = FileChangeStyle.attributed(path: (file.path as NSString).lastPathComponent, oldPath: nil, kind: file.change.kind, font: .systemFont(ofSize: UI.Font.base))
             button.toolTip = file.path
-            return childCell(button, inset: 58)
+            return childCell(button, inset: 52)
         case .session(let r, let p):
             let v = (tableView.makeView(withIdentifier: .init("row"), owner: nil) as? SessionRowView) ?? {
                 let n = SessionRowView(); n.identifier = .init("row"); return n
@@ -560,43 +519,32 @@ import IDEmGit
         }
     }
 
+    /// Project heading, dim like a sidebar section ("storefront  ⊕").
     private func projectCell(_ name: String) -> NSView {
-        let badge = NSTextField(labelWithString: String(name.prefix(2)).uppercased())
-        badge.font = .systemFont(ofSize: UI.Font.caption, weight: .bold); badge.textColor = .white; badge.alignment = .center
-        badge.wantsLayer = true
-        badge.translatesAutoresizingMaskIntoConstraints = false
-        let chip = AccentChip(); chip.translatesAutoresizingMaskIntoConstraints = false
-        chip.addSubview(badge)
-        let label = oneLineLabel(size: 13, weight: .semibold)
+        let label = oneLineLabel(size: UI.Font.body, weight: .semibold, color: TX.secondary)
         label.stringValue = name
+        let plus = ToolbarIconButton(symbol: "plus.circle", tip: "New Agent Session", target: self, action: #selector(newSession))
         let v = NSView()
-        v.addSubview(chip); v.addSubview(label)
+        v.addSubview(label); v.addSubview(plus)
         NSLayoutConstraint.activate([
-            chip.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 16), chip.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            chip.widthAnchor.constraint(equalToConstant: 22), chip.heightAnchor.constraint(equalToConstant: UI.Control.small),
-            badge.centerXAnchor.constraint(equalTo: chip.centerXAnchor), badge.centerYAnchor.constraint(equalTo: chip.centerYAnchor),
-            label.leadingAnchor.constraint(equalTo: chip.trailingAnchor, constant: 8), label.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            label.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
+            label.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 18), label.centerYAnchor.constraint(equalTo: v.centerYAnchor, constant: 2),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: plus.leadingAnchor, constant: -6),
+            plus.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10), plus.centerYAnchor.constraint(equalTo: label.centerYAnchor),
         ])
         return v
     }
 
+    /// Status group: small caps-ish caption with its count.
     private func groupCell(title: String, count: Int) -> NSView {
-        let icon = NSImageView(image: SessionFormat.symbol("folder") ?? NSImage())
-        icon.contentTintColor = .secondaryLabelColor
-        icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        let l = oneLineLabel(size: 13)
-        let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base), .foregroundColor: TX.text])
-        s.append(NSAttributedString(string: "   \(count) session\(count == 1 ? "" : "s")", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.dim]))
+        let l = oneLineLabel(size: UI.Font.caption)
+        let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .medium), .foregroundColor: TX.dim])
+        s.append(NSAttributedString(string: "  \(count)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: UI.Font.caption, weight: .regular), .foregroundColor: TX.dim]))
         l.attributedStringValue = s
         let v = NSView()
-        v.addSubview(icon); v.addSubview(l)
+        v.addSubview(l)
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 22), icon.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
-            l.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
-            l.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 18), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
+            l.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -4),
         ])
         return v
     }
@@ -800,4 +748,32 @@ import IDEmGit
         w.center()
         w.makeKeyAndOrderFront(nil)
     }
+}
+
+/// Sidebar selection: a soft rounded pill (like a source list), with a faint hover.
+@MainActor final class PillRowView: NSTableRowView {
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+    private var pill: NSRect { bounds.insetBy(dx: 8, dy: 1.5) }
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let t = ChromeTheme.current(for: self)
+        let focused = window?.isKeyWindow ?? true
+        (focused ? t.selected : t.hover).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: UI.Radius.large, yRadius: UI.Radius.large).fill()
+    }
+    override func drawBackground(in dirtyRect: NSRect) {
+        guard hovering, !isSelected else { return }
+        ChromeTheme.current(for: self).hover.withAlphaComponent(0.6).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: UI.Radius.large, yRadius: UI.Radius.large).fill()
+    }
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
 }
