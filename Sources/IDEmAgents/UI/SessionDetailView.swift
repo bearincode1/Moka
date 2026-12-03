@@ -213,7 +213,7 @@ import IDEmCore
         }
         reviewButton.invalidateIntrinsicContentSize()
         reviewButton.needsDisplay = true
-        reviewButton.isEnabled = !rec.worktreeRemoved && (rec.diffStat.map { $0.files > 0 } ?? true)
+        reviewButton.isEnabled = true  // Files and Info remain available without pending changes.
         worktreeButton.isEnabled = !rec.worktreeRemoved
         stopButton.isEnabled = rec.status.isActive
         composer.isEditable = !rec.worktreeRemoved

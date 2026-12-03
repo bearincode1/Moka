@@ -113,6 +113,17 @@ final class FinishingTests: XCTestCase {
         }
     }
 
+    func testFilesAndInfoDoNotAcceptChanges() async throws {
+        let m = try manager(); let id = try await session(m)
+        let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+        let file = try XCTUnwrap(view.files.first)
+        view.selectTab(.files); view.selectTab(.info)
+        XCTAssertEqual(m.pendingFiles(id), [file])
+        await view.keep(file)
+        XCTAssertEqual(m.artifactPaths(id), [file.path])
+        XCTAssertTrue(m.pendingFiles(id).isEmpty)
+    }
+
     func testReviewKeepsOnlyOnExplicitAction() async throws {
         _ = NSApplication.shared
         let m = try manager(); let id = try await session(m)
