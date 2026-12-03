@@ -59,20 +59,6 @@ public struct Theme: Codable, Identifiable, Hashable, Sendable {
         source = try? c.decode(String.self, forKey: .source)
     }
 
-    /// This theme with every missing or unparsable key filled from `base` (Task 2 replaces this with derivation).
-    func completed(over base: Theme) -> Theme {
-        func merge(_ mine: [String: String], _ theirs: [String: String]) -> [String: String] {
-            var out = theirs
-            for (k, v) in mine where ThemeColor.parse(v) != nil { out[k] = v }
-            return out
-        }
-        var t = self
-        t.chrome = merge(chrome, base.chrome)
-        t.editor = merge(editor, base.editor)
-        t.tokens = merge(tokens, base.tokens)
-        return t
-    }
-
     public var chromeTheme: ChromeTheme { ChromeTheme(theme: self) }
 }
 

@@ -5,7 +5,7 @@ import IDEmCore
 enum DBChrome {
     /// A colour that follows light/dark appearance using the ChromeTheme palette.
     static func dynamic(_ pick: @escaping (ChromeTheme) -> NSColor) -> NSColor {
-        NSColor(name: nil) { ap in pick(ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light) }
+        NSColor(name: nil) { ap in pick(ThemeRegistry.shared.resolvedChrome(dark: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)) }
     }
     static let editor = dynamic { $0.editor }
     static let panel = dynamic { $0.panel }

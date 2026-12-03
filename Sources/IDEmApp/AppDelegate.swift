@@ -8,9 +8,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var welcome: WelcomeWindowController?
     private var settingsWindow: SettingsWindowController?
     private var openLastKey = "IDEmOpenProjects"
+    private var themeStore: ThemeStore?
+    private var themeWatcher: FileWatcher?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         BundledFonts.register()
+        startThemes()
         ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme)
         NotificationCenter.default.addObserver(forName: .idemSettingsChanged, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme) }
@@ -33,6 +36,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !opened { showWelcome(nil) }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Loads user themes and re-applies them live whenever the themes directory changes or the selection changes.
+    private func startThemes() {
+        let store = ThemeStore(directory: ThemeStore.defaultDirectory, registry: .shared)
+        try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        themeStore = store
+        ThemeRegistry.shared.apply(settings: AppEnvironment.shared.settings)
+        store.reload()
+        themeWatcher = FileWatcher(path: store.directory.path) { _ in
+            store.reload()
+            MainActor.assumeIsolated { ThemeApplier.reapplyAll() }
+        }
+        NotificationCenter.default.addObserver(forName: .idemSettingsChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let reg = ThemeRegistry.shared, before = reg.generation
+                reg.apply(settings: AppEnvironment.shared.settings)
+                if reg.generation != before { ThemeApplier.reapplyAll() }
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

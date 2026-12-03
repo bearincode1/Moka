@@ -1,0 +1,63 @@
+import XCTest
+import AppKit
+@testable import IDEmApp
+@testable import IDEmCore
+import IDEmEditor
+import IDEmSyntax
+
+@MainActor
+final class ThemeApplyTests: XCTestCase {
+    private func window(_ content: NSView) -> NSWindow {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled, .closable],
+                         backing: .buffered, defer: true)
+        w.contentView = content
+        w.isReleasedWhenClosed = false
+        return w
+    }
+
+    func testReapplyReachesEveryWindow() throws {
+        let shared = ThemeRegistry.shared
+        let savedUsers = shared.userThemes
+        defer { shared.userThemes = savedUsers; ThemeApplier.reapplyAll() }
+
+        // Window 1: a project-style window with a nested editor and a plain nested view
+        let editor = CodeEditorView(language: .plain, settings: AppSettings())
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let f = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let nested = NSView(frame: f), deep = NSView(frame: f)
+        nested.addSubview(deep)
+        container.addSubview(nested); container.addSubview(editor)
+        let w1 = window(container)
+
+        // Window 2: a different window with a ThemedView and a nested plain view
+        let themed = ThemedView()
+        let inner = NSView(frame: f)
+        themed.addSubview(inner)
+        let w2 = window(themed)
+
+        // Window 3: a detached window that is never shown
+        let w3Content = NSView()
+        let w3Inner = NSView(frame: f); w3Content.addSubview(w3Inner)
+        let w3 = window(w3Content)
+
+        for w in [w1, w2, w3] { w.orderFront(nil) }
+        defer { for w in [w1, w2, w3] { w.close() } }
+        XCTAssertTrue(NSApp.windows.contains(w1) && NSApp.windows.contains(w2) && NSApp.windows.contains(w3))
+
+        for v in [container, nested, deep, themed, inner, w3Content, w3Inner] as [NSView] { v.needsDisplay = false }
+
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let activeID = shared.resolvedTheme(dark: dark).id
+        shared.userThemes = [Theme(id: activeID, name: "Override", isDark: dark,
+                                   editor: ["background": "#123456", "foreground": "#FEDCBA"])]
+        // `userThemes` invalidation alone must not be what reaches the plain nested views
+        for v in [nested, deep, inner, w3Inner] as [NSView] { v.needsDisplay = false }
+        ThemeApplier.reapplyAll()
+
+        XCTAssertEqual(ThemeColor.hex(editor.currentTheme.background), "#123456")
+        for (name, v) in [("nested", nested), ("deep", deep), ("themed", themed), ("inner", inner),
+                          ("w3Content", w3Content), ("w3Inner", w3Inner)] as [(String, NSView)] {
+            XCTAssertTrue(v.needsDisplay, "\(name) was not redrawn")
+        }
+    }
+}

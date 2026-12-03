@@ -34,6 +34,8 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     var highlighter: SyntaxHighlighter
     let lineTable = LineTable()
     var theme: EditorTheme
+    private struct ThemeApplyKey: Equatable { var generation: Int; var dark: Bool }
+    private var appliedThemeKey: ThemeApplyKey?
     var settings: AppSettings
     var font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
     var loading = false
@@ -162,6 +164,8 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
 
         NotificationCenter.default.addObserver(self, selector: #selector(clipBoundsChanged),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(themesDidChange),
+                                               name: ThemeRegistry.didChange, object: nil)
         apply(settings: settings)
         applyTheme(EditorTheme.current(for: effectiveAppearance))
         lineTable.reset(storage.mutableString)
@@ -442,7 +446,20 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
 
     // MARK: Theme
 
+    /// The editor colours currently applied.
+    public var currentTheme: EditorTheme { theme }
+
+    @objc private func themesDidChange() { reapplyTheme() }
+
+    /// Re-reads the active theme and applies it, unless it is the one already applied (same registry generation and appearance).
+    public func reapplyTheme() {
+        let key = ThemeApplyKey(generation: ThemeRegistry.shared.generation, dark: effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        guard key != appliedThemeKey else { return }
+        applyTheme(EditorTheme.current(for: effectiveAppearance))
+    }
+
     func applyTheme(_ t: EditorTheme) {
+        appliedThemeKey = ThemeApplyKey(generation: ThemeRegistry.shared.generation, dark: effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
         theme = t
         let tv = editorTextView
         tv.backgroundColor = t.background

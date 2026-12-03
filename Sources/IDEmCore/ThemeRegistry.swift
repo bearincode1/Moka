@@ -47,13 +47,8 @@ public final class ThemeRegistry: @unchecked Sendable {
             let fallbackID = BuiltInThemes.defaultID(dark: dark)
             let fallback = all.first { $0.id == fallbackID } ?? (dark ? BuiltInThemes.phpstormDark : BuiltInThemes.phpstormLight)
             let chosen = all.first { $0.id == id } ?? fallback
-            return chosen.completed(over: baseLocked(for: chosen))
+            return ThemeDerivation.complete(chosen)
         }
-    }
-
-    /// Built-in whose values fill gaps in `theme`.
-    private func baseLocked(for theme: Theme) -> Theme {
-        theme.isDark ? BuiltInThemes.phpstormDark : BuiltInThemes.phpstormLight
     }
 
     /// Tells the registry which themes the settings select (call whenever settings load or change).
@@ -66,20 +61,26 @@ public final class ThemeRegistry: @unchecked Sendable {
         if changed { invalidate() }
     }
 
+    /// Test hook: runs after a resolution is computed and before it is stored.
+    var _afterComputeHook: (() -> Void)?
+
     /// The completed theme in effect for an appearance (cached).
     public func resolvedTheme(dark: Bool) -> Theme {
-        if let t = lock.withLock({ resolvedThemes[dark] }) { return t }
-        let id = lock.withLock { dark ? _selection.dark : _selection.light }
+        let (cached, gen, id) = lock.withLock { (resolvedThemes[dark], _generation, dark ? _selection.dark : _selection.light) }
+        if let cached { return cached }
         let t = activeCompleted(dark: dark, id: id)
-        lock.withLock { resolvedThemes[dark] = t }
+        _afterComputeHook?()
+        // Store only if nothing invalidated the registry while computing; otherwise the value may be stale.
+        lock.withLock { if _generation == gen { resolvedThemes[dark] = t } }
         return t
     }
 
     /// The `ChromeTheme` in effect for an appearance (cached).
     public func resolvedChrome(dark: Bool) -> ChromeTheme {
-        if let c = lock.withLock({ resolvedChrome[dark] }) { return c }
+        let (cached, gen) = lock.withLock { (resolvedChrome[dark], _generation) }
+        if let cached { return cached }
         let c = resolvedTheme(dark: dark).chromeTheme
-        lock.withLock { resolvedChrome[dark] = c }
+        lock.withLock { if _generation == gen { resolvedChrome[dark] = c } }
         return c
     }
 

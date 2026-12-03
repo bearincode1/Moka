@@ -82,7 +82,8 @@ final class ConnectionEditorModel: ObservableObject {
 struct ConnectionEditorForm: View {
     @ObservedObject var model: ConnectionEditorModel
     @Environment(\.colorScheme) private var scheme
-    private var theme: ChromeTheme { scheme == .dark ? .dark : .light }
+    @State private var themeTick = 0   // bumped when the active theme changes, to re-read `theme`
+    private var theme: ChromeTheme { _ = themeTick; return ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
 
     private func field(_ placeholder: String, _ text: Binding<String>, secure: Bool = false) -> some View {
         Group {
@@ -163,6 +164,7 @@ struct ConnectionEditorForm: View {
             .padding(20)
         }
         .background(Color(nsColor: theme.panel))
+        .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
     }
 
     private var testRow: some View {

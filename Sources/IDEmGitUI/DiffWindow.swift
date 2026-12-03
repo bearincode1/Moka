@@ -140,6 +140,9 @@ import IDEmCore
             split.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { guard let self else { return }; self.fill(left: self.sourceLeft, right: self.sourceRight, settings: self.settings) }
+        })
         observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: leftScroll.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.sync(from: self!.leftScroll, to: self!.rightScroll) }
         })

@@ -73,6 +73,19 @@ open class ThemedView: NSView {
     public override init(frame frameRect: NSRect) { super.init(frame: frameRect) }
     public convenience init() { self.init(frame: .zero) }
     public required init?(coder: NSCoder) { super.init(coder: coder) }
+    private var themeObserver: NSObjectProtocol?
+    open override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Observe only while on screen so views that are never shown do not pile up observers.
+        if window != nil, themeObserver == nil {
+            themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.needsDisplay = true }
+            }
+        } else if window == nil, let o = themeObserver {
+            NotificationCenter.default.removeObserver(o); themeObserver = nil
+        }
+    }
+    deinit { if let o = themeObserver { NotificationCenter.default.removeObserver(o) } }
     open override var isOpaque: Bool { true }
     open override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
@@ -90,6 +103,18 @@ open class ThemedView: NSView {
 public final class ThemedSplitView: NSSplitView {
     public override var dividerColor: NSColor { ChromeTheme.current(for: self).border }
     public override var dividerThickness: CGFloat { 1 }
+    private var themeObserver: NSObjectProtocol?
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, themeObserver == nil {
+            themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.needsDisplay = true }
+            }
+        } else if window == nil, let o = themeObserver {
+            NotificationCenter.default.removeObserver(o); themeObserver = nil
+        }
+    }
+    deinit { if let o = themeObserver { NotificationCenter.default.removeObserver(o) } }
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
 
