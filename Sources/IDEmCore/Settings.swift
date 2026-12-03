@@ -92,6 +92,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Theme ids used in light and dark appearance (see ThemeRegistry).
     public var lightThemeID: String = "phpstorm-light"
     public var darkThemeID: String = "phpstorm-dark"
+    /// Global overrides of the active theme's style (nil = use the theme's value).
+    public var islandsOverride: Bool? = nil
+    public var cornerRadiusOverride: Double? = nil
+    public var gapOverride: Double? = nil
+    public var materialOverride: String? = nil
+    public var chromeOpacityOverride: Double? = nil
+    public var editorOpacityOverride: Double? = nil
     public var showMinimapLikeOverview: Bool = false
     public var enabledPlugins: Set<PluginID> = PluginID.defaultEnabled
     public var phpServer: LanguageServerCommand = .intelephense
@@ -105,7 +112,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var jiraProjectKey: String = ""
     public var jiraBoardID: Int? = nil
     public var jiraStatusMapping: [String: String] = [:]
-    public var excludedFolders: [String] = [".git", "node_modules", ".idea", ".idem", "var/cache", "storage/framework", ".DS_Store"]
+    public var excludedFolders: [String] = [".git", "node_modules", ".idea", ".idem", "var/cache", "storage/framework", ".DS_Store", ".build", ".swiftpm", "DerivedData"]
     /// PhpStorm-style auto-save: save files when switching tabs/windows or the app loses focus.
     public var autoSave: Bool = true
     /// Show git blame for the caret line in the status bar.
@@ -146,6 +153,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         theme = (try? c.decode(String.self, forKey: .theme)) ?? d.theme
         lightThemeID = (try? c.decode(String.self, forKey: .lightThemeID)) ?? d.lightThemeID
         darkThemeID = (try? c.decode(String.self, forKey: .darkThemeID)) ?? d.darkThemeID
+        islandsOverride = try? c.decode(Bool.self, forKey: .islandsOverride)
+        cornerRadiusOverride = try? c.decode(Double.self, forKey: .cornerRadiusOverride)
+        gapOverride = try? c.decode(Double.self, forKey: .gapOverride)
+        materialOverride = try? c.decode(String.self, forKey: .materialOverride)
+        chromeOpacityOverride = try? c.decode(Double.self, forKey: .chromeOpacityOverride)
+        editorOpacityOverride = try? c.decode(Double.self, forKey: .editorOpacityOverride)
         showMinimapLikeOverview = (try? c.decode(Bool.self, forKey: .showMinimapLikeOverview)) ?? d.showMinimapLikeOverview
         enabledPlugins = (try? c.decode(Set<PluginID>.self, forKey: .enabledPlugins)) ?? d.enabledPlugins
         phpServer = (try? c.decode(LanguageServerCommand.self, forKey: .phpServer)) ?? d.phpServer

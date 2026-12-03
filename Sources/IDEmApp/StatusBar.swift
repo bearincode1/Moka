@@ -20,10 +20,10 @@ final class StatusBar: ThemedView {
     private let infoStack = NSStackView()
     let breadcrumb = NSTextField(labelWithString: "")
     /// Kept for status text / automation; shown in the main toolbar's VCS widget, not here.
-    let branch = NSButton(title: "", target: nil, action: nil)
+    let branch = FlatChipButton()
     let progress = NSTextField(labelWithString: "")
     let blame = NSTextField(labelWithString: "")
-    let server = NSButton(title: "", target: nil, action: nil)
+    let server = FlatChipButton()
     let problems = NSTextField(labelWithString: "")
     let position = NSTextField(labelWithString: "")
     let lineSeparator = NSTextField(labelWithString: "LF")
@@ -41,14 +41,14 @@ final class StatusBar: ThemedView {
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         server.isBordered = false
-        server.font = .systemFont(ofSize: 12)
+        server.font = .systemFont(ofSize: UI.Font.body)
         server.target = self; server.action = #selector(serverTapped)
-        breadcrumb.font = .systemFont(ofSize: 12)
+        breadcrumb.font = .systemFont(ofSize: UI.Font.body)
         breadcrumb.textColor = .secondaryLabelColor
         breadcrumb.lineBreakMode = .byTruncatingHead
         breadcrumb.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for l in [progress, blame, problems, position, lineSeparator, encoding, language, indent] {
-            l.font = .systemFont(ofSize: 12)
+            l.font = .systemFont(ofSize: UI.Font.body)
             l.textColor = .secondaryLabelColor
         }
         blame.lineBreakMode = .byTruncatingTail
@@ -59,7 +59,7 @@ final class StatusBar: ThemedView {
         }
         for v in [breadcrumb, infoStack] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 26),
+            heightAnchor.constraint(equalToConstant: UI.Control.small),
             breadcrumb.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             breadcrumb.centerYAnchor.constraint(equalTo: centerYAnchor),
             infoStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
@@ -74,9 +74,9 @@ final class StatusBar: ThemedView {
         let s = NSMutableAttributedString()
         let t = ChromeTheme.current(for: self)
         for (i, p) in parts.enumerated() {
-            if i > 0 { s.append(NSAttributedString(string: "  ›  ", attributes: [.foregroundColor: t.secondaryText, .font: NSFont.systemFont(ofSize: 12)])) }
+            if i > 0 { s.append(NSAttributedString(string: "  ›  ", attributes: [.foregroundColor: t.secondaryText, .font: NSFont.systemFont(ofSize: UI.Font.body)])) }
             let last = i == parts.count - 1
-            s.append(NSAttributedString(string: p, attributes: [.foregroundColor: last ? t.text : t.secondaryText, .font: NSFont.systemFont(ofSize: 12)]))
+            s.append(NSAttributedString(string: p, attributes: [.foregroundColor: last ? t.text : t.secondaryText, .font: NSFont.systemFont(ofSize: UI.Font.body)]))
         }
         breadcrumb.attributedStringValue = s
     }

@@ -291,7 +291,7 @@ final class AgentsUITests: XCTestCase {
         XCTAssertTrue((s.attribute(.font, at: boldAt, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) ?? false)
         let codeAt = (s.string as NSString).range(of: "let").location
         XCTAssertEqual((s.attribute(.font, at: codeAt, effectiveRange: nil) as? NSFont)?.isFixedPitch, true)
-        XCTAssertNotNil(s.attribute(.backgroundColor, at: codeAt, effectiveRange: nil))
+        XCTAssertNotNil(s.attribute(.idemBlock, at: codeAt, effectiveRange: nil), "code blocks sit on a rounded panel")
     }
 
     func testSelectKeepsReadyForReviewUntilMarkedReviewed() throws {

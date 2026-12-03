@@ -7,8 +7,12 @@ import IDEmGitUI
 /// follow the active IDE theme and light/dark appearance without views having to refresh.
 enum TX {
     // Vertical spacing scale.
-    static let s1: CGFloat = 2, s2: CGFloat = 4, s3: CGFloat = 8, s4: CGFloat = 12, s5: CGFloat = 16
+    static let s1: CGFloat = 2, s2: CGFloat = 4, s3: CGFloat = 8, s4: CGFloat = 14, s5: CGFloat = 20
+    /// Reading column: the transcript, the turn cards and the composer share this maximum width.
+    static let column: CGFloat = 800
     static let gutter: CGFloat = 18
+    /// Gap between transcript blocks.
+    static let gap: CGFloat = 20
 
     private static func chrome(_ f: @escaping (ChromeTheme) -> NSColor) -> NSColor {
         NSColor(name: nil) { ap in
@@ -21,7 +25,11 @@ enum TX {
     static let accent = chrome { $0.accent }
     static let hover = chrome { $0.hover }
     static let border = chrome { $0.selected }
+    static let quoteBar = chrome { $0.secondaryText.withAlphaComponent(0.5) }
     static let panel = chrome { $0.panel }
+    /// Inline `code` pill and fenced block panel.
+    static let codePill = chrome { $0.isDark ? $0.selected.withAlphaComponent(0.75) : $0.hover.blended(withFraction: 0.35, of: $0.selected) ?? $0.hover }
+    static let codeBlock = chrome { $0.isDark ? $0.panel : $0.panel }
 
     static let added = FileChangeStyle.color(.added)
     static let modified = FileChangeStyle.color(.modified)

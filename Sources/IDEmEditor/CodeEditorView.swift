@@ -454,6 +454,18 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     @objc private func themesDidChange() { reapplyTheme() }
 
     /// Re-reads the active theme and applies it, unless it is the one already applied (same registry generation and appearance).
+    /// Editor background opacity (vibrancy); new editors start at `defaultBackgroundOpacity`.
+    nonisolated(unsafe) public static var defaultBackgroundOpacity: CGFloat = 1
+    public var backgroundOpacity: CGFloat = CodeEditorView.defaultBackgroundOpacity {
+        didSet { if backgroundOpacity != oldValue { applyBackground() } }
+    }
+
+    private func applyBackground() {
+        let bg = theme.background.withAlphaComponent(theme.background.alphaComponent * backgroundOpacity)
+        editorTextView.backgroundColor = bg
+        scrollView.backgroundColor = bg
+    }
+
     public func reapplyTheme() {
         let key = ThemeApplyKey(generation: ThemeRegistry.shared.generation, dark: effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
         guard key != appliedThemeKey else { return }
@@ -465,10 +477,9 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         themeApplyCount += 1
         theme = t
         let tv = editorTextView
-        tv.backgroundColor = t.background
+        applyBackground()
         tv.insertionPointColor = t.foreground
         tv.selectedTextAttributes = [.backgroundColor: t.selection]
-        scrollView.backgroundColor = t.background
         scrollView.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
         if storage.length > 0 && !isClone {
             loading = true
