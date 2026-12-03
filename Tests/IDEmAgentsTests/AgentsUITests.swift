@@ -161,6 +161,64 @@ final class AgentsUITests: XCTestCase {
         v.appearance = nil
     }
 
+    func testSessionDetailTranscriptSnapshots() throws {
+        var rec = record("Fix login redirect", .idle, profile: "silent", stat: DiffStat(added: 42, removed: 7, files: 3))
+        rec.branch = "agent/fix-login-redirect"
+        let long = (1...40).map { "tests/Feature/Case\($0)Test.php  PASS  0.0\($0 % 10)s" }.joined(separator: "\n")
+        func tool(_ id: String, _ title: String, _ kind: String, _ status: String, text: String? = nil, extra: [String: Any] = [:]) -> TranscriptEvent {
+            var u: [String: Any] = ["sessionUpdate": "tool_call", "toolCallId": id, "title": title, "kind": kind, "status": status]
+            if let text { u["content"] = [["type": "content", "content": ["type": "text", "text": text]]] }
+            for (k, v) in extra { u[k] = v }
+            return .update(u)
+        }
+        let ev: [TranscriptEvent] = [
+            .user(text: "Fix the login redirect. It loops when the session cookie is stale.", attachments: []),
+            .update(["sessionUpdate": "agent_thought_chunk", "content": ["type": "text", "text": "Looking at the middleware first."]]),
+            .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text":
+                "I found the **root cause** in `AuthMiddleware`: the redirect reuses the stale URL.\n\n- clear the cookie\n- redirect to `/login`\n\n```php\nreturn redirect('/login');\n```"]]),
+            tool("t1", "Read src/Auth/AuthMiddleware.php", "read", "completed", text: "```php\n<?php\nclass AuthMiddleware {}\n```"),
+            tool("t2", "grep -rn \"fullUrl\" src/ app/ routes/ tests/ --include=*.php --exclude-dir=vendor --exclude-dir=node_modules", "search", "completed", text: ""),
+            tool("t3", "php artisan test --filter=Auth", "execute", "completed", text: "```\n" + long + "\n```"),
+            tool("t4", "Edit src/Auth/AuthMiddleware.php", "edit", "completed",
+                 extra: ["locations": [["path": "src/Auth/AuthMiddleware.php", "line": 12]],
+                         "content": [["type": "diff", "path": rec.worktreePath + "/src/Auth/AuthMiddleware.php", "oldText": "a\nreturn redirect($request->fullUrl());\nb\n", "newText": "a\nreturn redirect('/login');\nlogout();\nb\n"]]]),
+            tool("t5", "npm run build", "execute", "failed", text: "error: build failed"),
+            tool("t6", "composer install", "execute", "in_progress"),
+            .update(["sessionUpdate": "plan", "entries": [["content": "Reproduce the loop", "status": "completed"],
+                                                           ["content": "Fix the redirect", "status": "in_progress"],
+                                                           ["content": "Add regression test", "status": "pending"]]]),
+            .permission(id: UUID(), params: ["toolCall": ["toolCallId": "t7", "title": "Run php artisan test", "kind": "execute", "status": "pending"],
+                                             "options": [["optionId": "allow", "name": "Allow once", "kind": "allow_once"],
+                                                         ["optionId": "reject", "name": "Reject", "kind": "reject_once"]]]),
+        ]
+        let m = try makeManager(seed: [rec], transcripts: [rec.id: ev])
+        let detail = SessionDetailView(manager: m, settings: AppSettings())
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 980), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        win.contentView = detail
+        detail.frame = NSRect(x: 0, y: 0, width: 560, height: 980)
+        windows.append(win)
+        detail.show(rec.id)
+        settle(detail)
+        snapshot(detail, "session-detail", dark: false)
+        snapshot(detail, "session-detail", dark: true)
+        // Expand the long-output tool call and the edit.
+        for v in allViews(detail) where String(describing: type(of: v)).hasSuffix("ClickRow") { v.mouseDown(with: NSEvent()) }
+        settle(detail)
+        snapshot(detail, "session-detail-expanded", dark: false)
+        snapshot(detail, "session-detail-expanded", dark: true)
+    }
+
+    func testFileChangeStyleColoursByKind() {
+        let font = NSFont.systemFont(ofSize: 12)
+        let del = FileChangeStyle.attributed(path: "a.php", oldPath: nil, kind: .deleted, font: font)
+        XCTAssertNotNil(del.attribute(.strikethroughStyle, at: 0, effectiveRange: nil))
+        let ren = FileChangeStyle.attributed(path: "b.php", oldPath: "a.php", kind: .renamed, font: font)
+        XCTAssertEqual(ren.string, "a.php → b.php")
+        let add = FileChangeStyle.attributed(path: "c.php", oldPath: nil, kind: .added, font: font)
+        XCTAssertNil(add.attribute(.strikethroughStyle, at: 0, effectiveRange: nil))
+        XCTAssertEqual(stripCodeFences("```php\nx\n```\n"), "x")
+    }
+
     func testRowsGroupedAndCounters() async throws {
         let (recs, _) = seedSet()
         let m = try makeManager(seed: recs)
@@ -213,6 +271,10 @@ final class AgentsUITests: XCTestCase {
         panel.onOpenFile = { opened.append(($0, $1)) }
         _ = host(panel, 400, 900)
         panel.select(recs[0].id)
+        settle(panel)
+        // Tool output is collapsed by default; clicking the row expands it inline.
+        XCTAssertNil(button(panel, titled: "src/a.php:12"))
+        for v in allViews(panel) where String(describing: type(of: v)).hasSuffix("ClickRow") { v.mouseDown(with: NSEvent()) }
         settle(panel)
         let link = try XCTUnwrap(button(panel, titled: "src/a.php:12"))
         link.performClick(nil)

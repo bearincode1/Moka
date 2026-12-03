@@ -41,11 +41,13 @@ import IDEmCore
     private let windowButton: ToolbarIconButton
     private let placeholder = oneLineLabel(size: 13, color: .secondaryLabelColor)
     private let headerBox = ThemedView()
-    private let content = NSView()
+    private let content: ThemedView = { let v = ThemedView(); v.fill = { $0.editor }; return v }()
     private let composerBox = ThemedView()
     private let composerScroll = NSScrollView()
     private let composer = ComposerTextView()
-    private let modePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let modeButton = FlatButton(title: "Mode", style: .secondary, target: nil, action: nil)
+    private var modeNames: [String] = []
+    private var modeIndex = 0
     private let sendButton = FlatButton(title: "Send", style: .primary, target: nil, action: nil)
     private let cancelButton = FlatButton(title: "Cancel", style: .secondary, target: nil, action: nil)
     private var transcriptView: TranscriptView!
@@ -83,19 +85,26 @@ import IDEmCore
         let titles = NSStackView(views: [titleLabel, subtitleLabel])
         titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 1
         titles.translatesAutoresizingMaskIntoConstraints = false
-        let spacer = NSView(); spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let buttons = NSStackView(views: [reviewButton, finishButton, spacer, worktreeButton, stopButton, windowButton])
-        buttons.orientation = .horizontal; buttons.spacing = 6; buttons.alignment = .centerY
-        buttons.translatesAutoresizingMaskIntoConstraints = false
-        headerBox.addSubview(titles); headerBox.addSubview(buttons)
+        titles.setContentHuggingPriority(.init(100), for: .horizontal)
+        titles.setContentCompressionResistancePriority(.init(100), for: .horizontal)
+        // One compact strip: [title / subtitle ... Review Finish | folder stop window], all controls 28pt tall.
+        let divider = ThemedView(); divider.fill = { $0.selected }; divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        divider.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        let controls = NSStackView(views: [reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton])
+        controls.orientation = .horizontal; controls.spacing = 4; controls.alignment = .centerY
+        controls.setCustomSpacing(6, after: reviewButton); controls.setCustomSpacing(8, after: finishButton); controls.setCustomSpacing(8, after: divider)
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        controls.setContentHuggingPriority(.required, for: .horizontal)
+        controls.setContentCompressionResistancePriority(.init(900), for: .horizontal)
+        let strip = NSStackView(views: [titles, controls])
+        strip.orientation = .horizontal; strip.spacing = 12; strip.alignment = .centerY
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        headerBox.addSubview(strip)
         titleLabel.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         NSLayoutConstraint.activate([
-            titles.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), titles.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -14),
-            titles.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 10),
-            buttons.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), buttons.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -10),
-            buttons.topAnchor.constraint(equalTo: titles.bottomAnchor, constant: 8), buttons.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -10),
-            titleLabel.trailingAnchor.constraint(equalTo: titles.trailingAnchor), subtitleLabel.trailingAnchor.constraint(equalTo: titles.trailingAnchor),
+            strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -10),
+            strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 8), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -8),
         ])
 
         transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: 13), codeFont: .monospacedSystemFont(ofSize: 12, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
@@ -128,11 +137,11 @@ import IDEmCore
         composerScroll.translatesAutoresizingMaskIntoConstraints = false
         sendButton.target = self; sendButton.action = #selector(sendTapped)
         cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
-        modePopup.controlSize = .small
-        modePopup.font = .systemFont(ofSize: 11)
-        modePopup.target = self; modePopup.action = #selector(modeChanged)
-        modePopup.translatesAutoresizingMaskIntoConstraints = false
-        let bar = NSStackView(views: [modePopup, NSView(), cancelButton, sendButton])
+        modeButton.target = self; modeButton.action = #selector(showModeMenu)
+        modeButton.toolTip = "Agent mode"
+        let barSpacer = NSView(); barSpacer.translatesAutoresizingMaskIntoConstraints = false
+        barSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let bar = NSStackView(views: [modeButton, barSpacer, cancelButton, sendButton])
         bar.orientation = .horizontal; bar.spacing = 6; bar.alignment = .centerY
         bar.translatesAutoresizingMaskIntoConstraints = false
         composerBox.addSubview(composerScroll); composerBox.addSubview(bar)
@@ -218,7 +227,7 @@ import IDEmCore
         stopButton.isEnabled = rec.status.isActive
         composer.isEditable = !rec.worktreeRemoved
         sendButton.isEnabled = !rec.worktreeRemoved
-        modePopup.isEnabled = !rec.worktreeRemoved
+        modeButton.isEnabled = !rec.worktreeRemoved
         composer.placeholder = rec.worktreeRemoved ? "The worktree was removed; start a new session to continue." : "Message the agent — ⌘↩ to send, ⎋ to cancel"
         composer.needsDisplay = true
         finishButton.isEnabled = !rec.worktreeRemoved && (rec.finish == .none || rec.status != .done)
@@ -235,12 +244,19 @@ import IDEmCore
         guard let id = sessionID else { return }
         let modes = manager.modes(id)
         let ids = modes.map(\.id)
-        modePopup.isHidden = modes.isEmpty
+        modeButton.isHidden = modes.isEmpty
         guard ids != shownModes else { return }
         shownModes = ids
         modeIDs = ids
-        modePopup.removeAllItems()
-        modePopup.addItems(withTitles: modes.map(\.name))
+        modeNames = modes.map(\.name)
+        modeIndex = min(modeIndex, max(0, ids.count - 1))
+        updateModeTitle()
+    }
+
+    private func updateModeTitle() {
+        modeButton.title = (modeNames.indices.contains(modeIndex) ? modeNames[modeIndex] : "Mode") + "  ▾"
+        modeButton.invalidateIntrinsicContentSize()
+        modeButton.needsDisplay = true
     }
 
     // MARK: Actions
@@ -252,9 +268,21 @@ import IDEmCore
     @objc private func openWindow() { if let id = sessionID { onOpenInWindow?(id) } }
     @objc private func sendTapped() { send() }
     @objc private func cancelTapped() { cancelTurn() }
-    @objc private func modeChanged() {
-        guard let id = sessionID, modeIDs.indices.contains(modePopup.indexOfSelectedItem) else { return }
-        let m = modeIDs[modePopup.indexOfSelectedItem]
+    @objc private func showModeMenu() {
+        let menu = NSMenu()
+        for (i, n) in modeNames.enumerated() {
+            let item = NSMenuItem(title: n, action: #selector(modePicked(_:)), keyEquivalent: "")
+            item.target = self; item.tag = i; item.state = i == modeIndex ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: modeButton.bounds.height + 2), in: modeButton)
+    }
+
+    @objc private func modePicked(_ item: NSMenuItem) {
+        guard let id = sessionID, modeIDs.indices.contains(item.tag) else { return }
+        modeIndex = item.tag
+        updateModeTitle()
+        let m = modeIDs[item.tag]
         Task { await manager.setMode(id, m) }
     }
 

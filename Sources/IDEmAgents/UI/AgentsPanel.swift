@@ -376,6 +376,7 @@ import IDEmCore
             button.alignment = .left
             button.font = .systemFont(ofSize: 12)
             button.cell?.lineBreakMode = .byTruncatingMiddle
+            button.attributedTitle = FileChangeStyle.attributed(path: file.path, oldPath: file.change.oldPath, kind: file.change.kind, font: .systemFont(ofSize: 12))
             button.toolTip = file.path
             return childCell(button, inset: 42)
         case .session(let r, let p):

@@ -129,6 +129,9 @@ private final class ReviewButton: NSButton {
                 }
                 keep.isBordered = false; keep.contentTintColor = .controlAccentColor
                 name.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+                let nameText = NSMutableAttributedString(string: (open ? "▾ " : "▸ ") + (file.warning == nil ? "" : "⚠ "), attributes: [.font: name.font!, .foregroundColor: TX.secondary])
+                nameText.append(FileChangeStyle.attributed(path: file.path, oldPath: file.change.oldPath, kind: file.change.kind, font: name.font!))
+                name.attributedTitle = nameText
                 let spacer = NSView()
                 spacer.setContentHuggingPriority(.init(1), for: .horizontal)
                 let expand = ReviewButton("Expand") { [weak self] in Task { await self?.focus(file) } }
@@ -187,6 +190,9 @@ private final class ReviewButton: NSButton {
             var directory: ObjCBool = false
             let available = !rec.worktreeRemoved && url.path.hasPrefix(root + "/") && FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && !directory.boolValue
             let button = ReviewButton(path) { [weak self] in self?.onEdit?(url.path) }
+            if let change = files.first(where: { $0.path == path })?.change {
+                button.attributedTitle = FileChangeStyle.attributed(path: path, oldPath: change.oldPath, kind: change.kind, font: .systemFont(ofSize: 13))
+            }
             button.isBordered = false; button.alignment = .left; button.lineBreakMode = .byTruncatingMiddle
             button.toolTip = path; button.isEnabled = available && onEdit != nil
             let state = NSTextField(labelWithString: !available ? "Unavailable" : pending.contains(path) ? "Pending" : "Kept")
