@@ -34,8 +34,7 @@ import IDEmCore
     private let sections = NSStackView()
 
     private let findingsTitle = NSTextField(labelWithString: "")
-    private let findingsTable = ReviewTextTable(columns: [("Severity", 70), ("Finding", 200), ("Where", 110),
-                                                           ("Status", 76)], rowHeight: 32)
+    private let findingsList = ReviewRowsList()
     private let acceptButton = NSButton(title: "Accept", target: nil, action: nil)
     private let editButton = NSButton(title: "Edit…", target: nil, action: nil)
     private let rejectButton = NSButton(title: "Reject", target: nil, action: nil)
@@ -142,19 +141,20 @@ import IDEmCore
         // Findings
         findingsTitle.font = .systemFont(ofSize: 10, weight: .semibold)
         findingsTitle.textColor = .secondaryLabelColor
-        findingsTable.onSelect = { [weak self] row in
+        findingsList.onSelect = { [weak self] row in
             guard let self else { return }
             self.selectedFindingID = row.flatMap { $0 < self.findings.count ? self.findings[$0].id : nil }
             self.updateButtons()
             if let row, row < self.findings.count { self.onSelectFinding?(self.findings[row]) }
         }
-        findingsTable.heightAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
+        findingsList.heightAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
         let decisions = NSStackView(views: [acceptButton, editButton, rejectButton])
         decisions.orientation = .horizontal
         decisions.spacing = 6
 
-        let stack = NSStackView(views: [scoreRow, staleLabel, monitorGrid, reasonsBox, assessment, summary,
-                                        findingsTitle, findingsTable, decisions])
+        let scoreCard = cardBox([scoreRow])
+        let stack = NSStackView(views: [scoreCard, staleLabel, monitorGrid, reasonsBox, assessment, summary,
+                                        findingsTitle, findingsList, decisions])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.distribution = .fill
@@ -162,8 +162,8 @@ import IDEmCore
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
-        for v in [scoreRow, staleLabel, monitorGrid, reasonsBox, assessment, summary, findingsTitle,
-                  findingsTable, decisions] as [NSView] {
+        for v in [scoreCard, staleLabel, monitorGrid, reasonsBox, assessment, summary, findingsTitle,
+                  findingsList, decisions] as [NSView] {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
         }
         NSLayoutConstraint.activate([
@@ -172,7 +172,7 @@ import IDEmCore
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        findingsTable.setContentHuggingPriority(.init(1), for: .vertical)
+        findingsList.setContentHuggingPriority(.init(1), for: .vertical)
         updateButtons()
     }
 
@@ -181,6 +181,29 @@ import IDEmCore
         button.onTap = { [weak self] in self?.selectMonitor(kind) }
         monitorButtons[kind] = button
         return button
+    }
+
+    /// A themed card without a title, for the score header.
+    private func cardBox(_ views: [NSView]) -> NSView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 6
+        box.layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: box.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+        for v in views { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true }
+        return box
     }
 
     private func card(title: String, views: [NSView]) -> NSView {
@@ -281,23 +304,9 @@ import IDEmCore
         }
 
         findingsTitle.stringValue = "FINDINGS · \(findings.count)"
-        findingsTable.rows = findings.map { finding in
-            let severity = NSMutableAttributedString(string: "  \(finding.severity.displayName.uppercased())  ", attributes: [
-                .font: NSFont.systemFont(ofSize: 9, weight: .bold),
-                .foregroundColor: FindingCardView.color(for: finding.severity),
-                .backgroundColor: FindingCardView.color(for: finding.severity).withAlphaComponent(0.18)])
-            let whereText = finding.anchored ? finding.locationLabel : finding.locationLabel + " (unanchored)"
-            return [severity,
-                    NSAttributedString(string: finding.heading, attributes: [
-                        .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor]),
-                    NSAttributedString(string: whereText, attributes: [
-                        .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
-                        .foregroundColor: finding.anchored ? NSColor.secondaryLabelColor : NSColor.systemOrange]),
-                    NSAttributedString(string: finding.status.displayName, attributes: [
-                        .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])]
-        }
+        findingsList.setRows(findings.map { FindingRowView(finding: $0) })
         if let id = selectedFindingID, let row = findings.firstIndex(where: { $0.id == id }) {
-            findingsTable.table.selectRowIndexes([row], byExtendingSelection: false)
+            findingsList.select(row)
         }
         updateButtons()
     }

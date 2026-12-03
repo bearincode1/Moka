@@ -120,9 +120,10 @@ final class PanelTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(view.fileCount, 1)
         XCTAssertEqual(view.findingCount, 1)
-        let table = try XCTUnwrap(view.subviews.compactMap { $0 as? NSStackView }.first?
-            .arrangedSubviews.compactMap { $0 as? NSScrollView }.first?.documentView as? NSTableView)
-        XCTAssertGreaterThan(table.enclosingScrollView?.frame.height ?? 0, 40, "the file list has no height")
+        let list = try XCTUnwrap(view.subviews.compactMap { $0 as? NSStackView }.first?
+            .arrangedSubviews.compactMap { $0 as? ReviewRowsList }.first)
+        XCTAssertEqual(list.rowCount, 1)
+        XCTAssertGreaterThan(list.frame.height, 40, "the file list has no height")
     }
 
     func testChangesListOpensTheFileAtItsFirstChange() {
@@ -139,9 +140,7 @@ final class PanelTests: XCTestCase {
         -$old = 1;
         +$new = 1;
         """), findings: [], message: nil)
-        let table = view.subviews.compactMap { $0 as? NSStackView }.first?
-            .arrangedSubviews.compactMap { $0 as? NSScrollView }.first?.documentView as? NSTableView
-        table?.selectRowIndexes([0], byExtendingSelection: false)
+        view.openFile(0)
         XCTAssertEqual(opened?.0, "src/a.php")
         XCTAssertEqual(opened?.1, 2)
     }

@@ -157,7 +157,8 @@ extension ProjectWindowController {
         reviewBanner.isHidden = !reviewing
         reviewBannerHeight.constant = reviewing ? 30 : 0
         guard reviewing else { return }
-        reviewBanner.update(title: reviewPanel?.reviewContextTitle ?? "Reviewing a request", subtitle: "")
+        reviewBanner.update(title: reviewPanel?.reviewContextTitle ?? "Reviewing a request",
+                            subtitle: reviewPanel?.reviewContextSubtitle ?? "")
     }
 }
 
@@ -173,10 +174,25 @@ extension ProjectWindowController {
         layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
         layer?.borderWidth = 1
         layer?.borderColor = ReviewColors.severity(finding.severity).withAlphaComponent(0.55).cgColor
+        let bar = NSView()
+        bar.wantsLayer = true
+        bar.layer?.backgroundColor = ReviewColors.severity(finding.severity).cgColor
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bar.topAnchor.constraint(equalTo: topAnchor),
+            bar.bottomAnchor.constraint(equalTo: bottomAnchor),
+            bar.widthAnchor.constraint(equalToConstant: 3),
+        ])
 
-        let severity = NSTextField(labelWithString: finding.severity.displayName.uppercased())
+        let severity = NSTextField(labelWithString: "  \(finding.severity.displayName.uppercased())  ")
         severity.font = .systemFont(ofSize: 9, weight: .bold)
         severity.textColor = ReviewColors.severity(finding.severity)
+        severity.wantsLayer = true
+        severity.layer?.cornerRadius = 3
+        severity.layer?.backgroundColor = ReviewColors.severity(finding.severity).withAlphaComponent(0.16).cgColor
+        severity.drawsBackground = false
         let status = NSTextField(labelWithString: finding.status.displayName)
         status.font = .systemFont(ofSize: 11)
         status.textColor = .secondaryLabelColor
@@ -222,7 +238,7 @@ extension ProjectWindowController {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 5
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 16, bottom: 8, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -259,6 +275,8 @@ extension ProjectWindowController {
         title.font = .systemFont(ofSize: 12, weight: .semibold)
         subtitle.font = .systemFont(ofSize: 11)
         subtitle.textColor = .secondaryLabelColor
+        fill = { $0.hover }
+        bottomBorder = true
         func button(_ text: String, _ action: Selector) -> NSButton {
             let b = NSButton(title: text, target: self, action: action)
             b.bezelStyle = .rounded

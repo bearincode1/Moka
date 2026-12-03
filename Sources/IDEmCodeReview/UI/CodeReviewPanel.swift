@@ -371,6 +371,17 @@ import IDEmReview
         return "Reviewing #\(s.number) · \(s.sourceBranch) → \(s.targetBranch)"
     }
 
+    /// "code-review → main · 3 files · +41 −12", for the editor banner.
+    public var reviewContextSubtitle: String? {
+        guard let s = selected else { return nil }
+        var parts = ["\(s.sourceBranch) → \(s.targetBranch)"]
+        if let diff {
+            parts.append("\(diff.files.count) file\(diff.files.count == 1 ? "" : "s")")
+            parts.append("+\(diff.additions) −\(diff.deletions)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     /// Removes the reviewer's worktree for the selected request, if one was created.
     public func closeReviewWorkspace() {
         guard let path = workspacePath else { return }
