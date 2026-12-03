@@ -77,6 +77,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var tabWidth: Int = 4
     public var insertSpaces: Bool = true
     public var theme: String = "system"   // system | light | dark
+    /// Theme ids used in light and dark appearance (see ThemeRegistry).
+    public var lightThemeID: String = "phpstorm-light"
+    public var darkThemeID: String = "phpstorm-dark"
     public var showMinimapLikeOverview: Bool = false
     public var enabledPlugins: Set<PluginID> = PluginID.defaultEnabled
     public var phpServer: LanguageServerCommand = .intelephense
@@ -120,6 +123,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         tabWidth = (try? c.decode(Int.self, forKey: .tabWidth)) ?? d.tabWidth
         insertSpaces = (try? c.decode(Bool.self, forKey: .insertSpaces)) ?? d.insertSpaces
         theme = (try? c.decode(String.self, forKey: .theme)) ?? d.theme
+        lightThemeID = (try? c.decode(String.self, forKey: .lightThemeID)) ?? d.lightThemeID
+        darkThemeID = (try? c.decode(String.self, forKey: .darkThemeID)) ?? d.darkThemeID
         showMinimapLikeOverview = (try? c.decode(Bool.self, forKey: .showMinimapLikeOverview)) ?? d.showMinimapLikeOverview
         enabledPlugins = (try? c.decode(Set<PluginID>.self, forKey: .enabledPlugins)) ?? d.enabledPlugins
         phpServer = (try? c.decode(LanguageServerCommand.self, forKey: .phpServer)) ?? d.phpServer

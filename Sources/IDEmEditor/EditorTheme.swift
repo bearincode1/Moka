@@ -1,5 +1,6 @@
 import AppKit
 import IDEmSyntax
+import IDEmCore
 
 public struct EditorTheme {
     public var isDark: Bool
@@ -20,7 +21,7 @@ public struct EditorTheme {
 
     public static func current(for appearance: NSAppearance) -> EditorTheme {
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return dark ? .darcula : .light
+        return EditorThemeCache.shared.theme(dark: dark)
     }
 
     private static func hex(_ v: UInt32) -> NSColor {
@@ -61,4 +62,82 @@ public struct EditorTheme {
             errorColor: hex(0xE55765), warningColor: hex(0xC29E4A), infoColor: hex(0x3574F0),
             addedColor: hex(0xC9DEC1), modifiedColor: hex(0xC3D6E8), deletedColor: hex(0xC8CCD5))
     }()
+}
+
+// MARK: - Resolution from `Theme`
+
+extension TokenKind: CaseIterable {
+    public static let allCases: [TokenKind] = [.keyword, .type, .function, .variable, .string, .number, .comment, .operator,
+                                               .tag, .attribute, .punctuation, .constant, .annotation, .escape, .heading, .link, .plain]
+
+    /// Stable key used in `Theme.tokens`.
+    public var themeKey: String {
+        switch self {
+        case .keyword: return "keyword"
+        case .type: return "type"
+        case .function: return "function"
+        case .variable: return "variable"
+        case .string: return "string"
+        case .number: return "number"
+        case .comment: return "comment"
+        case .operator: return "operator"
+        case .tag: return "tag"
+        case .attribute: return "attribute"
+        case .punctuation: return "punctuation"
+        case .constant: return "constant"
+        case .annotation: return "annotation"
+        case .escape: return "escape"
+        case .heading: return "heading"
+        case .link: return "link"
+        case .plain: return "plain"
+        }
+    }
+}
+
+extension Theme {
+    /// The editor colours of this theme (not cached; use `EditorTheme.current(for:)` for the cached active one).
+    /// Missing or unparsable keys fall back to the matching built-in editor scheme.
+    public var editorTheme: EditorTheme {
+        var t = isDark ? EditorTheme.darcula : EditorTheme.light
+        func c(_ key: String, _ fb: NSColor) -> NSColor { editor[key].flatMap(ThemeColor.parse) ?? fb }
+        t.isDark = isDark
+        t.background = c("background", t.background)
+        t.foreground = c("foreground", t.foreground)
+        t.gutterBackground = c("gutterBackground", t.gutterBackground)
+        t.gutterText = c("gutterText", t.gutterText)
+        t.gutterCurrentText = c("gutterCurrentText", t.gutterCurrentText)
+        t.currentLine = c("currentLine", t.currentLine)
+        t.selection = c("selection", t.selection)
+        t.errorColor = c("errorColor", t.errorColor)
+        t.warningColor = c("warningColor", t.warningColor)
+        t.infoColor = c("infoColor", t.infoColor)
+        t.addedColor = c("addedColor", t.addedColor)
+        t.modifiedColor = c("modifiedColor", t.modifiedColor)
+        t.deletedColor = c("deletedColor", t.deletedColor)
+        for kind in TokenKind.allCases {
+            t.colors[kind] = tokens[kind.themeKey].flatMap(ThemeColor.parse) ?? t.colors[kind]
+        }
+        return t
+    }
+}
+
+/// Caches the `EditorTheme` built from the active theme per appearance; dropped when the registry's generation changes.
+final class EditorThemeCache: @unchecked Sendable {
+    static let shared = EditorThemeCache()
+    private let lock = NSLock()
+    private var generation = -1
+    private var cache: [String: EditorTheme] = [:]
+
+    func theme(dark: Bool) -> EditorTheme {
+        let registry = ThemeRegistry.shared
+        let gen = registry.generation
+        let resolved = registry.resolvedTheme(dark: dark)
+        return lock.withLock {
+            if generation != gen { cache = [:]; generation = gen }
+            if let t = cache[resolved.id] { return t }
+            let t = resolved.editorTheme
+            cache[resolved.id] = t
+            return t
+        }
+    }
 }

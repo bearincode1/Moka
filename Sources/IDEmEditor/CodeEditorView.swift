@@ -112,7 +112,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         _language = language
         self.settings = settings
         highlighter = SyntaxHighlighter(language: language)
-        theme = primary?.theme ?? .darcula
+        theme = primary?.theme ?? EditorTheme.current(for: NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing())
         isCloneView = primary != nil
         sharedStorage = shared
 

@@ -1,8 +1,6 @@
 import AppKit
 import IDEmCore
 
-extension ChromeTheme { var isDark: Bool { panel == ChromeTheme.dark.panel } }
-
 /// Rounded card background that follows light/dark.
 @MainActor class CardView: NSView {
     var fillColor: (ChromeTheme) -> NSColor = { $0.panel } { didSet { refresh() } }

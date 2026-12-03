@@ -4,6 +4,7 @@ import AppKit
 
 /// Colours for the IDE chrome (panels, stripes, borders), matching PhpStorm's New UI "Dark" and "Light" themes.
 public struct ChromeTheme {
+    public let isDark: Bool
     public let panel: NSColor        // tool windows, stripes, toolbar, status bar
     public let editor: NSColor       // editor + tab strip
     public let border: NSColor       // 1px separators
@@ -14,20 +15,45 @@ public struct ChromeTheme {
     public let text: NSColor
     public let secondaryText: NSColor
 
+    init(isDark: Bool, panel: NSColor, editor: NSColor, border: NSColor, hover: NSColor, selected: NSColor,
+         treeSelection: NSColor, accent: NSColor, text: NSColor, secondaryText: NSColor) {
+        self.isDark = isDark; self.panel = panel; self.editor = editor; self.border = border; self.hover = hover
+        self.selected = selected; self.treeSelection = treeSelection; self.accent = accent; self.text = text
+        self.secondaryText = secondaryText
+    }
+
+    /// Builds the chrome colours from a theme; missing or unparsable keys fall back to the matching built-in values.
+    init(theme: Theme) {
+        let fallback = theme.isDark ? ChromeTheme.dark : ChromeTheme.light
+        func c(_ key: String, _ fb: NSColor) -> NSColor { theme.chrome[key].flatMap(ThemeColor.parse) ?? fb }
+        self.init(isDark: theme.isDark, panel: c("panel", fallback.panel), editor: c("editor", fallback.editor),
+                  border: c("border", fallback.border), hover: c("hover", fallback.hover),
+                  selected: c("selected", fallback.selected), treeSelection: c("treeSelection", fallback.treeSelection),
+                  accent: c("accent", fallback.accent), text: c("text", fallback.text),
+                  secondaryText: c("secondaryText", fallback.secondaryText))
+    }
+
+    /// Property name → hex, the form stored in a `Theme`.
+    var dictionary: [String: String] {
+        ["panel": ThemeColor.hex(panel), "editor": ThemeColor.hex(editor), "border": ThemeColor.hex(border),
+         "hover": ThemeColor.hex(hover), "selected": ThemeColor.hex(selected), "treeSelection": ThemeColor.hex(treeSelection),
+         "accent": ThemeColor.hex(accent), "text": ThemeColor.hex(text), "secondaryText": ThemeColor.hex(secondaryText)]
+    }
+
     public static func hex(_ v: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
     }
 
-    public static let dark = ChromeTheme(panel: hex(0x2B2D30), editor: hex(0x1E1F22), border: hex(0x1E1F22), hover: hex(0x393B40),
+    public static let dark = ChromeTheme(isDark: true, panel: hex(0x2B2D30), editor: hex(0x1E1F22), border: hex(0x1E1F22), hover: hex(0x393B40),
                                   selected: hex(0x43454A), treeSelection: hex(0x2E436E), accent: hex(0x3574F0),
                                   text: hex(0xDFE1E5), secondaryText: hex(0x868A91))
-    public static let light = ChromeTheme(panel: hex(0xF7F8FA), editor: hex(0xFFFFFF), border: hex(0xEBECF0), hover: hex(0xEBECF0),
+    public static let light = ChromeTheme(isDark: false, panel: hex(0xF7F8FA), editor: hex(0xFFFFFF), border: hex(0xEBECF0), hover: hex(0xEBECF0),
                                    selected: hex(0xDFE1E5), treeSelection: hex(0xD5E1FF), accent: hex(0x3574F0),
                                    text: hex(0x000000), secondaryText: hex(0x6C707E))
 
     public static func current(for view: NSView? = nil) -> ChromeTheme {
         let app = view?.effectiveAppearance ?? NSApp.effectiveAppearance
-        return app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        return ThemeRegistry.shared.resolvedChrome(dark: app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     }
 
     /// Applies the user's theme choice (system / light / dark) to the whole app.

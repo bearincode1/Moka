@@ -15,6 +15,7 @@ final class AppEnvironment {
 
     private init() {
         settings = ProjectStore.shared.loadSettings()
+        ThemeRegistry.shared.apply(settings: settings)
     }
 
     func update(_ change: (inout AppSettings) -> Void) {
@@ -22,6 +23,7 @@ final class AppEnvironment {
         change(&s)
         guard s != settings else { return }
         settings = s
+        ThemeRegistry.shared.apply(settings: s)
         store.saveSettings(s)
         NotificationCenter.default.post(name: .idemSettingsChanged, object: nil)
     }
