@@ -373,6 +373,8 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     }
 
     private var annotations: [EditorAnnotation] = []
+    /// The annotation views in document order, for tests and for callers that need to inspect them.
+    public var annotationViews: [NSView] { annotations.map(\.view) }
 
     /// Shows `items` under their lines and reserves that space in the text layout, so the code below moves down.
     /// Pass an empty array to clear them. The views must have a width constraint; their height comes from
@@ -392,13 +394,16 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         guard !annotations.isEmpty, storage.length > 0 else { return }
         let inset = editorTextView.textContainerOrigin
         var paths: [NSBezierPath] = []
+        // Several annotations can hang off one line; each one starts below the previous.
+        var nextFree: [Int: CGFloat] = [:]
         for item in annotations.sorted(by: { $0.line < $1.line }) {
             let line = min(max(0, item.line), max(0, lineTable.lineCount - 1))
             let start = min(lineTable.lineStart(line), max(0, storage.length - 1))
             lm.ensureLayout(forCharacterRange: NSRange(location: start, length: 1))
             let fragment = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: start), effectiveRange: nil)
             let height = max(1, item.view.fittingSize.height)
-            let top = fragment.maxY + 4
+            let top = max(fragment.maxY + 4, nextFree[line] ?? 0)
+            nextFree[line] = top + height + 8
             paths.append(NSBezierPath(rect: NSRect(x: 0, y: top, width: tc.size.width, height: height + 8)))
             tc.exclusionPaths = paths
             item.view.frame = NSRect(x: inset.x + 8, y: top + 4 + inset.y, width: item.view.fittingSize.width,

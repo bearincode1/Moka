@@ -100,7 +100,7 @@ final class GutterView: NSView {
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: NSFont.systemFont(ofSize: 13, weight: .bold),
                     .foregroundColor: NSColor.controlAccentColor]
-                ("+" as NSString).draw(at: NSPoint(x: 19, y: y + (h - 15) / 2), withAttributes: attrs)
+                ("+" as NSString).draw(at: NSPoint(x: 4, y: y + (h - 15) / 2), withAttributes: attrs)
             }
             for c in changes where c.kind != .deleted && line >= c.line && line < c.line + c.count {
                 (c.kind == .added ? theme.addedColor : theme.modifiedColor).setFill()
@@ -157,7 +157,7 @@ final class GutterView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard let tv = scrollView?.documentView as? NSTextView else { return }
         let point = convert(event.locationInWindow, from: nil)
-        if editor.onCommentRequested != nil, point.x >= 14, point.x <= 40 {
+        if editor.onCommentRequested != nil, point.x <= 18 {
             let p = tv.convert(event.locationInWindow, from: nil)
             let idx = tv.characterIndexForInsertion(at: NSPoint(x: 0, y: p.y))
             editor.onCommentRequested?(editor.lineTable.line(of: idx))

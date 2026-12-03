@@ -92,6 +92,19 @@ final class ReviewCodeViewTests: XCTestCase {
         XCTAssertEqual(v.composerRange, 2...3)
     }
 
+    func testTwoFindingsOnOneLineStackInsteadOfOverlapping() {
+        let v = view()
+        let second = ReviewFinding(id: "f-second", file: "src/a.php", line: 2, title: "Second", comment: "C",
+                                   rationale: "", nextAction: "", severity: .low, category: .correctness,
+                                   anchored: true)
+        update(v, findings: [finding(line: 2), second])
+        v.layoutSubtreeIfNeeded()
+        let views = v.headEditor.annotationViews
+        XCTAssertEqual(views.count, 2)
+        XCTAssertGreaterThanOrEqual(views[1].frame.minY, views[0].frame.maxY - 0.5,
+                                    "the second card on a line overlaps the first")
+    }
+
     func testTheEditorKeepsItsOwnRendering() {
         let v = view()
         update(v, mode: .sideBySide)
