@@ -70,6 +70,17 @@ public struct ChromeTheme {
 open class ThemedView: NSView {
     public var fill: (ChromeTheme) -> NSColor = { $0.panel } { didSet { needsDisplay = true } }
     public var bottomBorder = false, topBorder = false, rightBorder = false, leftBorder = false
+    /// Rounded corners (islands); 0 draws the plain opaque rectangle.
+    public var cornerRadius: CGFloat = 0 {
+        didSet {
+            guard cornerRadius != oldValue else { return }
+            if cornerRadius > 0 { wantsLayer = true }
+            layer?.cornerRadius = cornerRadius
+            layer?.cornerCurve = .continuous
+            layer?.masksToBounds = cornerRadius > 0
+            needsDisplay = true
+        }
+    }
     public override init(frame frameRect: NSRect) { super.init(frame: frameRect) }
     public convenience init() { self.init(frame: .zero) }
     public required init?(coder: NSCoder) { super.init(coder: coder) }
@@ -86,7 +97,7 @@ open class ThemedView: NSView {
         }
     }
     deinit { if let o = themeObserver { NotificationCenter.default.removeObserver(o) } }
-    open override var isOpaque: Bool { true }
+    open override var isOpaque: Bool { cornerRadius == 0 }
     open override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         fill(t).setFill(); bounds.fill()
@@ -102,7 +113,21 @@ open class ThemedView: NSView {
 /// Split view with New UI 1px dividers.
 public final class ThemedSplitView: NSSplitView {
     public override var dividerColor: NSColor { ChromeTheme.current(for: self).border }
-    public override var dividerThickness: CGFloat { 1 }
+    public override var dividerThickness: CGFloat { islandGap ?? 1 }
+    /// Islands: the divider becomes an empty gap of this width (nil = today's 1px line).
+    public var islandGap: CGFloat? {
+        didSet {
+            guard islandGap != oldValue else { return }
+            // With arranged subviews NSSplitView bakes the divider thickness into its own constraints; changing the
+            // style makes it rebuild them with the new thickness.
+            let style = dividerStyle
+            dividerStyle = style == .thin ? .thick : .thin
+            dividerStyle = style
+            adjustSubviews()
+            needsDisplay = true
+        }
+    }
+    public override func drawDivider(in rect: NSRect) { if islandGap == nil { super.drawDivider(in: rect) } }
     private var themeObserver: NSObjectProtocol?
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

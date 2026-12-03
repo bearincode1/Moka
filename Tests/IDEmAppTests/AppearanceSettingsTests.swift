@@ -135,6 +135,26 @@ final class AppearanceSettingsTests: XCTestCase {
         XCTAssertEqual(try model.editableID(for: copy.id), copy.id)
     }
 
+    func testIslandsOverridesWriteSettings() {
+        let (model, _) = make()
+        XCTAssertEqual(model.islandsMode, .themeDefault)
+        model.islandsMode = .on
+        XCTAssertEqual(settings.islandsOverride, true)
+        model.islandsMode = .off
+        XCTAssertEqual(settings.islandsOverride, false)
+        model.islandsMode = .themeDefault
+        XCTAssertNil(settings.islandsOverride)
+
+        model.cornerRadius = 4
+        model.gap = 2
+        XCTAssertEqual(settings.cornerRadiusOverride, 4)
+        XCTAssertEqual(settings.gapOverride, 2)
+        model.useThemeIslandMetrics()
+        XCTAssertNil(settings.cornerRadiusOverride)
+        XCTAssertNil(settings.gapOverride)
+        XCTAssertEqual(reapplies, 6)
+    }
+
     /// Renders the tab in light and dark; writes PNGs to `IDEM_SNAPSHOT_DIR` when set.
     func testAppearanceSnapshot() throws {
         let (model, store) = make()

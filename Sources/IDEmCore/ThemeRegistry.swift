@@ -86,6 +86,21 @@ public final class ThemeRegistry: @unchecked Sendable {
         return c
     }
 
+    /// Slider ranges for the style overrides (also applied to theme values).
+    public static let cornerRadiusRange = 0.0...16.0
+    public static let gapRange = 0.0...12.0
+
+    /// The style in effect for an appearance: each settings override wins over the active theme's value, field by field.
+    public func resolvedStyle(dark: Bool, settings: AppSettings) -> ThemeStyle {
+        var s = resolvedTheme(dark: dark).style
+        if let v = settings.islandsOverride { s.islands = v }
+        if let v = settings.cornerRadiusOverride { s.cornerRadius = v }
+        if let v = settings.gapOverride { s.gap = v }
+        s.cornerRadius = min(max(s.cornerRadius, Self.cornerRadiusRange.lowerBound), Self.cornerRadiusRange.upperBound)
+        s.gap = min(max(s.gap, Self.gapRange.lowerBound), Self.gapRange.upperBound)
+        return s
+    }
+
     /// Drops cached resolutions and tells observers to redraw.
     public func invalidate() {
         lock.withLock {

@@ -80,6 +80,39 @@ final class AppearanceModel: ObservableObject {
         reapply()
     }
 
+    // MARK: Islands overrides
+
+    enum IslandsMode: String, CaseIterable { case themeDefault, on, off }
+
+    var islandsMode: IslandsMode {
+        get { readSettings().islandsOverride.map { $0 ? .on : .off } ?? .themeDefault }
+        set { changeSettings { $0.islandsOverride = newValue == .themeDefault ? nil : newValue == .on } }
+    }
+
+    /// The style in effect for the current appearance (theme value unless overridden).
+    private var currentStyle: ThemeStyle {
+        let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return registry.resolvedStyle(dark: dark, settings: readSettings())
+    }
+    var cornerRadius: Double {
+        get { currentStyle.cornerRadius }
+        set { changeSettings { $0.cornerRadiusOverride = newValue } }
+    }
+    var gap: Double {
+        get { currentStyle.gap }
+        set { changeSettings { $0.gapOverride = newValue } }
+    }
+    var metricsOverridden: Bool { readSettings().cornerRadiusOverride != nil || readSettings().gapOverride != nil }
+    func useThemeIslandMetrics() {
+        changeSettings { $0.cornerRadiusOverride = nil; $0.gapOverride = nil }
+    }
+
+    private func changeSettings(_ change: (inout AppSettings) -> Void) {
+        objectWillChange.send()
+        writeSettings(change)
+        reapply()
+    }
+
     func kind(of t: Theme) -> Kind {
         guard let user = registry.userThemes.first(where: { $0.id == t.id }) else { return .builtIn }
         return user.source?.hasPrefix(ThemeStore.duplicatePrefix) == true ? .custom : .imported
@@ -194,6 +227,27 @@ struct AppearanceSettingsView: View {
                 }
                 themePicker("Light theme", dark: false, themes: model.lightThemes)
                 themePicker("Dark theme", dark: true, themes: model.darkThemes)
+            }
+            Section("Islands layout") {
+                Picker("Islands", selection: Binding(get: { model.islandsMode }, set: { model.islandsMode = $0 })) {
+                    Text("Theme default").tag(AppearanceModel.IslandsMode.themeDefault)
+                    Text("On").tag(AppearanceModel.IslandsMode.on)
+                    Text("Off").tag(AppearanceModel.IslandsMode.off)
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("Corner radius") {
+                    Slider(value: Binding(get: { model.cornerRadius }, set: { model.cornerRadius = $0.rounded() }),
+                           in: ThemeRegistry.cornerRadiusRange, step: 1)
+                    Text("\(Int(model.cornerRadius)) pt").monospacedDigit().frame(width: 40, alignment: .trailing)
+                }
+                LabeledContent("Gap") {
+                    Slider(value: Binding(get: { model.gap }, set: { model.gap = $0.rounded() }),
+                           in: ThemeRegistry.gapRange, step: 1)
+                    Text("\(Int(model.gap)) pt").monospacedDigit().frame(width: 40, alignment: .trailing)
+                }
+                if model.metricsOverridden {
+                    Button("Use the theme's radius and gap") { model.useThemeIslandMetrics() }
+                }
             }
             Section("Themes") {
                 List(model.themes, selection: $model.selectedID) { t in row(t).tag(t.id) }

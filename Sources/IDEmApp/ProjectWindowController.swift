@@ -82,6 +82,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var keyMonitor: Any?
     var settingsObserver: Any?
     var appearanceObserver: NSKeyValueObservation?
+    var themeObserver: Any?
+    var islandLayout: IslandLayout?
     var lastRunCommand: String?
     var httpWindows: [NSWindow] = []
     var testResultsPanel: TestResultsPanel?
@@ -174,6 +176,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         rightStripe.onToggle = { [weak self] t in self?.toggleTool(t) }
 
         for v in [leftStripe, mainSplit, rightStripe, statusBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        let splitTop = mainSplit.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor)
+        let splitLeading = mainSplit.leadingAnchor.constraint(equalTo: leftStripe.trailingAnchor)
+        let splitTrailing = mainSplit.trailingAnchor.constraint(equalTo: rightStripe.leadingAnchor)
+        let splitBottom = mainSplit.bottomAnchor.constraint(equalTo: statusBar.topAnchor)
         NSLayoutConstraint.activate([
             leftStripe.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
             leftStripe.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -181,14 +187,20 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             rightStripe.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
             rightStripe.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             rightStripe.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-            mainSplit.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
-            mainSplit.leadingAnchor.constraint(equalTo: leftStripe.trailingAnchor),
-            mainSplit.trailingAnchor.constraint(equalTo: rightStripe.leadingAnchor),
-            mainSplit.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            splitTop, splitLeading, splitTrailing, splitBottom,
             statusBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
+
+        islandLayout = IslandLayout(backdrop: content, chrome: [leftStripe, rightStripe, statusBar],
+                                    splits: [mainSplit, rightSplit, editorSplit, conversationReviewSplit],
+                                    toolIslands: [leftDock, rightDock, bottomDock], editorIslands: [editorArea, editorArea2],
+                                    edges: [(splitTop, 1), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1)])
+        applyIslands()
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyIslands() }
+        }
 
         wireEditorArea(editorArea, pane: 0)
         wireEditorArea(editorArea2, pane: 1)
@@ -212,10 +224,21 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.terminalPanel.applyAppearance()
-                self.window?.backgroundColor = ChromeTheme.current().panel
+                self.applyIslands()
                 self.window?.contentView?.needsDisplay = true
             }
         }
+    }
+
+    /// Applies the active theme's islands style (with the Settings overrides) to this window.
+    func applyIslands() {
+        guard let window, let islandLayout else { return }
+        let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let registry = ThemeRegistry.shared
+        let style = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
+        let theme = registry.resolvedTheme(dark: dark)
+        islandLayout.apply(style, theme: theme)
+        window.backgroundColor = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
     }
 
     private var didInitialLayout = false
@@ -966,6 +989,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func settingsChanged() {
         let s = settings
+        applyIslands()
         for ctx in contexts.values {
             for d in ctx.documents { d.allEditors.forEach { $0.apply(settings: s) } }
             ctx.lsp.update(settings: s, disabledPlugins: projectSettings.disabledPlugins)
@@ -1027,6 +1051,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
         if let autoSaveObserver { NotificationCenter.default.removeObserver(autoSaveObserver) }
         let ctxs = Array(contexts.values)
         let db = databasePanel
