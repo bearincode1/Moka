@@ -83,32 +83,67 @@ public struct Finisher {
 
     private func fail(_ m: String) -> Error { SessionManagerError.failed(m) }
 
+    /// Test hook: runs right after everything was staged, before the credential files are unstaged.
+    var afterStageAll: (() async throws -> Void)?
+
     /// Stages and commits all uncommitted changes of the session worktree (no-op when clean).
-    public func commitPending(_ id: UUID, message: String) async throws {
-        let rec = try record(id)
+    /// Fail closed: the agent is stopped first, the credential files IDEm copied in are unstaged, and the staged set is
+    /// verified (no copied path in it, and equal to `expectedFiles`, the list the sheet displayed) before anything is committed.
+    public func commitPending(_ id: UUID, message: String, expectedFiles: [String]? = nil) async throws {
+        var rec = try record(id)
         // Never stage-all in the user's own checkout: that would commit their unrelated work in progress.
         if manager.isInPlace(rec) {
             throw fail("This session works directly in the project. IDEm will not commit for you there: commit your own changes first.")
         }
+        rec = try await stopIfRunning(id)   // before staging: a running agent would change the files under us
+        let copied = manager.copiedFiles(rec)
         let ops = GitOperations(root: rec.worktreePath)
-        guard !(try await pendingPaths(rec)).isEmpty else { return }
-        try await ops.stageAll()
-        // The files IDEm itself copied into the worktree (.env, auth.json ...) are credentials: never commit them,
-        // not even when they are tracked and modified (those stay as unstaged modifications).
-        for p in manager.worktreeCopyFiles { _ = try? await ops.run(["reset", "-q", "--", p]) }
-        let staged = (try? await ops.run(["diff", "--cached", "--name-only"]))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !staged.isEmpty else { return }
+        guard !(try await pendingPaths(rec)).isEmpty else {
+            if let expected = expectedFiles, !expected.isEmpty { throw changedSinceShown(expected, []) }
+            return
+        }
+        func abort(_ error: Error) async -> Error {
+            do { _ = try await ops.run(["reset", "-q"]) }
+            catch { return fail("\(error.localizedDescription)\nNothing was committed, but some files may still be staged: run `git reset` in \(rec.worktreePath).") }
+            return error
+        }
+        do {
+            try await ops.stageAll()
+            try await afterStageAll?()
+            // The credential files IDEm copied into the worktree are never committed.
+            let first = try await stagedPaths(ops)
+            let toUnstage = first.filter { copied.contains($0) }
+            if !toUnstage.isEmpty { try await ops.run(["reset", "-q", "--"] + toUnstage) }
+            let staged = try await stagedPaths(ops)
+            if let leaked = staged.first(where: { copied.contains($0) }) {
+                throw fail("Refusing to commit: credential file \(leaked) is still staged. Nothing was committed.")
+            }
+            if let expected = expectedFiles, Set(expected) != Set(staged) { throw changedSinceShown(expected, staged) }
+            guard !staged.isEmpty else { return }
+        } catch {
+            throw await abort(error)
+        }
         try await ops.commit(message: message)
+    }
+
+    private func changedSinceShown(_ shown: [String], _ staged: [String]) -> Error {
+        let extra = Set(staged).subtracting(shown).sorted(), missing = Set(shown).subtracting(staged).sorted()
+        var parts: [String] = []
+        if !extra.isEmpty { parts.append("new: " + extra.joined(separator: ", ")) }
+        if !missing.isEmpty { parts.append("no longer changed: " + missing.joined(separator: ", ")) }
+        return fail("The files to commit changed since the list was shown (\(parts.joined(separator: "; "))). Nothing was committed: reopen Finish to review the current list.")
+    }
+
+    private func stagedPaths(_ ops: GitOperations) async throws -> [String] {
+        try await ops.run(["diff", "--cached", "--name-only", "-z"]).split(separator: "\0").map(String.init)
     }
 
     /// Paths with uncommitted changes in the session worktree, minus the credential files IDEm copied in.
     /// These are exactly the files `commitPending` would commit.
-    public func pendingPaths(_ rec: AgentSessionRecord) async throws -> [String] { try await pendingPaths(root: rec.worktreePath) }
-
-    func pendingPaths(root: String) async throws -> [String] {
-        let skip = Set(manager.worktreeCopyFiles.map { $0.hasPrefix("./") ? String($0.dropFirst(2)) : $0 })
-        let st = try await GitOperations(root: root).status()
-        return Array(Set(st.map(\.path).filter { !skip.contains($0) })).sorted()
+    public func pendingPaths(_ rec: AgentSessionRecord) async throws -> [String] {
+        let copied = manager.copiedFiles(rec)
+        let st = try await GitOperations(root: rec.worktreePath).status()
+        return Array(Set(st.map(\.path).filter { !copied.contains($0) })).sorted()
     }
 
     /// True when the session's base is a real branch (not a detached SHA), so a PR/MR target exists.
@@ -200,7 +235,9 @@ public struct Finisher {
         let session = GitOperations(root: rec.worktreePath)
         if !(try await pendingPaths(rec)).isEmpty { throw fail("Commit the pending changes before merging.") }
         let main = GitOperations(root: mainWorktree)
-        if !(try await pendingPaths(root: mainWorktree)).isEmpty {
+        // Full status, no credential-name exemptions: a tracked modified .env must block (`reset --hard` would wipe it).
+        // Untracked files are ignored: neither a merge nor `reset --hard` touches them (a colliding one makes git refuse up front).
+        if !(try await main.status()).filter({ !$0.isUntracked }).isEmpty {
             throw fail("The project has uncommitted changes. Commit or stash them before merging.")
         }
         guard let target = await localTargetBranch(rec, main) else {

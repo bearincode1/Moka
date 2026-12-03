@@ -205,15 +205,39 @@ public final class GitRepository: @unchecked Sendable {
 
     // MARK: Copy files
 
+    /// Splits a `worktreeCopyFiles` entry into (directory, last component); nil for entries that are never copied.
+    /// Globs (`*`, `?`) are only recognised in the last path component. Shared by the copy and by `matchesCopyPattern`.
+    static func splitCopyPattern(_ pattern: String) -> (dir: String, last: String)? {
+        var trimmed = pattern.trimmingCharacters(in: .whitespaces)
+        while trimmed.hasPrefix("./") { trimmed.removeFirst(2) }
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.contains("..") else { return nil }
+        let ns = trimmed as NSString
+        let last = ns.lastPathComponent
+        guard !last.isEmpty else { return nil }
+        return (ns.deletingLastPathComponent, last)
+    }
+
+    /// True when `relativePath` is something `copyUntrackedFiles(patterns, ...)` would copy (same glob rules).
+    public static func matchesCopyPattern(_ relativePath: String, patterns: [String]) -> Bool {
+        var path = relativePath
+        while path.hasPrefix("./") { path.removeFirst(2) }
+        let ns = path as NSString
+        let dir = ns.deletingLastPathComponent, name = ns.lastPathComponent
+        for pattern in patterns {
+            guard let (d, last) = splitCopyPattern(pattern), d == dir else { continue }
+            if last.contains("*") || last.contains("?") { if fnmatch(last, name, 0) == 0 { return true } }
+            else if last == name { return true }
+        }
+        return false
+    }
+
+    /// Copies the matching files that exist in the main checkout into `destination`; returns the relative paths copied.
+    /// Never overwrites: a path that already exists there (e.g. a tracked file) is skipped and not returned.
     public func copyUntrackedFiles(_ patterns: [String], to destination: String) throws -> [String] {
         let fm = FileManager.default
         var copied: [String] = []
         for pattern in patterns {
-            let trimmed = pattern.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.contains("..") else { continue }
-            let ns = trimmed as NSString
-            let dirPart = ns.deletingLastPathComponent
-            let last = ns.lastPathComponent
+            guard let (dirPart, last) = Self.splitCopyPattern(pattern) else { continue }
             let srcDir = dirPart.isEmpty ? mainWorktreePath : (mainWorktreePath as NSString).appendingPathComponent(dirPart)
             var names: [String]
             if last.contains("*") || last.contains("?") {
@@ -227,7 +251,7 @@ public final class GitRepository: @unchecked Sendable {
                 guard fm.fileExists(atPath: src, isDirectory: &isDir), !isDir.boolValue, !fm.fileExists(atPath: dst) else { continue }
                 try fm.createDirectory(atPath: (dst as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
                 try fm.copyItem(atPath: src, toPath: dst)
-                copied.append(rel)
+                if !copied.contains(rel) { copied.append(rel) }
             }
         }
         return copied

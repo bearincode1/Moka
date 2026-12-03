@@ -156,6 +156,11 @@ public final class SessionManager {
     /// Credential-like files IDEm copies into new worktrees; Finish never commits them.
     public var worktreeCopyFiles: [String] { projectSettings.worktreeCopyFiles }
 
+    /// The credential files IDEm copied into this session's worktree (exact list; patterns only for old records).
+    func copiedFiles(_ rec: AgentSessionRecord) -> CopiedFileSet {
+        CopiedFileSet(paths: isInPlace(rec) ? (rec.copiedPaths ?? []) : rec.copiedPaths, patterns: projectSettings.worktreeCopyFiles)
+    }
+
     public func isInPlace(_ rec: AgentSessionRecord) -> Bool {
         canonicalPath(rec.worktreePath) == canonicalPath(projectRoot) || rec.branch == rec.baseBranch
     }
@@ -221,8 +226,10 @@ public final class SessionManager {
     }
 
     private func prepareWorktree(_ id: UUID, repo: GitRepository, path: String) async {
-        do { _ = try repo.copyUntrackedFiles(projectSettings.worktreeCopyFiles, to: path) }
-        catch { record(id, .error(text: "Copying files into the worktree failed: \(error.localizedDescription)")) }
+        do {
+            let copied = try repo.copyUntrackedFiles(projectSettings.worktreeCopyFiles, to: path)
+            mutate(id, save: true, touch: false) { $0.copiedPaths = copied }
+        } catch { record(id, .error(text: "Copying files into the worktree failed: \(error.localizedDescription)")) }
         guard let cmd = projectSettings.worktreeSetupCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty else { return }
         do {
             let r = try await runSetupCommand(cmd, in: path)
@@ -553,8 +560,9 @@ public final class SessionManager {
     }
 
     private func dropQueued(_ id: UUID, _ rt: Runtime) {
+        let droppedConnect = rt.queued.contains(where: \.connectOnly)
         rt.queued.removeAll()
-        if !rt.turnActive { resolveResumeWaiters(rt, nil) }
+        if !rt.turnActive || droppedConnect { resolveResumeWaiters(rt, nil) }
         waiting.removeAll { $0 == id }
         if !rt.turnActive, status(id) == .starting { setStatus(id, .idle) }
     }
@@ -697,7 +705,7 @@ public final class SessionManager {
             let revision = rt.reviewRevision
             let next: FileReview
             do { next = try await FileReview.scan(rec, previous: rt.review, turnStart: start,
-                                                         excluding: Set(projectSettings.worktreeCopyFiles)) }
+                                                         excluding: copiedFiles(rec)) }
             catch { record(id, .error(text: "Refreshing review: \(error.localizedDescription)")); return }
             guard !isShutDown, runtimes[id] === rt else { return }
             // Raced by another update three times: this last scan wins instead of leaving the review stale.

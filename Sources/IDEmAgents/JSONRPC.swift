@@ -112,7 +112,7 @@ public final class JSONRPCConnection: @unchecked Sendable {
 
     /// Set once a probe saw the group empty (ESRCH). POSIX never reuses a pgid while the group has a member,
     /// so signalling `-pgid` is safe until the group has been observed empty; after that the id may be reused.
-    private var groupGone = false
+    private(set) var groupGone = false
     /// Test hook: number of signals actually sent to the group.
     private(set) var groupSignalCount = 0
 
@@ -251,6 +251,7 @@ public final class JSONRPCConnection: @unchecked Sendable {
         pending.removeAll()
         let tail = String(decoding: stderrTail, as: UTF8.self)
         lock.unlock()
+        _ = probeGroup()   // latch groupGone as soon as the process ends
         for (_, c) in waiting { c.resume(throwing: JSONRPCError(code: -32000, message: "agent exited")) }
         onExit?(status, tail)
     }

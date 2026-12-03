@@ -131,7 +131,7 @@ struct FileReview: Codable, Equatable {
     /// Use NUL-delimited Git output so tabs, newlines and non-ASCII names retain their identity.
     /// `excluding`: paths IDEm itself copied into the worktree (.env ...): they are not the agent's work and must never be stored.
     static func scan(_ rec: AgentSessionRecord, previous: FileReview, turnStart: [String: String]?,
-                     excluding: Set<String> = []) async throws -> FileReview {
+                     excluding: CopiedFileSet = .none) async throws -> FileReview {
         let root = rec.worktreePath
         let base = try await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: root).trimmingCharacters(in: .whitespacesAndNewlines)
         let diff = try await Shell.output("git", ["diff", "--name-status", "--no-ext-diff", "-z", "-M", base, "--"], cwd: root)
@@ -148,9 +148,9 @@ struct FileReview: Codable, Equatable {
             let path = String(part)
             changes[path] = SessionChange(path: path, oldPath: nil, kind: .added)
         }
-        for p in excluding { changes[p] = nil }
+        changes = changes.filter { !excluding.contains($0.key) }
         var result = previous
-        for p in excluding { result.kept[p] = nil }
+        result.kept = result.kept.filter { !excluding.contains($0.key) }
         result.pending = [:]
         for path in Set(changes.keys).union(previous.kept.keys) where !excluding.contains(path) {
             let value = (try? ReviewSnapshot.read(root: root, path: path)) ?? .init(mode: 0o100644, digest: "U", skip: .unreadable)

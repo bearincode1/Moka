@@ -83,22 +83,6 @@ final class FinalReviewTests: XCTestCase {
         XCTAssertFalse(tracked.contains(".env"))
     }
 
-    func testTrackedModifiedEnvStaysUnstaged() async throws {
-        try "A=1\n".write(toFile: repo + "/.env", atomically: true, encoding: .utf8)
-        _ = try await git(["add", ".env"]); _ = try await git(["commit", "-m", "env"])
-        let m = try manager(); let id = try await m.start(title: "x", prompt: "go", attachments: [], profileID: "fake")
-        try await waitFor("done") { self.rec(m, id)?.status == .doneUnreviewed }
-        let wt = try XCTUnwrap(rec(m, id)).worktreePath
-        try "A=changed-secret\n".write(toFile: wt + "/.env", atomically: true, encoding: .utf8)
-        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
-        try await f.commitPending(id, message: "agent work")
-        let files = try await git(["show", "--name-only", "--format=", "HEAD"], cwd: wt).split(separator: "\n").map(String.init)
-        XCTAssertEqual(files, ["a.php"])
-        XCTAssertEqual(try String(contentsOfFile: wt + "/.env", encoding: .utf8), "A=changed-secret\n")
-        let status = try await git(["status", "--porcelain"], cwd: wt)
-        XCTAssertTrue(status.contains(" M .env"), status)
-    }
-
     func testFinishSheetListsFilesToCommit() async throws {
         _ = NSApplication.shared
         try "SECRET=1\n".write(toFile: repo + "/.env", atomically: true, encoding: .utf8)

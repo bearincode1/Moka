@@ -28,7 +28,9 @@ final class SettingsModel: ObservableObject {
         settings.agentProfiles = list
     }
 
-    func resetProfiles() { settings.agentProfiles = nil }
+    /// Bumped by `resetProfiles` so editors that keep their own text state are recreated.
+    @Published var profilesResetGeneration = 0
+    func resetProfiles() { settings.agentProfiles = nil; profilesResetGeneration += 1 }
 
     /// Launches the agent and runs ACP `initialize` (15 s timeout), then stops it. Returns nil on success, else the error.
     nonisolated static func checkProfile(_ p: AgentProfile) async -> String? {
@@ -240,11 +242,11 @@ struct AgentsSettingsView: View {
             LinesEditor(title: "Arguments (one per line)", initial: ProfileText.formatArgs(p.args)) { v in
                 model.updateProfile(p.id) { $0.args = ProfileText.parseArgs(v) }
             }
-            .id(p.id + "-args")
+            .id("\(p.id)-args-\(model.profilesResetGeneration)")
             LinesEditor(title: "Environment (one KEY=value per line)", initial: ProfileText.formatEnv(p.env)) { v in
                 model.updateProfile(p.id) { $0.env = ProfileText.parseEnv(v) }
             }
-            .id(p.id + "-env")
+            .id("\(p.id)-env-\(model.profilesResetGeneration)")
             HStack {
                 Button(checking.contains(p.id) ? "Checking…" : "Check") { check(p) }
                     .disabled(checking.contains(p.id))

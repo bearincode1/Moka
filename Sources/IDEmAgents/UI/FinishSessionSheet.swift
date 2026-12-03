@@ -252,9 +252,10 @@ public final class FinishSessionSheet: NSObject {
         let msg = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         finishButton.isEnabled = false; cancelButton.isEnabled = false
         let id = sessionID
+        let shown = filesToCommit
         Task {
             do {
-                if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg) }
+                if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg, expectedFiles: shown) }
                 let (state, warnings) = try await finisher.runReporting(id, action, removeWorktree: remove)
                 let done = onFinished
                 let parent = panel.sheetParent
