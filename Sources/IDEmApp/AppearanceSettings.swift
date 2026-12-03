@@ -27,6 +27,7 @@ final class AppearanceModel: ObservableObject {
     private let readSettings: () -> AppSettings
     private let writeSettings: ((inout AppSettings) -> Void) -> Void
     private let reapply: () -> Void
+    var reapplyAction: () -> Void { reapply }
     private var observer: NSObjectProtocol?
 
     /// Every theme, completed (no missing colours), built-ins first.
@@ -179,6 +180,9 @@ struct AppearanceSettingsView: View {
     @ObservedObject var model: AppearanceModel
     @State private var message: String?
     @State private var confirmDelete: Theme?
+    @State private var editing: EditTarget?
+
+    private struct EditTarget: Identifiable { let id: String }
 
     var body: some View {
         Form {
@@ -201,6 +205,17 @@ struct AppearanceSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(item: $editing) { target in
+            if let t = model.registry.theme(id: target.id) {
+                ThemeEditorSheet(theme: t, appearance: model) { editing = nil }
+            } else {
+                VStack(spacing: 12) {
+                    Text("That theme no longer exists.")
+                    Button("Close") { editing = nil }.keyboardShortcut(.defaultAction)
+                }
+                .padding(24)
+            }
+        }
         .confirmationDialog("Delete “\(confirmDelete?.name ?? "")”?", isPresented: Binding(
             get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), presenting: confirmDelete) { t in
             Button("Delete", role: .destructive) { run { try model.delete(id: t.id); return "Deleted \(t.name)." } }
@@ -245,8 +260,12 @@ struct AppearanceSettingsView: View {
             Button("Duplicate") { run { let c = try model.duplicate(id: selected!.id); return "Created \(c.name)." } }
                 .disabled(selected == nil)
             Button("Edit…") {
-                // Task 6 wires the colour editor; until then Edit… only makes the editable copy.
-                run { let id = try model.editableID(for: selected!.id); return id == selected?.id ? nil : "Built-in themes are read-only, so IDEm made an editable copy." }
+                run {
+                    let original = selected!.id
+                    let id = try model.editableID(for: original)
+                    editing = EditTarget(id: id)
+                    return id == original ? nil : "Built-in themes are read-only, so IDEm made an editable copy."
+                }
             }
             .disabled(selected == nil)
             Button("Delete") { confirmDelete = selected }
@@ -269,4 +288,20 @@ struct AppearanceSettingsView: View {
     private func run(_ action: () throws -> String?) {
         do { message = try action() } catch { message = error.localizedDescription }
     }
+}
+
+/// Owns the editor model for one sheet presentation.
+private struct ThemeEditorSheet: View {
+    @StateObject private var model: ThemeEditorModel
+    let onDone: () -> Void
+
+    init(theme: Theme, appearance: AppearanceModel, onDone: @escaping () -> Void) {
+        let reapply = appearance.reapplyAction
+        _model = StateObject(wrappedValue: ThemeEditorModel(
+            theme: theme,
+            store: appearance.store, registry: appearance.registry, reapply: reapply))
+        self.onDone = onDone
+    }
+
+    var body: some View { ThemeEditorView(model: model, onDone: onDone).onDisappear { model.flush() } }
 }
