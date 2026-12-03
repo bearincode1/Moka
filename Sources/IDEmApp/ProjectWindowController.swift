@@ -38,6 +38,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var reviewBannerHeight: NSLayoutConstraint!
     /// The worktree to return to when leaving a review worktree.
     var reviewReturnPath: String?
+    /// The inline base-versus-head diff shown in place of the editor while comparing.
+    var reviewDiffView: FileDiffView?
     let conversationReviewSplit = ThemedSplitView()
     let editorSplit = ThemedSplitView()
     let statusBar = StatusBar()
@@ -161,7 +163,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         reviewBanner.isHidden = true
         reviewBanner.onBack = { [weak self] in self?.leaveReviewWorktree() }
         reviewBanner.onNavigate = { [weak self] direction in self?.reviewPanel?.navigate(direction) }
-        reviewBanner.onCompare = { [weak self] in self?.compareReviewFileWithBase() }
+        reviewBanner.onCompare = { [weak self] in self?.toggleReviewCompare() }
+        reviewBanner.onComment = { [weak self] in self?.addReviewComment() }
         workspace.addSubview(reviewBanner)
         reviewBannerHeight = reviewBanner.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([

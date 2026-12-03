@@ -809,14 +809,30 @@ import IDEmReview
         refreshReviewViews()
     }
 
+    /// Adds a comment of the reviewer's own, anchored to `file` and `line`, ready to post.
+    public func addManualComment(file: String, line: Int, body: String) {
+        guard let stored else { setStatus("This request has no review to comment on yet."); return }
+        let finding = ReviewFinding(id: "manual-" + UUID().uuidString, file: file, line: max(1, line), title: "",
+                                    comment: body, rationale: "", nextAction: "", severity: .info,
+                                    category: .unknown, anchored: true, status: .accepted)
+        try? store.update(key: stored.key) { $0.findings.append(finding) }
+        self.stored = store.review(key: stored.key)
+        if let current = self.stored { storedByKey[current.key] = current }
+        refreshReviewViews()
+        onContextChanged?()
+    }
+
     public func setFindingStatus(_ id: String, _ status: FindingStatus, comment: String?) {
-        guard let stored else { return }
+        guard let stored else { setStatus("No review is loaded for this request."); return }
+        var changed = false
         try? store.update(key: stored.key) { review in
             guard let i = review.findings.firstIndex(where: { $0.id == id }) else { return }
+            changed = true
             review.findings[i].status = status
             review.findings[i].postError = nil
             if let comment { review.findings[i].comment = comment }
         }
+        if !changed { setStatus("That finding is no longer part of this review.") }
         self.stored = store.review(key: stored.key)
         if let current = self.stored { storedByKey[current.key] = current }
         refreshReviewViews()

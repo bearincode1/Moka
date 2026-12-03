@@ -112,7 +112,7 @@ extension ProjectWindowController {
         for editor in doc.allEditors {
             let width = max(300, editor.bounds.width - 40)
             let cards = findings.map { finding -> EditorAnnotation in
-                let card = ReviewInlineCardView(finding: finding, readOnly: panel.isStale, width: width)
+                let card = ReviewInlineCardView(finding: finding, stale: panel.isStale, width: width)
                 card.onStatus = { [weak self] status in
                     self?.reviewPanel?.setFindingStatus(finding.id, status, comment: nil)
                 }
@@ -123,8 +123,10 @@ extension ProjectWindowController {
         }
     }
 
-    /// The side-by-side diff of the active review file against the request's merge base.
-    func compareReviewFileWithBase() {
+    /// The side-by-side diff of the active review file against the request's merge base, shown in the editor area
+    /// instead of a separate window. Calling it again returns to the code.
+    func toggleReviewCompare() {
+        if dismissReviewCompare() { return }
         guard let doc = current.activeDocument, let sha = doc.reviewBaseSHA else { return }
         let root = project.rootPath
         let worktree = canonicalPath(current.path)
@@ -132,9 +134,59 @@ extension ProjectWindowController {
         Task { [weak self] in
             guard let self else { return }
             let base = (try? await Shell.output("git", ["show", "\(sha):\(relative)"], cwd: root)) ?? ""
-            DiffWindow.show(title: doc.name, leftTitle: "base \(String(sha.prefix(8)))", left: base,
-                            rightTitle: "request head", right: doc.text, language: doc.language, settings: settings)
+            let view = FileDiffView(title: doc.name, leftTitle: "base \(String(sha.prefix(8)))", left: base,
+                                    rightTitle: "request head", right: doc.text, language: doc.language,
+                                    settings: self.settings)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            self.workspace.addSubview(view)
+            NSLayoutConstraint.activate([
+                view.leadingAnchor.constraint(equalTo: self.workspace.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: self.workspace.trailingAnchor),
+                view.topAnchor.constraint(equalTo: self.workspace.topAnchor),
+                view.bottomAnchor.constraint(equalTo: self.workspace.bottomAnchor),
+            ])
+            self.editorSplit.isHidden = true
+            self.reviewDiffView = view
+            self.updateReviewBanner()
         }
+    }
+
+    /// Removes the inline compare view. Returns true when one was showing.
+    @discardableResult
+    func dismissReviewCompare() -> Bool {
+        guard let view = reviewDiffView else { return false }
+        view.removeFromSuperview()
+        reviewDiffView = nil
+        editorSplit.isHidden = false
+        updateReviewBanner()
+        return true
+    }
+
+    /// Adds a comment of the reviewer's own on the caret line of the active review file.
+    func addReviewComment() {
+        guard let doc = current.activeDocument, doc.reviewBaseSHA != nil, let panel = reviewPanel else { return }
+        let worktree = canonicalPath(current.path)
+        let relative = doc.path.hasPrefix(worktree + "/") ? String(doc.path.dropFirst(worktree.count + 1)) : doc.path
+        let line = doc.editor.cursorPosition.line + 1
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 140))
+        let text = NSTextView(frame: scroll.bounds)
+        text.isRichText = false
+        text.font = .systemFont(ofSize: 12)
+        text.isVerticallyResizable = true
+        text.autoresizingMask = [.width]
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let alert = NSAlert()
+        alert.messageText = "Comment on \(relative):\(line)"
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "Add")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = text
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let body = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+        panel.addManualComment(file: relative, line: line, body: body)
     }
 
     /// Leaves the review worktree and returns to where the reviewer came from.
@@ -154,6 +206,7 @@ extension ProjectWindowController {
     /// Shows the banner while a review worktree is the active one.
     func updateReviewBanner() {
         guard reviewBannerHeight != nil else { return }
+        if !(codeReviewEnabled && isReviewWorktree(current?.path ?? "")) { dismissReviewCompare() }
         applyReviewAnnotations()
         let reviewing = Self.shouldShowReviewBanner(activeWorktree: current?.path, enabled: codeReviewEnabled,
                                                     projectID: project.id)
@@ -161,7 +214,8 @@ extension ProjectWindowController {
         reviewBannerHeight.constant = reviewing ? 30 : 0
         guard reviewing else { return }
         reviewBanner.update(title: reviewPanel?.reviewContextTitle ?? "Reviewing a request",
-                            subtitle: reviewPanel?.reviewContextSubtitle ?? "")
+                            subtitle: reviewPanel?.reviewContextSubtitle ?? "",
+                            comparing: reviewDiffView != nil)
     }
 }
 
@@ -170,7 +224,7 @@ extension ProjectWindowController {
     var onStatus: ((FindingStatus) -> Void)?
     var onEdit: (() -> Void)?
 
-    init(finding: ReviewFinding, readOnly: Bool, width: CGFloat) {
+    init(finding: ReviewFinding, stale: Bool, width: CGFloat) {
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 10))
         wantsLayer = true
         layer?.cornerRadius = 6
@@ -222,9 +276,14 @@ extension ProjectWindowController {
             b.bezelStyle = .rounded
             b.controlSize = .small
             b.font = .systemFont(ofSize: 11)
-            b.isEnabled = !readOnly && !decided && enabled
+            b.isEnabled = !decided && enabled
             return b
         }
+        let staleNote = NSTextField(wrappingLabelWithString: "Reviewed on an older revision; rerun before posting.")
+        staleNote.font = .systemFont(ofSize: 10)
+        staleNote.textColor = .systemOrange
+        staleNote.preferredMaxLayoutWidth = width - 24
+        staleNote.isHidden = !stale
         let buttons = NSStackView(views: [button("Accept", #selector(accept), enabled: finding.status != .accepted),
                                           button("Edit…", #selector(edit), enabled: true),
                                           button("Reject", #selector(reject), enabled: finding.status != .rejected)])
@@ -237,7 +296,7 @@ extension ProjectWindowController {
         footer.orientation = .horizontal
         footer.spacing = 10
 
-        let stack = NSStackView(views: [header, title, comment, next, footer])
+        let stack = NSStackView(views: [header, title, comment, next, staleNote, footer])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 5
@@ -264,6 +323,8 @@ extension ProjectWindowController {
     var onBack: (() -> Void)?
     var onNavigate: ((ReviewNavigation) -> Void)?
     var onCompare: (() -> Void)?
+    var onComment: (() -> Void)?
+    private let compareButton = NSButton(title: "Compare with base", target: nil, action: nil)
 
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
@@ -289,11 +350,17 @@ extension ProjectWindowController {
         }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        compareButton.target = self
+        compareButton.action = #selector(compare)
+        compareButton.bezelStyle = .rounded
+        compareButton.controlSize = .small
+        compareButton.font = .systemFont(ofSize: 11)
         let row = NSStackView(views: [title, subtitle, spacer,
                                       button("◀ Prev change", #selector(previousChange)),
                                       button("Next change ▶", #selector(nextChange)),
                                       button("Next finding", #selector(nextFinding)),
-                                      button("Compare with base", #selector(compare)),
+                                      button("Comment on this line", #selector(comment)),
+                                      compareButton,
                                       button("Back", #selector(back))])
         row.orientation = .horizontal
         row.spacing = 6
@@ -307,14 +374,16 @@ extension ProjectWindowController {
         ])
     }
 
-    func update(title text: String, subtitle sub: String) {
+    func update(title text: String, subtitle sub: String, comparing: Bool = false) {
         title.stringValue = text
         subtitle.stringValue = sub
+        compareButton.title = comparing ? "Back to code" : "Compare with base"
     }
 
     @objc private func previousChange() { onNavigate?(.previousChange) }
     @objc private func nextChange() { onNavigate?(.nextChange) }
     @objc private func nextFinding() { onNavigate?(.nextFinding) }
     @objc private func compare() { onCompare?() }
+    @objc private func comment() { onComment?() }
     @objc private func back() { onBack?() }
 }

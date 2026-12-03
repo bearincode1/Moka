@@ -54,6 +54,24 @@ final class CodeReviewIntegrationTests: XCTestCase {
         XCTAssertTrue(ProjectWindowController.shouldShowReviewBanner(activeWorktree: root + "/pr-1-abcdef12", enabled: true, projectID: id))
     }
 
+    func testInlineCardButtonsSendTheirStatus() {
+        let finding = ReviewFinding(id: "f1", file: "src/a.php", line: 3, title: "T", comment: "C", rationale: "",
+                                    nextAction: "", severity: .high, category: .security, anchored: true)
+        let card = ReviewInlineCardView(finding: finding, stale: true, width: 420)
+        var received: FindingStatus?
+        card.onStatus = { received = $0 }
+        func buttons(_ view: NSView) -> [NSButton] {
+            (view as? NSButton).map { [$0] } ?? [] + view.subviews.flatMap { buttons($0) }
+        }
+        let all = buttons(card)
+        XCTAssertEqual(all.count, 3, "expected Accept, Edit and Reject")
+        XCTAssertTrue(all.allSatisfy(\.isEnabled), "a stale review must not disable the decisions")
+        all[0].performClick(nil)
+        XCTAssertEqual(received, .accepted)
+        all[2].performClick(nil)
+        XCTAssertEqual(received, .rejected)
+    }
+
     func testReviewAgentDefaultsToTheDefaultAgentProfile() throws {
         var s = AppSettings()
         XCTAssertNil(s.reviewAgentProfileID)

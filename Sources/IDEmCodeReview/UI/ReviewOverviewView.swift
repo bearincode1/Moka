@@ -274,7 +274,7 @@ import IDEmCore
         postButton.title = "Post selected (\(postable))"
         postButton.isEnabled = !busy && !stale && postable > 0
 
-        staleLabel.stringValue = "Reviewed on an older revision. Findings are read-only; run the review again to post."
+        staleLabel.stringValue = "Reviewed on an older revision. You can still decide on findings; rerun the review before posting."
         staleLabel.isHidden = !stale
 
         for (kind, card) in monitorButtons {
@@ -353,9 +353,9 @@ import IDEmCore
     private func updateButtons() {
         let finding = findings.first { $0.id == selectedFindingID }
         let decided = finding?.status == .posted
-        acceptButton.isEnabled = !readOnly && finding != nil && !decided && finding?.status != .accepted
-        editButton.isEnabled = !readOnly && finding != nil && !decided
-        rejectButton.isEnabled = !readOnly && finding != nil && !decided && finding?.status != .rejected
+        acceptButton.isEnabled = finding != nil && !decided && finding?.status != .accepted
+        editButton.isEnabled = finding != nil && !decided
+        rejectButton.isEnabled = finding != nil && !decided && finding?.status != .rejected
     }
 
     // MARK: Presentation helpers
