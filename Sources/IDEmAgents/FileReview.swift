@@ -9,10 +9,19 @@ public struct PendingReviewFile: Equatable, Sendable {
     public let isLastTurn: Bool
     public let change: SessionChange
     public let version: String
+    /// Set for a copied credential file that was committed on the session branch: Finish is blocked until it is removed.
+    public var warning: String?
+}
+
+enum ReviewWarning {
+    static let committedCredential = "Credential file committed (a copy, or an edited copy) — Finish is blocked until it is removed from the branch"
 }
 
 /// A kept (or current) file state. Bytes are stored only for small UTF-8 text; everything else is mode + size + digest.
 struct ReviewSnapshot: Codable, Equatable {
+    /// Everything kept in one review may hold at most this many bytes of file content; beyond it files are stored digest-only.
+    static let maxStoredBytes = 8 << 20
+
     enum Skip: String, Codable { case tooLarge, binary, unreadable }
     /// Files above this are never read: they are listed as pending but not shown or stored.
     static let maxBytes = 1 << 20
@@ -37,6 +46,12 @@ struct ReviewSnapshot: Codable, Equatable {
         size = try c.decodeIfPresent(Int.self, forKey: .size) ?? (bytes?.count ?? 0)
         digest = try c.decodeIfPresent(String.self, forKey: .digest) ?? (mode == 0 ? "" : Data(SHA256.hash(data: bytes ?? Data())).base64EncodedString())
     }
+
+    /// Identity is mode + size + digest (the digest covers the bytes); whether the bytes are stored does not matter.
+    static func == (a: Self, b: Self) -> Bool { a.mode == b.mode && a.size == b.size && a.digest == b.digest }
+
+    /// The same snapshot without its bytes, for a review that is over its aggregate budget.
+    var digestOnly: Self { var s = self; s.bytes = nil; if s.skip == nil, mode != 0, mode != 0o120000 { s.skip = .tooLarge }; return s }
 
     static let missing = Self(mode: 0)
     var version: String { "\(mode):\(digest)" }
@@ -102,8 +117,9 @@ struct ReviewEntry: Codable, Equatable {
     let base: String
     let version: String
     var last: Bool
+    var warning: String?
     var file: PendingReviewFile {
-        PendingReviewFile(isLastTurn: last, change: SessionChange(path: path, oldPath: oldPath, kind: ChangedFile.Kind(rawValue: kind) ?? .other), version: version)
+        PendingReviewFile(isLastTurn: last, change: SessionChange(path: path, oldPath: oldPath, kind: ChangedFile.Kind(rawValue: kind) ?? .other), version: version, warning: warning)
     }
 }
 
@@ -111,8 +127,18 @@ struct FileReview: Codable, Equatable {
     var kept: [String: ReviewSnapshot] = [:]
     var pending: [String: ReviewEntry] = [:]
 
+    var storedBytes: Int { kept.values.reduce(0) { $0 + ($1.bytes?.count ?? 0) } }
+
+    /// Marks a file kept; past the aggregate byte budget only its digest is stored.
+    mutating func keep(_ path: String, _ value: ReviewSnapshot) {
+        let others = storedBytes - (kept[path]?.bytes?.count ?? 0)
+        kept[path] = others + (value.bytes?.count ?? 0) > ReviewSnapshot.maxStoredBytes ? value.digestOnly : value
+    }
+
     /// Use NUL-delimited Git output so tabs, newlines and non-ASCII names retain their identity.
-    static func scan(_ rec: AgentSessionRecord, previous: FileReview, turnStart: [String: String]?) async throws -> FileReview {
+    /// `excluding`: paths IDEm itself copied into the worktree (.env ...): they are not the agent's work and must never be stored.
+    static func scan(_ rec: AgentSessionRecord, previous: FileReview, turnStart: [String: String]?,
+                     excluding: CopiedFileSet = .none) async throws -> FileReview {
         let root = rec.worktreePath
         let base = try await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: root).trimmingCharacters(in: .whitespacesAndNewlines)
         let diff = try await Shell.output("git", ["diff", "--name-status", "--no-ext-diff", "-z", "-M", base, "--"], cwd: root)
@@ -129,9 +155,27 @@ struct FileReview: Codable, Equatable {
             let path = String(part)
             changes[path] = SessionChange(path: path, oldPath: nil, kind: .added)
         }
+        // A copied credential that is in the committed range is not hidden: it is shown as a blocking warning.
+        let committedRange = try await Shell.output("git", ["diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--"], cwd: root)
+        var committedNames = committedRange.split(separator: "\0").map(String.init)
+        // The session branch itself, and every path in its history since the fork (a copy committed and deleted later too): exactly
+        // the set the Finish gate looks at, so the warning shows whenever Finish would block.
+        if let branchBase = try? await Shell.output("git", ["merge-base", rec.baseBranch, "refs/heads/\(rec.branch)"], cwd: root).trimmingCharacters(in: .whitespacesAndNewlines),
+           !branchBase.isEmpty,
+           let objects = try? await Shell.output("git", ["rev-list", "--objects", "\(branchBase)..refs/heads/\(rec.branch)"], cwd: root) {
+            for line in objects.split(separator: "\n") {
+                let parts = line.split(separator: " ", maxSplits: 1)
+                if parts.count == 2 { committedNames.append(String(parts[1])) }
+            }
+        }
+        let committedCredentials = Set(committedNames.filter { excluding.contains($0) })
+        func hidden(_ p: String) -> Bool { excluding.contains(p) && !committedCredentials.contains(p) }
+        for p in committedCredentials where changes[p] == nil { changes[p] = SessionChange(path: p, oldPath: nil, kind: .modified) }
+        changes = changes.filter { !hidden($0.key) }
         var result = previous
+        result.kept = result.kept.filter { !hidden($0.key) }
         result.pending = [:]
-        for path in Set(changes.keys).union(previous.kept.keys) {
+        for path in Set(changes.keys).union(previous.kept.keys) where !hidden(path) {
             let value = (try? ReviewSnapshot.read(root: root, path: path)) ?? .init(mode: 0o100644, digest: "U", skip: .unreadable)
             var change = changes[path] ?? SessionChange(path: path, oldPath: nil, kind: .modified)
             if let kept = previous.kept[path] {
@@ -141,7 +185,8 @@ struct FileReview: Codable, Equatable {
             }
             let version = value.version
             let last = turnStart.map { $0[path] != version } ?? previous.pending[path]?.last ?? false
-            result.pending[path] = ReviewEntry(path: path, oldPath: change.oldPath, kind: change.kind.rawValue, base: base, version: version, last: last)
+            result.pending[path] = ReviewEntry(path: path, oldPath: change.oldPath, kind: change.kind.rawValue, base: base, version: version, last: last,
+                                                warning: committedCredentials.contains(path) ? ReviewWarning.committedCredential : nil)
         }
         return result
     }

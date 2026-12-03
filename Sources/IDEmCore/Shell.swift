@@ -51,6 +51,34 @@ public enum Shell {
         return nil
     }
 
+    /// Like `which`, but also finds Xcode-toolchain tools (e.g. `sourcekit-lsp`) through `xcrun --find`.
+    public static func resolveServer(_ name: String) -> String? {
+        if let p = which(name) { return p }
+        guard name == "sourcekit-lsp" else { return nil }
+        xcrunLock.lock(); defer { xcrunLock.unlock() }
+        do {
+            if let c = xcrunCache[name] { return c }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            p.arguments = ["--find", name]
+            p.environment = environment
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = FileHandle.nullDevice
+            var found: String? = nil
+            if (try? p.run()) != nil {
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                let s = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                if p.terminationStatus == 0, FileManager.default.isExecutableFile(atPath: s) { found = s }
+            }
+            if let found { xcrunCache[name] = found }
+            return found
+        }
+    }
+    private static let xcrunLock = NSLock()
+    nonisolated(unsafe) private static var xcrunCache: [String: String] = [:]
+
     /// Runs `executable` (name or absolute path) with arguments and returns its output.
     @discardableResult
     public static func run(_ executable: String, _ args: [String], cwd: String? = nil,

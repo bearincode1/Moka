@@ -79,7 +79,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let palette = PaletteController()
     let worktreeButton = NSButton(title: "", target: nil, action: nil)
     let projectButton = NSButton(title: "", target: nil, action: nil)
-    let runConfigPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let runConfigPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
 
     // Background machinery
     var watcher: FileWatcher?
@@ -92,6 +92,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var keyMonitor: Any?
     var settingsObserver: Any?
     var appearanceObserver: NSKeyValueObservation?
+    var themeObserver: Any?
+    var islandLayout: IslandLayout?
+    var vibrancy: WindowVibrancy?
     var lastRunCommand: String?
     var httpWindows: [NSWindow] = []
     var testResultsPanel: TestResultsPanel?
@@ -205,6 +208,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         rightStripe.onToggle = { [weak self] t in self?.toggleTool(t) }
 
         for v in [leftStripe, mainSplit, rightStripe, statusBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        let splitTop = mainSplit.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor)
+        let splitLeading = mainSplit.leadingAnchor.constraint(equalTo: leftStripe.trailingAnchor)
+        let splitTrailing = mainSplit.trailingAnchor.constraint(equalTo: rightStripe.leadingAnchor)
+        let splitBottom = mainSplit.bottomAnchor.constraint(equalTo: statusBar.topAnchor)
         NSLayoutConstraint.activate([
             leftStripe.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
             leftStripe.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -212,14 +219,22 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             rightStripe.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
             rightStripe.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             rightStripe.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-            mainSplit.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
-            mainSplit.leadingAnchor.constraint(equalTo: leftStripe.trailingAnchor),
-            mainSplit.trailingAnchor.constraint(equalTo: rightStripe.leadingAnchor),
-            mainSplit.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            splitTop, splitLeading, splitTrailing, splitBottom,
             statusBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
+
+        islandLayout = IslandLayout(backdrop: content, chrome: [leftStripe, rightStripe, statusBar],
+                                    splits: [mainSplit, rightSplit, editorSplit, conversationReviewSplit],
+                                    toolIslands: [leftDock, rightDock, bottomDock], editorIslands: [editorArea, editorArea2],
+                                    edges: [(splitTop, 1), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1)])
+        vibrancy = WindowVibrancy(window: window, content: content,
+                                  translucent: [content, leftStripe, rightStripe, statusBar, leftDock, rightDock, bottomDock])
+        applyIslands()
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyIslands() }
+        }
 
         wireEditorArea(editorArea, pane: 0)
         wireEditorArea(editorArea2, pane: 1)
@@ -243,10 +258,22 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.terminalPanel.applyAppearance()
-                self.window?.backgroundColor = ChromeTheme.current().panel
+                self.applyIslands()
                 self.window?.contentView?.needsDisplay = true
             }
         }
+    }
+
+    /// Applies the active theme's islands style (with the Settings overrides) to this window.
+    func applyIslands() {
+        guard let window, let islandLayout else { return }
+        let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let registry = ThemeRegistry.shared
+        let style = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
+        let theme = registry.resolvedTheme(dark: dark)
+        islandLayout.apply(style, theme: theme)
+        let opaque = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
+        vibrancy?.apply(style, opaqueBackground: opaque)
     }
 
     private var didInitialLayout = false
@@ -290,7 +317,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         switch id.rawValue {
         case "project":
             projectButton.title = project.name
-            projectButton.font = .systemFont(ofSize: 13, weight: .semibold)
+            projectButton.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
             projectButton.image = Self.projectBadge(project.name)
             projectButton.imagePosition = .imageLeading
             projectButton.isBordered = false
@@ -300,7 +327,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             item.view = projectButton
         case "vcs":
             worktreeButton.isBordered = false
-            worktreeButton.font = .systemFont(ofSize: 13)
+            worktreeButton.font = .systemFont(ofSize: UI.Font.base)
             worktreeButton.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)
             worktreeButton.imagePosition = .imageLeading
             worktreeButton.target = self
@@ -311,7 +338,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             runConfigPopup.removeAllItems()
             runConfigPopup.addItems(withTitles: ["Current File", "Test at Cursor", "Tests in File", "All Tests"])
             runConfigPopup.isBordered = false
-            runConfigPopup.font = .systemFont(ofSize: 13)
+            runConfigPopup.font = .systemFont(ofSize: UI.Font.base)
             runConfigPopup.toolTip = "Run configuration"
             item.view = runConfigPopup
         case "run": item.view = toolbarButton("play.fill", "Run (⌃R)", #selector(runSelectedConfiguration(_:)), tint: ChromeTheme.hex(0x5FB865))
@@ -332,9 +359,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let color = ChromeTheme.hex(palette[h % palette.count])
         return NSImage(size: NSSize(width: 20, height: 20), flipped: false) { r in
             color.setFill()
-            NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
+            NSBezierPath(roundedRect: r, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
             let s = NSAttributedString(string: letters.isEmpty ? "P" : letters, attributes: [
-                .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: NSColor.white])
+                .font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .bold), .foregroundColor: NSColor.white])
             let sz = s.size()
             s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2))
             return true
@@ -708,7 +735,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             }
             return databasePanel ?? NSView()
         case .agents:
-            return makeAgentsPanel()?.listPane ?? NSView()
+            let panel = makeAgentsPanel()
+            panel?.refreshExternalInBackground()
+            return panel?.listPane ?? NSView()
         case .debug:
             _ = ensureDebugSession()
             return debugPanel ?? NSView()
@@ -860,8 +889,25 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     // MARK: File system events
 
+    /// Build output that must never drive the UI, whatever the user's excluded-folders list says.
+    static let alwaysIgnoredFolders: Set<String> = [".build", ".swiftpm", "DerivedData", "node_modules", ".gradle", ".idea"]
+
+    /// True when a changed path lies inside an excluded or build-output folder of the worktree.
+    static func isIgnoredChange(_ path: String, root: String, excluded: Set<String>) -> Bool {
+        guard path.hasPrefix(root + "/") else { return false }
+        let rel = String(path.dropFirst(root.count + 1))
+        let comps = rel.split(separator: "/").map(String.init)
+        if comps.dropLast().contains(where: { alwaysIgnoredFolders.contains($0) || excluded.contains($0) }) { return true }
+        if let first = comps.first, comps.count > 1, alwaysIgnoredFolders.contains(first) { return true }
+        // Multi-component excludes such as "var/cache" or "storage/framework".
+        return excluded.contains { $0.contains("/") && (rel == $0 || rel.hasPrefix($0 + "/")) }
+    }
+
     func filesChanged(_ rawPaths: [String]) {
-        let paths = rawPaths.map(canonicalPath)
+        let root = canonicalPath(current.path)
+        let excluded = Set(settings.excludedFolders + projectSettings.excludedFolders)
+        let paths = rawPaths.map(canonicalPath).filter { !Self.isIgnoredChange($0, root: root, excluded: excluded) }
+        guard !paths.isEmpty else { return }
         let relevant = paths.filter { !$0.contains("/.git/") || $0.hasSuffix("/HEAD") || $0.hasSuffix("/index") }
         let gitInternal = paths.contains { $0.contains("/.git/") || $0.contains("/.git") }
         let visible = relevant.filter { !$0.contains("/.git/") }
@@ -966,10 +1012,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             statusBar.problems.stringValue = errors + warnings == 0 ? "" : "⛔ \(errors)  ⚠︎ \(warnings)"
             let st = current.lsp.status(for: d.language)
             switch st {
-            case .running: statusBar.server.title = "● \(serverName(for: d.language))"; statusBar.server.contentTintColor = .systemGreen
+            case .running: statusBar.server.title = "● \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.Status.success
             case .starting: statusBar.server.title = "◌ \(serverName(for: d.language))"; statusBar.server.contentTintColor = .secondaryLabelColor
-            case .notInstalled: statusBar.server.title = "⚠︎ \(serverName(for: d.language)) not installed"; statusBar.server.contentTintColor = .systemOrange
-            case .failed: statusBar.server.title = "✕ \(serverName(for: d.language))"; statusBar.server.contentTintColor = .systemRed
+            case .notInstalled: statusBar.server.title = "⚠︎ \(serverName(for: d.language)) not installed"; statusBar.server.contentTintColor = UI.Status.warning
+            case .failed: statusBar.server.title = "✕ \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.Status.danger
             case .stopped: statusBar.server.title = ""
             }
             statusBar.server.isHidden = statusBar.server.title.isEmpty
@@ -985,6 +1031,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case .php, .blade: return settings.phpServer.executable
         case .python: return settings.pythonServer.executable
         case .javascript, .typescript: return settings.jsServer.executable
+        case .swift: return settings.swiftServer.executable
         default: return ""
         }
     }
@@ -1015,6 +1062,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func settingsChanged() {
         let s = settings
+        applyIslands()
         for ctx in contexts.values {
             for d in ctx.documents { d.allEditors.forEach { $0.apply(settings: s) } }
             ctx.lsp.update(settings: s, disabledPlugins: projectSettings.disabledPlugins)
@@ -1077,6 +1125,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
         if let autoSaveObserver { NotificationCenter.default.removeObserver(autoSaveObserver) }
         let ctxs = Array(contexts.values)
         let db = databasePanel

@@ -47,6 +47,8 @@ public final class SessionManager {
     private struct PendingTurn {
         var text: String
         var attachments: [ContentBlock]
+        /// Resume: only (re)connect the agent, send no prompt. Queued like a turn so `maxConcurrentAgents` bounds live processes.
+        var connectOnly = false
     }
 
     private final class Runtime {
@@ -66,9 +68,11 @@ public final class SessionManager {
         var exited = false
         var rawPermission: [String: Any]?
         var summaryForNextPrompt: String?
+        var resumeWaiters: [CheckedContinuation<Error?, Never>] = []
     }
 
     private let projectRoot: String
+    public var projectRootPath: String { projectRoot }
     private let store: SessionStore
     private var settings: AppSettings
     private let projectSettings: ProjectSettings
@@ -110,10 +114,13 @@ public final class SessionManager {
     /// True while an agent connection for the session is being established (test hook).
     func isConnecting(_ id: UUID) -> Bool { runtimes[id]?.connecting != nil }
 
+    /// True while an agent client is connected for the session (test hook).
+    func isLive(_ id: UUID) -> Bool { runtimes[id]?.client != nil }
+
     public func transcript(_ id: UUID) -> Transcript { runtimes[id]?.transcript ?? Transcript() }
 
     /// Number of prompts waiting behind the running turn (the last that many user items of the transcript).
-    public func queuedCount(_ id: UUID) -> Int { runtimes[id]?.queued.count ?? 0 }
+    public func queuedCount(_ id: UUID) -> Int { runtimes[id]?.queued.filter { !$0.connectOnly }.count ?? 0 }
 
     private var extraProfiles: [AgentProfile] = []
 
@@ -137,6 +144,9 @@ public final class SessionManager {
 
     /// Modes the connected agent offers; empty while not connected.
     public func modes(_ id: UUID) -> [(id: String, name: String)] { runtimes[id]?.client?.modes ?? [] }
+    /// The model / mode the connected agent reports (nil until connected or when it does not report them).
+    public func currentModel(_ id: UUID) -> String? { runtimes[id]?.client?.currentModel }
+    public func currentMode(_ id: UUID) -> String? { runtimes[id]?.client?.currentMode }
 
     /// Switches the agent's mode; a no-op when not connected.
     public func setMode(_ id: UUID, _ modeId: String) async {
@@ -147,18 +157,30 @@ public final class SessionManager {
     // MARK: Start
 
     /// A session that works directly in the project checkout (no worktree of its own, branch == the project's branch).
+    /// Credential-like files IDEm copies into new worktrees; Finish never commits them.
+    public var worktreeCopyFiles: [String] { projectSettings.worktreeCopyFiles }
+
+    /// The credential files IDEm copied into this session's worktree (exact list; patterns only for old records).
+    func copiedFiles(_ rec: AgentSessionRecord) -> CopiedFileSet {
+        // In place nothing was copied, but the user's own .env/auth.json must still stay out of review.json: patterns apply.
+        CopiedFileSet(paths: isInPlace(rec) ? nil : rec.copiedPaths, patterns: projectSettings.worktreeCopyFiles)
+    }
+
     public func isInPlace(_ rec: AgentSessionRecord) -> Bool {
         canonicalPath(rec.worktreePath) == canonicalPath(projectRoot) || rec.branch == rec.baseBranch
     }
 
     public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
-                      isolate: Bool = true) async throws -> UUID {
+                      isolate: Bool = true, inPlaceRoot: String? = nil) async throws -> UUID {
         guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
         guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
         let resolvedTitle = Self.makeTitle(title, prompt: prompt)
-        var base = await GitOperations(root: projectRoot).currentBranch() ?? "HEAD"
+        // Where the agent works when not isolated: the worktree the user is viewing (default: the project root).
+        let root = (!isolate ? inPlaceRoot.map(canonicalPath) : nil) ?? projectRoot
+        guard FileManager.default.fileExists(atPath: root) else { throw SessionManagerError.failed("The worktree \(root) does not exist.") }
+        var base = await GitOperations(root: root).currentBranch() ?? "HEAD"
         if base == "HEAD",
-           let sha = try? await Shell.output("git", ["rev-parse", "HEAD"], cwd: projectRoot) {
+           let sha = try? await Shell.output("git", ["rev-parse", "HEAD"], cwd: root) {
             let t = sha.trimmingCharacters(in: .whitespacesAndNewlines)
             if !t.isEmpty { base = t }
         }
@@ -175,7 +197,7 @@ public final class SessionManager {
                                                   settings: projectSettings)
             worktree = canonicalPath(w.path)
         } else {
-            worktree = projectRoot
+            worktree = root
             branch = base
         }
         guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
@@ -200,6 +222,35 @@ public final class SessionManager {
         return rec.id
     }
 
+    /// Brings a Claude Code CLI session into IDEm: an in-place session (no worktree) on the directory and branch it ran on,
+    /// whose transcript is seeded from `events`. The agent resumes lazily via `session/load` (or the summary prompt when the
+    /// agent cannot load sessions) on the first message or `resume`.
+    public func adoptExternal(_ ext: ExternalSession, events: [TranscriptEvent], profileID: String = "claude") async throws -> UUID {
+        guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
+        if let existing = sessions.first(where: { $0.agentSessionID == ext.id }) { return existing.id }
+        let dir = ext.cwd.isEmpty ? projectRoot : canonicalPath(ext.cwd)
+        guard FileManager.default.fileExists(atPath: dir) else { throw SessionManagerError.failed("The directory \(dir) does not exist.") }
+        var base = await GitOperations(root: dir).currentBranch() ?? "HEAD"
+        if base == "HEAD", let sha = try? await Shell.output("git", ["rev-parse", "HEAD"], cwd: dir) {
+            let t = sha.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { base = t }
+        }
+        guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
+        if let existing = sessions.first(where: { $0.agentSessionID == ext.id }) { return existing.id }
+        var rec = AgentSessionRecord(title: ext.title, profileID: profileID, worktreePath: dir, branch: base, baseBranch: base,
+                                     createdAt: ext.lastActivity, status: .idle, agentSessionID: ext.id)
+        rec.lastActivity = ext.lastActivity
+        let rt = Runtime()
+        runtimes[rec.id] = rt
+        sessions.append(rec)
+        persist()
+        for e in events { rt.transcript.apply(e); store.appendTranscript(e.data(), session: rec.id) }
+        if let i = sessions.firstIndex(where: { $0.id == rec.id }) { sessions[i].lastActivity = ext.lastActivity }
+        persist()
+        changed(rec.id)
+        return rec.id
+    }
+
     private static func makeTitle(_ title: String?, prompt: String) -> String {
         let explicit = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let source = explicit.isEmpty ? prompt : explicit
@@ -209,8 +260,11 @@ public final class SessionManager {
     }
 
     private func prepareWorktree(_ id: UUID, repo: GitRepository, path: String) async {
-        do { _ = try repo.copyUntrackedFiles(projectSettings.worktreeCopyFiles, to: path) }
-        catch { record(id, .error(text: "Copying files into the worktree failed: \(error.localizedDescription)")) }
+        do {
+            let copied = try repo.copyUntrackedFiles(projectSettings.worktreeCopyFiles, to: path)
+            let hashed = await Finisher.hashCopies(copied, root: path)
+            mutate(id, save: true, touch: false) { $0.copiedPaths = copied; $0.copiedBlobs = hashed.blobs; $0.copiedUnhashable = hashed.unhashable }
+        } catch { record(id, .error(text: "Copying files into the worktree failed: \(error.localizedDescription)")) }
         guard let cmd = projectSettings.worktreeSetupCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty else { return }
         do {
             let r = try await runSetupCommand(cmd, in: path)
@@ -259,7 +313,9 @@ public final class SessionManager {
     private func pump() {
         guard !isShutDown else { return }
         let limit = max(1, settings.maxConcurrentAgents)
-        while !waiting.isEmpty, sessions.filter({ isBusy($0.status) }).count < limit {
+        // Connecting (resume) jobs hold a slot too: each one starts an agent process.
+        func occupied() -> Int { sessions.filter { isBusy($0.status) || runtimes[$0.id]?.turnActive == true }.count }
+        while !waiting.isEmpty, occupied() < limit {
             let id = waiting.removeFirst()
             guard let rt = runtimes[id], !rt.turnActive, !rt.queued.isEmpty else { continue }
             launchTurn(id, rt)
@@ -270,14 +326,38 @@ public final class SessionManager {
         var turn = rt.queued.removeFirst()
         rt.turnActive = true
         rt.stopRequested = false
-        setStatus(id, nextStatus(status(id) ?? .idle, .promptSent, hasChanges: false))
+        if !turn.connectOnly { setStatus(id, nextStatus(status(id) ?? .idle, .promptSent, hasChanges: false)) }
         rt.turnTask = Task { [weak self] in
             guard let self else { return }
             await self.runTurn(id, rt, &turn)
         }
     }
 
+    private func resolveResumeWaiters(_ rt: Runtime, _ error: Error?) {
+        let w = rt.resumeWaiters
+        rt.resumeWaiters = []
+        for c in w { c.resume(returning: error) }
+    }
+
+    private func runConnectOnly(_ id: UUID, _ rt: Runtime) async {
+        var failure: Error?
+        if !rt.stopRequested {
+            do {
+                let hadSession = sessions.first { $0.id == id }?.agentSessionID != nil
+                let client = try await ensureClient(id)
+                if hadSession, !client.supportsLoad, let s = rt.summaryForNextPrompt, !isShutDown {
+                    rt.summaryForNextPrompt = nil
+                    rt.queued.append(PendingTurn(text: s, attachments: []))
+                }
+            } catch { failure = error }
+        }
+        resolveResumeWaiters(rt, failure)
+        guard !isShutDown else { return }
+        endTurn(id, rt)
+    }
+
     private func runTurn(_ id: UUID, _ rt: Runtime, _ turn: inout PendingTurn) async {
+        if turn.connectOnly { await runConnectOnly(id, rt); return }
         do {
             if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
             let client = try await ensureClient(id)
@@ -363,6 +443,11 @@ public final class SessionManager {
         client.writeFile = { [weak self] p, _ in self?.fileWritten?(p) }
         client.onRawUpdate = { [weak self, weak rt] raw in
             guard let self, let rt, !rt.replaySuppressed else { return }
+            if raw["sessionUpdate"] as? String == "usage_update", let cost = raw["cost"] as? [String: Any],
+               let amount = (cost["amount"] as? Double) ?? (cost["amount"] as? Int).map(Double.init),
+               (cost["currency"] as? String ?? "USD") == "USD" {
+                self.mutate(id, save: true, touch: false) { $0.costUSD = amount }
+            }
             self.record(id, .update(raw))
         }
         client.onRawPermission = { [weak rt] raw in rt?.rawPermission = raw }
@@ -430,14 +515,16 @@ public final class SessionManager {
         if rec.worktreeRemoved { throw SessionManagerError.failed("This session's worktree was removed; start a new session to continue.") }
         mutate(id, save: true) { $0.interrupted = false }
         if rt.client != nil || rt.turnActive { return }
-        let hadSession = rec.agentSessionID != nil
-        let client = try await ensureClient(id)
-        if hadSession, !client.supportsLoad, let s = rt.summaryForNextPrompt {
-            rt.summaryForNextPrompt = nil
-            rt.queued.append(PendingTurn(text: s, attachments: []))
+        guard !isShutDown else { return }
+        if !rt.queued.contains(where: \.connectOnly) {
+            rt.queued.append(PendingTurn(text: "", attachments: [], connectOnly: true))
             if !waiting.contains(id) { waiting.append(id) }
+        }
+        let failure: Error? = await withCheckedContinuation { (c: CheckedContinuation<Error?, Never>) in
+            rt.resumeWaiters.append(c)
             pump()
         }
+        if let failure { throw failure }
     }
 
     // MARK: Permissions
@@ -513,7 +600,9 @@ public final class SessionManager {
     }
 
     private func dropQueued(_ id: UUID, _ rt: Runtime) {
+        let droppedConnect = rt.queued.contains(where: \.connectOnly)
         rt.queued.removeAll()
+        if !rt.turnActive || droppedConnect { resolveResumeWaiters(rt, nil) }
         waiting.removeAll { $0 == id }
         if !rt.turnActive, status(id) == .starting { setStatus(id, .idle) }
     }
@@ -532,6 +621,7 @@ public final class SessionManager {
             rt.connectingClient = nil
             rt.connecting = nil
             rt.queued.removeAll()
+            resolveResumeWaiters(rt, nil)
         }
         waiting.removeAll()
         for i in sessions.indices where sessions[i].status.isActive {
@@ -641,6 +731,11 @@ public final class SessionManager {
 
     // MARK: Git state
 
+    func artifactPaths(_ id: UUID) -> [String] {
+        guard let review = runtimes[id]?.review else { return [] }
+        return Set(review.pending.keys).union(review.kept.keys).sorted()
+    }
+
     public func pendingFiles(_ id: UUID) -> [PendingReviewFile] {
         guard sessions.first(where: { $0.id == id })?.worktreeRemoved != true else { return [] }
         return runtimes[id]?.review.pending.values.map(\.file).sorted { $0.path < $1.path } ?? []
@@ -654,7 +749,8 @@ public final class SessionManager {
             guard !isShutDown, runtimes[id] === rt else { return }
             let revision = rt.reviewRevision
             let next: FileReview
-            do { next = try await FileReview.scan(rec, previous: rt.review, turnStart: start) }
+            do { next = try await FileReview.scan(rec, previous: rt.review, turnStart: start,
+                                                         excluding: copiedFiles(rec)) }
             catch { record(id, .error(text: "Refreshing review: \(error.localizedDescription)")); return }
             guard !isShutDown, runtimes[id] === rt else { return }
             // Raced by another update three times: this last scan wins instead of leaving the review stale.
@@ -690,7 +786,7 @@ public final class SessionManager {
         var stale = false
         for (path, entry) in rt.review.pending {
             if let value = try? ReviewSnapshot.read(root: rec.worktreePath, path: path), value.version == entry.version {
-                next.kept[path] = value; next.pending[path] = nil
+                next.keep(path, value); next.pending[path] = nil
             } else { stale = true }
         }
         guard runtimes[id] === rt else { return }
@@ -705,7 +801,7 @@ public final class SessionManager {
             await refreshReview(id); return
         }
         var next = rt.review
-        next.kept[file.path] = value
+        next.keep(file.path, value)
         next.pending[file.path] = nil
         applyReview(next, id, rt)
     }
@@ -741,11 +837,39 @@ public final class SessionManager {
         return .text(left: left, right: right)
     }
 
+    /// Where the session branch forked from its base, resolved from the BRANCH ref (never the worktree's HEAD, which the agent can
+    /// move). Throws a readable message when the base or the branch is gone or they share no history (fail closed).
+    func mergeBaseOfBranch(_ rec: AgentSessionRecord, tip: String? = nil) async throws -> String {
+        let cwd = rec.worktreePath
+        let ref = tip ?? "refs/heads/\(rec.branch)"
+        guard let r = try? await Shell.run("git", ["rev-parse", "--verify", "-q", "\(rec.baseBranch)^{commit}"], cwd: cwd), r.succeeded else {
+            throw SessionManagerError.failed("The base '\(rec.baseBranch)' of this session no longer exists, so IDEm cannot tell what the session added. Nothing was pushed or merged.")
+        }
+        guard let b = try? await Shell.run("git", ["rev-parse", "--verify", "-q", ref], cwd: cwd), b.succeeded else {
+            throw SessionManagerError.failed("The session branch '\(rec.branch)' no longer exists. Nothing was pushed or merged.")
+        }
+        guard let m = try? await Shell.run("git", ["merge-base", rec.baseBranch, ref], cwd: cwd), m.succeeded,
+              !m.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SessionManagerError.failed("The session branch '\(rec.branch)' and its base '\(rec.baseBranch)' have no common history. Nothing was pushed or merged.")
+        }
+        return m.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// For display (diff stat): the branch's merge-base, or the worktree HEAD's when the branch ref is not there (e.g. in place).
     func mergeBase(_ rec: AgentSessionRecord) async -> String? {
+        if let b = try? await mergeBaseOfBranch(rec) { return b }
         guard let out = try? await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: rec.worktreePath) else { return nil }
         let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
     }
+
+    /// A line in the session transcript about a Finish decision (never contains secret values).
+    /// Each distinct note is written once per session (a retry or a second check must not repeat it).
+    func recordFinishNote(_ id: UUID, _ text: String) {
+        guard finishNotes.insert("\(id.uuidString) \(text)").inserted else { return }
+        record(id, .error(text: text))
+    }
+    private var finishNotes = Set<String>()
 
     public func refreshDiffStat(_ id: UUID) async {
         guard let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }

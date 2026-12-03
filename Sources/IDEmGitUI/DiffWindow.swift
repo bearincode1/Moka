@@ -40,7 +40,7 @@ import IDEmCore
 /// Shared by standalone Git comparisons and the inline agent review workspace.
 @MainActor public final class FileDiffView: NSView {
     private let leftView = NSTextView(), rightView = NSTextView()
-    private let leftScroll = NSScrollView(), rightScroll = NSScrollView()
+    let leftScroll = NSScrollView(), rightScroll = NSScrollView()
     private var hunkRows: [Range<Int>] = []
     private var rowStarts: [Int] = []
     private var current = -1
@@ -140,12 +140,27 @@ import IDEmCore
             split.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.themeDidChange() }
+        })
         observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: leftScroll.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.sync(from: self!.leftScroll, to: self!.rightScroll) }
         })
         observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: rightScroll.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.sync(from: self!.rightScroll, to: self!.leftScroll) }
         })
+    }
+
+    private var filledKey: [Int] = []
+    /// Redraws with the new theme colours, keeping the scroll position; skipped when this theme is already shown.
+    func themeDidChange() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let key = [ThemeRegistry.shared.generation, dark ? 1 : 0]
+        guard key != filledKey else { return }
+        let origin = leftScroll.contentView.bounds.origin
+        fill(left: sourceLeft, right: sourceRight, settings: settings)
+        leftScroll.contentView.scroll(to: origin); leftScroll.reflectScrolledClipView(leftScroll.contentView)
+        rightScroll.contentView.scroll(to: origin); rightScroll.reflectScrolledClipView(rightScroll.contentView)
     }
 
     private func sync(from: NSScrollView, to: NSScrollView) {
@@ -169,6 +184,7 @@ import IDEmCore
     }
 
     private func fill(left: String, right: String, settings: AppSettings) {
+        filledKey = [ThemeRegistry.shared.generation, effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 1 : 0]
         let a = DiffAligner.splitLines(left), b = DiffAligner.splitLines(right)
         let rows = DiffAligner.rows(old: a, new: b)
         var lt = "", rt = ""

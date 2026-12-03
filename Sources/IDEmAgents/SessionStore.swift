@@ -82,7 +82,12 @@ public final class SessionStore {
     func saveReview(_ review: FileReview, _ id: UUID) throws {
         let url = reviewURL(id)
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(review).write(to: url, options: .atomic)
+        // review.json holds verbatim source of the developer's repo: owner-only, from the moment the file exists.
+        let tmp = url.deletingLastPathComponent().appendingPathComponent("review.json.tmp")
+        guard fm.createFile(atPath: tmp.path, contents: try JSONEncoder().encode(review), attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if rename(tmp.path, url.path) != 0 { try? fm.removeItem(at: tmp); throw CocoaError(.fileWriteUnknown) }
     }
 
     func deleteReview(_ id: UUID) {

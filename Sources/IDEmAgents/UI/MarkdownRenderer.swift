@@ -1,111 +1,414 @@
 import AppKit
+import IDEmCore
+import IDEmSyntax
 
-/// Converts the small Markdown subset agents emit (paragraphs, fenced code, `inline code`, **bold**, - / 1. lists,
-/// # headings) to an attributed string. Blocks are separated by a single "\n" plus paragraph spacing.
+/// Converts the Markdown agents emit to an attributed string: headings, **bold**, *italic*, ~~strike~~, `inline code` (rounded
+/// pill), fenced code blocks (highlighted with IDEmSyntax by fence language), bullet / numbered lists with hanging indents and
+/// nesting, block quotes, links, and file paths / `file:line` as links (scheme `idem-file`, see `fileTarget`).
+/// All colours are dynamic theme colours; blocks are separated by "\n" with paragraph spacing before.
 public enum MarkdownRenderer {
+    public static let fileScheme = "idem-file"
+
+    /// The (path, 1-based line) a link produced by the renderer points to, nil for any other URL.
+    public static func fileTarget(from url: URL) -> (path: String, line: Int)? {
+        guard url.scheme == fileScheme, let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        guard let p = c.queryItems?.first(where: { $0.name == "path" })?.value, !p.isEmpty else { return nil }
+        let line = c.queryItems?.first(where: { $0.name == "line" })?.value.flatMap(Int.init) ?? 1
+        return (p, max(1, line))
+    }
+
+    static func fileURL(path: String, line: Int?) -> URL? {
+        var c = URLComponents()
+        c.scheme = fileScheme
+        c.host = "open"
+        c.queryItems = [URLQueryItem(name: "path", value: path)] + (line.map { [URLQueryItem(name: "line", value: String($0))] } ?? [])
+        return c.url
+    }
+
+    private enum Kind { case paragraph, list, code, heading, quote, table }
+
+    /// Breathing room around inline-code pills without touching the text: kern after the pill's last glyph and after
+    /// the glyph before it (see `RichLayoutManager`, which draws the pill inside that gap).
+    static func spacePills(_ s: NSMutableAttributedString) {
+        var ranges: [NSRange] = []
+        s.enumerateAttribute(.idemPill, in: NSRange(location: 0, length: s.length), options: []) { v, r, _ in if v != nil { ranges.append(r) } }
+        let ns = s.string as NSString
+        let noLeading = CharacterSet(charactersIn: "([{\u{201C}\"")
+        let noTrailing = CharacterSet(charactersIn: ",.;:)]}!?\u{201D}\"")
+        for r in ranges {
+            // Pad only where the pill meets words or spaces, not before closing punctuation or after openers.
+            let next = NSMaxRange(r) < ns.length ? ns.character(at: NSMaxRange(r)) : nil
+            if next.flatMap({ Unicode.Scalar($0) }).map({ noTrailing.contains($0) }) != true {
+                s.addAttribute(.kern, value: pillGap, range: NSRange(location: NSMaxRange(r) - 1, length: 1))
+            }
+            if r.location > 0, s.attribute(.idemPill, at: r.location - 1, effectiveRange: nil) == nil {
+                let prev = Unicode.Scalar(ns.character(at: r.location - 1))
+                if prev.map({ noLeading.contains($0) }) != true {
+                    s.addAttribute(.kern, value: pillGap, range: NSRange(location: r.location - 1, length: 1))
+                }
+            }
+        }
+    }
+    static let pillGap: CGFloat = 6
+
     public static func render(_ md: String, font: NSFont, codeFont: NSFont) -> NSAttributedString {
         let out = NSMutableAttributedString()
-        let codeBG = NSColor.labelColor.withAlphaComponent(0.08)
-        func para(spacing: CGFloat = 6, head: CGFloat = 0, first: CGFloat = 0, tab: CGFloat? = nil) -> NSMutableParagraphStyle {
-            let p = NSMutableParagraphStyle()
-            p.paragraphSpacing = spacing; p.headIndent = head; p.firstLineHeadIndent = first
-            if let tab { p.tabStops = [NSTextTab(textAlignment: .left, location: tab)]; p.defaultTabInterval = tab }
-            return p
-        }
-        func block(_ s: NSAttributedString) {
-            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+        let codeFont = NSFont(descriptor: codeFont.fontDescriptor, size: max(10, font.pointSize - 1)) ?? codeFont
+        var prev: Kind?
+        let r = Renderer(font: font, codeFont: codeFont)
+
+        func block(_ s: NSMutableAttributedString, _ kind: Kind) {
+            guard s.length > 0 else { return }
+            var before: CGFloat = 0
+            if let prev {
+                if prev == .list && kind == .list { before = 4 }
+                else if prev == .code || kind == .code { before = 16 }
+                else if prev == .heading { before = 5 }
+                else if kind == .heading { before = 16 }
+                else { before = 10 }
+            }
+            if out.length > 0 { out.append(NSAttributedString(string: "\n", attributes: [.font: font])) }
+            let ns = s.string as NSString
+            let first = ns.paragraphRange(for: NSRange(location: 0, length: 0))
+            let style = ((s.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+            style.paragraphSpacingBefore = before
+            s.addAttribute(.paragraphStyle, value: style, range: first)
             out.append(s)
+            prev = kind
         }
-        var lines = md.components(separatedBy: "\n")
-        if lines.last == "" { lines.removeLast() }
+
+        var lines = md.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
         var i = 0
         var paragraph: [String] = []
+        // The list item being built (continuation lines extend it).
+        var item: (marker: String, text: String, level: Int)?
+
+        func flushItem() {
+            guard let it = item else { return }
+            block(r.listItem(marker: it.marker, text: it.text, level: it.level), .list)
+            item = nil
+        }
         func flushParagraph() {
             guard !paragraph.isEmpty else { return }
-            let s = inline(paragraph.joined(separator: "\n"), font: font, codeFont: codeFont, codeBG: codeBG)
-            s.addAttribute(.paragraphStyle, value: para(), range: NSRange(location: 0, length: s.length))
-            block(s)
+            block(r.paragraph(paragraph.joined(separator: "\n")), .paragraph)
             paragraph = []
         }
+        func flushAll() { flushParagraph(); flushItem() }
+
         while i < lines.count {
             let line = lines[i]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") {
-                flushParagraph()
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                flushAll()
+                let fence = String(trimmed.prefix(3))
+                let tag = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                 var code: [String] = []
                 i += 1
-                while i < lines.count, !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") { code.append(lines[i]); i += 1 }
-                let s = NSMutableAttributedString(string: code.joined(separator: "\n"), attributes: [
-                    .font: codeFont, .foregroundColor: NSColor.labelColor, .backgroundColor: codeBG,
-                    .paragraphStyle: para(spacing: 8, head: 6, first: 6)])
-                block(s)
+                while i < lines.count, !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(fence) { code.append(lines[i]); i += 1 }
+                block(r.codeBlock(code.joined(separator: "\n"), tag: tag), .code)
             } else if trimmed.isEmpty {
-                flushParagraph()
+                flushAll()
+            } else if trimmed.hasPrefix("#"), let h = heading(trimmed) {
+                flushAll()
+                block(r.heading(h.text, level: h.level), .heading)
+            } else if trimmed.hasPrefix(">") {
+                flushAll()
+                var q: [String] = []
+                while i < lines.count, lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+                    var t = lines[i].trimmingCharacters(in: .whitespaces).dropFirst()
+                    if t.first == " " { t = t.dropFirst() }
+                    q.append(String(t)); i += 1
+                }
+                i -= 1
+                block(r.quote(q.joined(separator: "\n")), .quote)
+            } else if trimmed.hasPrefix("|") {
+                flushAll()
+                var rows: [String] = []
+                while i < lines.count, lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") { rows.append(lines[i].trimmingCharacters(in: .whitespaces)); i += 1 }
+                i -= 1
+                block(r.table(rows), .table)
+            } else if ["---", "***", "___"].contains(trimmed) {
+                flushAll()
             } else if let m = listMarker(line) {
-                flushParagraph()
-                let s = NSMutableAttributedString(string: m.marker + "\t", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
-                s.append(inline(m.text, font: font, codeFont: codeFont, codeBG: codeBG))
-                s.addAttribute(.paragraphStyle, value: para(spacing: 2, head: 22, first: 6, tab: 22), range: NSRange(location: 0, length: s.length))
-                block(s)
-            } else if trimmed.hasPrefix("#") {
-                flushParagraph()
-                let text = trimmed.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
-                let bold = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
-                let s = NSMutableAttributedString(string: text, attributes: [.font: NSFont(descriptor: bold.fontDescriptor, size: font.pointSize + 1) ?? bold,
-                                                                              .foregroundColor: NSColor.labelColor, .paragraphStyle: para()])
-                block(s)
+                flushAll()
+                item = (m.marker, m.text, m.level)
+            } else if item != nil, line.hasPrefix(" ") || line.hasPrefix("\t") {
+                item!.text += "\n" + trimmed
             } else {
+                flushItem()
                 paragraph.append(line)
             }
             i += 1
         }
-        flushParagraph()
+        flushAll()
+        spacePills(out)
         return out
     }
 
-    private static func listMarker(_ line: String) -> (marker: String, text: String)? {
-        let t = line.drop { $0 == " " || $0 == "\t" }
-        if t.hasPrefix("- ") || t.hasPrefix("* ") || t.hasPrefix("• ") { return ("•", String(t.dropFirst(2))) }
+    private static func heading(_ t: String) -> (level: Int, text: String)? {
+        let hashes = t.prefix { $0 == "#" }
+        guard (1...6).contains(hashes.count), t.dropFirst(hashes.count).first == " " else { return nil }
+        return (hashes.count, t.dropFirst(hashes.count).trimmingCharacters(in: .whitespaces))
+    }
+
+    static func listMarker(_ line: String) -> (marker: String, text: String, level: Int)? {
+        var indent = 0
+        var rest = Substring(line)
+        while let c = rest.first, c == " " || c == "\t" { indent += c == "\t" ? 4 : 1; rest = rest.dropFirst() }
+        let level = min(4, indent / 2)
+        if rest.hasPrefix("- ") || rest.hasPrefix("* ") || rest.hasPrefix("+ ") || rest.hasPrefix("• ") {
+            return (["•", "◦", "▪", "▪", "▪"][level], String(rest.dropFirst(2)), level)
+        }
         var digits = ""
-        var rest = Substring(t)
-        while let c = rest.first, c.isASCII, c.isNumber { digits.append(c); rest = rest.dropFirst() }
-        if !digits.isEmpty, digits.count < 4, let d = rest.first, d == "." || d == ")", rest.dropFirst().first == " " {
-            return (digits + ".", String(rest.dropFirst(2)))
+        var r2 = rest
+        while let c = r2.first, c.isASCII, c.isNumber { digits.append(c); r2 = r2.dropFirst() }
+        if !digits.isEmpty, digits.count < 4, let d = r2.first, d == "." || d == ")", r2.dropFirst().first == " " {
+            return (digits + ".", String(r2.dropFirst(2)), level)
         }
         return nil
     }
 
-    private static func inline(_ text: String, font: NSFont, codeFont: NSFont, codeBG: NSColor) -> NSMutableAttributedString {
-        let out = NSMutableAttributedString()
-        let boldFont = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
-        let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
-        let chars = Array(text)
-        var i = 0
-        var buf = ""
-        func flush() { if !buf.isEmpty { out.append(NSAttributedString(string: buf, attributes: base)); buf = "" } }
-        func find(_ token: [Character], from: Int) -> Int? {
-            var j = from
-            while j + token.count <= chars.count {
-                if Array(chars[j..<j + token.count]) == token { return j }
-                j += 1
-            }
-            return nil
+    // MARK: Block builders
+
+    private struct Renderer {
+        let font: NSFont
+        let codeFont: NSFont
+
+        func style(_ f: (NSMutableParagraphStyle) -> Void = { _ in }) -> NSMutableParagraphStyle {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = 3.5
+            p.paragraphSpacing = 0
+            f(p)
+            return p
         }
-        while i < chars.count {
-            if chars[i] == "`", let end = find(["`"], from: i + 1), end > i + 1 {
-                flush()
-                out.append(NSAttributedString(string: String(chars[i + 1..<end]), attributes: [
-                    .font: codeFont, .foregroundColor: NSColor.labelColor, .backgroundColor: codeBG]))
-                i = end + 1
-            } else if chars[i] == "*", i + 1 < chars.count, chars[i + 1] == "*", let end = find(["*", "*"], from: i + 2), end > i + 2 {
-                flush()
-                out.append(NSAttributedString(string: String(chars[i + 2..<end]), attributes: [.font: boldFont, .foregroundColor: NSColor.labelColor]))
-                i = end + 2
-            } else {
-                buf.append(chars[i]); i += 1
-            }
+
+        func paragraph(_ text: String) -> NSMutableAttributedString {
+            let s = inline(text, base: Style())
+            s.addAttribute(.paragraphStyle, value: style(), range: NSRange(location: 0, length: s.length))
+            return s
         }
-        flush()
-        return out
+
+        func heading(_ text: String, level: Int) -> NSMutableAttributedString {
+            let size = font.pointSize + [6, 4, 2, 1, 0, 0][level - 1]
+            var st = Style(); st.bold = true; st.size = size
+            let s = inline(text, base: st)
+            s.addAttribute(.paragraphStyle, value: style(), range: NSRange(location: 0, length: s.length))
+            return s
+        }
+
+        func listItem(marker: String, text: String, level: Int) -> NSMutableAttributedString {
+            let base: CGFloat = 6 + CGFloat(level) * 22
+            let hang: CGFloat = base + 20
+            let s = NSMutableAttributedString(string: marker + "\t", attributes: [.font: font, .foregroundColor: TX.secondary])
+            s.append(inline(text, base: Style()))
+            s.addAttribute(.paragraphStyle, value: style { p in
+                p.firstLineHeadIndent = base; p.headIndent = hang
+                p.tabStops = [NSTextTab(textAlignment: .left, location: hang)]; p.defaultTabInterval = hang
+            }, range: NSRange(location: 0, length: s.length))
+            return s
+        }
+
+        func quote(_ text: String) -> NSMutableAttributedString {
+            var st = Style(); st.color = TX.secondary
+            let s = inline(text, base: st)
+            s.addAttribute(.idemQuote, value: true, range: NSRange(location: 0, length: s.length))
+            s.addAttribute(.paragraphStyle, value: style { $0.firstLineHeadIndent = UI.Space.l; $0.headIndent = UI.Space.l }, range: NSRange(location: 0, length: s.length))
+            return s
+        }
+
+        func table(_ rows: [String]) -> NSMutableAttributedString {
+            let cells = rows.compactMap { row -> [String]? in
+                var parts = row.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+                if parts.first == "" { parts.removeFirst() }
+                if parts.last == "" { parts.removeLast() }
+                return parts.allSatisfy { $0.allSatisfy { "-: ".contains($0) } && !$0.isEmpty } ? nil : parts
+            }
+            let cols = cells.map(\.count).max() ?? 0
+            var widths = [Int](repeating: 0, count: cols)
+            for r in cells { for (i, c) in r.enumerated() { widths[i] = max(widths[i], c.count) } }
+            let lines = cells.map { r in r.enumerated().map { $1.padding(toLength: widths[$0], withPad: " ", startingAt: 0) }.joined(separator: "   ") }
+            return NSMutableAttributedString(string: lines.joined(separator: "\n"), attributes: [
+                .font: codeFont, .foregroundColor: TX.text, .paragraphStyle: style()])
+        }
+
+        func codeBlock(_ code: String, tag: String) -> NSMutableAttributedString {
+            let s = SyntaxPalette.highlight(code.isEmpty ? " " : code, language: SyntaxPalette.language(forFence: tag), font: codeFont)
+            let all = NSRange(location: 0, length: s.length)
+            s.addAttribute(.idemBlock, value: true, range: all)
+            s.addAttribute(.paragraphStyle, value: style { p in
+                p.lineSpacing = 2.5; p.firstLineHeadIndent = 14; p.headIndent = 14; p.tailIndent = -14
+                p.lineBreakMode = .byCharWrapping
+            }, range: all)
+            return s
+        }
+
+        // MARK: Inline
+
+        struct Style {
+            var bold = false, italic = false, strike = false
+            var color: NSColor = TX.text
+            var size: CGFloat?
+            var link: URL?
+        }
+
+        func fontFor(_ st: Style) -> NSFont {
+            var f = st.size.flatMap { NSFont(descriptor: font.fontDescriptor, size: $0) } ?? font
+            if st.bold { f = NSFontManager.shared.convert(f, toHaveTrait: .boldFontMask) }
+            if st.italic { f = NSFontManager.shared.convert(f, toHaveTrait: .italicFontMask) }
+            return f
+        }
+
+        func attrs(_ st: Style) -> [NSAttributedString.Key: Any] {
+            var a: [NSAttributedString.Key: Any] = [.font: fontFor(st), .foregroundColor: st.color]
+            if st.strike { a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if let l = st.link { a[.link] = l }
+            return a
+        }
+
+        func inline(_ text: String, base: Style) -> NSMutableAttributedString {
+            let out = NSMutableAttributedString()
+            let chars = Array(text)
+            var i = 0
+            var buf = ""
+            func flush() {
+                guard !buf.isEmpty else { return }
+                out.append(linkify(buf, base: base))
+                buf = ""
+            }
+            func find(_ token: [Character], from: Int) -> Int? {
+                var j = from
+                while j + token.count <= chars.count {
+                    if chars[j] == "\\" { j += 2; continue }
+                    if Array(chars[j..<j + token.count]) == token { return j }
+                    j += 1
+                }
+                return nil
+            }
+            func isWordChar(_ c: Character?) -> Bool { c.map { $0.isLetter || $0.isNumber } ?? false }
+            while i < chars.count {
+                let c = chars[i]
+                if c == "\\", i + 1 < chars.count, "\\`*_{}[]()#+-.!~|>".contains(chars[i + 1]) {
+                    buf.append(chars[i + 1]); i += 2; continue
+                }
+                if c == "`" {
+                    var n = 1
+                    while i + n < chars.count, chars[i + n] == "`" { n += 1 }
+                    let ticks = [Character](repeating: "`", count: n)
+                    if let end = find(ticks, from: i + n), end > i + n {
+                        flush()
+                        out.append(codeSpan(String(chars[i + n..<end]).trimmingCharacters(in: n > 1 ? .whitespaces : CharacterSet()), base: base))
+                        i = end + n
+                        continue
+                    }
+                }
+                if (c == "*" || c == "_"), i + 1 < chars.count, chars[i + 1] == c {
+                    let tok = [c, c]
+                    if !(c == "_" && isWordChar(i > 0 ? chars[i - 1] : nil)), let end = find(tok, from: i + 2), end > i + 2,
+                       chars[i + 2] != " " {
+                        flush()
+                        var st = base; st.bold = true
+                        out.append(inline(String(chars[i + 2..<end]), base: st))
+                        i = end + 2
+                        continue
+                    }
+                }
+                if c == "~", i + 1 < chars.count, chars[i + 1] == "~", let end = find(["~", "~"], from: i + 2), end > i + 2 {
+                    flush()
+                    var st = base; st.strike = true
+                    out.append(inline(String(chars[i + 2..<end]), base: st))
+                    i = end + 2
+                    continue
+                }
+                if (c == "*" || c == "_"), i + 1 < chars.count, chars[i + 1] != " ", chars[i + 1] != c,
+                   !(c == "_" && isWordChar(i > 0 ? chars[i - 1] : nil)),
+                   let end = find([c], from: i + 1), end > i + 1, chars[end - 1] != " ",
+                   !(c == "_" && isWordChar(end + 1 < chars.count ? chars[end + 1] : nil)) {
+                    flush()
+                    var st = base; st.italic = true
+                    out.append(inline(String(chars[i + 1..<end]), base: st))
+                    i = end + 1
+                    continue
+                }
+                if c == "[", let close = find(["]"], from: i + 1), close + 1 < chars.count, chars[close + 1] == "(",
+                   let paren = find([")"], from: close + 2) {
+                    let label = String(chars[i + 1..<close]), target = String(chars[close + 2..<paren]).trimmingCharacters(in: .whitespaces)
+                    var st = base
+                    if let u = URL(string: target), u.scheme != nil { st.link = u } else if !target.isEmpty { st.link = linkURL(forPath: target) }
+                    if st.link != nil { st.color = TX.accent }
+                    flush()
+                    out.append(inline(label, base: st))
+                    i = paren + 1
+                    continue
+                }
+                buf.append(c); i += 1
+            }
+            flush()
+            return out
+        }
+
+        func codeSpan(_ code: String, base: Style) -> NSAttributedString {
+            var a: [NSAttributedString.Key: Any] = [.font: codeFont, .foregroundColor: base.color, .idemPill: true]
+            if let (path, line) = FilePath.detect(code, strict: false) {
+                a[.link] = MarkdownRenderer.fileURL(path: path, line: line)
+                a[.foregroundColor] = TX.accent
+            } else if let l = base.link { a[.link] = l; a[.foregroundColor] = TX.accent }
+            return NSAttributedString(string: code, attributes: a)
+        }
+
+        func linkURL(forPath p: String) -> URL? {
+            if let (path, line) = FilePath.detect(p, strict: false) { return MarkdownRenderer.fileURL(path: path, line: line) }
+            return MarkdownRenderer.fileURL(path: p, line: nil)
+        }
+
+        /// Plain text with http(s) URLs and file paths turned into accent-coloured links.
+        func linkify(_ text: String, base: Style) -> NSAttributedString {
+            let out = NSMutableAttributedString(string: text, attributes: attrs(base))
+            guard base.link == nil else { return out }
+            let ns = text as NSString
+            for m in FilePath.urlRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                var r = m.range
+                while r.length > 1, ".,;:)".contains(ns.substring(with: NSRange(location: NSMaxRange(r) - 1, length: 1))) { r.length -= 1 }
+                if let u = URL(string: ns.substring(with: r)) {
+                    out.addAttributes([.link: u, .foregroundColor: TX.accent], range: r)
+                }
+            }
+            for m in FilePath.regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                if out.attribute(.link, at: m.range.location, effectiveRange: nil) != nil { continue }
+                let raw = ns.substring(with: m.range(at: 1))
+                guard FilePath.looksLikeFile(raw) else { continue }
+                let line = m.range(at: 2).location != NSNotFound ? Int(ns.substring(with: m.range(at: 2))) : nil
+                let full = m.range(at: 2).location != NSNotFound ? NSRange(location: m.range.location, length: NSMaxRange(m.range(at: 2)) - m.range.location) : m.range(at: 1)
+                out.addAttributes([.link: MarkdownRenderer.fileURL(path: raw, line: line) as Any, .foregroundColor: TX.accent], range: full)
+            }
+            return out
+        }
+    }
+
+    /// File path / `path:line` detection shared by prose and code spans.
+    enum FilePath {
+        static let known: Set<String> = ["swift", "php", "js", "jsx", "ts", "tsx", "mjs", "py", "md", "json", "yml", "yaml", "html", "css", "scss",
+                                         "java", "kt", "go", "rs", "c", "h", "m", "mm", "cpp", "hpp", "sh", "sql", "xml", "gradle", "txt", "toml",
+                                         "rb", "vue", "twig", "lock", "env", "plist", "properties", "cs", "dart", "ini", "cfg", "conf", "log", "csv"]
+        static let regex = try! NSRegularExpression(pattern: #"(?<![\w/.@:-])((?:~?/)?(?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(\d+))?(?![\w/-])"#)
+        static let urlRegex = try! NSRegularExpression(pattern: #"https?://[^\s<>"')\]]+"#)
+
+        static func looksLikeFile(_ s: String) -> Bool {
+            guard !s.hasPrefix("http") else { return false }
+            let ext = (s as NSString).pathExtension.lowercased()
+            if s.contains("/") { return !ext.isEmpty }
+            return known.contains(ext)
+        }
+
+        /// (path, line) when the whole string is a file path with an optional `:line`.
+        static func detect(_ s: String, strict: Bool) -> (String, Int?)? {
+            let ns = s as NSString
+            guard let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
+            let end = m.range(at: 2).location != NSNotFound ? NSMaxRange(m.range(at: 2)) : NSMaxRange(m.range(at: 1))
+            guard m.range.location == 0, end == ns.length else { return nil }
+            let p = ns.substring(with: m.range(at: 1))
+            guard looksLikeFile(p) else { return nil }
+            return (p, m.range(at: 2).location != NSNotFound ? Int(ns.substring(with: m.range(at: 2))) : nil)
+        }
     }
 }

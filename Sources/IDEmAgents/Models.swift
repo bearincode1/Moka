@@ -1,5 +1,6 @@
 import Foundation
 @_exported import IDEmCore
+import IDEmGit
 
 public enum SessionStatus: String, Codable, Sendable {
     case starting, working, needsApproval, needsInput, idle, doneUnreviewed, done, failed
@@ -35,9 +36,18 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var reviewed: Bool
     public var interrupted: Bool
     public var diffStat: DiffStat?
+    /// Spend reported by the agent (`usage_update` cost, USD); nil when the agent reports none.
+    public var costUSD: Double?
     /// Set once the worktree was removed after finishing (the record stays as history). Optional so older stores decode.
     var worktreeGone: Bool?
     public var worktreeRemoved: Bool { worktreeGone ?? false }
+    /// Relative paths IDEm copied into the worktree at setup (.env, auth.json ...): the developer's real credentials.
+    /// nil on records from before this was stored: fall back to the `worktreeCopyFiles` patterns.
+    var copiedPaths: [String]?
+    /// Git blob ids of the copied credential files (non-empty ones). nil on older records: derived from the project root.
+    var copiedBlobs: [String]?
+    /// Copied files whose content could not be hashed (e.g. a required filter is missing): checked by path name and secret values only.
+    var copiedUnhashable: [String]?
 
     public init(id: UUID = UUID(), title: String, profileID: String, worktreePath: String, branch: String,
                 baseBranch: String, createdAt: Date = Date(),
@@ -69,5 +79,18 @@ public enum BranchNaming {
         var n = 2
         while existing.contains("\(base)-\(n)") { n += 1 }
         return "\(base)-\(n)"
+    }
+}
+
+/// The credential files IDEm copied into one session worktree: they are never reviewed, committed or counted as pending.
+public struct CopiedFileSet: Sendable {
+    var paths: [String]?
+    var patterns: [String]
+    public static let none = CopiedFileSet(paths: [], patterns: [])
+    public func contains(_ path: String) -> Bool {
+        var p = path
+        while p.hasPrefix("./") { p.removeFirst(2) }
+        if let paths { return paths.contains(p) }
+        return GitRepository.matchesCopyPattern(p, patterns: patterns)
     }
 }

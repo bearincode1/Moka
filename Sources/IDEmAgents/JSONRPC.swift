@@ -110,7 +110,32 @@ public final class JSONRPCConnection: @unchecked Sendable {
         }
     }
 
-    deinit { if kill(-pid, 0) == 0 { kill(-pid, SIGKILL) } }
+    /// Set once a probe saw the group empty (ESRCH). POSIX never reuses a pgid while the group has a member,
+    /// so signalling `-pgid` is safe until the group has been observed empty; after that the id may be reused.
+    private(set) var groupGone = false
+    /// Test hook: number of signals actually sent to the group.
+    private(set) var groupSignalCount = 0
+
+    /// Signals the process group unless it was already observed empty. Returns true if a signal was sent.
+    @discardableResult
+    func signalGroup(_ sig: Int32) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if groupGone { return false }
+        if kill(-pid, 0) != 0 && errno == ESRCH { groupGone = true; return false }
+        groupSignalCount += 1
+        kill(-pid, sig)
+        return true
+    }
+
+    /// Test hook: probes the group, latching `groupGone` on ESRCH. Returns true while the group still exists.
+    func probeGroup() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if groupGone { return false }
+        if kill(-pid, 0) != 0 && errno == ESRCH { groupGone = true; return false }
+        return true
+    }
+
+    deinit { signalGroup(SIGKILL) }
 
     // MARK: Public API
 
@@ -145,12 +170,8 @@ public final class JSONRPCConnection: @unchecked Sendable {
     }
 
     public func terminate() {
-        let pgid = pid
-        guard kill(-pgid, 0) == 0 else { return }  // group already gone: pid may have been reused
-        kill(-pgid, SIGTERM)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
-            if kill(-pgid, 0) == 0 { kill(-pgid, SIGKILL) }
-        }
+        signalGroup(SIGTERM)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in self?.signalGroup(SIGKILL) }
         writeQueue.async { [stdinHandle] in try? stdinHandle.close() }
     }
 
@@ -230,6 +251,7 @@ public final class JSONRPCConnection: @unchecked Sendable {
         pending.removeAll()
         let tail = String(decoding: stderrTail, as: UTF8.self)
         lock.unlock()
+        _ = probeGroup()   // latch groupGone as soon as the process ends
         for (_, c) in waiting { c.resume(throwing: JSONRPCError(code: -32000, message: "agent exited")) }
         onExit?(status, tail)
     }

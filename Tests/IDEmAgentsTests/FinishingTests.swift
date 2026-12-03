@@ -86,13 +86,6 @@ final class FinishingTests: XCTestCase {
 
     private func rec(_ m: SessionManager, _ id: UUID) -> AgentSessionRecord? { m.sessions.first { $0.id == id } }
 
-    func testChangedFilesIncludeUntracked() async throws {
-        let m = try manager(); let id = try await session(m)
-        let files = await SessionChanges.files(for: try XCTUnwrap(rec(m, id)))
-        XCTAssertEqual(files.map(\.path), ["a.php"])
-        XCTAssertEqual(files.first?.kind, .added)
-    }
-
     func testShortReviewStartsAtTop() async throws {
         _ = NSApplication.shared
         let m = try manager(); let id = try await session(m)
@@ -119,6 +112,17 @@ final class FinishingTests: XCTestCase {
             view.cacheDisplay(in: view.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         }
+    }
+
+    func testFilesAndInfoDoNotAcceptChanges() async throws {
+        let m = try manager(); let id = try await session(m)
+        let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+        let file = try XCTUnwrap(view.files.first)
+        view.selectTab(.files); view.selectTab(.info)
+        XCTAssertEqual(m.pendingFiles(id), [file])
+        await view.keep(file)
+        XCTAssertEqual(m.artifactPaths(id), [file.path])
+        XCTAssertTrue(m.pendingFiles(id).isEmpty)
     }
 
     func testReviewKeepsOnlyOnExplicitAction() async throws {

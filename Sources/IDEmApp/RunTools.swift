@@ -23,6 +23,8 @@ extension ProjectWindowController {
         case .javascript: cmd = "node \(rel)"
         case .typescript: cmd = "npx tsx \(rel)"
         case .shell: cmd = "sh \(rel)"
+        case .swift:
+            cmd = FileManager.default.fileExists(atPath: current.path + "/Package.swift") ? "swift run" : "swift \(rel)"
         case .html: NSWorkspace.shared.open(URL(fileURLWithPath: doc.path)); cmd = nil
         default: cmd = nil
         }
@@ -53,6 +55,8 @@ extension ProjectWindowController {
             runTestsWithResults(file: nil, filter: nil, python: false)
         } else if Shell.which("pytest") != nil, fm.fileExists(atPath: root + "/pyproject.toml") || fm.fileExists(atPath: root + "/pytest.ini") || fm.fileExists(atPath: root + "/tests") {
             runTestsWithResults(file: nil, filter: nil, python: true)
+        } else if fm.fileExists(atPath: root + "/Package.swift") {
+            runInTerminal("swift test", label: "swift test")
         } else if fm.fileExists(atPath: root + "/package.json") {
             runInTerminal("npm test", label: "npm test")
         } else { NSSound.beep() }
@@ -78,6 +82,11 @@ extension ProjectWindowController {
                 let runner = FileManager.default.fileExists(atPath: root + "/yarn.lock") ? "yarn" :
                     (FileManager.default.fileExists(atPath: root + "/pnpm-lock.yaml") ? "pnpm" : "npm run")
                 for k in scripts.keys.sorted() { add("\(runner) \(k)", (scripts[k] as? String) ?? "package.json script", "\(runner) \(k)") }
+            }
+            if FileManager.default.fileExists(atPath: root + "/Package.swift") {
+                add("swift build", "SwiftPM", "swift build", icon: "hammer")
+                add("swift test", "SwiftPM", "swift test", icon: "checkmark.diamond")
+                add("swift run", "SwiftPM", "swift run")
             }
             add("composer install", "Composer", "composer install", icon: "shippingbox")
             add("composer update", "Composer", "composer update", icon: "shippingbox")

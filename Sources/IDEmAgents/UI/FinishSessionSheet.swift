@@ -18,21 +18,36 @@ public final class FinishSessionSheet: NSObject {
     private var userChose = false
     private var removeTouched = false
     private let panel: NSPanel
-    private let requestRadio = NSButton(radioButtonWithTitle: "Push & open pull/merge request", target: nil, action: nil)
-    private let mergeRadio = NSButton(radioButtonWithTitle: "Merge locally", target: nil, action: nil)
-    private let discardRadio = NSButton(radioButtonWithTitle: "Discard (delete worktree and branch)", target: nil, action: nil)
-    private let strategyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let requestRadio = FlatToggleButton(title: "Push & open pull/merge request", radio: true, target: nil, action: nil)
+    private let mergeRadio = FlatToggleButton(title: "Merge locally", radio: true, target: nil, action: nil)
+    private let discardRadio = FlatToggleButton(title: "Discard (delete worktree and branch)", radio: true, target: nil, action: nil)
+    private let strategyPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
     private let titleField = NSTextField()
     private let bodyView = NSTextView()
     private let commitField = NSTextField()
     private let commitLabel = NSTextField(labelWithString: "Commit message (uncommitted changes will be committed)")
-    private let removeCheck = NSButton(checkboxWithTitle: "Remove worktree afterwards", target: nil, action: nil)
+    private let removeCheck = FlatToggleButton(title: "Remove worktree afterwards", target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: "")
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private let finishButton: FlatButton
     private let cancelButton: FlatButton
     public private(set) var hasUncommitted = false
+    /// Files Finish will commit (uncommitted changes minus the credential files IDEm copied in); shown before it acts.
+    public private(set) var filesToCommit: [String] = []
+    private let filesLabel = NSTextField(wrappingLabelWithString: "")
+    var filesListText: String { filesLabel.isHidden ? "" : filesLabel.stringValue }
+
+    static func filesText(_ files: [String], limit: Int = 12) -> String {
+        guard !files.isEmpty else { return "" }
+        let shown = files.prefix(limit).map { "  " + $0 }.joined(separator: "\n")
+        let more = files.count > limit ? "\n  … and \(files.count - limit) more" : ""
+        return "Files that will be committed (\(files.count)):\n" + shown + more + "\nCopied credential files such as .env are never committed."
+    }
     public private(set) var requestAvailable = true
+    /// Set when a copied credential file could not be fingerprinted (shown under the target note).
+    public private(set) var unhashableWarning = ""
+    /// Findings the user confirmed for this Finish attempt; any other finding asks again.
+    private var confirmed = Set<SecretValueFinding>()
 
     public init(manager: SessionManager, sessionID: UUID, mainWorktree: String, backend: ReviewBackend? = nil,
                 defaultAction: String = "mr") {
@@ -56,6 +71,7 @@ public final class FinishSessionSheet: NSObject {
     var selectedOption: Option? { discardRadio.state == .on ? .discard : (mergeRadio.state == .on ? .merge : (requestRadio.state == .on ? .request : nil)) }
     var requestOptionEnabled: Bool { requestRadio.isEnabled }
     var finishEnabled: Bool { finishButton.isEnabled }
+    var finishKeyEquivalent: String { finishButton.keyEquivalent }
 
     // MARK: Pure helpers
 
@@ -104,23 +120,27 @@ public final class FinishSessionSheet: NSObject {
         for s in MergeStrategy.allCases { strategyPopup.addItem(withTitle: s.title) }
         strategyPopup.target = self; strategyPopup.action = #selector(optionChanged)
         titleField.placeholderString = "Title"
-        bodyView.isRichText = false; bodyView.font = .systemFont(ofSize: 12); bodyView.textColor = .labelColor
+        bodyView.isRichText = false; bodyView.font = .systemFont(ofSize: UI.Font.body); bodyView.textColor = .labelColor
         bodyView.isVerticallyResizable = true; bodyView.autoresizingMask = [.width]; bodyView.textContainerInset = NSSize(width: 4, height: 4)
-        let bodyScroll = NSScrollView(); bodyScroll.documentView = bodyView; bodyScroll.hasVerticalScroller = true
-        bodyScroll.borderType = .bezelBorder
+        let bodyScroll = FlatScrollView(); bodyScroll.documentView = bodyView; bodyScroll.hasVerticalScroller = true
+        bodyScroll.borderType = .noBorder
+        bodyView.drawsBackground = false
         bodyScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
-        commitLabel.font = .systemFont(ofSize: 11); commitLabel.textColor = .secondaryLabelColor
-        note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
-        errorLabel.font = .systemFont(ofSize: 12); errorLabel.textColor = .systemRed
+        commitLabel.font = .systemFont(ofSize: UI.Font.caption); commitLabel.textColor = .secondaryLabelColor
+        filesLabel.font = .systemFont(ofSize: UI.Font.caption); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
+        filesLabel.isSelectable = true
+        note.font = .systemFont(ofSize: UI.Font.caption); note.textColor = .secondaryLabelColor
+        errorLabel.font = .systemFont(ofSize: UI.Font.body); errorLabel.textColor = UI.Status.danger
         errorLabel.isSelectable = true
         removeCheck.target = self; removeCheck.action = #selector(removeToggled)
         finishButton.target = self; finishButton.action = #selector(finishTapped)
         cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
-        finishButton.keyEquivalent = "\r"; cancelButton.keyEquivalent = "\u{1b}"
+        // No default button: Return in the title field must not push and open a pull request.
+        cancelButton.keyEquivalent = "\u{1b}"
 
         let buttons = NSStackView(views: [NSView(), cancelButton, finishButton]); buttons.orientation = .horizontal; buttons.spacing = 8
         let strategyRow = NSStackView(views: [mergeRadio, strategyPopup]); strategyRow.orientation = .horizontal; strategyRow.spacing = 8
-        let stack = NSStackView(views: [heading, commitLabel, commitField, requestRadio, titleField, bodyScroll, note,
+        let stack = NSStackView(views: [heading, commitLabel, commitField, filesLabel, requestRadio, titleField, bodyScroll, note,
                                         strategyRow, discardRadio, removeCheck, errorLabel, buttons])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
         stack.setCustomSpacing(14, after: commitField); stack.setCustomSpacing(14, after: note)
@@ -137,6 +157,7 @@ public final class FinishSessionSheet: NSObject {
             buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
             errorLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
             note.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            filesLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
     }
 
@@ -161,8 +182,11 @@ public final class FinishSessionSheet: NSObject {
         }
         applyOption(resetRemove: true)
         Task {
-            let dirty = !((try? await GitOperations(root: rec.worktreePath).status()) ?? []).isEmpty
-            hasUncommitted = dirty && !inPlace
+            let files = (try? await finisher.pendingPaths(rec)) ?? []
+            filesToCommit = inPlace ? [] : files
+            hasUncommitted = !files.isEmpty && !inPlace
+            filesLabel.stringValue = Self.filesText(filesToCommit)
+            filesLabel.isHidden = filesToCommit.isEmpty
             requestAvailable = await finisher.baseIsBranch(rec)
             commitLabel.isHidden = !hasUncommitted; commitField.isHidden = !hasUncommitted
             if !requestAvailable {
@@ -176,6 +200,13 @@ public final class FinishSessionSheet: NSObject {
             if inPlace {
                 requestRadio.isEnabled = false
                 note.stringValue = "This session works directly on '\(rec.branch)' in your project: there is no separate branch to merge or open a pull/merge request from, and IDEm never commits your own changes. Commit and push them yourself; here you can only discard the session record."
+            }
+            if !inPlace {
+                let unhashable = await finisher.unhashableCopies(rec)
+                if !unhashable.isEmpty {
+                    unhashableWarning = "Couldn't fingerprint: \(unhashable.joined(separator: ", ")) — only the file-name and secret-value checks apply to \(unhashable.count == 1 ? "it" : "them")."
+                    note.stringValue += "\n" + unhashableWarning
+                }
             }
             applyOption(resetRemove: !removeTouched)
         }
@@ -233,10 +264,11 @@ public final class FinishSessionSheet: NSObject {
         let msg = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         finishButton.isEnabled = false; cancelButton.isEnabled = false
         let id = sessionID
+        let shown = filesToCommit
         Task {
             do {
-                if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg) }
-                let (state, warnings) = try await finisher.runReporting(id, action, removeWorktree: remove)
+                if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg, expectedFiles: shown, confirmed: confirmed) }
+                let (state, warnings) = try await finisher.runReporting(id, action, removeWorktree: remove, confirmed: confirmed)
                 let done = onFinished
                 let parent = panel.sheetParent
                 close()
@@ -250,11 +282,41 @@ public final class FinishSessionSheet: NSObject {
             } catch {
                 errorLabel.stringValue = error.localizedDescription
                 finishButton.isEnabled = true; cancelButton.isEnabled = true
+                if let secret = error as? SecretValueError { confirmSecretOverride(secret, action) } else { confirmed = [] }
             }
         }
     }
 
+    /// Secret values were found in what would be published: the alert lists ALL of them; Cancel is the default. "Publish anyway"
+    /// confirms exactly these findings for this attempt; a different one found by a later check asks again.
+    private func confirmSecretOverride(_ error: SecretValueError, _ action: FinishAction) {
+        let a = NSAlert()
+        a.messageText = "A secret value was found"
+        a.alertStyle = .critical
+        if error.findings.count > 4 {
+            a.informativeText = "This \(error.operation) contains \(error.findings.count) secret values from your credential files. Publish anyway?"
+            let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 130))
+            text.string = error.findingLines.joined(separator: "\n")
+            text.isEditable = false; text.font = .systemFont(ofSize: UI.Font.caption)
+            let scroll = NSScrollView(frame: text.frame)
+            scroll.documentView = text; scroll.hasVerticalScroller = true; scroll.borderType = .noBorder
+            a.accessoryView = scroll
+        } else {
+            a.informativeText = error.confirmationText
+        }
+        a.addButton(withTitle: "Cancel")           // first button: the default
+        a.addButton(withTitle: "Publish anyway")
+        a.beginSheetModal(for: panel) { [weak self] r in
+            guard let self else { return }
+            if r == .alertSecondButtonReturn { self.confirmed.formUnion(error.findings); self.execute(action) }
+            else { self.confirmed = [] }
+        }
+    }
+
     private func isDiscard(_ a: FinishAction) -> Bool { if case .discard = a { return true } else { return false } }
+
+    /// The sheet's content view, for snapshot tests.
+    var snapshotView: NSView { panel.contentView! }
 
     public func present(in window: NSWindow) {
         Self.presented.append(self)

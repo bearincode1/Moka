@@ -12,15 +12,15 @@ struct ResultLine {
 
 /// Bottom "Find" tool window: query field (for find in project) + grouped results.
 @MainActor
-final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
+final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
     var onOpen: ((String, Int, Int, Int) -> Void)?
     var onClose: (() -> Void)?
     var onSearch: ((String, Bool, Bool) -> Void)?
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let search = NSSearchField()
-    private let caseBox = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
-    private let regexBox = NSButton(checkboxWithTitle: ".*", target: nil, action: nil)
+    private let caseBox = FlatToggleButton(title: "Aa", target: nil, action: nil)
+    private let regexBox = FlatToggleButton(title: ".*", target: nil, action: nil)
     private let outline = NSOutlineView()
     private var root = ""
     private var groups: [(path: String, lines: [ResultLine])] = []
@@ -31,9 +31,9 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        titleLabel.font = .systemFont(ofSize: 12)
-        titleLabel.textColor = .secondaryLabelColor
-        titleLabel.textColor = .secondaryLabelColor
+        fill = { $0.editor }
+        titleLabel.font = UI.Font.body()
+        titleLabel.textColor = UI.dynamic { $0.secondaryText }
         search.placeholderString = "Find in project"
         search.delegate = self
         search.sendsWholeSearchString = true
@@ -48,7 +48,7 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         outline.addTableColumn(col)
         outline.outlineTableColumn = col
         outline.headerView = nil
-        outline.rowHeight = 24
+        outline.rowHeight = UI.Control.row
         outline.style = .plain
         outline.backgroundColor = .clear
         outline.indentationPerLevel = 14
@@ -59,6 +59,7 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         let scroll = NSScrollView()
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
         let sep = NSBox(); sep.boxType = .separator
 
         for v in [titleLabel, search, caseBox, regexBox, close, scroll, sep] as [NSView] {
@@ -154,9 +155,9 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             let p = groups[g.index].path
             let rel = p.hasPrefix(root + "/") ? String(p.dropFirst(root.count + 1)) : p
             let s = NSMutableAttributedString(string: (rel as NSString).lastPathComponent,
-                                              attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)])
+                                              attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: .medium)])
             s.append(NSAttributedString(string: "  \((rel as NSString).deletingLastPathComponent)  (\(groups[g.index].lines.count))",
-                                        attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+                                        attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: NSColor.secondaryLabelColor]))
             tf.attributedStringValue = s
         } else if let l = item as? Line {
             let r = groups[l.g].lines[l.i]
@@ -164,7 +165,7 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             let lead = (r.text as NSString).length - (trimmed as NSString).length
             let s = NSMutableAttributedString(string: "\(r.line + 1)  ", attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor])
-            let body = NSMutableAttributedString(string: String(trimmed.prefix(300)), attributes: [.font: NSFont(name: "JetBrainsMono-Regular", size: 12) ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)])
+            let body = NSMutableAttributedString(string: String(trimmed.prefix(300)), attributes: [.font: NSFont(name: "JetBrainsMono-Regular", size: 12) ?? NSFont.monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)])
             let hl = NSRange(location: r.column - lead, length: r.length)
             if hl.location >= 0, NSMaxRange(hl) <= body.length {
                 body.addAttributes([.backgroundColor: ChromeTheme.hex(0x3574F0).withAlphaComponent(0.35)], range: hl)

@@ -5,7 +5,7 @@ import IDEmCore
 enum DBChrome {
     /// A colour that follows light/dark appearance using the ChromeTheme palette.
     static func dynamic(_ pick: @escaping (ChromeTheme) -> NSColor) -> NSColor {
-        NSColor(name: nil) { ap in pick(ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light) }
+        NSColor(name: nil) { ap in pick(ThemeRegistry.shared.resolvedChrome(dark: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)) }
     }
     static let editor = dynamic { $0.editor }
     static let panel = dynamic { $0.panel }
@@ -32,7 +32,7 @@ final class FlatTextBox: NSView {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 13)
+        field.font = .systemFont(ofSize: UI.Font.base)
         field.placeholderString = placeholder
         field.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
@@ -51,14 +51,14 @@ final class FlatTextBox: NSView {
             field.leadingAnchor.constraint(equalTo: leading, constant: pad),
             field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             field.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 28),
+            heightAnchor.constraint(equalToConstant: UI.Control.regular),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         let focused = window?.firstResponder === field.currentEditor() && field.currentEditor() != nil
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
         t.editor.setFill(); path.fill()
         (focused ? t.accent : t.selected).setStroke(); path.lineWidth = 1; path.stroke()
     }
@@ -81,7 +81,7 @@ final class FlatMenuButton: NSButton {
         toolTip = tip
         title = ""
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 26).isActive = true
+        heightAnchor.constraint(equalToConstant: UI.Control.small).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -101,7 +101,7 @@ final class FlatMenuButton: NSButton {
     private var shownTitle: String { items.indices.contains(selectedIndex) ? items[selectedIndex].title : "" }
     private var attrs: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-        return [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: isEnabled ? DBChrome.text : DBChrome.secondary, .paragraphStyle: p]
+        return [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: isEnabled ? DBChrome.text : DBChrome.secondary, .paragraphStyle: p]
     }
     override var intrinsicContentSize: NSSize {
         let w = (shownTitle as NSString).size(withAttributes: attrs).width
@@ -116,7 +116,7 @@ final class FlatMenuButton: NSButton {
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        if hovering && isEnabled { t.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 1), xRadius: 5, yRadius: 5).fill() }
+        if hovering && isEnabled { t.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 1), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
         let textRect = NSRect(x: 8, y: (bounds.height - 16) / 2, width: max(0, bounds.width - 28), height: 16)
         (shownTitle as NSString).draw(in: textRect, withAttributes: attrs)
         if let chev = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 8, weight: .semibold)) {
@@ -162,7 +162,7 @@ final class FlatHeaderCell: NSTableHeaderCell {
         NSRect(x: cellFrame.minX, y: bottomY, width: cellFrame.width, height: 1).fill()
         NSRect(x: cellFrame.maxX - 1, y: cellFrame.minY + 4, width: 1, height: max(0, cellFrame.height - 8)).fill()
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: t.secondaryText, .paragraphStyle: p]
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .medium), .foregroundColor: t.secondaryText, .paragraphStyle: p]
         let h: CGFloat = 14
         (stringValue as NSString).draw(in: NSRect(x: cellFrame.minX + 6, y: cellFrame.minY + (cellFrame.height - h) / 2, width: max(0, cellFrame.width - 12), height: h), withAttributes: attrs)
     }
@@ -192,7 +192,7 @@ final class ConsoleTabBar: ThemedView {
         super.init(frame: frame)
         bottomBorder = true
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 32).isActive = true
+        heightAnchor.constraint(equalToConstant: UI.Control.header).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -252,7 +252,7 @@ private final class TabItemView: NSView {
     init(title: String) { self.title = title; super.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError() }
 
-    var preferredWidth: CGFloat { ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width) + 52 }
+    var preferredWidth: CGFloat { ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: UI.Font.body, weight: .semibold)]).width) + 52 }
     private var closeRect: NSRect { NSRect(x: bounds.width - 24, y: (bounds.height - 18) / 2, width: 18, height: 18) }
 
     override func updateTrackingAreas() {
@@ -268,14 +268,14 @@ private final class TabItemView: NSView {
     }
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        if hovering && !isSelectedTab { t.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 3), xRadius: 5, yRadius: 5).fill() }
+        if hovering && !isSelectedTab { t.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 3), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: isSelectedTab ? .semibold : .regular),
+            .font: NSFont.systemFont(ofSize: UI.Font.body, weight: isSelectedTab ? .semibold : .regular),
             .foregroundColor: isSelectedTab ? t.text : t.secondaryText, .paragraphStyle: p]
         (title as NSString).draw(in: NSRect(x: 12, y: (bounds.height - 15) / 2, width: max(0, bounds.width - 40), height: 15), withAttributes: attrs)
         if isSelectedTab || hovering {
-            if overClose { t.selected.setFill(); NSBezierPath(roundedRect: closeRect, xRadius: 4, yRadius: 4).fill() }
+            if overClose { t.selected.setFill(); NSBezierPath(roundedRect: closeRect, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill() }
             if let x = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?.withSymbolConfiguration(.init(pointSize: 8, weight: .bold)) {
                 let img = x.tinted(t.secondaryText)
                 img.draw(in: NSRect(x: closeRect.midX - 4, y: closeRect.midY - 4, width: 8, height: 8))

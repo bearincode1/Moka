@@ -82,7 +82,8 @@ final class ConnectionEditorModel: ObservableObject {
 struct ConnectionEditorForm: View {
     @ObservedObject var model: ConnectionEditorModel
     @Environment(\.colorScheme) private var scheme
-    private var theme: ChromeTheme { scheme == .dark ? .dark : .light }
+    @State private var themeTick = 0   // bumped when the active theme changes, to re-read `theme`
+    private var theme: ChromeTheme { _ = themeTick; return ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
 
     private func field(_ placeholder: String, _ text: Binding<String>, secure: Bool = false) -> some View {
         Group {
@@ -163,6 +164,7 @@ struct ConnectionEditorForm: View {
             .padding(20)
         }
         .background(Color(nsColor: theme.panel))
+        .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
     }
 
     private var testRow: some View {
@@ -176,9 +178,9 @@ struct ConnectionEditorForm: View {
             if let r = model.testResult {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: model.testOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                        .foregroundColor(model.testOK ? Color(nsColor: ChromeTheme.hex(0x4CAF50)) : Color(nsColor: .systemRed))
+                        .foregroundColor(model.testOK ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.danger))
                     Text(r).font(.system(size: 12))
-                        .foregroundColor(model.testOK ? Color(nsColor: ChromeTheme.hex(0x4CAF50)) : Color(nsColor: .systemRed))
+                        .foregroundColor(model.testOK ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.danger))
                         .lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 }
             }

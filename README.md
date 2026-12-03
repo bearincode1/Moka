@@ -32,8 +32,29 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
   - Right: Database ⌘8.
   - ⇧⌘F12 hides all tool windows.
 - **Status bar:** breadcrumbs on the left; position, line separator, encoding, indentation and language on the right.
-- **Colours:** New UI Dark and Light themes for both the chrome and the editor (Settings › Editor › Theme).
+- **Colours:** New UI Dark and Light themes for both the chrome and the editor, plus more built-in themes (see Themes below).
 - **Font:** JetBrains Mono, bundled (OFL).
+
+## Themes (Settings › Appearance)
+
+- **Light and dark:** *Appearance* picks Sync with macOS, Light or Dark. *Light theme* and *Dark theme* choose the theme
+  used in each; each list shows only themes made for that appearance.
+- **Built-in themes:** IDEm Dark / Light (the PhpStorm New UI colours), IDEm Islands Dark / Light, Catppuccin Mocha /
+  Latte, Dracula, Monokai (classic), and Cyberpunk Neon. Built-ins are read-only: **Duplicate** or **Edit…** makes your
+  own copy.
+- **Import…** takes a VS Code theme (`.json`, comments and trailing commas allowed) or an IDEm theme file. VS Code colours
+  are mapped to IDEm's; token colours that would be hard to read are adjusted, and the summary says what changed.
+- **Edit…** opens the colour editor: Chrome, Editor and Syntax colour wells with a live preview (PHP highlighted by
+  IDEm's real lexer). Changes save after a short pause and apply to open windows at once. Warnings flag hard-to-read
+  token colours and a window backdrop too close to the panels. **Reset to original** restores a duplicated built-in.
+- **Where files live:** `~/Library/Application Support/IDEm/themes/<id>.json`, one file per theme (**Reveal in Finder**).
+  Files dropped there load without a restart; a file named like a built-in replaces it. Deleting the theme in use
+  switches that appearance back to IDEm Light / Dark.
+- **Islands layout:** tool windows and the editor as rounded, separated surfaces over a window backdrop (like JetBrains
+  Islands). Theme default / On / Off, with corner radius (0–16 pt) and gap (0–12 pt) sliders.
+- **Transparency:** a background material (Sidebar, Under window, Header, Popover) lets the desktop show through the
+  chrome; *Chrome opacity* and *Editor opacity* run from 60% to 100%. The editor stays opaque unless you lower it, and
+  IDEm warns below 85%. Applies to project windows.
 
 ## Projects and worktrees
 
@@ -135,6 +156,19 @@ your own (any ACP agent: command, arguments, environment).
 `~/Library/Application Support/IDEm/projects/<project-id>-agents/`. Settings (profiles, concurrency limit, default finish action)
 are in Settings › Agents.
 
+**Credentials.** To let the agent run your app, IDEm copies files like `.env`, `.env.local` and `auth.json` (the list is
+`worktreeCopyFiles` in the project settings, globs such as `*.pem` work) from your project into each session's worktree.
+Before Finish commits, pushes or merges, it checks exactly what would be published: the session branch itself (not whatever the
+worktree has checked out), and for a push only what the remote does not have yet. It refuses if it finds an exact copy of one of
+those files under any name, or one of those file names (so an edited `.env` is caught too). Those two are hard stops. It also looks
+for secret values (passwords, tokens and keys, read from your credential files at that moment) in file contents, commit and tag
+messages and file names. Well-known placeholders such as `password` or `changeme` and plain URLs are ignored. Files over 5 MiB and
+binary files are not searched. For a secret value the Finish sheet names the key and the file, never the value. It lists every
+finding and lets you publish anyway after you confirm those findings; anything else it finds later asks again, and each
+confirmation is logged in the session transcript. If a copied file cannot be fingerprinted, the sheet says so.
+Limits: IDEm cannot recognise a secret it was never shown, or one that was transformed (encoded, split, reformatted), and it
+cannot stop the agent from running `git push` itself, because the agent has your git access. It is a safety net, not a guarantee.
+
 **Privacy.** IDEm stores no credentials and runs no model. Login, API keys and billing stay with the agent's own CLI; IDEm only
 exchanges ACP messages with the subprocess you chose.
 
@@ -146,7 +180,7 @@ Auto-save (on tab, window or app switch, and after 15 s idle; can be turned off)
 ## Development
 
 ```sh
-swift build && swift test          # 399 tests
+swift build && swift test          # 300+ tests (run it to see the current count)
 IDEM_LIVE_REVIEW=1 swift test --filter LiveReviewTests   # one review with a real agent (spends quota)
 swift run IDEm ~/code/project      # debug build
 ```

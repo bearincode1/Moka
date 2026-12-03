@@ -47,8 +47,11 @@ public struct NewSessionRequest: Equatable {
     public var profileID: String
     public var isolate: Bool
     public var mode: String?
-    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil) {
+    /// The worktree the user is viewing: where a "current worktree" (non-isolated) session works.
+    public var root: String?
+    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil, root: String? = nil) {
         self.prompt = prompt; self.attachments = attachments; self.profileID = profileID; self.isolate = isolate; self.mode = mode
+        self.root = root
     }
 }
 
@@ -63,6 +66,20 @@ public final class NewSessionSheet: NSObject {
     public var onStart: ((NewSessionRequest) -> Void)?
     /// Project folder (file picker start, git log); nil disables Commit.
     public var projectRoot: String?
+    /// Branch checked out in `projectRoot` (nil when detached); used to label the "Current worktree" option.
+    public var currentBranch: String? { didSet { updateRadioTitles() } }
+
+    static func newRadioTitle() -> String { "New worktree — branch agent/<slug>" }
+    static func currentRadioTitle(root: String?, branch: String?) -> String {
+        let folder = root.map { ($0 as NSString).lastPathComponent } ?? "project"
+        return "Current worktree — \(folder) (\(branch ?? "detached HEAD"))"
+    }
+    private func updateRadioTitles() {
+        newRadio.title = Self.newRadioTitle()
+        currentRadio.title = Self.currentRadioTitle(root: projectRoot, branch: currentBranch)
+    }
+    var currentWorktreeRadioTitle: String { currentRadio.title }
+    var newWorktreeRadioTitle: String { newRadio.title }
     /// Current editor selection as an attachment (nil when there is none).
     public var selectionProvider: (() -> Attachment?)?
     /// Opens the app's symbol palette and reports the chosen symbol.
@@ -75,10 +92,10 @@ public final class NewSessionSheet: NSObject {
     private let panel: NSPanel
     private let promptView = NSTextView()
     private let chipStack = NSStackView()
-    private let agentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let agentPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
     private let warning = NSTextField(wrappingLabelWithString: "")
-    private let newRadio = NSButton(radioButtonWithTitle: "New worktree (isolated branch)", target: nil, action: nil)
-    private let currentRadio = NSButton(radioButtonWithTitle: "Current worktree", target: nil, action: nil)
+    private let newRadio = FlatToggleButton(title: "New worktree — branch agent/<slug>", radio: true, target: nil, action: nil)
+    private let currentRadio = FlatToggleButton(title: "Current worktree", radio: true, target: nil, action: nil)
     private let isolationWarning = NSTextField(wrappingLabelWithString: "")
     private let isolationCaption = NSTextField(labelWithString: "")
     private let selectionButton: FlatButton
@@ -117,7 +134,7 @@ public final class NewSessionSheet: NSObject {
     public var request: NewSessionRequest? {
         guard let p = selectedProfile else { return nil }
         return NewSessionRequest(prompt: promptView.string.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments,
-                                 profileID: p.id, isolate: newRadio.state == .on, mode: nil)
+                                 profileID: p.id, isolate: newRadio.state == .on, mode: nil, root: projectRoot)
     }
 
     // MARK: UI
@@ -130,17 +147,18 @@ public final class NewSessionSheet: NSObject {
         let heading = label("New Agent Session", size: 15, weight: .semibold)
 
         promptView.isRichText = false
-        promptView.font = .systemFont(ofSize: 13)
+        promptView.font = .systemFont(ofSize: UI.Font.base)
         promptView.isAutomaticQuoteSubstitutionEnabled = false
         promptView.isAutomaticDashSubstitutionEnabled = false
         promptView.textContainerInset = NSSize(width: 6, height: 6)
         promptView.isVerticallyResizable = true
         promptView.autoresizingMask = [.width]
         promptView.delegate = self
-        let scroll = NSScrollView()
+        let scroll = FlatScrollView()
+        promptView.drawsBackground = false
         scroll.documentView = promptView
         scroll.hasVerticalScroller = true
-        scroll.borderType = .lineBorder
+        scroll.borderType = .noBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 5 * 17 + 12).isActive = true
 
@@ -160,17 +178,17 @@ public final class NewSessionSheet: NSObject {
         agentPopup.action = #selector(agentChanged)
         let agentRow = NSStackView(views: [label("Agent", size: 13, weight: .regular), agentPopup])
         agentRow.spacing = 8
-        warning.font = .systemFont(ofSize: 12)
+        warning.font = .systemFont(ofSize: UI.Font.body)
         warning.maximumNumberOfLines = 3
 
         newRadio.target = self; newRadio.action = #selector(isolationChanged(_:))
         currentRadio.target = self; currentRadio.action = #selector(isolationChanged(_:))
         newRadio.state = .on
-        isolationWarning.font = .systemFont(ofSize: 12)
-        isolationWarning.textColor = NSColor.systemOrange
+        isolationWarning.font = .systemFont(ofSize: UI.Font.body)
+        isolationWarning.textColor = UI.Status.warning
         isolationWarning.stringValue = Self.currentWorktreeWarning
         isolationWarning.isHidden = true
-        isolationCaption.font = .systemFont(ofSize: 11); isolationCaption.textColor = .secondaryLabelColor
+        isolationCaption.font = .systemFont(ofSize: UI.Font.caption); isolationCaption.textColor = .secondaryLabelColor
         isolationCaption.stringValue = Self.newWorktreeCaption
 
         let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
@@ -236,7 +254,7 @@ public final class NewSessionSheet: NSObject {
             warning.textColor = .secondaryLabelColor
             warning.stringValue = p.command == "npx" && !p.installHint.isEmpty ? "Fetched on first run if needed: \(p.installHint)" : ""
         } else {
-            warning.textColor = .systemRed
+            warning.textColor = UI.Status.danger
             warning.stringValue = "“\(p.command)” was not found on your PATH." + (p.installHint.isEmpty ? "" : " Install: \(p.installHint)")
         }
         updateStart()
@@ -255,7 +273,7 @@ public final class NewSessionSheet: NSObject {
 
 
     static let newWorktreeCaption = "The agent works on its own branch in a new Git worktree; your checkout stays untouched."
-    static let currentWorktreeCaption = "The agent works on your current branch in this project folder."
+    static let currentWorktreeCaption = "The agent works on your current branch in this worktree folder, not in any other checkout of the repository."
     static let currentWorktreeWarning = "The agent will edit your working copy directly, and while the session is open your own edits to those files will also appear in its Review Changes list."
 
     @objc private func isolationChanged(_ sender: NSButton) {
@@ -336,6 +354,9 @@ public final class NewSessionSheet: NSObject {
         close()
         handler?(r)
     }
+
+    /// The sheet's content view, for snapshot tests.
+    var snapshotView: NSView { panel.contentView! }
 
     public func present(in window: NSWindow) {
         selectionButton.isEnabled = selectionProvider?() != nil

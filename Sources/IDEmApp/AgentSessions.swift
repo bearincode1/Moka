@@ -35,6 +35,18 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Notification text. A pending approval always names the tool call; without a title the banner has no Allow/Deny actions.
+    static func notificationBody(status: SessionStatus, permissionTitle: String?) -> String {
+        switch status {
+        case .needsApproval:
+            if let t = permissionTitle.flatMap({ SessionFormat.permissionTitle($0) }) { return "Wants to run: " + t }
+            return "Waiting for your approval — open IDEm to review it"
+        case .needsInput: return "Waiting for your input"
+        case .doneUnreviewed: return "Finished — ready for review"
+        default: return "Failed"
+        }
+    }
+
     /// The first allow_* (or reject_*) option of a permission request.
     static func option(in options: [PermissionOption], allow: Bool) -> String? {
         PermissionOption.preferred(in: options, allow: allow)
@@ -82,16 +94,11 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func notify(project: ProjectWindowController, session: AgentSessionRecord, approval: (id: UUID, allow: String?, reject: String?)?) {
+    func notify(project: ProjectWindowController, session: AgentSessionRecord, approval: (id: UUID, allow: String?, reject: String?, title: String)?) {
         whenAuthorized {
             let content = UNMutableNotificationContent()
             content.title = session.title
-            switch session.status {
-            case .needsApproval: content.body = "Waiting for your approval"
-            case .needsInput: content.body = "Waiting for your input"
-            case .doneUnreviewed: content.body = "Finished — ready for review"
-            default: content.body = "Failed"
-            }
+            content.body = Self.notificationBody(status: session.status, permissionTitle: approval?.title)
             content.sound = .default
             var info: [String: String] = ["project": project.project.id.uuidString, "session": session.id.uuidString]
             if session.status == .needsApproval, let a = approval {
@@ -224,11 +231,23 @@ extension ProjectWindowController {
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
         p.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
         p.onNewSession = { [weak self] in self?.presentNewSession() }
+        p.onActivateExternal = { [weak self] _ in self?.displayConversation(true) }
+        p.onResumeExternal = { [weak self] session in self?.resumeInTerminal(session) }
         p.onReview = { [weak self] id in self?.showAgentReview(id) }
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         agentsPanel = p
         return p
+    }
+
+    /// Continues a Claude Code CLI session in the IDEm terminal, in the directory it ran in.
+    func resumeInTerminal(_ session: ExternalSession) {
+        let dir = FileManager.default.fileExists(atPath: session.cwd) ? session.cwd : current.path
+        let id = session.id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" } ? session.id : shellQuote(session.id)
+        displayConversation(false)
+        setBottomTool(.terminal)
+        terminalPanel.show(worktreePath: dir, createIfEmpty: false)
+        terminalPanel.runInDedicatedTab(named: "Claude", command: "claude --resume \(id)", reuse: false)
     }
 
     private func showAgentReview(_ id: UUID, file: PendingReviewFile? = nil) {
@@ -350,11 +369,13 @@ extension ProjectWindowController {
         guard previous != rec.status else { return }
         let showing = leftTool == .agents && editorSplit.isHidden && (window?.isKeyWindow ?? false) && agentsPanel?.selectedSessionID == id
         guard AgentCenter.shouldNotify(rec.status, appActive: NSApp.isActive, showingSession: showing, enabled: settings.agentNotifications) else { return }
-        var approval: (id: UUID, allow: String?, reject: String?)?
+        var approval: (id: UUID, allow: String?, reject: String?, title: String)?
         if rec.status == .needsApproval {
             for item in m.transcript(id).items.reversed() {
                 if case .permission(let pid, let req, nil) = item {
-                    approval = (pid, AgentCenter.option(in: req.options, allow: true), AgentCenter.option(in: req.options, allow: false))
+                    if let t = SessionFormat.permissionTitle(req.toolCall.title) {
+                        approval = (pid, AgentCenter.option(in: req.options, allow: true), AgentCenter.option(in: req.options, allow: false), t)
+                    }
                     break
                 }
             }
@@ -379,6 +400,7 @@ extension ProjectWindowController {
         let sheet = NewSessionSheet(profiles: profiles, defaultProfileID: profiles.contains { $0.id == wanted } ? wanted : (profiles.first?.id ?? ""),
                                     initialAttachments: attachments, initialPrompt: prompt)
         sheet.projectRoot = current.path
+        sheet.currentBranch = worktrees.first { canonicalPath($0.path) == canonicalPath(current.path) }?.branch
         sheet.selectionProvider = { [weak self] in self?.selectionAttachment() }
         sheet.symbolPicker = { [weak self] done in self?.pickSymbolForAgent(done) }
         sheet.onStart = { [weak self] req in self?.startAgentSession(req) }
@@ -414,7 +436,7 @@ extension ProjectWindowController {
         Task { @MainActor in
             do {
                 let id = try await m.start(title: nil, prompt: req.prompt, attachments: req.attachments.map(\.block),
-                                           profileID: req.profileID, isolate: req.isolate)
+                                           profileID: req.profileID, isolate: req.isolate, inPlaceRoot: req.root ?? current?.path)
                 if let repo = repository { worktrees = (await loadWorktrees(repo)) ?? worktrees }
                 showTool(.agents)
                 agentsPanel?.select(id)

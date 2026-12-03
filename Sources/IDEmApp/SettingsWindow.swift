@@ -13,8 +13,8 @@ final class SettingsModel: ObservableObject {
 
     func refreshInstalled() {
         var m: [String: Bool] = [:]
-        for exe in [settings.phpServer.executable, settings.pythonServer.executable, settings.jsServer.executable, "php", "rg", "git"] {
-            m[exe] = Shell.which(exe) != nil
+        for exe in [settings.phpServer.executable, settings.pythonServer.executable, settings.jsServer.executable, settings.swiftServer.executable, "php", "rg", "git"] {
+            m[exe] = Shell.resolveServer(exe) != nil
         }
         installed = m
     }
@@ -29,11 +29,17 @@ final class SettingsModel: ObservableObject {
         settings.agentProfiles = list
     }
 
-    func resetProfiles() { settings.agentProfiles = nil }
+    /// Bumped by `resetProfiles` so editors that keep their own text state are recreated.
+    @Published var profilesResetGeneration = 0
+    func resetProfiles() { settings.agentProfiles = nil; profilesResetGeneration += 1 }
 
     /// Launches the agent and runs ACP `initialize` (15 s timeout), then stops it. Returns nil on success, else the error.
     nonisolated static func checkProfile(_ p: AgentProfile) async -> String? {
-        let client = ACPClient(profile: p, cwd: NSHomeDirectory())
+        // A scratch directory: the agent under test must not get the user's home as its working directory.
+        let scratch = NSTemporaryDirectory() + "idem-agent-check-\(UUID().uuidString)"
+        try? FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let client = ACPClient(profile: p, cwd: scratch)
         do {
             try await client.start()
             client.stop()
@@ -52,29 +58,71 @@ final class SettingsModel: ObservableObject {
     }
 }
 
-struct SettingsView: View {
-    @ObservedObject var model: SettingsModel
+/// Theme tokens for SwiftUI (follows light/dark through `colorScheme`).
+enum SettingsStyle {
+    static func chrome(_ scheme: ColorScheme) -> ChromeTheme { ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
+    static func color(_ pick: (ChromeTheme) -> NSColor, _ scheme: ColorScheme) -> Color { Color(nsColor: pick(chrome(scheme))) }
+}
+
+/// Flat text tabs with an accent underline, matching `FlatTabBar` in the IDE chrome.
+struct SettingsTabBar: View {
+    let titles: [String]
+    @Binding var selection: Int
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        TabView {
-            editorTab.tabItem { Label("Editor", systemImage: "textformat") }
-            pluginsTab.tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
-            serversTab.tabItem { Label("Language Servers", systemImage: "server.rack") }
-            AgentsSettingsView(model: model).tabItem { Label("Agents", systemImage: "sparkles") }
-            ReviewSettingsView(model: model).tabItem { Label("Review", systemImage: "arrow.triangle.pull") }
+        HStack(spacing: UI.Space.xs) {
+            ForEach(titles.indices, id: \.self) { i in
+                Button { selection = i } label: {
+                    Text(titles[i])
+                        .font(.system(size: UI.Font.base, weight: i == selection ? .semibold : .regular))
+                        .foregroundColor(SettingsStyle.color(i == selection ? \.text : \.secondaryText, scheme))
+                        .padding(.horizontal, UI.Space.m)
+                        .frame(height: UI.Control.header)
+                        .overlay(alignment: .bottom) {
+                            if i == selection { SettingsStyle.color(\.accent, scheme).frame(height: 2).padding(.horizontal, UI.Space.xs) }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
         }
-        .padding(16)
+        .padding(.horizontal, UI.Space.s)
+        .background(SettingsStyle.color(\.panel, scheme))
+        .overlay(alignment: .bottom) { SettingsStyle.color(\.border, scheme).frame(height: 1) }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: SettingsModel
+    @ObservedObject var appearance: AppearanceModel
+    @State private var tab = 0
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsTabBar(titles: ["Appearance", "Editor", "Plugins", "Language Servers", "Agents", "Review"], selection: $tab)
+            Group {
+                switch tab {
+                case 0: AppearanceSettingsView(model: appearance)
+                case 1: editorTab
+                case 2: pluginsTab.padding(UI.Space.l)
+                case 3: serversTab
+                case 4: AgentsSettingsView(model: model)
+                default: ReviewSettingsView(model: model)
+                }
+            }
+            .font(.system(size: UI.Font.base))
+            .scrollContentBackground(.hidden)
+            .background(SettingsStyle.color(\.editor, scheme))
+        }
         .frame(width: 620, height: 520)
         .onAppear { model.refreshInstalled() }
     }
 
     private var editorTab: some View {
         Form {
-            Picker("Theme", selection: $model.settings.theme) {
-                Text("Sync with macOS").tag("system")
-                Text("Dark").tag("dark")
-                Text("Light").tag("light")
-            }
             TextField("Font (PostScript name)", text: $model.settings.fontName)
             Stepper("Font size: \(Int(model.settings.fontSize))", value: $model.settings.fontSize, in: 8...32)
             Stepper("Tab width: \(model.settings.tabWidth)", value: $model.settings.tabWidth, in: 1...8)
@@ -96,13 +144,13 @@ struct SettingsView: View {
             List(PluginID.allCases) { p in
                 Toggle(isOn: model.binding(p)) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(p.title).font(.system(size: 13, weight: .medium))
+                        Text(p.title).font(.system(size: UI.Font.base, weight: .medium))
                         Text(p.summary).font(.caption).foregroundStyle(.secondary)
                         Text("Cost: \(p.cost)").font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
                 .toggleStyle(.switch)
-                .padding(.vertical, 3)
+                .padding(.vertical, UI.Space.xs)
             }
         }
     }
@@ -132,6 +180,9 @@ struct SettingsView: View {
             Section("JavaScript / TypeScript") {
                 status(model.settings.jsServer.executable, install: "npm install -g typescript typescript-language-server")
             }
+            Section("Swift") {
+                status(model.settings.swiftServer.executable, install: "xcode-select --install")
+            }
             Section("Tools") {
                 status("rg", install: "brew install ripgrep")
             }
@@ -155,6 +206,44 @@ struct SettingsView: View {
             } else {
                 Text("installed").foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+/// Text <-> profile fields. One argument / one `KEY=value` per line, so values may contain spaces and commas.
+enum ProfileText {
+    static func formatArgs(_ a: [String]) -> String { a.joined(separator: "\n") }
+    static func parseArgs(_ s: String) -> [String] {
+        s.split(separator: "\n", omittingEmptySubsequences: true).map { $0.hasSuffix("\r") ? String($0.dropLast()) : String($0) }.filter { !$0.isEmpty }
+    }
+    static func formatEnv(_ e: [String: String]) -> String { e.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n") }
+    static func parseEnv(_ s: String) -> [String: String] {
+        var env: [String: String] = [:]
+        for line in s.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            if !key.isEmpty { env[key] = String(line[line.index(after: eq)...]).trimmingCharacters(in: CharacterSet(charactersIn: "\r")) }
+        }
+        return env
+    }
+}
+
+/// Multi-line monospaced editor that keeps its own text while typing (parsing is lossy, so it must not round-trip).
+struct LinesEditor: View {
+    let title: String
+    let onChange: (String) -> Void
+    @State private var text: String
+    init(title: String, initial: String, onChange: @escaping (String) -> Void) {
+        self.title = title; self.onChange = onChange; _text = State(initialValue: initial)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            TextEditor(text: $text)
+                .font(.system(.body, design: .monospaced))
+                .frame(height: 54)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.3)))
+                .onChange(of: text) { _, v in onChange(v) }
         }
     }
 }
@@ -194,26 +283,17 @@ struct AgentsSettingsView: View {
     private func profileEditor(_ p: AgentProfile) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             TextField("Name", text: Binding(get: { p.name }, set: { v in model.updateProfile(p.id) { $0.name = v } }))
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: UI.Font.base, weight: .semibold))
             TextField("Command", text: Binding(get: { p.command }, set: { v in model.updateProfile(p.id) { $0.command = v } }))
                 .font(.system(.body, design: .monospaced))
-            TextField("Arguments (space separated)", text: Binding(
-                get: { p.args.joined(separator: " ") },
-                set: { v in model.updateProfile(p.id) { $0.args = v.split(whereSeparator: \.isWhitespace).map(String.init) } }))
-                .font(.system(.body, design: .monospaced))
-            TextField("Environment (KEY=value, comma separated)", text: Binding(
-                get: { p.env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ") },
-                set: { v in
-                    model.updateProfile(p.id) { prof in
-                        var env: [String: String] = [:]
-                        for pair in v.split(separator: ",") {
-                            let kv = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                            if kv.count == 2, !kv[0].isEmpty { env[kv[0]] = kv[1] }
-                        }
-                        prof.env = env
-                    }
-                }))
-                .font(.system(.body, design: .monospaced))
+            LinesEditor(title: "Arguments (one per line)", initial: ProfileText.formatArgs(p.args)) { v in
+                model.updateProfile(p.id) { $0.args = ProfileText.parseArgs(v) }
+            }
+            .id("\(p.id)-args-\(model.profilesResetGeneration)")
+            LinesEditor(title: "Environment (one KEY=value per line)", initial: ProfileText.formatEnv(p.env)) { v in
+                model.updateProfile(p.id) { $0.env = ProfileText.parseEnv(v) }
+            }
+            .id("\(p.id)-env-\(model.profilesResetGeneration)")
             HStack {
                 Button(checking.contains(p.id) ? "Checking…" : "Check") { check(p) }
                     .disabled(checking.contains(p.id))
@@ -277,13 +357,14 @@ struct ReviewSettingsView: View {
 @MainActor
 final class SettingsWindowController: NSWindowController {
     private let model = SettingsModel()
+    private lazy var appearance = AppearanceModel.live(settings: model)
     init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 520),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "IDEm Settings"
         w.isReleasedWhenClosed = false
         super.init(window: w)
-        w.contentViewController = NSHostingController(rootView: SettingsView(model: model))
+        w.contentViewController = NSHostingController(rootView: SettingsView(model: model, appearance: appearance))
         w.center()
     }
     required init?(coder: NSCoder) { fatalError() }

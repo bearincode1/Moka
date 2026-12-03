@@ -1,0 +1,4 @@
+{ "name": "Murky", "type": "dark",
+  "colors": { "editor.background": "#202020", "editor.foreground": "#EEEEEE" },
+  "tokenColors": [ { "scope": "comment", "settings": { "foreground": "#262626" } },
+                   { "scope": "string", "settings": { "foreground": "#98C379" } } ] }

@@ -2,7 +2,7 @@ import Foundation
 
 /// Languages IDEm knows about. Detection is by file name / extension.
 public enum Language: String, Codable, CaseIterable, Sendable {
-    case php, blade, twig, javascript, typescript, html, css, python, json, yaml, markdown, xml, shell, sql, plain
+    case php, blade, twig, javascript, typescript, html, css, python, swift, json, yaml, markdown, xml, shell, sql, plain
 
     public static func detect(path: String) -> Language {
         let name = (path as NSString).lastPathComponent.lowercased()
@@ -17,6 +17,7 @@ public enum Language: String, Codable, CaseIterable, Sendable {
         case "html", "htm", "vue", "svelte": return .html
         case "css", "scss", "sass", "less": return .css
         case "py", "pyi", "pyw": return .python
+        case "swift": return .swift
         case "json", "jsonc", "lock": return .json
         case "yml", "yaml", "neon": return .yaml
         case "md", "markdown": return .markdown
@@ -48,6 +49,7 @@ public enum Language: String, Codable, CaseIterable, Sendable {
         case .html: return "HTML"
         case .css: return "CSS"
         case .python: return "Python"
+        case .swift: return "Swift"
         case .json: return "JSON"
         case .yaml: return "YAML"
         case .markdown: return "Markdown"
@@ -60,7 +62,7 @@ public enum Language: String, Codable, CaseIterable, Sendable {
 
     public var lineComment: String? {
         switch self {
-        case .php, .javascript, .typescript, .css: return "//"
+        case .php, .javascript, .typescript, .css, .swift: return "//"
         case .python, .yaml, .shell: return "#"
         case .sql: return "--"
         default: return nil
