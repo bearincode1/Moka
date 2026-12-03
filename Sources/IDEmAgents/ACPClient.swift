@@ -26,6 +26,7 @@ public final class ACPClient: @unchecked Sendable {
     /// The raw params of each permission request (called on the main actor just before `onPermission`).
     public var onRawPermission: (([String: Any]) -> Void)?
     public var onPermission: ((PermissionRequest) async -> String?)?
+    public var onConfigOptionsChanged: (([AgentConfigOption]) -> Void)?
     public var onExit: ((String) -> Void)?
     public var readFile: ((String) -> String?)?
     public var writeFile: ((String, String) -> Void)?
@@ -34,6 +35,7 @@ public final class ACPClient: @unchecked Sendable {
     /// Review mode: no file writes are advertised or served, and permission requests are answered automatically —
     /// read-like tools are allowed, everything else is rejected. Set before `start()`.
     public var readOnly = false
+    public private(set) var configOptions: [AgentConfigOption] = []
     /// The model the agent reports for the session (`models.currentModelId`), when it reports one.
     public private(set) var currentModel: String?
     /// The current mode id when the agent reports it.
@@ -103,6 +105,8 @@ public final class ACPClient: @unchecked Sendable {
             guard let i = m["id"] as? String else { return nil }
             return (i, m["name"] as? String ?? i)
         }
+        configOptions = AgentConfigOption.parse(r?["configOptions"] as? [[String: Any]] ?? [])
+        onConfigOptionsChanged?(configOptions)
         if !parsed.isEmpty { modes = parsed }
         if let cur = modeInfo?["currentModeId"] as? String { currentMode = cur }
         let modelInfo = r?["models"] as? [String: Any]
@@ -137,6 +141,15 @@ public final class ACPClient: @unchecked Sendable {
         _ = try await conn().request("session/set_mode", ["sessionId": currentSession(), "modeId": id])
     }
 
+    public func setConfigOption(id: String, value: String) async throws {
+        _ = try await conn().request("session/set_config_option", [
+            "sessionId": currentSession(), "configId": id, "value": value,
+        ])
+        guard let index = configOptions.firstIndex(where: { $0.id == id }) else { return }
+        configOptions[index].currentValue = value
+        onConfigOptionsChanged?(configOptions)
+    }
+
     public func stop() {
         lock.lock(); stopped = true; let c = connection; lock.unlock()
         c?.terminate()
@@ -162,6 +175,10 @@ public final class ACPClient: @unchecked Sendable {
         guard method == "session/update", let u = params["update"] as? [String: Any] else { return }
         let update = SessionUpdate.parse(u)
         DispatchQueue.main.async { [weak self] in
+            if case .configOptions(let options) = update {
+                self?.configOptions = options
+                self?.onConfigOptionsChanged?(options)
+            }
             self?.onUpdate?(update)
             self?.onRawUpdate?(u)
         }

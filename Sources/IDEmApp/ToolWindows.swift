@@ -8,7 +8,7 @@ enum ToolAnchor { case left, bottom, right }
 extension StatusBar.Tool {
     var anchor: ToolAnchor {
         switch self {
-        case .agents, .project, .git, .review, .structure: return .left
+        case .agents, .project, .git, .review, .structure, .taskManager: return .left
         case .database: return .right
         default: return .bottom
         }
@@ -27,6 +27,7 @@ extension StatusBar.Tool {
         case .debug: return "ladybug"
         case .database: return "cylinder"
         case .agents: return "sparkles"
+        case .taskManager: return "checklist"
         }
     }
 
@@ -43,6 +44,7 @@ extension StatusBar.Tool {
         case .debug: return "⌘5"
         case .database: return "⌘8"
         case .agents: return "⌘9"
+        case .taskManager: return "⌃⌥T"
         }
     }
 }

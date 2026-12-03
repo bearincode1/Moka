@@ -82,7 +82,7 @@ public struct Transcript {
             } else {
                 items.append(.plan(id: UUID(), entries: entries))
             }
-        case .userMessage, .currentMode, .usage, .other:
+        case .userMessage, .currentMode, .configOptions, .usage, .other:
             break  // user turns are added via addUser; the rest are not transcript content
         }
     }
