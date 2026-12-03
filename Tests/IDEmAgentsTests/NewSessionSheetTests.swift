@@ -7,19 +7,18 @@ import IDEmCore
 final class NewSessionSheetTests: XCTestCase {
     private let claude = AgentProfile(id: "claude", name: "Claude Code", icon: "sparkles", command: "npx", args: ["-y", "x"])
     private let codex = AgentProfile(id: "codex", name: "Codex", icon: "terminal", command: "codex-acp", args: [])
-    private let xal = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "xal", runner: .xalHeadless)
 
     func testSheetBuildsRequest() {
         let sel = Attachment.selection(path: "/p/app/User.php", root: "/p", text: "class User {}", startLine: 3, endLine: 9)
         XCTAssertEqual(sel.label, "@app/User.php#L3-9")
-        let sheet = NewSessionSheet(profiles: [claude, codex], defaultProfileID: "claude", initialAttachments: [sel])
+        let sheet = NewSessionSheet(profiles: [claude, codex], defaultProfileID: "claude", initialAttachments: [sel], initialPrompt: "Task description")
         sheet.isInstalled = { _ in true }
-        sheet.promptText = "  Refactor this  "
+        sheet.nameText = "  Refactor this  "
         sheet.selectProfile("codex")
         XCTAssertEqual(sheet.request?.isolate, true)
         XCTAssertFalse(sheet.isolationWarningVisible)
         sheet.chooseCurrentWorktree(true)
-        XCTAssertEqual(sheet.request, NewSessionRequest(prompt: "Refactor this", attachments: [sel], profileID: "codex", isolate: false, mode: nil))
+        XCTAssertEqual(sheet.request, NewSessionRequest(prompt: "Task description", attachments: [sel], profileID: "codex", isolate: false, mode: nil, initialTitle: "Refactor this"))
         XCTAssertTrue(sheet.isolationWarningVisible)
         XCTAssertTrue(sheet.isolationCaptionText.contains("current branch"))
         XCTAssertTrue(sheet.isolationWarningText.contains("edit your working copy"))
@@ -64,28 +63,10 @@ final class NewSessionSheetTests: XCTestCase {
     func testMissingExecutableDisablesStart() {
         let sheet = NewSessionSheet(profiles: [claude, codex], defaultProfileID: "codex", initialAttachments: [])
         sheet.isInstalled = { $0.id != "codex" }
-        sheet.promptText = "do it"
         XCTAssertFalse(sheet.isStartEnabled)
         XCTAssertTrue(sheet.warningText.contains("codex-acp"), sheet.warningText)
         sheet.selectProfile("claude")
         XCTAssertTrue(sheet.isStartEnabled)
-        sheet.promptText = "   "
-        XCTAssertFalse(sheet.isStartEnabled, "an empty prompt cannot start")
-    }
-
-    func testXalRequestCarriesOptionalProviderAndModel() {
-        let sheet = NewSessionSheet(profiles: [codex, xal], defaultProfileID: "xal", initialAttachments: [])
-        sheet.isInstalled = { _ in true }
-        sheet.promptText = "Explain this project"
-        sheet.xalProviderText = "  anthropic "
-        sheet.xalModelText = " claude-sonnet-4-5 "
-        XCTAssertTrue(sheet.xalOptionsVisible)
-        XCTAssertEqual(sheet.request?.provider, "anthropic")
-        XCTAssertEqual(sheet.request?.model, "claude-sonnet-4-5")
-        sheet.selectProfile("codex")
-        XCTAssertFalse(sheet.xalOptionsVisible)
-        XCTAssertNil(sheet.request?.provider)
-        XCTAssertNil(sheet.request?.model)
     }
 
     func testSheetSurvivesDroppedReference() {
@@ -97,13 +78,12 @@ final class NewSessionSheetTests: XCTestCase {
             let sheet = NewSessionSheet(profiles: [claude], defaultProfileID: "claude", initialAttachments: [])
             sheet.isInstalled = { _ in true }
             sheet.onStart = { got = $0 }
-            sheet.promptText = "go"
             sheet.present(in: win)
             weakSheet = sheet
         }
         XCTAssertNotNil(weakSheet, "presented sheet must be retained")
         NewSessionSheet.presentedSheets.last?.clickStart()
-        XCTAssertEqual(got?.prompt, "go")
+        XCTAssertEqual(got?.prompt, "")
         XCTAssertEqual(got?.profileID, "claude")
     }
 }
