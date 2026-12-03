@@ -134,7 +134,7 @@ public struct ReviewEngine: Sendable {
                                           base, head], cwd: projectRoot) { .diffFailed($0) }
             let stored = try await review(rawDiff: raw, key: StoredReview.key(provider: provider.rawValue, number: number),
                                           provider: provider.rawValue, number: number, head: head, base: base,
-                                          worktree: worktree, ciStatus: request.checksStatus,
+                                          worktree: worktree, ciStatus: request.checksStatus, isolated: true,
                                           startedAt: startedAt, runID: runID, onProgress: onProgress)
             await Self.cleanup(repo: repo, worktree: worktree)
             return stored
@@ -165,14 +165,14 @@ public struct ReviewEngine: Sendable {
             raw += result.stdout
         }
         return try await review(rawDiff: raw, key: key, provider: "flow", number: 0, head: "worktree", base: base,
-                                worktree: worktree, ciStatus: nil, startedAt: startedAt, runID: UUID().uuidString,
+                                worktree: worktree, ciStatus: nil, isolated: false, startedAt: startedAt, runID: UUID().uuidString,
                                 onProgress: onProgress)
     }
 
     // MARK: The run
 
     private func review(rawDiff raw: String, key: String, provider: String, number: Int, head: String, base: String,
-                        worktree: String, ciStatus: String?, startedAt: Date, runID: String,
+                        worktree: String, ciStatus: String?, isolated: Bool, startedAt: Date, runID: String,
                         onProgress: @escaping @Sendable (ReviewProgress) -> Void) async throws -> StoredReview {
         let diff = ReviewDiffParser.parse(raw)
         let plan = Self.plan(diff, budget: batchBudget)
@@ -226,7 +226,7 @@ public struct ReviewEngine: Sendable {
             limitations.append("\(plan.skipped.count) file(s) were skipped: \(plan.skipped.prefix(3).map(\.path).joined(separator: ", "))")
         }
         if !failed.isEmpty { limitations.append("\(failed.count) review batch(es) failed.") }
-        if let status = try? await Shell.run("git", ["status", "--porcelain"], cwd: worktree), status.succeeded,
+        if isolated, let status = try? await Shell.run("git", ["status", "--porcelain"], cwd: worktree), status.succeeded,
            !status.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             limitations.append("The agent modified the review worktree; those changes were discarded.")
         }
