@@ -85,8 +85,9 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(ReviewOverviewView.color(for: MonitorLevel.waiting), .systemYellow)
     }
 
-    func testDiffViewRendersLinesAndCards() {
-        let view = ReviewDiffView(frame: NSRect(x: 0, y: 0, width: 700, height: 400))
+
+    func testChangesListShowsFilesAndFindings() throws {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 380, height: 400))
         let diff = ReviewDiffParser.parse("""
         diff --git a/src/a.php b/src/a.php
         index 1111111..2222222 100644
@@ -99,18 +100,19 @@ final class PanelTests: XCTestCase {
         """)
         let finding = ReviewFinding(id: "f", file: "src/a.php", line: 2, title: "T", comment: "C", rationale: "",
                                     nextAction: "", severity: .high, category: .security, anchored: true)
-        view.update(diff: diff, findings: [], readOnly: false)
-        XCTAssertEqual(view.numberOfRows(in: NSTableView()), 4)   // header + 3 lines
-        view.update(diff: diff, findings: [finding], readOnly: false)
+        view.update(diff: diff, findings: [finding], message: nil)
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.numberOfRows(in: NSTableView()), 5)   // the card under line 2
-        view.select(file: "src/a.php", line: 2)
-        XCTAssertEqual(view.numberOfRows(in: NSTableView()), 5)
-        XCTAssertTrue(ReviewDiffView.lineText(diff.files[0].hunks[0].lines[2]).contains("+ $new = 1;"))
+        XCTAssertEqual(view.fileCount, 1)
+        XCTAssertEqual(view.findingCount, 1)
+        let table = try XCTUnwrap(view.subviews.compactMap { $0 as? NSStackView }.first?
+            .arrangedSubviews.compactMap { $0 as? NSScrollView }.first?.documentView as? NSTableView)
+        XCTAssertGreaterThan(table.enclosingScrollView?.frame.height ?? 0, 40, "the file list has no height")
     }
 
-    func testDiffViewFillsItsBounds() throws {
-        let view = ReviewDiffView(frame: NSRect(x: 0, y: 0, width: 700, height: 400))
+    func testChangesListOpensTheFileAtItsFirstChange() {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 380, height: 400))
+        var opened: (String, Int)?
+        view.onOpenFile = { opened = ($0, $1) }
         view.update(diff: ReviewDiffParser.parse("""
         diff --git a/src/a.php b/src/a.php
         index 1111111..2222222 100644
@@ -120,21 +122,19 @@ final class PanelTests: XCTestCase {
          <?php
         -$old = 1;
         +$new = 1;
-        """), findings: [], readOnly: false)
-        view.layoutSubtreeIfNeeded()
-        let stack = try XCTUnwrap(view.subviews.compactMap { $0 as? NSStackView }.first)
-        let split = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSSplitView }.first)
-        XCTAssertGreaterThan(split.frame.width, 300, "the diff split collapsed horizontally")
-        XCTAssertGreaterThan(split.frame.height, 100, "the diff split collapsed vertically")
-        let table = try XCTUnwrap(split.arrangedSubviews.compactMap { $0 as? NSScrollView }.first?.documentView as? NSTableView)
-        XCTAssertGreaterThan(table.enclosingScrollView?.frame.height ?? 0, 50, "the diff table has no height")
+        """), findings: [], message: nil)
+        let table = view.subviews.compactMap { $0 as? NSStackView }.first?
+            .arrangedSubviews.compactMap { $0 as? NSScrollView }.first?.documentView as? NSTableView
+        table?.selectRowIndexes([0], byExtendingSelection: false)
+        XCTAssertEqual(opened?.0, "src/a.php")
+        XCTAssertEqual(opened?.1, 2)
     }
 
     func testTabContentFillsTheDetailPane() throws {
         let p = panel()
         let split = try XCTUnwrap(p.subviews.compactMap { $0 as? NSSplitView }.first)
         let right = try XCTUnwrap(split.arrangedSubviews.last as? NSStackView)
-        let diffView = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? ReviewDiffView }.first)
+        let diffView = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? ReviewChangesListView }.first)
         let overview = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? ReviewOverviewView }.first)
         p.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(overview.frame.height, 100, "the Overview tab collapsed")

@@ -2,6 +2,7 @@ import XCTest
 import AppKit
 @testable import IDEmApp
 import IDEmCore
+import IDEmCodeReview
 
 @MainActor
 final class CodeReviewIntegrationTests: XCTestCase {
@@ -33,6 +34,14 @@ final class CodeReviewIntegrationTests: XCTestCase {
         XCTAssertTrue(s.enabledPlugins.contains(.codeReview))
         XCTAssertNil(s.reviewAgentProfileID)
         XCTAssertTrue(s.codeReviewPluginMigrated)
+    }
+
+    func testReviewWorktreesAreRecognised() {
+        let id = UUID()
+        let root = ReviewEngine.defaultWorktreeRoot.appendingPathComponent(id.uuidString, isDirectory: true).path
+        XCTAssertTrue(ProjectWindowController.isReviewWorktree(root + "/pr-12-abcdef12/src/a.php", projectID: id))
+        XCTAssertFalse(ProjectWindowController.isReviewWorktree(root, projectID: id))
+        XCTAssertFalse(ProjectWindowController.isReviewWorktree("/Users/me/project/src/a.php", projectID: id))
     }
 
     func testReviewAgentDefaultsToTheDefaultAgentProfile() throws {

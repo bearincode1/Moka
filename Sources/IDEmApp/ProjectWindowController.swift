@@ -33,6 +33,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let editorArea = EditorArea()
     let editorArea2 = EditorArea()
     let workspace = NSView()
+    /// Shown above the editor while a review worktree is the active one.
+    let reviewBanner = ReviewBannerView()
+    var reviewBannerHeight: NSLayoutConstraint!
+    /// The worktree to return to when leaving a review worktree.
+    var reviewReturnPath: String?
     let conversationReviewSplit = ThemedSplitView()
     let editorSplit = ThemedSplitView()
     let statusBar = StatusBar()
@@ -150,9 +155,25 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         editorSplit.addArrangedSubview(editorArea)
         editorSplit.addArrangedSubview(editorArea2)
         editorArea2.isHidden = true
-        editorSplit.frame = workspace.bounds
-        editorSplit.autoresizingMask = [.width, .height]
+        editorSplit.translatesAutoresizingMaskIntoConstraints = false
         workspace.addSubview(editorSplit)
+        reviewBanner.translatesAutoresizingMaskIntoConstraints = false
+        reviewBanner.isHidden = true
+        reviewBanner.onBack = { [weak self] in self?.leaveReviewWorktree() }
+        reviewBanner.onNavigate = { [weak self] direction in self?.reviewPanel?.navigate(direction) }
+        reviewBanner.onCompare = { [weak self] in self?.compareReviewFileWithBase() }
+        workspace.addSubview(reviewBanner)
+        reviewBannerHeight = reviewBanner.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            reviewBanner.topAnchor.constraint(equalTo: workspace.topAnchor),
+            reviewBanner.leadingAnchor.constraint(equalTo: workspace.leadingAnchor),
+            reviewBanner.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
+            reviewBannerHeight,
+            editorSplit.topAnchor.constraint(equalTo: reviewBanner.bottomAnchor),
+            editorSplit.leadingAnchor.constraint(equalTo: workspace.leadingAnchor),
+            editorSplit.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
+            editorSplit.bottomAnchor.constraint(equalTo: workspace.bottomAnchor),
+        ])
         conversationReviewSplit.isVertical = true
         conversationReviewSplit.dividerStyle = .thin
         conversationReviewSplit.addArrangedSubview(workspace)
@@ -434,6 +455,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         refreshGitStatus()
         if !restoring { scheduleStateSave() }
         ctx.activeDocument?.editor.focus()
+        updateReviewBanner()
     }
 
     func updateWindowTitle() {
@@ -687,6 +709,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                                         settings: settings, storeDirectory: reviewStoreDirectory)
                 r.onOpenFile = { [weak self] p, l in self?.openFile(p, line: l) }
                 r.onCheckoutInWorktree = { [weak self] branch, remoteRef in self?.checkoutReviewBranch(branch, remoteRef: remoteRef) }
+                r.onOpenReviewFile = { [weak self] path, line, base in self?.openReviewFile(path, line: line, baseSHA: base) }
+                r.onContextChanged = { [weak self] in self?.updateReviewBanner() }
                 reviewPanel = r
             }
             return reviewPanel ?? NSView()

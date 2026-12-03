@@ -13,6 +13,10 @@ final class Document {
     /// Content at git HEAD (nil = untracked / not loaded yet). `headLoaded` distinguishes the two.
     var headContent: String?
     var headLoaded = false
+    /// Set while the file is open for a code review: the merge base of the request and its content there, so the
+    /// gutter shows what the request changed instead of what differs from HEAD.
+    var reviewBaseSHA: String?
+    var reviewBaseContent: String?
     var diagnostics: [Diagnostic] = []
     var lintDiagnostics: [Diagnostic] = []
     var serverDiagnostics: [Diagnostic] = []

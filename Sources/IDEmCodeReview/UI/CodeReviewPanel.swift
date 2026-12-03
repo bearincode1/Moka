@@ -8,6 +8,10 @@ import IDEmReview
 @MainActor public final class CodeReviewPanel: NSView, NSTextViewDelegate, NSSplitViewDelegate {
     public var onOpenFile: ((String, Int) -> Void)?
     public var onCheckoutInWorktree: ((_ branch: String, _ remoteRef: String) -> Void)?
+    /// Opens a file of the selected request in the editor (absolute path, 1-based line, merge base).
+    public var onOpenReviewFile: ((_ path: String, _ line: Int, _ baseSHA: String) -> Void)?
+    /// The selected request changed, so the editor banner can follow.
+    public var onContextChanged: (() -> Void)?
 
     private var worktree: String
     private var settings: AppSettings
@@ -25,8 +29,13 @@ import IDEmReview
     private var stored: StoredReview?
     private var diff: ReviewDiff?
     private var currentHead = ""
+    private var currentBase = ""
     private var diffLoading = false
     private var diffFailed = false
+    /// The reviewer's worktree for the selected request, created on first use.
+    private var workspacePath: String?
+    /// Where "next change" and "next finding" continue from.
+    private var navPosition: ReviewPosition?
     private var runTask: Task<Void, Never>?
     /// Bumped whenever the selection or worktree changes, so a run that finishes late cannot land on another request.
     private var selectionToken = 0
@@ -46,7 +55,7 @@ import IDEmReview
     private let tabs = NSSegmentedControl(labels: ["Overview", "Changes", "Comments"], trackingMode: .selectOne,
                                           target: nil, action: nil)
     private let overview = ReviewOverviewView(frame: .zero)
-    private let changes = ReviewDiffView(frame: .zero)
+    private let changes = ReviewChangesListView(frame: .zero)
     private let commentsView = NSTextView()
     private let commentsScroll = NSScrollView()
     private let descView = NSTextView()
@@ -80,10 +89,12 @@ import IDEmReview
     public func setWorktree(_ path: String) {
         guard path != worktree else { return }
         cancelReview()
+        closeReviewWorkspace()
         selectionToken += 1
         worktree = path
         backend = nil; backendLoaded = false
-        requests = []; selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""
+        requests = []; selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""; currentBase = ""
+        navPosition = nil
         reloadListUI(); showDetails()
         refresh()
     }
@@ -279,12 +290,63 @@ import IDEmReview
         overview.onStatus = { [weak self] id, status, comment in self?.setFindingStatus(id, status, comment: comment) }
         overview.onSelectFinding = { [weak self] finding in
             guard let self, finding.anchored else { return }
-            self.tab = 1
-            self.showTab()
-            self.changes.select(file: finding.file, line: finding.line)
+            self.openInEditor(relativePath: finding.file, line: finding.line)
         }
-        changes.onStatus = { [weak self] id, status, comment in self?.setFindingStatus(id, status, comment: comment) }
-        changes.onEdit = { [weak self] finding in self?.editFinding(finding) }
+        changes.onOpenFile = { [weak self] path, line in self?.openInEditor(relativePath: path, line: line) }
+    }
+
+    // MARK: Reviewing in the editor
+
+    /// Opens a file of the selected request in the editor, from a worktree at the request's head revision, so the
+    /// reviewer gets syntax highlighting, completion and navigation on the request's own code.
+    func openInEditor(relativePath: String, line: Int) {
+        guard let sel = selected, !currentHead.isEmpty, !currentBase.isEmpty else { return }
+        navPosition = ReviewPosition(file: relativePath, line: line)
+        let root = worktree, id = projectID, number = sel.number, head = currentHead, base = currentBase
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let path = try await ReviewWorkspace.ensure(projectRoot: root, root: ReviewEngine.defaultWorktreeRoot,
+                                                             projectID: id, number: number, headSHA: head)
+                self.workspacePath = path
+                self.onOpenReviewFile?((path as NSString).appendingPathComponent(relativePath), line, base)
+            } catch {
+                self.showError(error)
+            }
+        }
+    }
+
+    /// Moves to the next or previous change or finding and opens it in the editor.
+    public func navigate(_ direction: ReviewNavigation) {
+        let forward = direction == .nextChange || direction == .nextFinding
+        let positions: [ReviewPosition]
+        switch direction {
+        case .nextChange, .previousChange:
+            guard let diff else { setStatus("The diff is still loading."); return }
+            positions = ReviewPositions.changes(in: diff)
+        case .nextFinding, .previousFinding:
+            positions = ReviewPositions.findings(stored?.findings ?? [])
+        }
+        guard let target = ReviewPositions.step(from: navPosition, in: positions, forward: forward) else {
+            let what = (direction == .nextFinding || direction == .previousFinding) ? "anchored findings" : "changes"
+            setStatus("No \(what) to go to.")
+            return
+        }
+        openInEditor(relativePath: target.file, line: target.line)
+    }
+
+    /// "Reviewing #12 · code-review → main", for the editor banner.
+    public var reviewContextTitle: String? {
+        guard let s = selected else { return nil }
+        return "Reviewing #\(s.number) · \(s.sourceBranch) → \(s.targetBranch)"
+    }
+
+    /// Removes the reviewer's worktree for the selected request, if one was created.
+    public func closeReviewWorkspace() {
+        guard let path = workspacePath else { return }
+        workspacePath = nil
+        let root = worktree
+        Task { await ReviewWorkspace.remove(projectRoot: root, path: path) }
     }
 
     /// Side by side when wide (bottom dock); list above details when docked narrow on the left/right.
@@ -395,8 +457,8 @@ import IDEmReview
     private func selectRow(_ row: Int?) {
         guard let row, row < requests.count else {
             selectionToken += 1
-            selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""
-            diffLoading = false; diffFailed = false
+            selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""; currentBase = ""
+            diffLoading = false; diffFailed = false; navPosition = nil
             showDetails(); return
         }
         let request = requests[row]
@@ -405,13 +467,13 @@ import IDEmReview
         if request.number == selected?.number, details != nil || stored != nil || reviewing { return }
         selectionToken += 1
         selected = request
-        details = nil; stored = nil; diff = nil; currentHead = ""
-        diffLoading = false; diffFailed = false
+        details = nil; stored = nil; diff = nil; currentHead = ""; currentBase = ""
+        diffLoading = false; diffFailed = false; navPosition = nil
         showDetails()
         loadDetails()
         loadStored()
         loadHead()
-        if tab == 1 { loadDiffIfNeeded() }
+        loadDiff()
     }
 
     // MARK: Details
@@ -474,6 +536,7 @@ import IDEmReview
                 guard token == self.selectionToken else { return }
                 self.diffLoading = false
                 self.currentHead = head
+                self.currentBase = base
                 self.diff = ReviewDiffParser.parse(raw)
                 self.showDetails()
             } catch {
@@ -514,6 +577,7 @@ import IDEmReview
         if let c = s.checksStatus { meta += "  ·  checks: \(c)" }
         if let r = s.reviewDecision { meta += "  ·  \(r.replacingOccurrences(of: "_", with: " "))" }
         metaLabel.stringValue = meta
+        onContextChanged?()
         if let d = details {
             let body = MarkdownLite.strip(d.body)
             descView.string = body.isEmpty ? "(no description)" : body
@@ -536,7 +600,7 @@ import IDEmReview
                         postable: review?.findings.filter(\.isPostable).count ?? 0)
         let message: String? = selected == nil ? "Select a request to see its changes."
             : (diffLoading ? "Loading the diff…" : (diffFailed ? "The diff could not be loaded. Press Refresh to try again." : nil))
-        changes.update(diff: diff, findings: review?.findings ?? [], readOnly: isStale, message: message)
+        changes.update(diff: diff, findings: review?.findings ?? [], message: message)
     }
 
     static func commentsText(_ comments: [ReviewComment], worktree: String) -> NSAttributedString {

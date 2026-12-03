@@ -92,7 +92,7 @@ extension ProjectWindowController {
                 doc.headContent = await repo.headContent(of: doc.path)
                 doc.headLoaded = true
             }
-            let head = doc.headContent
+            let head = doc.reviewBaseContent ?? doc.headContent
             let text = doc.text
             let changes = await Task.detached(priority: .utility) { GitRepository.lineChanges(old: head, new: text) }.value
             doc.allEditors.forEach { $0.setLineChanges(changes) }
