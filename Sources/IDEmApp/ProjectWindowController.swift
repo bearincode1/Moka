@@ -10,6 +10,7 @@ import IDEmDatabase
 import IDEmDebug
 import IDEmReview
 import IDEmAgents
+import IDEmTasks
 
 /// One window per project. A project is a folder; if it is a git repository, all of its worktrees
 /// are views inside this same window (switch with ⌃⌘T or the title bar button).
@@ -43,7 +44,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let rightDock = ToolDock(anchor: .right)
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
-    let leftStripe = ToolStripe(top: [.agents, .project, .git, .review, .structure], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
+    let leftStripe = ToolStripe(top: [.agents, .taskManager, .project, .git, .review, .structure], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
     let rightStripe = ToolStripe(top: [.database], bottom: [], edge: .maxX)
     let structurePanel = StructurePanel()
     var terminalPanel: TerminalPanel!
@@ -56,6 +57,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var sessionInspector: SessionInspectorView?
     var agentReview: ReviewChangesView?
     var agentsPanel: AgentsPanel?
+    var taskManagerController: TaskManagerController?
+    var jiraTaskProvider: (any TaskProvider)?
     var agentObserver: SessionManager.ObserverToken?
     var agentStatuses: [UUID: SessionStatus] = [:]
     var debugSession: DebugSession?
@@ -263,10 +266,16 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     /// The left tool to show on open: the saved one, else the Project tree (never the agent conversation by default). nil = hidden.
-    static func initialLeftTool(saved: String?, agentsAvailable: Bool) -> StatusBar.Tool? {
+    static func initialLeftTool(saved: String?, agentsAvailable: Bool, taskManagerAvailable: Bool = true) -> StatusBar.Tool? {
         if saved == "" { return nil }
         let tool = saved.flatMap(StatusBar.Tool.init(rawValue:)) ?? .project
-        return tool == .agents && !agentsAvailable ? .project : tool
+        if tool == .agents && !agentsAvailable { return .project }
+        if tool == .taskManager && !taskManagerAvailable { return .project }
+        return tool
+    }
+
+    var taskManagerEnabled: Bool {
+        settings.isEnabled(.taskManager) && !projectSettings.disabledPlugins.contains(.taskManager)
     }
 
     var leftToolKey: String { "IDEmWorkspaceLeftTool:\(project.id.uuidString)" }
@@ -388,8 +397,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if !FileManager.default.fileExists(atPath: target) { target = root }
         if repository != nil, !worktrees.contains(where: { $0.path == target }), target != root { target = root }
         switchToWorktree(path: target, restoring: true)
+        taskManagerSettingsChanged()
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
-        if let tool = Self.initialLeftTool(saved: saved, agentsAvailable: agentsEnabled && repository != nil) { showTool(tool) }
+        if let tool = Self.initialLeftTool(saved: saved, agentsAvailable: agentsEnabled && repository != nil,
+                                           taskManagerAvailable: taskManagerEnabled) { showTool(tool) }
         refreshGitStatus()
     }
 
@@ -709,6 +720,33 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             let panel = makeAgentsPanel()
             panel?.refreshExternalInBackground()
             return panel?.listPane ?? NSView()
+        case .taskManager:
+            guard taskManagerEnabled else { return NSView() }
+            if taskManagerController == nil {
+                let controller = TaskManagerController(projectID: project.id, baseURL: AppEnvironment.shared.store.baseURL,
+                                                      jiraEnabled: settings.isEnabled(.jiraIntegration))
+                controller.onStartSession = { [weak self] task, created in
+                    let context = "Task: \(task.title)\nSource: \(task.source == .jira ? "Jira" : "Local")\(task.source == .jira ? " (\(task.key))" : "")\n\n\(task.description)"
+                    guard let self else { return }
+                    guard self.agentsEnabled else {
+                        let alert = NSAlert()
+                        alert.messageText = "Enable AI Agent Sessions to start work on a task"
+                        alert.informativeText = "Turn on the AI Agent Sessions plugin in Settings › Plugins."
+                        if let window = self.window { alert.beginSheetModal(for: window) { _ in } }
+                        else { alert.runModal() }
+                        return
+                    }
+                    let linked = task.sourceURL.map { "\nTask URL: \($0.absoluteString)" } ?? ""
+                    let branchTitle = task.source == .jira ? "\(task.key)-\(task.title)" : task.title
+                    self.presentNewSession(prompt: context + linked, initialTitle: task.title, branchTitle: branchTitle,
+                                           taskOrigin: task.origin, onCreated: created)
+                }
+                controller.onOpenSession = { [weak self] in self?.focusAgentSession($0) }
+                self.taskManagerController = controller
+            }
+            taskManagerController?.configureJira(provider: jiraTaskProvider,
+                                                  enabled: settings.isEnabled(.jiraIntegration) && !projectSettings.disabledPlugins.contains(.jiraIntegration))
+            return taskManagerController?.panel ?? NSView()
         case .debug:
             _ = ensureDebugSession()
             return debugPanel ?? NSView()
@@ -727,6 +765,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func showTool(_ tool: StatusBar.Tool) {
         if tool == .agents && !agentsEnabled { return }
+        if tool == .taskManager && !taskManagerEnabled { return }
         let anchor = tool.anchor
         let d = dock(for: anchor)
         d.show(tool, view: view(for: tool))
@@ -751,6 +790,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             DispatchQueue.main.async { [weak self] in self?.applyDockSizes(.bottom, minFraction: 0.4) }
         }
         if tool == .terminal { terminalPanel.focusActive() }
+        if tool == .taskManager { Task { await taskManagerController?.refresh() } }
         if tool == .project { fileTree.focus() }
     }
 
@@ -1030,6 +1070,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         databasePanel?.apply(settings: s)
         reviewPanel?.apply(settings: s)
         agentSettingsChanged()
+        taskManagerSettingsChanged()
         updateStatusBar()
     }
 

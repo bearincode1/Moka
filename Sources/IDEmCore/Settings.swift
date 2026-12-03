@@ -12,6 +12,8 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case gitIntegration         // Branch status, worktrees, gutter changes
     case staticAnalysis         // PHPStan / Psalm on save (uses the project's own vendor/bin tools)
     case agents                 // Parallel AI agent sessions (ACP), each in its own worktree
+    case taskManager            // Local and Jira task boards
+    case jiraIntegration        // Jira Cloud issue provider for Task Manager
 
     public var id: String { rawValue }
 
@@ -27,6 +29,8 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Git & Worktrees"
         case .staticAnalysis: return "PHPStan / Psalm Inspections"
         case .agents: return "AI Agent Sessions"
+        case .taskManager: return "Task Manager"
+        case .jiraIntegration: return "Jira Integration"
         }
     }
 
@@ -42,6 +46,8 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Branch indicator, worktree switcher, changed-line markers."
         case .staticAnalysis: return "Runs the project's PHPStan or Psalm on the saved file and shows findings inline (respects phpstan.neon / psalm.xml)."
         case .agents: return "Run Claude Code, Codex, Copilot and other agents in parallel sessions, each in its own worktree."
+        case .taskManager: return "Track local tasks and start agent sessions directly from a task."
+        case .jiraIntegration: return "Connect a Jira Cloud project as a task board and start agent sessions from issues."
         }
     }
 
@@ -54,10 +60,11 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Low"
         case .staticAnalysis: return "Medium (runs on save only)"
         case .agents: return "Medium (one agent process per session)"
+        case .taskManager, .jiraIntegration: return "Low"
         }
     }
 
-    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .swiftIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents]
+    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .swiftIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents, .taskManager]
 }
 
 /// Command used to launch a language server.
@@ -100,6 +107,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var swiftServer: LanguageServerCommand = .sourcekit
     public var intelephenseLicenceKey: String? = nil
     public var terminalShell: String = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+    public var jiraSiteURL: String = ""
+    public var jiraAccountEmail: String = ""
+    public var jiraProjectKey: String = ""
+    public var jiraBoardID: Int? = nil
+    public var jiraStatusMapping: [String: String] = [:]
     public var excludedFolders: [String] = [".git", "node_modules", ".idea", ".idem", "var/cache", "storage/framework", ".DS_Store", ".build", ".swiftpm", "DerivedData"]
     /// PhpStorm-style auto-save: save files when switching tabs/windows or the app loses focus.
     public var autoSave: Bool = true
@@ -117,6 +129,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var agentsPluginMigrated: Bool = true
     /// Same, for the Swift Intelligence plugin.
     public var swiftPluginMigrated: Bool = true
+    public var taskManagerPluginMigrated: Bool = true
 
     /// Profiles in effect: the edited list, or the built-ins.
     public var effectiveAgentProfiles: [AgentProfile] {
@@ -154,6 +167,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         swiftServer = (try? c.decode(LanguageServerCommand.self, forKey: .swiftServer)) ?? d.swiftServer
         intelephenseLicenceKey = try? c.decode(String.self, forKey: .intelephenseLicenceKey)
         terminalShell = (try? c.decode(String.self, forKey: .terminalShell)) ?? d.terminalShell
+        jiraSiteURL = (try? c.decode(String.self, forKey: .jiraSiteURL)) ?? d.jiraSiteURL
+        jiraAccountEmail = (try? c.decode(String.self, forKey: .jiraAccountEmail)) ?? d.jiraAccountEmail
+        jiraProjectKey = (try? c.decode(String.self, forKey: .jiraProjectKey)) ?? d.jiraProjectKey
+        jiraBoardID = try? c.decode(Int.self, forKey: .jiraBoardID)
+        jiraStatusMapping = (try? c.decode([String: String].self, forKey: .jiraStatusMapping)) ?? d.jiraStatusMapping
         excludedFolders = (try? c.decode([String].self, forKey: .excludedFolders)) ?? d.excludedFolders
         autoSave = (try? c.decode(Bool.self, forKey: .autoSave)) ?? d.autoSave
         inlineBlame = (try? c.decode(Bool.self, forKey: .inlineBlame)) ?? d.inlineBlame
@@ -167,6 +185,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         if !agentsPluginMigrated { enabledPlugins.insert(.agents); agentsPluginMigrated = true }   // new default-on plugin
         swiftPluginMigrated = (try? c.decode(Bool.self, forKey: .swiftPluginMigrated)) ?? false
         if !swiftPluginMigrated { enabledPlugins.insert(.swiftIntelligence); swiftPluginMigrated = true }
+        taskManagerPluginMigrated = (try? c.decode(Bool.self, forKey: .taskManagerPluginMigrated)) ?? false
+        if !taskManagerPluginMigrated { enabledPlugins.insert(.taskManager); taskManagerPluginMigrated = true }
     }
     private static func makeDefault() -> AppSettings { AppSettings() }
 }

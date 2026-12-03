@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import IDEmCore
 import IDEmAgents
+import IDEmTasks
 
 @MainActor
 final class SettingsModel: ObservableObject {
@@ -101,14 +102,15 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsTabBar(titles: ["Appearance", "Editor", "Plugins", "Language Servers", "Agents"], selection: $tab)
+            SettingsTabBar(titles: ["Appearance", "Editor", "Plugins", "Language Servers", "Agents", "Tasks & Jira"], selection: $tab)
             Group {
                 switch tab {
                 case 0: AppearanceSettingsView(model: appearance)
                 case 1: editorTab
                 case 2: pluginsTab.padding(UI.Space.l)
                 case 3: serversTab
-                default: AgentsSettingsView(model: model)
+                case 4: AgentsSettingsView(model: model)
+                default: TaskManagerSettingsView(model: model)
                 }
             }
             .font(.system(size: UI.Font.base))

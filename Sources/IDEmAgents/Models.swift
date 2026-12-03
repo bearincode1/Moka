@@ -1,6 +1,7 @@
 import Foundation
 @_exported import IDEmCore
 import IDEmGit
+import IDEmTasks
 
 public enum SessionStatus: String, Codable, Sendable {
     case starting, working, needsApproval, needsInput, idle, doneUnreviewed, done, failed
@@ -36,6 +37,7 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var reviewed: Bool
     public var interrupted: Bool
     public var diffStat: DiffStat?
+    public var taskOrigin: TaskOrigin?
     /// Spend reported by the agent (`usage_update` cost, USD); nil when the agent reports none.
     public var costUSD: Double?
     /// Set once the worktree was removed after finishing (the record stays as history). Optional so older stores decode.
@@ -57,6 +59,7 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
         self.branch = branch; self.baseBranch = baseBranch; self.createdAt = createdAt; self.lastActivity = createdAt
         self.status = status; self.agentSessionID = agentSessionID; self.finish = finish
         self.unread = unread; self.reviewed = reviewed; self.interrupted = interrupted; self.diffStat = diffStat
+        self.taskOrigin = nil
     }
 }
 

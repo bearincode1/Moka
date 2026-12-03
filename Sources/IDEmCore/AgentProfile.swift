@@ -1,5 +1,10 @@
 import Foundation
 
+public enum AgentRunnerKind: String, Codable, Hashable, Sendable {
+    case acp
+    case xalHeadless
+}
+
 public struct AgentProfile: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -8,11 +13,13 @@ public struct AgentProfile: Codable, Hashable, Identifiable, Sendable {
     public var args: [String]
     public var env: [String: String]
     public var installHint: String
+    /// Omitted for existing profiles, which continue to use ACP.
+    public var runner: AgentRunnerKind?
 
     public init(id: String, name: String, icon: String, command: String, args: [String] = [],
-                env: [String: String] = [:], installHint: String = "") {
+                env: [String: String] = [:], installHint: String = "", runner: AgentRunnerKind? = nil) {
         self.id = id; self.name = name; self.icon = icon; self.command = command
-        self.args = args; self.env = env; self.installHint = installHint
+        self.args = args; self.env = env; self.installHint = installHint; self.runner = runner
     }
 
     public static let builtIns: [AgentProfile] = [
@@ -26,5 +33,9 @@ public struct AgentProfile: Codable, Hashable, Identifiable, Sendable {
                      args: ["--acp"], installHint: "Install the GitHub Copilot CLI (`copilot`)"),
         AgentProfile(id: "gemini", name: "Gemini CLI", icon: "diamond", command: "gemini",
                      args: ["--experimental-acp"], installHint: "npm i -g @google/gemini-cli"),
+        AgentProfile(id: "opencode", name: "OpenCode", icon: "chevron.left.forwardslash.chevron.right", command: "opencode",
+                     args: ["acp"], installHint: "Install OpenCode CLI and run `opencode auth login`"),
+        AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "xal",
+                     installHint: "Install Xal from https://xal.sh/install", runner: .xalHeadless),
     ]
 }
