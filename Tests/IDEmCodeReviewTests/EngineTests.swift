@@ -156,6 +156,60 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root + "/worktrees/project").isEmpty)
     }
 
+    func testLocalReviewSeesUncommittedAndUntrackedChanges() async throws {
+        try "<?php\n$a = 1;\n$b = 2;\n$x = 9;\n".write(toFile: repo + "/app.php", atomically: true, encoding: .utf8)
+        try "<?php\n$n = 1;\n".write(toFile: repo + "/new.php", atomically: true, encoding: .utf8)
+        let reply = """
+        {"schema_version":1,"summary":{"verdict":"needs_attention","headline":"h","change_overview":[],
+         "risks":[],"test_gaps":[],"limitations":[]},"risk":25,"risk_rationale":"r",
+         "findings":[{"file":"new.php","line":2,"title":"t","comment":"c","rationale":"r","next_action":"n",
+          "severity":"low","category":"maintainability","confidence":0.8,"excerpt":"$n = 1;"}]}
+        """
+        let runner = StubRunner(replies: [reply])
+        let indexBefore = try await git(["status", "--porcelain"])
+        let stored = try await engine(runner: runner).runLocal(key: "flow|abc", title: "T", base: head,
+                                                               worktree: repo) { _ in }
+        XCTAssertEqual(stored.key, "flow|abc")
+        XCTAssertEqual(stored.provider, "flow")
+        XCTAssertEqual(stored.number, 0)
+        XCTAssertEqual(stored.headSHA, "worktree")
+        XCTAssertEqual(stored.baseSHA, head)
+        XCTAssertEqual(stored.stats.files, 2)
+        XCTAssertEqual(stored.findings.count, 1)
+        XCTAssertEqual(stored.findings[0].file, "new.php")
+        XCTAssertTrue(stored.findings[0].anchored)
+        XCTAssertEqual(runner.cwds, [repo])
+        XCTAssertTrue(runner.prompts[0].contains("FILE: new.php"))
+        XCTAssertEqual(ReviewStore(directory: URL(fileURLWithPath: root + "/store")).review(key: "flow|abc")?.number, 0)
+        // The checkout's own index and files are untouched.
+        let indexAfter = try await git(["status", "--porcelain"])
+        XCTAssertEqual(indexBefore, indexAfter)
+        XCTAssertTrue(indexAfter.contains("?? new.php"))
+    }
+
+    func testLocalReviewOfAnUnchangedWorktreeThrows() async throws {
+        do {
+            _ = try await engine(runner: StubRunner(replies: [cleanReply]))
+                .runLocal(key: "flow|abc", title: "T", base: head, worktree: repo) { _ in }
+            XCTFail("expected noReviewableFiles")
+        } catch ReviewEngineError.noReviewableFiles {
+        }
+    }
+
+    func testRunWithoutABackendThrows() async {
+        let engine = ReviewEngine(backend: nil, projectRoot: repo, projectID: "project",
+                                  profile: AgentProfile(id: "stub", name: "Stub", icon: "x", command: "true"),
+                                  runner: StubRunner(replies: [cleanReply]),
+                                  store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")),
+                                  guidelines: "")
+        do {
+            _ = try await engine.run(number: 1, summary: request) { _ in }
+            XCTFail("expected a failure")
+        } catch {
+            XCTAssertTrue("\(error)".contains("No forge for this project."))
+        }
+    }
+
     func testScorecardOfARun() async throws {
         let stored = try await engine(runner: StubRunner(replies: [findingReply])).run(number: 1, summary: request) { _ in }
         let card = ReviewScorecardBuilder.build(findings: stored.findings, summary: stored.summary,

@@ -62,7 +62,7 @@ public enum ReviewEngineError: Error, LocalizedError {
 /// One review run: resolve the exact revision, check it out read-only, ask the agent, validate what comes back,
 /// score it and persist the result. Every exit path removes the worktree.
 public struct ReviewEngine: Sendable {
-    public let backend: any ReviewBackend
+    public let backend: (any ReviewBackend)?
     public let projectRoot: String
     public let projectID: String
     public let profile: AgentProfile
@@ -73,7 +73,7 @@ public struct ReviewEngine: Sendable {
     public let readOnlyWorktree: Bool
     public let worktreeRoot: URL
 
-    public init(backend: any ReviewBackend, projectRoot: String, projectID: String, profile: AgentProfile,
+    public init(backend: (any ReviewBackend)?, projectRoot: String, projectID: String, profile: AgentProfile,
                 runner: (any ReviewAgentRunner)? = nil, store: ReviewStore, guidelines: String? = nil,
                 batchBudget: Int = 80_000, readOnlyWorktree: Bool = true, worktreeRoot: URL? = nil) {
         self.backend = backend
@@ -96,6 +96,7 @@ public struct ReviewEngine: Sendable {
 
     public func run(number: Int, summary request: PullRequestSummary,
                     onProgress: @escaping @Sendable (ReviewProgress) -> Void) async throws -> StoredReview {
+        guard let backend else { throw ReviewEngineError.fetchFailed("No forge for this project.") }
         let startedAt = Date()
         let runID = UUID().uuidString
         let provider = backend.provider
@@ -129,9 +130,12 @@ public struct ReviewEngine: Sendable {
 
         do {
             try Task.checkCancellation()
-            let stored = try await review(number: number, request: request, head: head, base: base,
-                                          worktree: worktree, startedAt: startedAt, runID: runID,
-                                          onProgress: onProgress)
+            let raw = try await Self.git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=3",
+                                          base, head], cwd: projectRoot) { .diffFailed($0) }
+            let stored = try await review(rawDiff: raw, key: StoredReview.key(provider: provider.rawValue, number: number),
+                                          provider: provider.rawValue, number: number, head: head, base: base,
+                                          worktree: worktree, ciStatus: request.checksStatus,
+                                          startedAt: startedAt, runID: runID, onProgress: onProgress)
             await Self.cleanup(repo: repo, worktree: worktree)
             return stored
         } catch {
@@ -140,13 +144,36 @@ public struct ReviewEngine: Sendable {
         }
     }
 
+    /// Reviews a local checkout (committed, uncommitted and untracked changes) against `base`. The agent runs in
+    /// `worktree` itself: no extra worktree is made and nothing in the checkout, index included, is modified.
+    public func runLocal(key: String, title: String, base: String, worktree: String,
+                         onProgress: @escaping @Sendable (ReviewProgress) -> Void) async throws -> StoredReview {
+        let startedAt = Date()
+        onProgress(ReviewProgress(stage: .preparing, message: "Collecting changes"))
+        var raw = try await Self.git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=3", base],
+                                     cwd: worktree) { .diffFailed($0) }
+        // Untracked files are diffed against /dev/null (exit code 1 just means "differs"), so the index stays untouched.
+        let untracked = try await Self.git(["ls-files", "--others", "--exclude-standard", "-z"], cwd: worktree) { .diffFailed($0) }
+        for path in untracked.split(separator: "\0").map(String.init) {
+            try Task.checkCancellation()
+            let result = try await Shell.run("git", ["diff", "--no-index", "--no-ext-diff", "--no-textconv",
+                                                     "--unified=3", "--", "/dev/null", path], cwd: worktree)
+            guard result.exitCode == 0 || result.exitCode == 1 else {
+                throw ReviewEngineError.diffFailed(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            if !raw.isEmpty, !raw.hasSuffix("\n") { raw += "\n" }
+            raw += result.stdout
+        }
+        return try await review(rawDiff: raw, key: key, provider: "flow", number: 0, head: "worktree", base: base,
+                                worktree: worktree, ciStatus: nil, startedAt: startedAt, runID: UUID().uuidString,
+                                onProgress: onProgress)
+    }
+
     // MARK: The run
 
-    private func review(number: Int, request: PullRequestSummary, head: String, base: String, worktree: String,
-                        startedAt: Date, runID: String,
+    private func review(rawDiff raw: String, key: String, provider: String, number: Int, head: String, base: String,
+                        worktree: String, ciStatus: String?, startedAt: Date, runID: String,
                         onProgress: @escaping @Sendable (ReviewProgress) -> Void) async throws -> StoredReview {
-        let raw = try await Self.git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=3",
-                                      base, head], cwd: projectRoot) { .diffFailed($0) }
         let diff = ReviewDiffParser.parse(raw)
         let plan = Self.plan(diff, budget: batchBudget)
         guard !plan.batches.isEmpty else { throw ReviewEngineError.noReviewableFiles }
@@ -216,8 +243,7 @@ public struct ReviewEngine: Sendable {
         onProgress(ReviewProgress(stage: .saving, completedBatches: plan.batches.count,
                                   totalBatches: plan.batches.count, message: "Saving review"))
         let stored = StoredReview(
-            key: StoredReview.key(provider: backend.provider.rawValue, number: number),
-            provider: backend.provider.rawValue, number: number, headSHA: head, baseSHA: base,
+            key: key, provider: provider, number: number, headSHA: head, baseSHA: base,
             summary: merged, risk: risks.max() ?? 0, riskRationale: rationales.joined(separator: "\n\n"),
             findings: findings,
             coverage: ReviewCoverage(totalFiles: diff.files.count, reviewedFiles: plan.reviewedFiles,
@@ -228,7 +254,7 @@ public struct ReviewEngine: Sendable {
             run: ReviewRunMetadata(runID: runID, profileID: profile.id, profileName: profile.name,
                                    startedAt: startedAt, completedAt: Date(), batchCount: plan.batches.count,
                                    contextMode: "worktree_agent", inputCharacters: inputCharacters),
-            ciStatus: request.checksStatus)
+            ciStatus: ciStatus)
         try store.save(stored)
         return stored
     }
