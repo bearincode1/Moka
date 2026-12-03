@@ -37,7 +37,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     private struct ThemeApplyKey: Equatable { var generation: Int; var dark: Bool }
     private var appliedThemeKey: ThemeApplyKey?
     /// Number of times a theme was applied (diagnostics and tests).
-    public private(set) var themeApplyCount = 0
+    private(set) var themeApplyCount = 0
     var settings: AppSettings
     var font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
     var loading = false

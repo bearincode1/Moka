@@ -176,6 +176,35 @@ final class ThemeStoreTests: XCTestCase {
         XCTAssertEqual(r.userThemes.map(\.id), ["zzz"])
     }
 
+    func testHandDroppedFilesWithSpacesAndDiacriticsLoad() throws {
+        let (r, store) = make()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let body = "{\"id\":\"x\",\"name\":\"N\",\"isDark\":true}"
+        try Data(body.utf8).write(to: dir.appendingPathComponent("Catppuccin Mocha.json"))
+        try Data(body.utf8).write(to: dir.appendingPathComponent("Tëma.JSON"))
+        store.reload()
+        XCTAssertEqual(r.userThemes.map(\.id).sorted(), ["catppuccin-mocha", "tema"])
+        // save back writes the same file, no second file
+        var t = try XCTUnwrap(r.theme(id: "catppuccin-mocha")); t.name = "Renamed"
+        try store.save(t)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 2)
+        XCTAssertEqual(r.theme(id: "catppuccin-mocha")?.name, "Renamed")
+        try store.delete(id: "catppuccin-mocha")
+        try store.delete(id: "tema")
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
+        XCTAssertTrue(r.userThemes.isEmpty)
+    }
+
+    func testTwoFilesSlugToSameIdKeepsFirst() throws {
+        let (r, store) = make()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("{\"id\":\"a\",\"name\":\"First\"}".utf8).write(to: dir.appendingPathComponent("My Theme.json"))
+        try Data("{\"id\":\"b\",\"name\":\"Second\"}".utf8).write(to: dir.appendingPathComponent("my-theme.json"))
+        store.reload()
+        XCTAssertEqual(r.userThemes.count, 1)
+        XCTAssertEqual(r.userThemes.first?.name, "First")   // "My Theme.json" sorts before "my-theme.json"
+    }
+
     func testIdCannotEscapeDirectory() throws {
         let (_, store) = make()
         for bad in ["../x", "a/b", "", ".hid", "..", "x\\y"] {

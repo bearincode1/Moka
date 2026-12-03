@@ -28,44 +28,58 @@ public final class ThemeStore: @unchecked Sendable {
         registry.userThemes = themes   // invalidates (and notifies observers)
     }
 
-    /// Ids double as file names, so only plain slug characters are allowed (no separators, no leading dot).
+    /// Ids are file names for new themes, so only plain slug characters are allowed (no separators, no leading dot).
     static func isValidID(_ id: String) -> Bool {
         !id.isEmpty && !id.hasPrefix(".") && id.unicodeScalars.allSatisfy {
             $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" || $0 == ".")
         }
     }
 
+    /// id -> the file it was actually loaded from (guarded by `lock`).
+    private var files: [String: URL] = [:]
+
     private func readAll() -> [Theme] {
-        let files = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension.lowercased() == "json" }
+        let urls = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension.lowercased() == "json" && !$0.lastPathComponent.hasPrefix(".") }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        var themes: [Theme] = [], seen = Set<String>()
-        for f in files {
+        var themes: [Theme] = [], found: [String: URL] = [:]
+        for f in urls {
             do {
-                let fileID = f.deletingPathExtension().lastPathComponent
-                guard Self.isValidID(fileID), seen.insert(fileID).inserted else { throw CocoaError(.fileReadCorruptFile) }
+                // The file name is the identity (slugged, so a hand-dropped "Catppuccin Mocha.json" loads as `catppuccin-mocha`).
+                let id = Self.slug(f.deletingPathExtension().lastPathComponent)
+                guard found[id] == nil else {
+                    log.error("Skipping \(f.lastPathComponent, privacy: .public): id \(id, privacy: .public) is already used by another file")
+                    continue
+                }
                 var t = try JSONDecoder().decode(Theme.self, from: Data(contentsOf: f))
-                t.id = fileID   // the file name is the identity; the id inside the JSON is ignored
+                t.id = id   // the id inside the JSON is ignored
                 if let bg = t.editor["background"].flatMap(ThemeColor.parse), (Contrast.luminance(bg) < 0.5) != t.isDark {
-                    log.warning("Theme \(fileID, privacy: .public): isDark=\(t.isDark) disagrees with its editor background")
+                    log.warning("Theme \(id, privacy: .public): isDark=\(t.isDark) disagrees with its editor background")
                 }
                 t.source = f.lastPathComponent
                 themes.append(t)
+                found[id] = f
             } catch {
                 log.error("Skipping unreadable theme \(f.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)")
             }
         }
+        files = found
         return themes
     }
 
-    private func fileURL(_ id: String) throws -> URL {
+    /// The file for `id`: the one it was loaded from, else `<id>.json`. Only files directly inside the themes directory qualify.
+    private func targetURL(_ id: String) throws -> URL {
         guard Self.isValidID(id) else { throw CocoaError(.fileWriteInvalidFileName) }
-        return directory.appendingPathComponent("\(id).json")
+        let url = files[id] ?? directory.appendingPathComponent("\(id).json")
+        guard url.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        return url
     }
 
     public func save(_ t: Theme) throws {
-        let url = try fileURL(t.id)
         try lock.withLock {
+            let url = try targetURL(t.id)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let enc = JSONEncoder()
             enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -76,8 +90,8 @@ public final class ThemeStore: @unchecked Sendable {
     }
 
     public func delete(id: String) throws {
-        let u = try fileURL(id)
         try lock.withLock {
+            let u = try targetURL(id)
             if FileManager.default.fileExists(atPath: u.path) { try FileManager.default.removeItem(at: u) }
         }
         reload()
@@ -88,7 +102,7 @@ public final class ThemeStore: @unchecked Sendable {
         let slug = Self.slug(name)
         let taken = Set(registry.all.map(\.id))
         var id = slug, n = 2
-        while taken.contains(id) || FileManager.default.fileExists(atPath: directory.appendingPathComponent("\(id).json").path) { id = "\(slug)-\(n)"; n += 1 }
+        while taken.contains(id) || lock.withLock({ files[id] != nil }) || FileManager.default.fileExists(atPath: directory.appendingPathComponent("\(id).json").path) { id = "\(slug)-\(n)"; n += 1 }
         var copy = t
         copy.id = id; copy.name = name; copy.source = nil
         try save(copy)

@@ -2,7 +2,7 @@ import XCTest
 import AppKit
 @testable import IDEmApp
 @testable import IDEmCore
-import IDEmEditor
+@testable import IDEmEditor
 import IDEmSyntax
 
 @MainActor
