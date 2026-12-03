@@ -23,8 +23,10 @@ import IDEmCore
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
-        placeholder.draw(at: NSPoint(x: textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0), y: textContainerInset.height),
-                         withAttributes: [.font: font ?? .systemFont(ofSize: 14), .foregroundColor: TX.secondary])
+        let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
+        let x = textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0)
+        placeholder.draw(in: NSRect(x: x, y: textContainerInset.height, width: max(0, bounds.width - x - textContainerInset.width), height: 20),
+                         withAttributes: [.font: font ?? UI.Font.base(), .foregroundColor: TX.secondary, .paragraphStyle: p])
     }
     override func didChangeText() { super.didChangeText(); needsDisplay = true }
 }
@@ -35,7 +37,7 @@ import IDEmCore
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = UI.Radius.large
         translatesAutoresizingMaskIntoConstraints = false
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -58,7 +60,7 @@ import IDEmCore
         image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: "Send")?.withSymbolConfiguration(.init(pointSize: 12, weight: .bold))
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: 28).isActive = true
-        heightAnchor.constraint(equalToConstant: 28).isActive = true
+        heightAnchor.constraint(equalToConstant: UI.Control.regular).isActive = true
         toolTip = "Send (Enter)"
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -82,15 +84,15 @@ import IDEmCore
     var onResumeExternal: ((ExternalSession) -> Void)?
     var onContinueExternal: ((ExternalSession) -> Void)?
     private(set) var externalSession: ExternalSession?
-    private let resumeButton = FlatButton(title: "Resume in Terminal", style: .secondary, target: nil, action: nil)
-    private let continueButton = FlatButton(title: "Continue in IDEm", style: .primary, target: nil, action: nil)
+    private let resumeButton = FlatButton(title: "Resume in Terminal", style: .secondary, size: .small, target: nil, action: nil)
+    private let continueButton = FlatButton(title: "Continue in IDEm", style: .primary, size: .small, target: nil, action: nil)
 
     private let manager: SessionManager
     private let settings: AppSettings
-    private let titleLabel = oneLineLabel(size: 14, weight: .semibold)
-    private let subtitleLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
-    private let reviewButton = FlatButton(title: "Review Changes", style: .secondary, target: nil, action: nil)
-    private let finishButton = FlatButton(title: "Finish…", style: .primary, target: nil, action: nil)
+    private let titleLabel = oneLineLabel(size: UI.Font.title, weight: .semibold)  // the title lives in the tab / window title; kept for state
+    private let subtitleLabel = oneLineLabel(size: UI.Font.body, color: TX.secondary)
+    private let reviewButton = FlatButton(title: "All Changes", style: .secondary, size: .small, target: nil, action: nil)
+    private let finishButton = FlatButton(title: "Finish…", style: .primary, size: .small, target: nil, action: nil)
     private let worktreeButton: ToolbarIconButton
     private let stopButton: ToolbarIconButton
     private let windowButton: ToolbarIconButton
@@ -107,8 +109,10 @@ import IDEmCore
     private let attachmentLabel = oneLineLabel(size: 12, color: TX.secondary)
     private var attachments: [(name: String, block: ContentBlock)] = []
     private let chips = NSStackView()
-    private let modelChip = NSButton(title: "", target: nil, action: nil)
-    private let modeButton = NSButton(title: "Mode", target: nil, action: nil)
+    private let modelChip = FlatChipButton()
+    private let modeButton = FlatChipButton(title: "Mode")
+    private let modelButton = FlatChipButton()
+    private let effortButton = FlatChipButton()
     private var modeNames: [String] = []
     private var modeIndex = 0
     private let sendButton = SendButton()
@@ -116,6 +120,7 @@ import IDEmCore
     private var transcriptView: TranscriptView!
     private var modeIDs: [String] = []
     private var shownModes: [String] = []
+    private var configMenuChoices: [(id: String, value: String)] = []
 
     public init(manager: SessionManager, settings: AppSettings) {
         self.manager = manager
@@ -144,40 +149,41 @@ import IDEmCore
         finishButton.target = self; finishButton.action = #selector(finish)
         for b in [worktreeButton, stopButton, windowButton] { b.target = self }
         worktreeButton.action = #selector(openWorktree); stopButton.action = #selector(stop); windowButton.action = #selector(openWindow)
-        let titles = NSStackView(views: [titleLabel, subtitleLabel])
-        titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 1
+        titleLabel.isHidden = true
+        let titles = NSStackView(views: [subtitleLabel])
+        titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 0
         titles.translatesAutoresizingMaskIntoConstraints = false
         titles.setContentHuggingPriority(.init(100), for: .horizontal)
         titles.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         // One compact strip: [title / subtitle ... Review Finish | folder stop window], all controls 28pt tall.
         let divider = ThemedView(); self.divider = divider; divider.fill = { $0.selected }; divider.translatesAutoresizingMaskIntoConstraints = false
         divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        divider.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        divider.heightAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
         resumeButton.target = self; resumeButton.action = #selector(resumeTapped); resumeButton.isHidden = true
         continueButton.target = self; continueButton.action = #selector(continueTapped); continueButton.isHidden = true
         let controls = NSStackView(views: [continueButton, resumeButton, reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton])
-        controls.orientation = .horizontal; controls.spacing = 4; controls.alignment = .centerY
-        controls.setCustomSpacing(6, after: reviewButton); controls.setCustomSpacing(8, after: finishButton); controls.setCustomSpacing(8, after: divider)
+        controls.orientation = .horizontal; controls.spacing = UI.Space.xs; controls.alignment = .centerY
+        controls.setCustomSpacing(UI.Space.s, after: finishButton); controls.setCustomSpacing(UI.Space.s, after: divider)
         controls.translatesAutoresizingMaskIntoConstraints = false
         controls.setContentHuggingPriority(.required, for: .horizontal)
         controls.setContentCompressionResistancePriority(.init(900), for: .horizontal)
         let strip = NSStackView(views: [titles, controls])
-        strip.orientation = .horizontal; strip.spacing = 12; strip.alignment = .centerY
+        strip.orientation = .horizontal; strip.spacing = UI.Space.m; strip.alignment = .centerY
         strip.translatesAutoresizingMaskIntoConstraints = false
         headerBox.addSubview(strip)
         titleLabel.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         NSLayoutConstraint.activate([
-            strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -10),
-            strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 8), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -8),
+            strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: UI.Space.m), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -UI.Space.s),
+            strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: UI.Space.xs), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -UI.Space.xs),
         ])
 
-        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: 13), codeFont: .monospacedSystemFont(ofSize: 12, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
+        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
         transcriptView.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(transcriptView)
 
         composer.delegate = self
         composer.isRichText = false
-        composer.font = .systemFont(ofSize: 14)
+        composer.font = UI.Font.base()
         composer.textColor = TX.text
         composer.drawsBackground = false
         composer.isAutomaticQuoteSubstitutionEnabled = false
@@ -202,6 +208,10 @@ import IDEmCore
         attachButton.target = self; attachButton.action = #selector(attachTapped)
         modeButton.target = self; modeButton.action = #selector(showModeMenu)
         modeButton.toolTip = "Agent mode"
+        modelButton.target = self; modelButton.action = #selector(showModelMenu)
+        modelButton.toolTip = "Model used by this agent session"
+        effortButton.target = self; effortButton.action = #selector(showEffortMenu)
+        effortButton.toolTip = "Thinking effort used by this agent session"
         for b in [modelChip, modeButton] {
             b.isBordered = false
             b.translatesAutoresizingMaskIntoConstraints = false
@@ -216,7 +226,7 @@ import IDEmCore
         bar.translatesAutoresizingMaskIntoConstraints = false
         chips.orientation = .horizontal; chips.spacing = 14; chips.alignment = .centerY
         chips.translatesAutoresizingMaskIntoConstraints = false
-        chips.addArrangedSubview(modelChip); chips.addArrangedSubview(modeButton)
+        for button in [modelChip, modelButton, effortButton, modeButton] { chips.addArrangedSubview(button) }
         composerFrame.addSubview(composerScroll); composerFrame.addSubview(bar)
         composerBox.addSubview(composerFrame); composerBox.addSubview(chips)
         composerHeight = composerScroll.heightAnchor.constraint(equalToConstant: Self.composerMinHeight)
@@ -293,7 +303,7 @@ import IDEmCore
                 for u in users.suffix(n) { queued.insert(u.id) }
             }
         }
-        return TranscriptContext(font: .systemFont(ofSize: 14), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
+        return TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
                                  queuedUserIDs: queued,
                                  onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
                                  onAnswer: { [weak self] pid, opt in
@@ -352,19 +362,29 @@ import IDEmCore
         let agent = manager.profile(rec.profileID)?.name ?? rec.profileID
         subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status)) · \(rec.branch)"
         if let d = rec.diffStat, d.added + d.removed > 0 {
-            reviewButton.title = "Review Changes (\(SessionFormat.diffText(d)))"
+            reviewButton.title = "All Changes"
+            reviewButton.toolTip = "Review changes (\(SessionFormat.diffText(d)))"
         } else {
-            reviewButton.title = "Review Changes"
+            reviewButton.title = "All Changes"
+            reviewButton.toolTip = "Review changes"
         }
         reviewButton.invalidateIntrinsicContentSize()
         reviewButton.needsDisplay = true
         reviewButton.isEnabled = true  // Files and Info remain available without pending changes.
         worktreeButton.isEnabled = !rec.worktreeRemoved
         stopButton.isEnabled = rec.status.isActive
-        composer.isEditable = !rec.worktreeRemoved
-        sendButton.isEnabled = !rec.worktreeRemoved
-        modeButton.isEnabled = !rec.worktreeRemoved
-        composer.placeholder = rec.worktreeRemoved ? "The worktree was removed; start a new session to continue." : Self.composerPlaceholder
+        let isXal = manager.profile(rec.profileID)?.runner == .xalHeadless
+        composer.isEditable = !rec.worktreeRemoved && !isXal
+        sendButton.isEnabled = !rec.worktreeRemoved && !isXal
+        modeButton.isEnabled = !rec.worktreeRemoved && !isXal
+        if rec.worktreeRemoved {
+            composer.placeholder = "The worktree was removed; start a new session to continue."
+        } else if isXal {
+            composer.placeholder = "Xal runs one task per session. Start a new Xal session for another task."
+        } else {
+            composer.placeholder = Self.composerPlaceholder
+        }
+        attachButton.isEnabled = composer.isEditable
         composer.needsDisplay = true
         finishButton.isEnabled = !rec.worktreeRemoved && (rec.finish == .none || rec.status != .done)
         let active = rec.status.isActive
@@ -372,6 +392,9 @@ import IDEmCore
         sendButton.toolTip = active ? "Queue message (Enter)" : "Send (Enter)"
         sendButton.needsDisplay = true
         refreshModes()
+        refreshConfigControls()
+        if !modelButton.isHidden { modelChip.isHidden = true }
+        chips.isHidden = [modelChip, modelButton, effortButton, modeButton].allSatisfy(\.isHidden)
         transcriptView.update(manager.transcript(rec.id).items, forceBottom: forceBottom, running: active)
     }
 
@@ -405,10 +428,32 @@ import IDEmCore
             let att = NSTextAttachment(); att.image = img.tinted(TX.secondary)
             s.append(NSAttributedString(attachment: att)); s.append(NSAttributedString(string: " "))
         }
-        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.secondary]))
+        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary]))
         b.attributedTitle = s
         b.invalidateIntrinsicContentSize()
         b.needsDisplay = true
+    }
+
+    private func refreshConfigControls() {
+        guard let id = sessionID else {
+            modelButton.isHidden = true
+            effortButton.isHidden = true
+            return
+        }
+        let options = manager.configOptions(id)
+        updateConfigButton(modelButton, option: options.first { $0.category.lowercased() == "model" })
+        updateConfigButton(effortButton, option: options.first {
+            ["effort", "thought_level"].contains($0.category.lowercased())
+        })
+    }
+
+    private func updateConfigButton(_ button: NSButton, option: AgentConfigOption?) {
+        guard let option else { button.isHidden = true; return }
+        button.isHidden = option.options.isEmpty
+        let title = option.options.first { $0.value == option.currentValue }?.name ?? option.currentValue
+        button.title = title + "  ▾"
+        button.invalidateIntrinsicContentSize()
+        button.needsDisplay = true
     }
 
     // MARK: Actions
@@ -428,6 +473,45 @@ import IDEmCore
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: modeButton.bounds.height + 2), in: modeButton)
+    }
+
+    @objc private func showModelMenu() { showConfigMenu(category: "model", from: modelButton) }
+    @objc private func showEffortMenu() { showConfigMenu(category: "effort", from: effortButton) }
+
+    private func showConfigMenu(category: String, from button: NSButton) {
+        guard let id = sessionID else { return }
+        let aliases = category == "model" ? ["model"] : ["effort", "thought_level"]
+        let options = manager.configOptions(id).filter { aliases.contains($0.category.lowercased()) }
+        let choices = options.flatMap { option in option.options.map { (id: option.id, value: $0.value, name: $0.name) } }
+        guard !choices.isEmpty else { return }
+        configMenuChoices = choices.map { (id: $0.id, value: $0.value) }
+        let menu = NSMenu()
+        for (index, choice) in choices.enumerated() {
+            let item = NSMenuItem(title: choice.name, action: #selector(configOptionPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
+    }
+
+    @objc private func configOptionPicked(_ item: NSMenuItem) {
+        guard configMenuChoices.indices.contains(item.tag) else { return }
+        let choice = configMenuChoices[item.tag]
+        Task { await selectConfigOption(configID: choice.id, value: choice.value) }
+    }
+
+    func selectConfigOption(category: String, value: String) async {
+        guard let id = sessionID else { return }
+        let aliases = category == "model" ? ["model"] : [category, "thought_level"]
+        guard let option = manager.configOptions(id).first(where: { aliases.contains($0.category.lowercased()) }) else { return }
+        await selectConfigOption(configID: option.id, value: value)
+    }
+
+    private func selectConfigOption(configID: String, value: String) async {
+        guard let id = sessionID else { return }
+        await manager.setConfigOption(id, configID: configID, value: value)
+        refreshConfigControls()
     }
 
     @objc private func modePicked(_ item: NSMenuItem) {
@@ -463,4 +547,6 @@ import IDEmCore
     var transcript: TranscriptView { transcriptView }
     /// Test hook.
     var composerText: String { get { composer.string } set { composer.string = newValue } }
+    var composerEnabledForTesting: Bool { composer.isEditable && sendButton.isEnabled }
+    var composerPlaceholderForTesting: String { composer.placeholder }
 }

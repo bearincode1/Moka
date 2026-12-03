@@ -32,8 +32,29 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
   - Right: Database ⌘8.
   - ⇧⌘F12 hides all tool windows.
 - **Status bar:** breadcrumbs on the left; position, line separator, encoding, indentation and language on the right.
-- **Colours:** New UI Dark and Light themes for both the chrome and the editor (Settings › Editor › Theme).
+- **Colours:** New UI Dark and Light themes for both the chrome and the editor, plus more built-in themes (see Themes below).
 - **Font:** JetBrains Mono, bundled (OFL).
+
+## Themes (Settings › Appearance)
+
+- **Light and dark:** *Appearance* picks Sync with macOS, Light or Dark. *Light theme* and *Dark theme* choose the theme
+  used in each; each list shows only themes made for that appearance.
+- **Built-in themes:** IDEm Dark / Light (the PhpStorm New UI colours), IDEm Islands Dark / Light, Catppuccin Mocha /
+  Latte, Dracula, Monokai (classic), and Cyberpunk Neon. Built-ins are read-only: **Duplicate** or **Edit…** makes your
+  own copy.
+- **Import…** takes a VS Code theme (`.json`, comments and trailing commas allowed) or an IDEm theme file. VS Code colours
+  are mapped to IDEm's; token colours that would be hard to read are adjusted, and the summary says what changed.
+- **Edit…** opens the colour editor: Chrome, Editor and Syntax colour wells with a live preview (PHP highlighted by
+  IDEm's real lexer). Changes save after a short pause and apply to open windows at once. Warnings flag hard-to-read
+  token colours and a window backdrop too close to the panels. **Reset to original** restores a duplicated built-in.
+- **Where files live:** `~/Library/Application Support/IDEm/themes/<id>.json`, one file per theme (**Reveal in Finder**).
+  Files dropped there load without a restart; a file named like a built-in replaces it. Deleting the theme in use
+  switches that appearance back to IDEm Light / Dark.
+- **Islands layout:** tool windows and the editor as rounded, separated surfaces over a window backdrop (like JetBrains
+  Islands). Theme default / On / Off, with corner radius (0–16 pt) and gap (0–12 pt) sliders.
+- **Transparency:** a background material (Sidebar, Under window, Header, Popover) lets the desktop show through the
+  chrome; *Chrome opacity* and *Editor opacity* run from 60% to 100%. The editor stays opaque unless you lower it, and
+  IDEm warns below 85%. Applies to project windows.
 
 ## Projects and worktrees
 
@@ -115,9 +136,15 @@ calls and diffs natively instead of a terminal.
 | Codex | `npx -y @agentclientprotocol/codex-acp` | Node.js (`npx`), and Codex logged in (`codex login`) |
 | GitHub Copilot | `copilot --acp` | Copilot CLI installed and logged in (`copilot` then `/login`) |
 | Gemini CLI | `gemini --experimental-acp` | `npm i -g @google/gemini-cli`, logged in (`gemini`) |
+| OpenCode | `opencode acp` | OpenCode CLI installed and logged in (`opencode auth login`) |
+| Xal | `xal run --format jsonl` | Xal installed and configured; headless one-shot integration, with provider/model from Xal's CLI options and effort from Xal's settings |
 
 Settings › Agents has a **Check** button per profile that tells you whether the command is found. You can edit profiles or add
 your own (any ACP agent: command, arguments, environment).
+
+ACP agents that advertise model and effort settings expose them in the session composer. Xal support is experimental and runs one
+headless task per session; start a new session for another task. Provider and model are optional overrides, while thinking effort
+comes from Xal's own settings. A live response needs network access to the selected provider.
 
 **Workflow.**
 1. **New Session** (⇧⌃⌘N, or + in the Agents tool window, ⌘9 on the left): pick the agent, write the prompt, optionally attach files or

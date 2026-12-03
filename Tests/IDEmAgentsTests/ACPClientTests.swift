@@ -134,6 +134,24 @@ final class ACPClientTests: XCTestCase {
         XCTAssertEqual(rec.updates.count, 2)
     }
 
+    func testReadsAndChangesSessionConfigOptions() async throws {
+        let client = ACPClient(profile: try profile("config"), cwd: try tempDir())
+        defer { client.stop() }
+        try await withTimeout(10) {
+            try await client.start()
+            _ = try await client.newSession()
+        }
+
+        XCTAssertEqual(client.configOptions.first?.id, "model")
+        XCTAssertEqual(client.configOptions.first?.category, "model")
+        XCTAssertEqual(client.configOptions.first?.currentValue, "model-b")
+        XCTAssertEqual(client.configOptions.first?.options.map(\.value), ["model-a", "model-b"])
+        XCTAssertEqual(client.configOptions.last?.category, "thought_level")
+
+        try await client.setConfigOption(id: "model", value: "model-a")
+        XCTAssertEqual(client.configOptions.first?.currentValue, "model-a")
+    }
+
     func testStartFailsWhenAgentCrashes() async throws {
         let client = ACPClient(profile: try profile("crash"), cwd: try tempDir())
         defer { client.stop() }

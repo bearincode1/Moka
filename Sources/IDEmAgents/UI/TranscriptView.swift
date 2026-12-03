@@ -8,7 +8,7 @@ import IDEmCore
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = UI.Radius.large
         layer?.borderWidth = 1
         translatesAutoresizingMaskIntoConstraints = false
     }
@@ -108,7 +108,7 @@ func stripCodeFences(_ text: String) -> String {
         super.init(frame: frame)
         block.fillColor = { $0.hover.withAlphaComponent($0.isDark ? 0.55 : 0.7) }
         block.layer?.borderWidth = 0
-        block.layer?.cornerRadius = 6
+        block.layer?.cornerRadius = UI.Radius.medium
         text.textColor = TX.text
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = TX.s2
         stack.addArrangedSubview(text); stack.addArrangedSubview(meta)
@@ -166,9 +166,9 @@ func stripCodeFences(_ text: String) -> String {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         title.stringValue = "Thinking…"
-        title.font = .systemFont(ofSize: 12).withItalic()
+        title.font = .systemFont(ofSize: UI.Font.body).withItalic()
         chevron.setContentHuggingPriority(.required, for: .horizontal)
-        chevron.font = .systemFont(ofSize: 11); chevron.alignment = .center
+        chevron.font = .systemFont(ofSize: UI.Font.caption); chevron.alignment = .center
         chevron.widthAnchor.constraint(equalToConstant: 12).isActive = true
         let row = NSStackView(views: [gutterGlyph("∴", color: TX.dim, size: 14), title, chevron])
         row.orientation = .horizontal; row.spacing = 0; row.alignment = .firstBaseline
@@ -235,7 +235,7 @@ private extension NSFont {
         spinner.widthAnchor.constraint(equalToConstant: 12).isActive = true
         spinner.heightAnchor.constraint(equalToConstant: 12).isActive = true
         chevron.alignment = .center
-        chevron.font = .systemFont(ofSize: 11)
+        chevron.font = .systemFont(ofSize: UI.Font.caption)
         chevron.widthAnchor.constraint(equalToConstant: 12).isActive = true
         for l in [state, chevron] { l.setContentHuggingPriority(.required, for: .horizontal); l.setContentCompressionResistancePriority(.required, for: .horizontal) }
         name.setContentCompressionResistancePriority(.init(900), for: .horizontal)
@@ -371,7 +371,7 @@ private extension NSFont {
             let label = loc.line.map { "\(shown):\($0)" } ?? shown
             let b = NSButton(title: label, target: self, action: #selector(openLink(_:)))
             b.isBordered = false; b.alignment = .left
-            b.attributedTitle = NSAttributedString(string: label, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: TX.accent])
+            b.attributedTitle = NSAttributedString(string: label, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: TX.accent])
             b.lineBreakMode = .byTruncatingMiddle
             b.setContentCompressionResistancePriority(.init(100), for: .horizontal)
             linkTargets[label] = (abs, loc.line ?? 1)
@@ -402,7 +402,7 @@ private extension NSFont {
         if total > cap, !showAll {
             let b = NSButton(title: "Show all \(total) lines", target: self, action: #selector(revealAll))
             b.isBordered = false; b.alignment = .left
-            b.attributedTitle = NSAttributedString(string: "Show all \(total) lines", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: TX.accent])
+            b.attributedTitle = NSAttributedString(string: "Show all \(total) lines", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: TX.accent])
             add(b)
         }
         body.isHidden = body.arrangedSubviews.isEmpty
@@ -461,7 +461,7 @@ private extension NSFont {
             }
             let l = wrappingLabel(12)
             l.attributedStringValue = NSAttributedString(string: e.content, attributes: [
-                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: color,
+                .font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: color,
                 .strikethroughStyle: e.status == "completed" ? NSUnderlineStyle.single.rawValue : 0])
             let row = NSView(); row.translatesAutoresizingMaskIntoConstraints = false
             installGutter(gutterGlyph(mark, color: markColor, size: 12), content: l, in: row, markerTop: 0)
@@ -482,7 +482,7 @@ private extension NSFont {
     override init(frame: NSRect) {
         super.init(frame: frame)
         fillColor = { $0.panel }
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = UI.Radius.medium
         buttons.orientation = .horizontal; buttons.spacing = TX.s3; buttons.alignment = .centerY
         buttons.setContentHuggingPriority(.required, for: .horizontal)
         buttons.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -508,8 +508,8 @@ private extension NSFont {
         answered = answer != nil
         let what = req.toolCall.title.isEmpty ? req.toolCall.kind.rawValue : req.toolCall.title
         title.attributedStringValue = {
-            let s = NSMutableAttributedString(string: "Allow ", attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: TX.text])
-            s.append(NSAttributedString(string: what + "?", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.text]))
+            let s = NSMutableAttributedString(string: "Allow ", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body, weight: .semibold), .foregroundColor: TX.text])
+            s.append(NSAttributedString(string: what + "?", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.text]))
             return s
         }()
         buttons.arrangedSubviews.forEach { buttons.removeArrangedSubview($0); $0.removeFromSuperview() }
@@ -580,6 +580,8 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.autohidesScrollers = true
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: UI.Space.s, left: 0, bottom: 0, right: 0)
         scroll.translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .vertical
         stack.alignment = .leading

@@ -25,6 +25,7 @@ enum TX {
     static let accent = chrome { $0.accent }
     static let hover = chrome { $0.hover }
     static let border = chrome { $0.selected }
+    static let quoteBar = chrome { $0.secondaryText.withAlphaComponent(0.5) }
     static let panel = chrome { $0.panel }
     /// Inline `code` pill and fenced block panel.
     static let codePill = chrome { $0.isDark ? $0.selected.withAlphaComponent(0.75) : $0.hover.blended(withFraction: 0.35, of: $0.selected) ?? $0.hover }

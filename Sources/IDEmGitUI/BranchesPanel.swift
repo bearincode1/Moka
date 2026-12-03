@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 import IDEmGit
 
 @MainActor final class BranchNode: NSObject {
@@ -53,7 +54,7 @@ final class BranchCell: NSTableCellView {
         outline.outlineTableColumn = col
         outline.headerView = nil
         outline.dataSource = self; outline.delegate = self
-        UI.themeTable(outline)
+        GitKit.themeTable(outline)
         outline.indentationPerLevel = 14
         outline.target = self
         outline.doubleAction = #selector(checkoutClicked)
@@ -69,7 +70,7 @@ final class BranchCell: NSTableCellView {
             ToolbarSeparator(),
             b("arrow.clockwise", "Refresh", #selector(refreshClicked)),
         ])
-        let scroll = UI.scroll(outline)
+        let scroll = GitKit.scroll(outline)
         for v in [bar, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: topAnchor),
@@ -126,7 +127,7 @@ final class BranchCell: NSTableCellView {
     func outlineView(_ o: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { (item as? BranchNode)?.children.count ?? groups.count }
     func outlineView(_ o: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { (item as? BranchNode)?.children[index] ?? groups[index] }
     func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { !((item as? BranchNode)?.children.isEmpty ?? true) }
-    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { UI.rowView(o) }
+    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { GitKit.rowView(o) }
 
     func outlineView(_ o: NSOutlineView, viewFor col: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? BranchNode else { return nil }
@@ -138,13 +139,13 @@ final class BranchCell: NSTableCellView {
         }
         guard let b = n.branch else {
             cell.icon.image = cfg("folder", t.secondaryText)
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: t.text])
+            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: .medium), .foregroundColor: t.text])
             cell.secondary.stringValue = n.children.isEmpty ? "" : "\(n.children.count)"
             return cell
         }
         cell.icon.image = b.isCurrent ? cfg("star.fill", t.accent) : cfg("arrow.triangle.branch", t.secondaryText)
         cell.name.attributedStringValue = NSAttributedString(string: b.name, attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: b.isCurrent ? .bold : .regular), .foregroundColor: t.text])
+            .font: NSFont.systemFont(ofSize: UI.Font.base, weight: b.isCurrent ? .bold : .regular), .foregroundColor: t.text])
         var sec = ""
         if n.ahead > 0 { sec += "↑\(n.ahead) " }
         if n.behind > 0 { sec += "↓\(n.behind) " }
@@ -228,11 +229,11 @@ final class BranchCell: NSTableCellView {
         win.isReleasedWhenClosed = false
         let tv = NSTextView()
         tv.isEditable = false
-        tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        tv.font = .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)
         tv.string = text
         tv.textContainerInset = NSSize(width: 8, height: 8)
         tv.autoresizingMask = [.width]
-        let sc = UI.scroll(tv)
+        let sc = GitKit.scroll(tv)
         sc.drawsBackground = true
         win.contentView = sc
         win.center()

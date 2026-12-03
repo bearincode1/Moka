@@ -41,11 +41,11 @@ struct TurnFile: Equatable {
     override init(frame: NSRect) {
         super.init(frame: frame)
         fillColor = { $0.editor }
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = UI.Radius.large
         title.translatesAutoresizingMaskIntoConstraints = false
         allChanges.target = self; allChanges.action = #selector(openReview)
         allChanges.translatesAutoresizingMaskIntoConstraints = false
-        allChanges.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        allChanges.heightAnchor.constraint(equalToConstant: UI.Control.small).isActive = true
         list.orientation = .vertical; list.alignment = .leading; list.spacing = 5
         list.translatesAutoresizingMaskIntoConstraints = false
         more.isBordered = false
@@ -83,8 +83,8 @@ struct TurnFile: Equatable {
     private func render() {
         guard let context = ctx else { return }
         let n = files.count
-        let t = NSMutableAttributedString(string: "\(n) file\(n == 1 ? "" : "s") changed", attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: TX.text])
-        t.append(NSAttributedString(string: "  ·  Since last turn", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.secondary]))
+        let t = NSMutableAttributedString(string: "\(n) file\(n == 1 ? "" : "s") changed", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: .medium), .foregroundColor: TX.text])
+        t.append(NSAttributedString(string: "  ·  Since last turn", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary]))
         title.attributedStringValue = t
         list.arrangedSubviews.forEach { list.removeArrangedSubview($0); $0.removeFromSuperview() }
         let shown = expanded ? files : Array(files.prefix(Self.collapsedCount))
@@ -118,7 +118,7 @@ struct TurnFile: Equatable {
         more.isHidden = !needsMore
         moreHidden.isActive = !needsMore
         for c in moreShown { c.isActive = needsMore }
-        more.attributedTitle = NSAttributedString(string: expanded ? "Show less ⌃" : "Show more ⌄", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.secondary])
+        more.attributedTitle = NSAttributedString(string: expanded ? "Show less ⌃" : "Show more ⌄", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary])
         refresh()
     }
 

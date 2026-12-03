@@ -114,7 +114,17 @@ def main():
         elif method == "session/new":
             cwd = (msg.get("params") or {}).get("cwd", cwd)
             established = True
-            respond(rid, {"sessionId": "s1"})
+            result = {"sessionId": "s1"}
+            if scenario == "config":
+                result["configOptions"] = [
+                    {"id": "model", "category": "model", "name": "Model", "currentValue": "model-b",
+                     "options": [{"value": "model-a", "name": "Model A"}, {"value": "model-b", "name": "Model B"}]},
+                    {"id": "effort", "category": "thought_level", "name": "Thinking effort", "currentValue": "high",
+                     "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
+                ]
+            respond(rid, result)
+        elif method == "session/set_config_option" and scenario == "config":
+            respond(rid, {})
         elif method == "session/load":
             cwd = (msg.get("params") or {}).get("cwd", cwd)
             established = True
