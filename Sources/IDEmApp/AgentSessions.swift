@@ -447,8 +447,6 @@ extension ProjectWindowController {
                                     branchTitle: branchTitle, taskOrigin: taskOrigin)
         sheet.projectRoot = current.path
         sheet.currentBranch = worktrees.first { canonicalPath($0.path) == canonicalPath(current.path) }?.branch
-        sheet.selectionProvider = { [weak self] in self?.selectionAttachment() }
-        sheet.symbolPicker = { [weak self] done in self?.pickSymbolForAgent(done) }
         sheet.onStart = { [weak self] req in self?.startAgentSession(req, onCreated: onCreated) }
         sheet.present(in: window)
     }
@@ -464,31 +462,19 @@ extension ProjectWindowController {
         return .selection(path: doc.path, root: current.path, text: text, startLine: start, endLine: end)
     }
 
-    private func pickSymbolForAgent(_ done: @escaping (Attachment) -> Void) {
-        let ctx = current!
-        palette.show(over: window, title: "Attach Symbol", placeholder: "Symbol (e.g. save, User::find)") { q in
-            guard !q.isEmpty, let index = ctx.index else { return [] }
-            let syms = await index.search(q, kinds: nil, limit: 50)
-            return syms.map { s in
-                PaletteItem(title: s.name, subtitle: "\(s.qualifiedName)  ·  \(s.location.path)", icon: "f.circle") {
-                    done(.symbol(name: s.name, path: s.location.path, line: s.location.range.start.line + 1))
-                }
-            }
-        }
-    }
-
     func startAgentSession(_ req: NewSessionRequest, onCreated: ((UUID) -> Void)? = nil) {
         guard let m = ensureAgentManager() else { return }
         Task { @MainActor in
             do {
-                let id = try await m.start(title: req.initialTitle, prompt: req.prompt, attachments: req.attachments.map(\.block),
+                let id = try await m.start(title: req.initialTitle, prompt: "", attachments: [],
                                            profileID: req.profileID, isolate: req.isolate, inPlaceRoot: req.root ?? current?.path,
                                            taskOrigin: req.taskOrigin, branchTitle: req.branchTitle,
-                                           provider: req.provider, model: req.model)
+                                           provider: req.provider, model: req.model,
+                                           initialDraft: .init(text: req.prompt, attachments: req.attachments.map { ($0.label, $0.block) }))
                 onCreated?(id)
                 if let repo = repository { worktrees = (await loadWorktrees(repo)) ?? worktrees }
                 showTool(.agents)
-                agentsPanel?.select(id)
+                agentsPanel?.select(id, focusComposer: true)
             } catch {
                 guard let window else { return }
                 let a = NSAlert(error: error)

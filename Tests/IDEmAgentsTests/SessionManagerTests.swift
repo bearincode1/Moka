@@ -71,6 +71,28 @@ final class SessionManagerTests: XCTestCase {
         return (u, a, tl, errs, at)
     }
 
+    func testStartupDraftWaitsForFirstSendAndUsesEditedTitle() async throws {
+        let m = try manager("basic")
+        let attachment = Attachment.file(path: repo + "/README.md", root: repo)
+        let draft = SessionManager.Draft(text: "Original", attachments: [(attachment.label, attachment.block)])
+        let id = try await m.start(title: nil, prompt: "", attachments: [], profileID: "fake",
+                                   isolate: false, initialDraft: draft)
+        XCTAssertEqual(status(m, id), .idle)
+        XCTAssertEqual(m.draft(id), draft)
+        XCTAssertEqual(texts(m.transcript(id)).user, 0)
+        XCTAssertFalse(m.isLive(id))
+        let chat = SessionDetailView(manager: m, settings: AppSettings())
+        chat.show(id)
+        XCTAssertEqual(chat.composerText, "Original")
+        XCTAssertEqual(chat.pendingAttachmentNames, [attachment.label])
+        chat.composerText = "Edited message"
+        chat.send()
+        try await waitFor("first message") { self.texts(m.transcript(id)).user == 1 }
+        XCTAssertNil(m.draft(id))
+        XCTAssertEqual(m.sessions.first?.title, "Edited message")
+        XCTAssertEqual(texts(m.transcript(id)).user, 1)
+    }
+
     func testKeepPersistsAndStaleKeepDoesNotApproveLaterEdit() async throws {
         let m = try manager("basic")
         let id = try await m.start(title: nil, prompt: "review", attachments: [], profileID: "fake")

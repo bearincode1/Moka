@@ -45,6 +45,10 @@ public final class SessionManager {
     public struct Draft: Equatable {
         public var text: String
         public var attachments: [(name: String, block: ContentBlock)]
+        public init(text: String, attachments: [(name: String, block: ContentBlock)]) {
+            self.text = text
+            self.attachments = attachments
+        }
         public var isEmpty: Bool { text.isEmpty && attachments.isEmpty }
         public static func == (a: Draft, b: Draft) -> Bool { a.text == b.text && a.attachments.map(\.name) == b.attachments.map(\.name) }
     }
@@ -202,7 +206,7 @@ public final class SessionManager {
 
     public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
                       isolate: Bool = true, inPlaceRoot: String? = nil, taskOrigin: TaskOrigin? = nil,
-                      branchTitle: String? = nil, provider: String? = nil, model: String? = nil) async throws -> UUID {
+                      branchTitle: String? = nil, provider: String? = nil, model: String? = nil, initialDraft: Draft? = nil) async throws -> UUID {
         guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
         guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
         let resolvedTitle = Self.makeTitle(title, prompt: prompt)
@@ -234,6 +238,11 @@ public final class SessionManager {
         guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
         var rec = AgentSessionRecord(title: resolvedTitle, profileID: profileID, worktreePath: worktree,
                                      branch: branch, baseBranch: base, status: .starting)
+        if let initialDraft {
+            let unnamed = title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+            rec.firstMessageTitle = unnamed ? .useMessage : .keepName
+            setDraft(rec.id, initialDraft)
+        }
         rec.taskOrigin = taskOrigin
         let runtime = Runtime()
         runtime.xalProvider = provider
@@ -245,6 +254,10 @@ public final class SessionManager {
         if isolate { await prepareWorktree(rec.id, repo: repo, path: worktree) }
         // Stop, delete or shutdown may have happened while the setup command ran.
         guard let rt = runtimes[rec.id] else { return rec.id }
+        if initialDraft != nil {
+            if !rt.stopRequested && !isShutDown { setStatus(rec.id, .idle) }
+            return rec.id
+        }
         guard !isShutDown else {
             record(rec.id, .user(text: prompt, attachments: attachments.map(Self.attachmentName)))
             return rec.id
@@ -316,13 +329,19 @@ public final class SessionManager {
 
     public func send(_ id: UUID, prompt: String, attachments: [ContentBlock]) async {
         guard let rec = sessions.first(where: { $0.id == id }), !isShutDown else { return }
-        if profile(rec.profileID)?.runner == .xalHeadless {
+        if profile(rec.profileID)?.runner == .xalHeadless && rec.firstMessageTitle == nil {
             record(id, .error(text: "Xal runs once per session. Start a new Xal session to send another task."))
             return
         }
         if rec.worktreeRemoved {
             record(id, .error(text: "This session's worktree was removed; start a new session to continue."))
             return
+        }
+        if let titlePolicy = rec.firstMessageTitle {
+            mutate(id, save: true) { record in
+                if titlePolicy == .useMessage { record.title = Self.makeTitle(nil, prompt: prompt) }
+                record.firstMessageTitle = nil
+            }
         }
         enqueue(id, prompt: prompt, attachments: attachments)
     }
@@ -791,7 +810,10 @@ public final class SessionManager {
     public func rename(_ id: UUID, to title: String) {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        mutate(id, save: true) { $0.title = t }
+        mutate(id, save: true) { record in
+            record.title = t
+            if record.firstMessageTitle != nil { record.firstMessageTitle = .keepName }
+        }
     }
 
     public func markDone(_ id: UUID) {
