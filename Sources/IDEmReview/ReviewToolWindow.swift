@@ -21,7 +21,7 @@ import IDEmGitUI
         }
         table.headerView = header ? NSTableHeaderView() : nil
         table.rowHeight = rowHeight
-        table.usesAlternatingRowBackgroundColors = true
+        UIStyle.styleTable(table); table.rowHeight = rowHeight
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.dataSource = self
         table.delegate = self
@@ -29,7 +29,8 @@ import IDEmGitUI
         table.doubleAction = #selector(doubleClicked)
         documentView = table
         hasVerticalScroller = true
-        borderType = .bezelBorder
+        borderType = .noBorder
+        drawsBackground = false
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.defaultLow, for: .vertical)
         setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -54,6 +55,7 @@ import IDEmGitUI
         f.attributedStringValue = rows[row][idx]
         return f
     }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FlatRowView() }
     func tableViewSelectionDidChange(_ notification: Notification) {
         let r = table.selectedRow
         onSelect?(r >= 0 ? r : nil)
@@ -61,7 +63,7 @@ import IDEmGitUI
     @objc private func doubleClicked() { if table.clickedRow >= 0 { onDoubleClick?(table.clickedRow) } }
 }
 
-@MainActor public final class ReviewToolWindow: NSView, NSTextViewDelegate, NSSplitViewDelegate {
+@MainActor public final class ReviewToolWindow: ThemedView, NSTextViewDelegate, NSSplitViewDelegate {
     public var onOpenFile: ((String, Int) -> Void)?
     public var onCheckoutInWorktree: ((_ branch: String, _ remoteRef: String) -> Void)?
 
@@ -170,7 +172,8 @@ import IDEmGitUI
         filterControl.target = self
         filterControl.action = #selector(filterChanged)
         filterControl.controlSize = .small
-        filterControl.font = .systemFont(ofSize: 12)
+        filterControl.font = UI.Font.body()
+        filterControl.isBordered = false
         filterControl.setContentHuggingPriority(.required, for: .horizontal)
 
         spinner.style = .spinning
@@ -178,8 +181,8 @@ import IDEmGitUI
         spinner.isDisplayedWhenStopped = false
         spinner.translatesAutoresizingMaskIntoConstraints = false
 
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.font = .systemFont(ofSize: 11)
+        statusLabel.textColor = UI.dynamic { $0.secondaryText }
+        statusLabel.font = UI.Font.caption()
         statusLabel.maximumNumberOfLines = 0
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         statusLabel.setContentHuggingPriority(.required, for: .vertical)
@@ -194,19 +197,19 @@ import IDEmGitUI
         left.orientation = .vertical
         left.alignment = .leading
         left.distribution = .fill
-        left.spacing = 6
-        left.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
+        left.spacing = UI.Space.s
+        left.edgeInsets = NSEdgeInsets(top: UI.Space.s, left: UI.Space.s, bottom: UI.Space.s, right: UI.Space.s)
         for v in [filterRow, listTable, statusLabel] as [NSView] {
-            v.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
+            v.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -2 * UI.Space.s).isActive = true
         }
         listTable.setContentHuggingPriority(.init(1), for: .vertical)
         left.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).withPriority(.init(300)).isActive = true
 
-        titleLabel.font = .boldSystemFont(ofSize: 15)
+        titleLabel.font = UI.Font.base(.semibold)
         titleLabel.maximumNumberOfLines = 3
         titleLabel.isSelectable = true
-        metaLabel.textColor = .secondaryLabelColor
-        metaLabel.font = .systemFont(ofSize: 11)
+        metaLabel.textColor = UI.dynamic { $0.secondaryText }
+        metaLabel.font = UI.Font.caption()
         metaLabel.lineBreakMode = .byTruncatingTail
 
         // Compact icon actions (PhpStorm-style) so the row fits a docked side panel.
@@ -295,16 +298,12 @@ import IDEmGitUI
     }
 
     private func makeButton(_ title: String, _ action: Selector) -> NSButton {
-        let b = NSButton(title: title, target: self, action: action)
-        b.bezelStyle = .rounded
-        b.controlSize = .small
-        b.font = .systemFont(ofSize: 11)
-        return b
+        FlatButton(title: title, style: .secondary, size: .small, target: self, action: action)
     }
     private func sectionLabel(_ s: String) -> NSTextField {
-        let l = NSTextField(labelWithString: s.uppercased())
-        l.font = .systemFont(ofSize: 10, weight: .semibold)
-        l.textColor = .secondaryLabelColor
+        let l = NSTextField(labelWithString: s.capitalized)
+        l.font = UI.Font.caption(.semibold)
+        l.textColor = UI.dynamic { $0.secondaryText }
         return l
     }
     private func configureTextView(_ tv: NSTextView, in scroll: NSScrollView) {
@@ -319,7 +318,8 @@ import IDEmGitUI
         tv.textContainer?.widthTracksTextView = true
         scroll.documentView = tv
         scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
     }
 
@@ -359,23 +359,23 @@ import IDEmGitUI
             out.append(NSAttributedString(string: s, attributes: [
                 .foregroundColor: color, .font: bold ? NSFont.boldSystemFont(ofSize: size) : NSFont.systemFont(ofSize: size)]))
         }
-        add("#\(p.number) ", .secondaryLabelColor)
-        if p.isDraft { add("DRAFT ", .systemGray, bold: true, size: 10) }
+        add("#\(p.number) ", UI.dynamic { $0.secondaryText })
+        if p.isDraft { add("DRAFT ", UI.Status.neutral, bold: true, size: 10) }
         add(p.title, .labelColor, bold: true)
         add("\n")
         switch p.checksStatus {
-        case "success": add("● ", .systemGreen, size: 10)
-        case "failure": add("● ", .systemRed, size: 10)
-        case "pending": add("● ", .systemOrange, size: 10)
+        case "success": add("● ", UI.Status.success, size: 10)
+        case "failure": add("● ", UI.Status.danger, size: 10)
+        case "pending": add("● ", UI.Status.warning, size: 10)
         default: break
         }
         switch p.reviewDecision {
-        case "approved": add("✓ approved  ", .systemGreen, size: 10)
-        case "changes_requested": add("✗ changes requested  ", .systemRed, size: 10)
+        case "approved": add("✓ approved  ", UI.Status.success, size: 10)
+        case "changes_requested": add("✗ changes requested  ", UI.Status.danger, size: 10)
         default: break
         }
-        add("\(p.author)  \(p.sourceBranch) → \(p.targetBranch)", .secondaryLabelColor, size: 10)
-        if p.state != "open" { add("  [\(p.state)]", .secondaryLabelColor, size: 10) }
+        add("\(p.author)  \(p.sourceBranch) → \(p.targetBranch)", UI.dynamic { $0.secondaryText }, size: 10)
+        if p.state != "open" { add("  [\(p.state)]", UI.dynamic { $0.secondaryText }, size: 10) }
         return out
     }
 
@@ -431,9 +431,9 @@ import IDEmGitUI
         let body = MarkdownLite.strip(d.body)
         descView.string = body.isEmpty ? "(no description)" : body
         filesTable.rows = d.files.map { f in
-            let color: NSColor = f.status == "A" ? .systemGreen : f.status == "D" ? .systemRed : .systemBlue
-            let counts = NSMutableAttributedString(string: "+\(f.additions) ", attributes: [.foregroundColor: NSColor.systemGreen])
-            counts.append(NSAttributedString(string: "-\(f.deletions)", attributes: [.foregroundColor: NSColor.systemRed]))
+            let color: NSColor = f.status == "A" ? UI.Status.success : f.status == "D" ? UI.Status.danger : UI.Status.info
+            let counts = NSMutableAttributedString(string: "+\(f.additions) ", attributes: [.foregroundColor: UI.Status.success])
+            counts.append(NSAttributedString(string: "-\(f.deletions)", attributes: [.foregroundColor: UI.Status.danger]))
             return [NSAttributedString(string: f.status, attributes: [.foregroundColor: color, .font: NSFont.boldSystemFont(ofSize: 11)]),
                     NSAttributedString(string: f.path, attributes: [.font: NSFont.systemFont(ofSize: 12)]), counts]
         }
@@ -443,7 +443,7 @@ import IDEmGitUI
     static func commentsText(_ comments: [ReviewComment], worktree: String) -> NSAttributedString {
         let out = NSMutableAttributedString()
         if comments.isEmpty {
-            return NSAttributedString(string: "(no comments)", attributes: [.foregroundColor: NSColor.secondaryLabelColor])
+            return NSAttributedString(string: "(no comments)", attributes: [.foregroundColor: UI.dynamic { $0.secondaryText }])
         }
         let df = DateFormatter(); df.dateStyle = .medium; df.timeStyle = .short
         let sorted = comments.sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
@@ -451,11 +451,11 @@ import IDEmGitUI
             out.append(NSAttributedString(string: c.author, attributes: [.font: NSFont.boldSystemFont(ofSize: 12)]))
             if let d = c.createdAt {
                 out.append(NSAttributedString(string: "  \(df.string(from: d))", attributes: [
-                    .font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor]))
+                    .font: NSFont.systemFont(ofSize: 10), .foregroundColor: UI.dynamic { $0.secondaryText }]))
             }
             if c.isResolved == true {
                 out.append(NSAttributedString(string: "  (resolved)", attributes: [
-                    .font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.systemGreen]))
+                    .font: NSFont.systemFont(ofSize: 10), .foregroundColor: UI.Status.success]))
             }
             out.append(NSAttributedString(string: "\n"))
             if let p = c.path {
@@ -467,7 +467,7 @@ import IDEmGitUI
                 out.append(NSAttributedString(string: "\(p)\(c.line.map { ":\($0)" } ?? "")\n", attributes: attrs))
             }
             out.append(NSAttributedString(string: MarkdownLite.strip(c.body) + "\n\n", attributes: [
-                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor]))
+                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: UI.dynamic { $0.text }]))
         }
         return out
     }

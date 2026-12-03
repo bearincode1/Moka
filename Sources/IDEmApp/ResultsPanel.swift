@@ -12,7 +12,7 @@ struct ResultLine {
 
 /// Bottom "Find" tool window: query field (for find in project) + grouped results.
 @MainActor
-final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
+final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
     var onOpen: ((String, Int, Int, Int) -> Void)?
     var onClose: (() -> Void)?
     var onSearch: ((String, Bool, Bool) -> Void)?
@@ -31,9 +31,9 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        titleLabel.font = .systemFont(ofSize: 12)
-        titleLabel.textColor = .secondaryLabelColor
-        titleLabel.textColor = .secondaryLabelColor
+        fill = { $0.editor }
+        titleLabel.font = UI.Font.body()
+        titleLabel.textColor = UI.dynamic { $0.secondaryText }
         search.placeholderString = "Find in project"
         search.delegate = self
         search.sendsWholeSearchString = true
@@ -48,7 +48,7 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         outline.addTableColumn(col)
         outline.outlineTableColumn = col
         outline.headerView = nil
-        outline.rowHeight = 24
+        outline.rowHeight = UI.Control.row
         outline.style = .plain
         outline.backgroundColor = .clear
         outline.indentationPerLevel = 14
@@ -59,6 +59,7 @@ final class ResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         let scroll = NSScrollView()
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
         let sep = NSBox(); sep.boxType = .separator
 
         for v in [titleLabel, search, caseBox, regexBox, close, scroll, sep] as [NSView] {
