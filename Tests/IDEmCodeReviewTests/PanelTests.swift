@@ -61,7 +61,7 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(CodeReviewPanel.commentsText([], worktree: "/repo").string.contains("no comments"))
     }
 
-    func testSummaryTextAndColours() {
+    func testSummarySectionsAndColours() {
         let review = StoredReview(
             key: "github|1", provider: "github", number: 1, headSHA: "abcdef1234", baseSHA: "base",
             summary: ReviewSummary(verdict: .needsChanges, headline: "Guard removed", changeOverview: ["drops a check"],
@@ -73,16 +73,25 @@ final class PanelTests: XCTestCase {
                                    completedAt: Date(), batchCount: 1, contextMode: "worktree_agent",
                                    inputCharacters: 10),
             ciStatus: "success")
-        let text = ReviewOverviewView.summaryText(review)
-        XCTAssertTrue(text.contains("Needs changes — Guard removed"))
-        XCTAssertTrue(text.contains("• drops a check"))
-        XCTAssertTrue(text.contains("• Risk: cross-tenant"))
-        XCTAssertTrue(text.contains("• Test gap: no test"))
-        XCTAssertTrue(text.contains("Claude Code"))
-        XCTAssertTrue(text.contains("abcdef12"))
+        let sections = ReviewOverviewView.summarySections(review)
+        XCTAssertEqual(sections.map(\.title), ["What changed · 1", "Risks · 1", "Test gaps · 1"])
+        XCTAssertEqual(sections[1].items, ["cross-tenant"])
         XCTAssertEqual(ReviewOverviewView.color(for: ScorecardReadiness.needsChanges), .systemRed)
         XCTAssertEqual(ReviewOverviewView.color(for: MonitorLevel.low), .systemGreen)
         XCTAssertEqual(ReviewOverviewView.color(for: MonitorLevel.waiting), .systemYellow)
+        XCTAssertEqual(ReviewOverviewView.color(for: 0), .systemGreen)
+        XCTAssertEqual(ReviewOverviewView.color(for: 100), .systemPurple)
+    }
+
+    func testScoreCellShowsTheScoreOnlyForReviewedRequests() {
+        XCTAssertEqual(CodeReviewPanel.scoreCell(scorecard: nil).string, "")
+        let card = ReviewScorecardBuilder.build(findings: [], summary: ReviewSummary(),
+                                                coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
+                                                stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
+                                                ciStatus: "success")
+        XCTAssertEqual(CodeReviewPanel.scoreCell(scorecard: card).string, "  100  ")
+        let unscored = ReviewScorecardBuilder.build(findings: [], summary: nil, coverage: nil, stats: nil, ciStatus: nil)
+        XCTAssertEqual(CodeReviewPanel.scoreCell(scorecard: unscored).string, "–")
     }
 
 

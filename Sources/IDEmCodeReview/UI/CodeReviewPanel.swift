@@ -27,6 +27,8 @@ import IDEmReview
     private var loadToken = 0, detailToken = 0
     private var busyCount = 0
     private var stored: StoredReview?
+    /// Every stored review of this project, so the list can show a score for requests that were already reviewed.
+    private var storedByKey: [String: StoredReview] = [:]
     private var diff: ReviewDiff?
     private var currentHead = ""
     private var currentBase = ""
@@ -47,7 +49,7 @@ import IDEmReview
     private var didPositionSplit = false
     private var listWidthPref: NSLayoutConstraint!
     private var listHeightPref: NSLayoutConstraint!
-    private let listTable = ReviewTextTable(columns: [("Requests", 300)], rowHeight: 40, header: false)
+    private let listTable = ReviewTextTable(columns: [("Requests", 250), ("", 46)], rowHeight: 40, header: false)
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let spinner = NSProgressIndicator()
     private let titleLabel = NSTextField(wrappingLabelWithString: "Select a request")
@@ -422,10 +424,24 @@ import IDEmReview
     }
 
     private func reloadListUI() {
-        listTable.rows = requests.map { [Self.listCell($0)] }
+        storedByKey = store.load()
+        listTable.rows = requests.map { request in
+            [Self.listCell(request), Self.scoreCell(scorecard: scorecard(for: request))]
+        }
         if let s = selected, let row = requests.firstIndex(where: { $0.number == s.number }) {
             listTable.table.selectRowIndexes([row], byExtendingSelection: false)
         }
+    }
+
+    /// The scorecard of a request's stored review, or nil when it has not been reviewed.
+    private func scorecard(for request: PullRequestSummary) -> ReviewScorecard? {
+        guard let be = backend,
+              let review = storedByKey[StoredReview.key(provider: be.provider.rawValue, number: request.number)] else {
+            return nil
+        }
+        return ReviewScorecardBuilder.build(findings: review.findings, summary: review.summary,
+                                            coverage: review.coverage, stats: review.stats,
+                                            ciStatus: request.checksStatus ?? review.ciStatus)
     }
 
     static func listCell(_ p: PullRequestSummary) -> NSAttributedString {
@@ -451,6 +467,21 @@ import IDEmReview
         }
         add("\(p.author)  \(p.sourceBranch) → \(p.targetBranch)", .secondaryLabelColor, size: 10)
         if p.state != "open" { add("  [\(p.state)]", .secondaryLabelColor, size: 10) }
+        return out
+    }
+
+    /// The score pill in the request list: the score in its readiness colour, or nothing when there is no review.
+    static func scoreCell(scorecard: ReviewScorecard?) -> NSAttributedString {
+        guard let scorecard else { return NSAttributedString(string: "") }
+        guard let score = scorecard.score else {
+            return NSAttributedString(string: "–", attributes: [
+                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.tertiaryLabelColor])
+        }
+        let color = ReviewOverviewView.color(for: scorecard.readiness)
+        let out = NSMutableAttributedString(string: "  \(score)  ", attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+            .foregroundColor: color,
+            .backgroundColor: color.withAlphaComponent(0.16)])
         return out
     }
 
@@ -676,6 +707,8 @@ import IDEmReview
                 }
                 guard self.selectionToken == token else { return }
                 self.stored = result
+                self.storedByKey[result.key] = result
+                self.reloadListUI()
                 self.currentHead = result.headSHA
                 self.setStatus("")
                 self.refreshReviewViews()
