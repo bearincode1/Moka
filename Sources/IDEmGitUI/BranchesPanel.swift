@@ -53,7 +53,7 @@ final class BranchCell: NSTableCellView {
         outline.outlineTableColumn = col
         outline.headerView = nil
         outline.dataSource = self; outline.delegate = self
-        UI.themeTable(outline)
+        GitKit.themeTable(outline)
         outline.indentationPerLevel = 14
         outline.target = self
         outline.doubleAction = #selector(checkoutClicked)
@@ -69,7 +69,7 @@ final class BranchCell: NSTableCellView {
             ToolbarSeparator(),
             b("arrow.clockwise", "Refresh", #selector(refreshClicked)),
         ])
-        let scroll = UI.scroll(outline)
+        let scroll = GitKit.scroll(outline)
         for v in [bar, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: topAnchor),
@@ -126,7 +126,7 @@ final class BranchCell: NSTableCellView {
     func outlineView(_ o: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { (item as? BranchNode)?.children.count ?? groups.count }
     func outlineView(_ o: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { (item as? BranchNode)?.children[index] ?? groups[index] }
     func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { !((item as? BranchNode)?.children.isEmpty ?? true) }
-    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { UI.rowView(o) }
+    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { GitKit.rowView(o) }
 
     func outlineView(_ o: NSOutlineView, viewFor col: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? BranchNode else { return nil }
@@ -232,7 +232,7 @@ final class BranchCell: NSTableCellView {
         tv.string = text
         tv.textContainerInset = NSSize(width: 8, height: 8)
         tv.autoresizingMask = [.width]
-        let sc = UI.scroll(tv)
+        let sc = GitKit.scroll(tv)
         sc.drawsBackground = true
         win.contentView = sc
         win.center()

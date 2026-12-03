@@ -61,13 +61,13 @@ final class TabItemView: NSView {
         let (symbol, color): (String, NSColor) = {
             switch Language.detect(path: path) {
             case .php: return ("p.square.fill", .systemIndigo)
-            case .blade, .twig, .html: return ("chevron.left.forwardslash.chevron.right", .systemOrange)
+            case .blade, .twig, .html: return ("chevron.left.forwardslash.chevron.right", UI.Status.warning)
             case .javascript: return ("j.square.fill", .systemYellow)
-            case .typescript: return ("t.square.fill", .systemBlue)
+            case .typescript: return ("t.square.fill", UI.Status.info)
             case .python: return ("p.circle.fill", .systemTeal)
-            case .swift: return ("swift", .systemOrange)
+            case .swift: return ("swift", UI.Status.warning)
             case .css: return ("number.square.fill", .systemPurple)
-            case .sql: return ("cylinder", .systemGray)
+            case .sql: return ("cylinder", UI.Status.neutral)
             default: return ("doc", .secondaryLabelColor)
             }
         }()

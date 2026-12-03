@@ -84,7 +84,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         runButton.image = running ? DBChrome.coloredSymbol("play.fill", DBChrome.secondary, tip: "Run") : DBChrome.coloredSymbol("play.fill", DBChrome.green, tip: "Run")
         runAllButton.image = running ? DBChrome.coloredSymbol("forward.fill", DBChrome.secondary, tip: "Run script")
                                      : DBChrome.coloredSymbol("forward.fill", DBChrome.green, tip: "Run script")
-        cancelButton.image = running ? DBChrome.coloredSymbol("stop.fill", .systemRed, tip: "Cancel") : DBChrome.coloredSymbol("stop.fill", DBChrome.secondary, tip: "Cancel")
+        cancelButton.image = running ? DBChrome.coloredSymbol("stop.fill", UI.Status.danger, tip: "Cancel") : DBChrome.coloredSymbol("stop.fill", DBChrome.secondary, tip: "Cancel")
     }
 
     private func setup() {
@@ -408,7 +408,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     private func setStatus(_ s: String, error: Bool) {
         statusLabel.stringValue = s
-        statusLabel.textColor = error ? .systemRed : DBChrome.secondary
+        statusLabel.textColor = error ? UI.Status.danger : DBChrome.secondary
         statusLabel.toolTip = s
     }
 

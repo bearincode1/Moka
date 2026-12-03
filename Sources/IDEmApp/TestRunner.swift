@@ -234,7 +234,7 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         outline.reloadData()
         output.string = "$ \(command)\n"
         summary.stringValue = "Running…"
-        summary.textColor = .secondaryLabelColor
+        summary.textColor = UI.dynamic { $0.secondaryText }
         progress.startAnimation(nil)
     }
 
@@ -253,10 +253,10 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let passed = leaves.count - failed - skipped
         if leaves.isEmpty {
             summary.stringValue = exitCode == 0 ? "No tests found" : "Test run failed (exit \(exitCode)), see output"
-            summary.textColor = exitCode == 0 ? .secondaryLabelColor : .systemRed
+            summary.textColor = exitCode == 0 ? UI.dynamic { $0.secondaryText } : UI.Status.danger
         } else {
             summary.stringValue = "\(failed == 0 ? "✓" : "✕") \(passed) passed\(failed > 0 ? ", \(failed) failed" : "")\(skipped > 0 ? ", \(skipped) skipped" : "") · \(String(format: "%.2f", elapsed)) s"
-            summary.textColor = failed == 0 ? .systemGreen : .systemRed
+            summary.textColor = failed == 0 ? UI.Status.success : UI.Status.danger
         }
         // Expand failing suites; collapse when everything passed.
         for r in roots where r.aggregate == .failed || r.aggregate == .error || roots.count == 1 {
@@ -304,10 +304,10 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         guard let n = item as? TestNode else { return nil }
         let (symbol, color): (String, NSColor) = {
             switch n.aggregate {
-            case .passed: return ("checkmark.circle.fill", .systemGreen)
-            case .failed, .error: return ("xmark.circle.fill", .systemRed)
-            case .skipped: return ("minus.circle", .systemGray)
-            case .running: return ("clock", .systemGray)
+            case .passed: return ("checkmark.circle.fill", UI.Status.success)
+            case .failed, .error: return ("xmark.circle.fill", UI.Status.danger)
+            case .skipped: return ("minus.circle", UI.Status.neutral)
+            case .running: return ("clock", UI.Status.neutral)
             }
         }()
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!)

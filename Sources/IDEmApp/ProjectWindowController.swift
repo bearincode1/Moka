@@ -919,10 +919,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             statusBar.problems.stringValue = errors + warnings == 0 ? "" : "⛔ \(errors)  ⚠︎ \(warnings)"
             let st = current.lsp.status(for: d.language)
             switch st {
-            case .running: statusBar.server.title = "● \(serverName(for: d.language))"; statusBar.server.contentTintColor = .systemGreen
+            case .running: statusBar.server.title = "● \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.Status.success
             case .starting: statusBar.server.title = "◌ \(serverName(for: d.language))"; statusBar.server.contentTintColor = .secondaryLabelColor
-            case .notInstalled: statusBar.server.title = "⚠︎ \(serverName(for: d.language)) not installed"; statusBar.server.contentTintColor = .systemOrange
-            case .failed: statusBar.server.title = "✕ \(serverName(for: d.language))"; statusBar.server.contentTintColor = .systemRed
+            case .notInstalled: statusBar.server.title = "⚠︎ \(serverName(for: d.language)) not installed"; statusBar.server.contentTintColor = UI.Status.warning
+            case .failed: statusBar.server.title = "✕ \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.Status.danger
             case .stopped: statusBar.server.title = ""
             }
             statusBar.server.isHidden = statusBar.server.title.isEmpty

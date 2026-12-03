@@ -119,7 +119,7 @@ final class FileRowCell: NSTableCellView {
         }
         table.headerView = nil
         table.dataSource = self; table.delegate = self
-        UI.themeTable(table)
+        GitKit.themeTable(table)
         table.intercellSpacing = NSSize(width: 4, height: 0)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
 
@@ -127,7 +127,7 @@ final class FileRowCell: NSTableCellView {
         filesTable.addTableColumn(fc)
         filesTable.headerView = nil
         filesTable.dataSource = self; filesTable.delegate = self
-        UI.themeTable(filesTable)
+        GitKit.themeTable(filesTable)
         filesTable.target = self
         filesTable.doubleAction = #selector(fileDoubleClicked)
 
@@ -147,7 +147,7 @@ final class FileRowCell: NSTableCellView {
         head.orientation = .vertical; head.alignment = .leading; head.spacing = 6
         head.translatesAutoresizingMaskIntoConstraints = false
         for v in [subjectLabel, metaLabel, hashRow, bodyLabel] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; v.widthAnchor.constraint(equalTo: head.widthAnchor).isActive = true }
-        let filesScroll = UI.scroll(filesTable)
+        let filesScroll = GitKit.scroll(filesTable)
         filesHeader.translatesAutoresizingMaskIntoConstraints = false
         emptyDetail.translatesAutoresizingMaskIntoConstraints = false
         for v in [head, filesHeader, filesScroll, emptyDetail] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; detailPane.addSubview(v) }
@@ -168,7 +168,7 @@ final class FileRowCell: NSTableCellView {
         ])
 
         let listPane = ThemedView()
-        UI.fill(UI.scroll(table), in: listPane)
+        GitKit.fill(GitKit.scroll(table), in: listPane)
         let main = ThemedSplitView()
         main.isVertical = true
         main.addArrangedSubview(listPane)
@@ -263,7 +263,7 @@ final class FileRowCell: NSTableCellView {
 
     func numberOfRows(in tableView: NSTableView) -> Int { tableView === table ? shown.count : files.count }
 
-    func tableView(_ tv: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { UI.rowView(tv) }
+    func tableView(_ tv: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { GitKit.rowView(tv) }
 
     private func textCell(_ tv: NSTableView, id: String, mono: Bool = false) -> NSTextField {
         let uid = NSUserInterfaceItemIdentifier(id)

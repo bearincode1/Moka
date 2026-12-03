@@ -57,7 +57,7 @@ import IDEmGit
         tv.string = text
         tv.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         tv.autoresizingMask = [.width]
-        let sc = UI.scroll(tv)
+        let sc = GitKit.scroll(tv)
         sc.frame = NSRect(x: 0, y: 0, width: 520, height: 220)
         sc.hasVerticalScroller = true
         a.accessoryView = sc
@@ -103,7 +103,7 @@ import IDEmGit
 
 // MARK: - small AppKit helpers
 
-@MainActor enum UI {
+@MainActor enum GitKit {
     static func scroll(_ v: NSView) -> NSScrollView {
         let s = NSScrollView()
         s.documentView = v

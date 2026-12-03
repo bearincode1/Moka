@@ -94,7 +94,7 @@ final class StripeButton: NSButton {
             let size = (text as NSString).size(withAttributes: attrs)
             let w = max(13, size.width + 7)
             let r = NSRect(x: bounds.maxX - w - 1, y: bounds.maxY - 14, width: w, height: 13)
-            NSColor.systemRed.setFill()
+            UI.Status.danger.setFill()
             NSBezierPath(roundedRect: r, xRadius: 6.5, yRadius: 6.5).fill()
             (text as NSString).draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), withAttributes: attrs)
         }
