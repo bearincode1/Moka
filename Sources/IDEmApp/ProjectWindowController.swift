@@ -716,6 +716,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                     self?.updateReviewBanner()
                     self?.applyReviewAnnotations()
                 }
+                r.descriptionRenderer = { text, baseDir in
+                    let preview = MarkdownPreviewView(frame: .zero)
+                    preview.render(text, baseDir: baseDir, immediately: true)
+                    return preview
+                }
                 reviewPanel = r
             }
             return reviewPanel ?? NSView()

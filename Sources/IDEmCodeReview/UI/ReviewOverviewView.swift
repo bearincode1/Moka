@@ -19,7 +19,7 @@ import IDEmCore
     private let staleLabel = NSTextField(wrappingLabelWithString: "")
 
     private let monitorGrid = NSGridView()
-    private var monitorButtons: [MonitorKind: MonitorCardButton] = [:]
+    private var monitorButtons: [MonitorKind: MonitorCardView] = [:]
     private let reasonsBox = NSView()
     private let reasonsLabel = NSTextField(wrappingLabelWithString: "")
 
@@ -34,7 +34,7 @@ import IDEmCore
     private let sections = NSStackView()
 
     private let findingsTitle = NSTextField(labelWithString: "")
-    private let findingsList = ReviewRowsList()
+    private let findingsList = ReviewRowsList(scrolls: false)
     private let acceptButton = NSButton(title: "Accept", target: nil, action: nil)
     private let editButton = NSButton(title: "Edit…", target: nil, action: nil)
     private let rejectButton = NSButton(title: "Reject", target: nil, action: nil)
@@ -147,7 +147,7 @@ import IDEmCore
             self.updateButtons()
             if let row, row < self.findings.count { self.onSelectFinding?(self.findings[row]) }
         }
-        findingsList.heightAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+        findingsList.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
         let decisions = NSStackView(views: [acceptButton, editButton, rejectButton])
         decisions.orientation = .horizontal
         decisions.spacing = 6
@@ -159,28 +159,44 @@ import IDEmCore
         stack.alignment = .leading
         stack.distribution = .fill
         stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 12, right: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+
+        // The whole column scrolls, so nothing is hidden when the tool window is short.
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        let scroll = NSScrollView()
+        scroll.documentView = document
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: document.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+        ])
         for v in [scoreCard, staleLabel, monitorGrid, reasonsBox, assessment, summary, findingsTitle,
                   findingsList, decisions] as [NSView] {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
         }
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        findingsList.setContentHuggingPriority(.init(1), for: .vertical)
         updateButtons()
     }
 
     private func monitorCell(_ kind: MonitorKind) -> NSView {
-        let button = MonitorCardButton(kind: kind)
-        button.onTap = { [weak self] in self?.selectMonitor(kind) }
-        monitorButtons[kind] = button
-        return button
+        let card = MonitorCardView(kind: kind)
+        card.onClick = { [weak self] in self?.selectMonitor(kind) }
+        monitorButtons[kind] = card
+        return card
     }
 
     /// A themed card without a title, for the score header.
@@ -261,8 +277,9 @@ import IDEmCore
         staleLabel.stringValue = "Reviewed on an older revision. Findings are read-only; run the review again to post."
         staleLabel.isHidden = !stale
 
-        for (kind, button) in monitorButtons {
-            button.configure(monitor: scorecard?.monitor(kind), selected: kind == selectedMonitor)
+        for (kind, card) in monitorButtons {
+            card.configure(monitor: scorecard?.monitor(kind))
+            card.isSelected = kind == selectedMonitor
         }
         showReasons()
 
@@ -315,7 +332,10 @@ import IDEmCore
 
     private func selectMonitor(_ kind: MonitorKind) {
         selectedMonitor = selectedMonitor == kind ? nil : kind
-        for (k, button) in monitorButtons { button.configure(monitor: scorecard?.monitor(k), selected: k == selectedMonitor) }
+        for (k, card) in monitorButtons {
+            card.configure(monitor: scorecard?.monitor(k))
+            card.isSelected = k == selectedMonitor
+        }
         showReasons()
     }
 

@@ -12,6 +12,8 @@ import IDEmReview
     public var onOpenReviewFile: ((_ path: String, _ line: Int, _ baseSHA: String) -> Void)?
     /// The selected request changed, so the editor banner can follow.
     public var onContextChanged: (() -> Void)?
+    /// Renders the request description; the app supplies its Markdown preview. Falls back to plain text.
+    public var descriptionRenderer: ((String, String) -> NSView?)?
 
     private var worktree: String
     private var settings: AppSettings
@@ -51,19 +53,19 @@ import IDEmReview
     private var didPositionSplit = false
     private var listWidthPref: NSLayoutConstraint!
     private var listHeightPref: NSLayoutConstraint!
-    private let listTable = ReviewTextTable(columns: [("Requests", 250), ("", 46)], rowHeight: 40, header: false)
+    private let listRows = ReviewRowsList()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let spinner = NSProgressIndicator()
     private let titleLabel = NSTextField(wrappingLabelWithString: "Select a request")
     private let metaLabel = NSTextField(labelWithString: "")
-    private let tabs = NSSegmentedControl(labels: ["Overview", "Changes", "Comments"], trackingMode: .selectOne,
-                                          target: nil, action: nil)
+    private let tabs = FlatTabBar(titles: ["Overview", "Changes", "Comments"])
     private let overview = ReviewOverviewView(frame: .zero)
     private let changes = ReviewChangesListView(frame: .zero)
     private let commentsView = NSTextView()
     private let commentsScroll = NSScrollView()
     private let descView = NSTextView()
     private let descScroll = NSScrollView()
+    private let descContainer = NSView()
     private var browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn, refreshBtn: NSButton!
 
     public init(worktreePath: String, projectID: String, settings: AppSettings, storeDirectory: URL) {
@@ -156,10 +158,6 @@ import IDEmReview
                 self.reloadListUI()
                 self.setStatus(list.isEmpty ? "No \(be.provider.requestNoun.lowercased()) found." : "")
                 self.titleLabel.stringValue = "Select a \(be.provider == .github ? "pull request" : "merge request")"
-                if let sel = self.selected, let again = list.first(where: { $0.number == sel.number }),
-                   let row = list.firstIndex(of: again) {
-                    self.listTable.table.selectRowIndexes([row], byExtendingSelection: false)
-                }
             } catch {
                 guard token == self.loadToken else { self.end(); return }
                 self.requests = []; self.reloadListUI()
@@ -191,22 +189,22 @@ import IDEmReview
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         statusLabel.setContentHuggingPriority(.required, for: .vertical)
 
-        listTable.onSelect = { [weak self] row in self?.selectRow(row) }
+        listRows.onSelect = { [weak self] row in self?.selectRow(row) }
 
         let filterSpacer = NSView(); filterSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
         refreshBtn = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
         let filterRow = NSStackView(views: [filterControl, spinner, filterSpacer, refreshBtn])
         filterRow.orientation = .horizontal
-        let left = NSStackView(views: [filterRow, listTable, statusLabel])
+        let left = NSStackView(views: [filterRow, listRows, statusLabel])
         left.orientation = .vertical
         left.alignment = .leading
         left.distribution = .fill
         left.spacing = 6
         left.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-        for v in [filterRow, listTable, statusLabel] as [NSView] {
+        for v in [filterRow, listRows, statusLabel] as [NSView] {
             v.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
         }
-        listTable.setContentHuggingPriority(.init(1), for: .vertical)
+        listRows.setContentHuggingPriority(.init(1), for: .vertical)
         left.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).withPriority(.init(300)).isActive = true
 
         titleLabel.font = .boldSystemFont(ofSize: 15)
@@ -225,11 +223,10 @@ import IDEmReview
         buttonRow.orientation = .horizontal
         buttonRow.spacing = 4
 
-        tabs.target = self
-        tabs.action = #selector(tabChanged)
-        tabs.selectedSegment = 0
-        tabs.controlSize = .small
-        tabs.font = .systemFont(ofSize: 11)
+        tabs.onSelect = { [weak self] index in
+            self?.tab = index
+            self?.showTab()
+        }
 
         commentsView.isEditable = false
         commentsView.isSelectable = true
@@ -259,19 +256,20 @@ import IDEmReview
         descScroll.hasVerticalScroller = true
         descScroll.borderType = .bezelBorder
         descScroll.translatesAutoresizingMaskIntoConstraints = false
-        // The description is secondary: it never grows past a few lines, so the tab content keeps the pane.
-        descScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
-        descScroll.heightAnchor.constraint(lessThanOrEqualToConstant: 110).isActive = true
-        descScroll.setContentHuggingPriority(.required, for: .vertical)
-        descScroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        descContainer.translatesAutoresizingMaskIntoConstraints = false
+        descContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 70).isActive = true
+        descContainer.heightAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+        descContainer.setContentHuggingPriority(.required, for: .vertical)
+        descContainer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
-        let right = NSStackView(views: [titleLabel, metaLabel, descScroll, buttonRow, overview, changes, commentsScroll])
+        let right = NSStackView(views: [titleLabel, metaLabel, descContainer, buttonRow, tabs, overview, changes,
+                                        commentsScroll])
         right.orientation = .vertical
         right.alignment = .leading
         right.distribution = .fill
         right.spacing = 5
         right.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        for v in [titleLabel, metaLabel, descScroll, overview, changes, commentsScroll] as [NSView] {
+        for v in [titleLabel, metaLabel, descContainer, tabs, overview, changes, commentsScroll] as [NSView] {
             v.widthAnchor.constraint(equalTo: right.widthAnchor, constant: -16).isActive = true
         }
         // The visible tab content takes all the height the detail pane has; the header rows only take what they need.
@@ -279,7 +277,7 @@ import IDEmReview
             v.setContentHuggingPriority(.init(1), for: .vertical)
             v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         }
-        for v in [titleLabel, metaLabel, buttonRow] as [NSView] {
+        for v in [titleLabel, metaLabel, buttonRow, tabs] as [NSView] {
             v.setContentHuggingPriority(.required, for: .vertical)
         }
         right.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).withPriority(.init(300)).isActive = true
@@ -436,10 +434,14 @@ import IDEmReview
         refreshBtn?.isEnabled = !reviewing
     }
 
-    @objc private func tabChanged() { tab = max(0, tabs.selectedSegment); showTab() }
+    /// Selects a tab; used by the harness and tests.
+    public func selectTab(_ index: Int) {
+        tab = max(0, min(2, index))
+        showTab()
+    }
 
     private func showTab() {
-        tabs.selectedSegment = tab
+        tabs.select(tab, notify: false)
         overview.isHidden = tab != 0
         changes.isHidden = tab != 1
         commentsScroll.isHidden = tab != 2
@@ -464,13 +466,14 @@ import IDEmReview
 
     private func reloadListUI() {
         storedByKey = store.load()
-        listTable.rows = requests.map { request in
+        listRows.setRows(requests.map { request in
             let key = backend.map { StoredReview.key(provider: $0.provider.rawValue, number: request.number) }
-            return [Self.listCell(request),
-                    Self.scoreCell(scorecard: scorecard(for: request), running: key.map { runningTasks[$0] != nil } ?? false)]
-        }
+            let running = key.map { runningTasks[$0] != nil } ?? false
+            return RequestRowView(title: Self.requestTitle(request), subtitle: Self.requestSubtitle(request),
+                                  pill: scorePill(Self.scoreCell(scorecard: scorecard(for: request), running: running)))
+        })
         if let s = selected, let row = requests.firstIndex(where: { $0.number == s.number }) {
-            listTable.table.selectRowIndexes([row], byExtendingSelection: false)
+            listRows.select(row)
         }
     }
 
@@ -485,29 +488,37 @@ import IDEmReview
                                             ciStatus: request.checksStatus ?? review.ciStatus)
     }
 
-    static func listCell(_ p: PullRequestSummary) -> NSAttributedString {
+    static func requestTitle(_ p: PullRequestSummary) -> NSAttributedString {
         let out = NSMutableAttributedString()
         func add(_ s: String, _ color: NSColor = .labelColor, bold: Bool = false, size: CGFloat = 12) {
             out.append(NSAttributedString(string: s, attributes: [
                 .foregroundColor: color, .font: bold ? NSFont.boldSystemFont(ofSize: size) : NSFont.systemFont(ofSize: size)]))
         }
-        add("#\(p.number) ", .secondaryLabelColor)
-        if p.isDraft { add("DRAFT ", .systemGray, bold: true, size: 10) }
+        add("#\(p.number)  ", .secondaryLabelColor)
+        if p.isDraft { add("DRAFT  ", .systemGray, bold: true, size: 10) }
         add(p.title, .labelColor, bold: true)
-        add("\n")
+        return out
+    }
+
+    static func requestSubtitle(_ p: PullRequestSummary) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        func add(_ s: String, _ color: NSColor = .secondaryLabelColor, size: CGFloat = 10) {
+            out.append(NSAttributedString(string: s, attributes: [
+                .foregroundColor: color, .font: NSFont.systemFont(ofSize: size)]))
+        }
         switch p.checksStatus {
-        case "success": add("● ", .systemGreen, size: 10)
-        case "failure": add("● ", .systemRed, size: 10)
-        case "pending": add("● ", .systemOrange, size: 10)
+        case "success": add("● ", .systemGreen)
+        case "failure": add("● ", .systemRed)
+        case "pending": add("● ", .systemOrange)
         default: break
         }
         switch p.reviewDecision {
-        case "approved": add("✓ approved  ", .systemGreen, size: 10)
-        case "changes_requested": add("✗ changes requested  ", .systemRed, size: 10)
+        case "approved": add("✓ approved   ", .systemGreen)
+        case "changes_requested": add("✗ changes requested   ", .systemRed)
         default: break
         }
-        add("\(p.author)  \(p.sourceBranch) → \(p.targetBranch)", .secondaryLabelColor, size: 10)
-        if p.state != "open" { add("  [\(p.state)]", .secondaryLabelColor, size: 10) }
+        add("\(p.author)  ·  \(p.sourceBranch) → \(p.targetBranch)")
+        if p.state != "open" { add("  ·  \(p.state)") }
         return out
     }
 
@@ -646,7 +657,7 @@ import IDEmReview
         guard let sel = selected else {
             titleLabel.stringValue = backend.map { "Select a \($0.provider == .github ? "pull request" : "merge request")" } ?? "Select a request"
             metaLabel.stringValue = ""
-            descView.string = ""
+            showDescription("")
             commentsView.string = ""
             refreshReviewViews()
             return
@@ -660,14 +671,34 @@ import IDEmReview
         metaLabel.stringValue = meta
         onContextChanged?()
         if let d = details {
-            let body = MarkdownLite.strip(d.body)
-            descView.string = body.isEmpty ? "(no description)" : body
+            showDescription(d.body)
             commentsView.textStorage?.setAttributedString(Self.commentsText(d.comments, worktree: worktree))
         } else {
-            descView.string = "Loading…"
+            showDescription("Loading…")
             commentsView.string = "Loading…"
         }
         refreshReviewViews()
+    }
+
+    /// Shows the request description, rendered by the app when it supplies a renderer.
+    private func showDescription(_ body: String) {
+        descContainer.subviews.forEach { $0.removeFromSuperview() }
+        let view: NSView
+        if let rendered = descriptionRenderer?(body, worktree) {
+            view = rendered
+        } else {
+            let text = MarkdownLite.strip(body)
+            descView.string = text.isEmpty ? "(no description)" : text
+            view = descScroll
+        }
+        view.translatesAutoresizingMaskIntoConstraints = false
+        descContainer.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: descContainer.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: descContainer.trailingAnchor),
+            view.topAnchor.constraint(equalTo: descContainer.topAnchor),
+            view.bottomAnchor.constraint(equalTo: descContainer.bottomAnchor),
+        ])
     }
 
     private func refreshReviewViews() {

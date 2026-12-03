@@ -46,15 +46,17 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(p.automationState().contains("selected=none"))
     }
 
-    func testListCellShowsDraftChecksAndBranches() {
-        let cell = CodeReviewPanel.listCell(
-            PullRequestSummary(number: 7, title: "Add filter", author: "dev", sourceBranch: "feature",
-                               targetBranch: "main", state: "open", isDraft: true, url: "https://example.com",
-                               reviewDecision: "approved", checksStatus: "success"))
-        XCTAssertTrue(cell.string.contains("#7"))
-        XCTAssertTrue(cell.string.contains("DRAFT"))
-        XCTAssertTrue(cell.string.contains("approved"))
-        XCTAssertTrue(cell.string.contains("feature → main"))
+    func testRequestRowTextShowsNumberDraftAndBranches() {
+        let request = PullRequestSummary(number: 7, title: "Add filter", author: "dev", sourceBranch: "feature",
+                                         targetBranch: "main", state: "open", isDraft: true, url: "https://example.com",
+                                         reviewDecision: "approved", checksStatus: "success")
+        let title = CodeReviewPanel.requestTitle(request)
+        let subtitle = CodeReviewPanel.requestSubtitle(request)
+        XCTAssertTrue(title.string.contains("#7"))
+        XCTAssertTrue(title.string.contains("DRAFT"))
+        XCTAssertTrue(title.string.contains("Add filter"))
+        XCTAssertTrue(subtitle.string.contains("approved"))
+        XCTAssertTrue(subtitle.string.contains("feature → main"))
     }
 
     func testCommentsTextLinksPaths() {
@@ -154,13 +156,7 @@ final class PanelTests: XCTestCase {
         p.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(overview.frame.height, 100, "the Overview tab collapsed")
 
-        // Switch to Changes the way a click does.
-        let tabs = try XCTUnwrap(right.arrangedSubviews.flatMap { view -> [NSSegmentedControl] in
-            if let stack = view as? NSStackView { return stack.arrangedSubviews.compactMap { $0 as? NSSegmentedControl } }
-            return view.subviews.compactMap { $0 as? NSSegmentedControl }
-        }.first)
-        tabs.selectedSegment = 1
-        if let action = tabs.action, let target = tabs.target { _ = target.perform(action, with: tabs) }
+        p.selectTab(1)
         p.layoutSubtreeIfNeeded()
         XCTAssertFalse(diffView.isHidden, "the Changes tab stayed hidden")
         XCTAssertGreaterThan(diffView.frame.height, 100, "the Changes tab collapsed")

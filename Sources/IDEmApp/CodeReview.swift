@@ -72,6 +72,8 @@ extension ProjectWindowController {
         guard let doc = current.document(for: path) else { return }
         doc.reviewBaseSHA = baseSHA
         loadReviewBase(doc)
+        // The findings for this file only exist once the document is open, so the cards are attached here.
+        applyReviewAnnotations()
     }
 
     /// Reads the file as it was at the request's merge base. A file that did not exist there counts as empty, so the
@@ -89,6 +91,7 @@ extension ProjectWindowController {
             guard baseExists else { return }
             doc.reviewBaseContent = exists ? ((try? await Shell.output("git", ["show", spec], cwd: root)) ?? "") : ""
             self?.refreshLineChanges(doc)
+            self?.applyReviewAnnotations()
         }
     }
 

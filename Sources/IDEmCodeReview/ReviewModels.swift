@@ -175,6 +175,16 @@ public enum ReviewColors {
         }
     }
 
+    public static func level(_ l: MonitorLevel) -> NSColor {
+        switch l {
+        case .low: return .systemGreen
+        case .medium: return .systemOrange
+        case .high: return .systemRed
+        case .waiting: return .systemYellow
+        case .unavailable: return .secondaryLabelColor
+        }
+    }
+
     public static func risk(_ value: Int) -> NSColor {
         switch value {
         case ..<13: return .systemGreen

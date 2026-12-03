@@ -122,7 +122,87 @@ import IDEmCore
     required init?(coder: NSCoder) { fatalError() }
 }
 
-private final class FlippedView: NSView { override var isFlipped: Bool { true } }
+final class FlippedView: NSView { override var isFlipped: Bool { true } }
+
+/// The score pill of a request: the score in its readiness colour, "…" while a review runs, nothing otherwise.
+@MainActor func scorePill(_ attributed: NSAttributedString) -> NSView {
+    let l = NSTextField(labelWithString: "")
+    l.attributedStringValue = attributed
+    l.wantsLayer = true
+    l.layer?.cornerRadius = 9
+    l.drawsBackground = false
+    l.setContentHuggingPriority(.required, for: .horizontal)
+    return l
+}
+
+/// One request in the review list: title, author and branches, and the score pill on the right.
+@MainActor final class RequestRowView: ReviewRowView {
+    init(title: NSAttributedString, subtitle: NSAttributedString, pill: NSView) {
+        super.init(frame: .zero)
+        let titleLabel = NSTextField(labelWithString: "")
+        titleLabel.attributedStringValue = title
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.init(250), for: .horizontal)
+        let subtitleLabel = NSTextField(labelWithString: "")
+        subtitleLabel.attributedStringValue = subtitle
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.setContentCompressionResistancePriority(.init(250), for: .horizontal)
+        let text = NSStackView(views: [titleLabel, subtitleLabel])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        let row = NSStackView(views: [text, pill])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        row.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// One monitor as a padded card: its name and its level with a colour dot.
+@MainActor final class MonitorCardView: ReviewRowView {
+    private let kind: MonitorKind
+    private let value = NSTextField(labelWithString: "")
+
+    init(kind: MonitorKind) {
+        self.kind = kind
+        super.init(frame: .zero)
+        let label = NSTextField(labelWithString: kind.displayName.uppercased())
+        label.font = .systemFont(ofSize: 9, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        value.font = .systemFont(ofSize: 12, weight: .semibold)
+        let stack = NSStackView(views: [label, value])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 3
+        stack.edgeInsets = NSEdgeInsets(top: 7, left: 9, bottom: 7, right: 9)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 46),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(monitor: ScorecardMonitor?) {
+        let level = monitor?.level ?? .unavailable
+        value.stringValue = "●  " + level.displayName
+        value.textColor = ReviewColors.level(level)
+    }
+}
 
 /// A vertical list of card rows in a scroll view, with single selection.
 @MainActor final class ReviewRowsList: NSView {
@@ -133,34 +213,45 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     private var rows: [ReviewRowView] = []
     private var selected: Int?
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    /// `scrolls == false` lays the rows out at their natural height, for use inside a scrolling column.
+    init(scrolls: Bool = true) {
+        super.init(frame: .zero)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 5
         stack.translatesAutoresizingMaskIntoConstraints = false
-        document.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 2),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -2),
-        ])
-        scroll.documentView = document
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scroll)
-        NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: topAnchor),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-        ])
+        if scrolls {
+            document.translatesAutoresizingMaskIntoConstraints = false
+            document.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 2),
+                stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+                stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -2),
+            ])
+            scroll.documentView = document
+            scroll.hasVerticalScroller = true
+            scroll.drawsBackground = false
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(scroll)
+            NSLayoutConstraint.activate([
+                scroll.topAnchor.constraint(equalTo: topAnchor),
+                scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+                scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+                document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+                document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+                document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            ])
+        } else {
+            addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+                stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+                stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            ])
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 
