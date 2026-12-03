@@ -436,7 +436,8 @@ extension ProjectWindowController {
         Task { @MainActor in
             do {
                 let id = try await m.start(title: nil, prompt: req.prompt, attachments: req.attachments.map(\.block),
-                                           profileID: req.profileID, isolate: req.isolate, inPlaceRoot: req.root ?? current?.path)
+                                           profileID: req.profileID, isolate: req.isolate, inPlaceRoot: req.root ?? current?.path,
+                                           provider: req.provider, model: req.model)
                 if let repo = repository { worktrees = (await loadWorktrees(repo)) ?? worktrees }
                 showTool(.agents)
                 agentsPanel?.select(id)

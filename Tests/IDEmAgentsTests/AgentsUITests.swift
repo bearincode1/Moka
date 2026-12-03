@@ -208,6 +208,42 @@ final class AgentsUITests: XCTestCase {
         snapshot(detail, "session-detail-expanded", dark: true)
     }
 
+    func testSessionDetailShowsAndChangesAdvertisedModelAndEffort() async throws {
+        let m = try makeManager(profiles: [fakeProfile("config", "config")])
+        let id = try await m.start(title: nil, prompt: "Keep the default response short", attachments: [],
+                                   profileID: "config", isolate: false, inPlaceRoot: repo)
+        try await waitFor("ACP config options") { m.configOptions(id).count == 2 }
+
+        let detail = SessionDetailView(manager: m, settings: AppSettings())
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+        win.contentView = detail
+        detail.frame = NSRect(x: 0, y: 0, width: 720, height: 900)
+        windows.append(win)
+        detail.show(id)
+        settle(detail)
+        XCTAssertNotNil(button(detail, titled: "Model B  ▾"))
+        XCTAssertNotNil(button(detail, titled: "High  ▾"))
+
+        await detail.selectConfigOption(category: "model", value: "model-a")
+        try await waitFor("model change") { m.configOptions(id).first { $0.id == "model" }?.currentValue == "model-a" }
+    }
+
+    func testXalSessionExplainsOneShotComposer() throws {
+        let xal = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "xal", runner: .xalHeadless)
+        let rec = record("One shot", .idle, profile: "xal")
+        let m = try makeManager(seed: [rec], profiles: [xal])
+        let detail = SessionDetailView(manager: m, settings: AppSettings())
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+        win.contentView = detail
+        detail.frame = NSRect(x: 0, y: 0, width: 720, height: 900)
+        windows.append(win)
+        detail.show(rec.id)
+        settle(detail)
+
+        XCTAssertFalse(detail.composerEnabledForTesting)
+        XCTAssertTrue(detail.composerPlaceholderForTesting.contains("one task per session"))
+    }
+
     func testFileChangeStyleColoursByKind() {
         let font = NSFont.systemFont(ofSize: 12)
         let del = FileChangeStyle.attributed(path: "a.php", oldPath: nil, kind: .deleted, font: font)

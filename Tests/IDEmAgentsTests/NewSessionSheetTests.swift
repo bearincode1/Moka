@@ -7,6 +7,7 @@ import IDEmCore
 final class NewSessionSheetTests: XCTestCase {
     private let claude = AgentProfile(id: "claude", name: "Claude Code", icon: "sparkles", command: "npx", args: ["-y", "x"])
     private let codex = AgentProfile(id: "codex", name: "Codex", icon: "terminal", command: "codex-acp", args: [])
+    private let xal = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "xal", runner: .xalHeadless)
 
     func testSheetBuildsRequest() {
         let sel = Attachment.selection(path: "/p/app/User.php", root: "/p", text: "class User {}", startLine: 3, endLine: 9)
@@ -44,6 +45,21 @@ final class NewSessionSheetTests: XCTestCase {
         XCTAssertTrue(sheet.isStartEnabled)
         sheet.promptText = "   "
         XCTAssertFalse(sheet.isStartEnabled, "an empty prompt cannot start")
+    }
+
+    func testXalRequestCarriesOptionalProviderAndModel() {
+        let sheet = NewSessionSheet(profiles: [codex, xal], defaultProfileID: "xal", initialAttachments: [])
+        sheet.isInstalled = { _ in true }
+        sheet.promptText = "Explain this project"
+        sheet.xalProviderText = "  anthropic "
+        sheet.xalModelText = " claude-sonnet-4-5 "
+        XCTAssertTrue(sheet.xalOptionsVisible)
+        XCTAssertEqual(sheet.request?.provider, "anthropic")
+        XCTAssertEqual(sheet.request?.model, "claude-sonnet-4-5")
+        sheet.selectProfile("codex")
+        XCTAssertFalse(sheet.xalOptionsVisible)
+        XCTAssertNil(sheet.request?.provider)
+        XCTAssertNil(sheet.request?.model)
     }
 
     func testSheetSurvivesDroppedReference() {

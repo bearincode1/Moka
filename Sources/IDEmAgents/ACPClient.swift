@@ -26,11 +26,13 @@ public final class ACPClient: @unchecked Sendable {
     /// The raw params of each permission request (called on the main actor just before `onPermission`).
     public var onRawPermission: (([String: Any]) -> Void)?
     public var onPermission: ((PermissionRequest) async -> String?)?
+    public var onConfigOptionsChanged: (([AgentConfigOption]) -> Void)?
     public var onExit: ((String) -> Void)?
     public var readFile: ((String) -> String?)?
     public var writeFile: ((String, String) -> Void)?
     public private(set) var supportsLoad = false
     public private(set) var modes: [(id: String, name: String)] = []
+    public private(set) var configOptions: [AgentConfigOption] = []
 
     private let profile: AgentProfile
     private let cwd: String
@@ -90,6 +92,8 @@ public final class ACPClient: @unchecked Sendable {
             guard let i = m["id"] as? String else { return nil }
             return (i, m["name"] as? String ?? i)
         }
+        configOptions = AgentConfigOption.parse(r?["configOptions"] as? [[String: Any]] ?? [])
+        onConfigOptionsChanged?(configOptions)
         return id
     }
 
@@ -114,6 +118,15 @@ public final class ACPClient: @unchecked Sendable {
 
     public func setMode(_ id: String) async throws {
         _ = try await conn().request("session/set_mode", ["sessionId": currentSession(), "modeId": id])
+    }
+
+    public func setConfigOption(id: String, value: String) async throws {
+        _ = try await conn().request("session/set_config_option", [
+            "sessionId": currentSession(), "configId": id, "value": value,
+        ])
+        guard let index = configOptions.firstIndex(where: { $0.id == id }) else { return }
+        configOptions[index].currentValue = value
+        onConfigOptionsChanged?(configOptions)
     }
 
     public func stop() {
@@ -141,6 +154,10 @@ public final class ACPClient: @unchecked Sendable {
         guard method == "session/update", let u = params["update"] as? [String: Any] else { return }
         let update = SessionUpdate.parse(u)
         DispatchQueue.main.async { [weak self] in
+            if case .configOptions(let options) = update {
+                self?.configOptions = options
+                self?.onConfigOptionsChanged?(options)
+            }
             self?.onUpdate?(update)
             self?.onRawUpdate?(u)
         }

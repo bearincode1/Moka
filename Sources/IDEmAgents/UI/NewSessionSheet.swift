@@ -47,10 +47,14 @@ public struct NewSessionRequest: Equatable {
     public var profileID: String
     public var isolate: Bool
     public var mode: String?
+    public var provider: String?
+    public var model: String?
     /// The worktree the user is viewing: where a "current worktree" (non-isolated) session works.
     public var root: String?
-    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil, root: String? = nil) {
+    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil,
+                provider: String? = nil, model: String? = nil, root: String? = nil) {
         self.prompt = prompt; self.attachments = attachments; self.profileID = profileID; self.isolate = isolate; self.mode = mode
+        self.provider = provider; self.model = model
         self.root = root
     }
 }
@@ -93,6 +97,10 @@ public final class NewSessionSheet: NSObject {
     private let promptView = NSTextView()
     private let chipStack = NSStackView()
     private let agentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let xalProviderField = NSTextField()
+    private let xalModelField = NSTextField()
+    private var xalConfigRow: NSStackView?
+    private var xalConfigNote: NSTextField?
     private let warning = NSTextField(wrappingLabelWithString: "")
     private let newRadio = NSButton(radioButtonWithTitle: "New worktree — branch agent/<slug>", target: nil, action: nil)
     private let currentRadio = NSButton(radioButtonWithTitle: "Current worktree", target: nil, action: nil)
@@ -133,9 +141,24 @@ public final class NewSessionSheet: NSObject {
     /// The request the sheet would start right now.
     public var request: NewSessionRequest? {
         guard let p = selectedProfile else { return nil }
+        let isXal = p.runner == .xalHeadless
+        let provider = xalProviderText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = xalModelText.trimmingCharacters(in: .whitespacesAndNewlines)
         return NewSessionRequest(prompt: promptView.string.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments,
-                                 profileID: p.id, isolate: newRadio.state == .on, mode: nil, root: projectRoot)
+                                 profileID: p.id, isolate: newRadio.state == .on, mode: nil,
+                                 provider: isXal && !provider.isEmpty ? provider : nil,
+                                 model: isXal && !model.isEmpty ? model : nil, root: projectRoot)
     }
+
+    var xalProviderText: String {
+        get { xalProviderField.stringValue }
+        set { xalProviderField.stringValue = newValue }
+    }
+    var xalModelText: String {
+        get { xalModelField.stringValue }
+        set { xalModelField.stringValue = newValue }
+    }
+    var xalOptionsVisible: Bool { xalConfigRow?.isHidden == false }
 
     // MARK: UI
 
@@ -177,6 +200,17 @@ public final class NewSessionSheet: NSObject {
         agentPopup.action = #selector(agentChanged)
         let agentRow = NSStackView(views: [label("Agent", size: 13, weight: .regular), agentPopup])
         agentRow.spacing = 8
+        xalProviderField.placeholderString = "Xal default"
+        xalModelField.placeholderString = "Xal default"
+        let xalRow = NSStackView(views: [label("Provider", size: 12, weight: .regular), xalProviderField,
+                                         label("Model", size: 12, weight: .regular), xalModelField])
+        xalConfigRow = xalRow
+        xalRow.spacing = 8
+        xalProviderField.widthAnchor.constraint(greaterThanOrEqualToConstant: 130).isActive = true
+        xalModelField.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        let xalNote = label("Blank values use Xal defaults. Thinking effort is controlled by Xal settings.", size: 11, weight: .regular)
+        xalNote.textColor = .secondaryLabelColor
+        xalConfigNote = xalNote
         warning.font = .systemFont(ofSize: 12)
         warning.maximumNumberOfLines = 3
 
@@ -199,7 +233,7 @@ public final class NewSessionSheet: NSObject {
         let buttons = NSStackView(views: [NSView(), cancel, startButton])
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [heading, scroll, attachRow, chipStack, agentRow, warning, newRadio, currentRadio, isolationCaption, isolationWarning, buttons])
+        let stack = NSStackView(views: [heading, scroll, attachRow, chipStack, agentRow, xalRow, xalNote, warning, newRadio, currentRadio, isolationCaption, isolationWarning, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -248,6 +282,9 @@ public final class NewSessionSheet: NSObject {
     }
 
     private func refreshAgent() {
+        let showXal = selectedProfile?.runner == .xalHeadless
+        xalConfigRow?.isHidden = !showXal
+        xalConfigNote?.isHidden = !showXal
         guard let p = selectedProfile else { warning.stringValue = ""; updateStart(); return }
         if isInstalled(p) {
             warning.textColor = .secondaryLabelColor

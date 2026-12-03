@@ -115,9 +115,15 @@ calls and diffs natively instead of a terminal.
 | Codex | `npx -y @agentclientprotocol/codex-acp` | Node.js (`npx`), and Codex logged in (`codex login`) |
 | GitHub Copilot | `copilot --acp` | Copilot CLI installed and logged in (`copilot` then `/login`) |
 | Gemini CLI | `gemini --experimental-acp` | `npm i -g @google/gemini-cli`, logged in (`gemini`) |
+| OpenCode | `opencode acp` | OpenCode CLI installed and logged in (`opencode auth login`) |
+| Xal | `xal run --format jsonl` | Xal installed and configured; headless one-shot integration, with provider/model from Xal's CLI options and effort from Xal's settings |
 
 Settings › Agents has a **Check** button per profile that tells you whether the command is found. You can edit profiles or add
 your own (any ACP agent: command, arguments, environment).
+
+ACP agents that advertise model and effort settings expose them in the session composer. Xal support is experimental and runs one
+headless task per session; start a new session for another task. Provider and model are optional overrides, while thinking effort
+comes from Xal's own settings. A live response needs network access to the selected provider.
 
 **Workflow.**
 1. **New Session** (⇧⌃⌘N, or + in the Agents tool window, ⌘9 on the left): pick the agent, write the prompt, optionally attach files or

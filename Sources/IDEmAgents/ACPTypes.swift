@@ -77,6 +77,7 @@ public enum SessionUpdate {
     case toolCallUpdate(id: String, patch: [String: Any])
     case plan([(content: String, status: String)])
     case currentMode(String)
+    case configOptions([AgentConfigOption])
     case usage(cost: Double?, currency: String?)
     case other(String)
 
@@ -100,6 +101,8 @@ public enum SessionUpdate {
             return .plan(entries)
         case "current_mode_update":
             return .currentMode(u["currentModeId"] as? String ?? "")
+        case "config_option_update":
+            return .configOptions(AgentConfigOption.parse(u["configOptions"] as? [[String: Any]] ?? []))
         case "usage_update":
             let cost = u["cost"] as? [String: Any]
             return .usage(cost: (cost?["amount"] as? NSNumber)?.doubleValue, currency: cost?["currency"] as? String)
@@ -140,4 +143,49 @@ public struct PermissionRequest {
 
 public enum StopReason: String {
     case end_turn, max_tokens, max_turn_requests, refusal, cancelled
+}
+
+public struct AgentConfigChoice: Equatable, Sendable {
+    public var value: String
+    public var name: String
+    public var description: String?
+
+    public init(value: String, name: String, description: String? = nil) {
+        self.value = value
+        self.name = name
+        self.description = description
+    }
+}
+
+/// A session-scoped ACP configuration option, such as a model or thinking effort.
+public struct AgentConfigOption: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var category: String
+    public var name: String
+    public var currentValue: String
+    public var options: [AgentConfigChoice]
+
+    public init(id: String, category: String, name: String, currentValue: String, options: [AgentConfigChoice]) {
+        self.id = id
+        self.category = category
+        self.name = name
+        self.currentValue = currentValue
+        self.options = options
+    }
+
+    public init?(json: [String: Any]) {
+        guard let id = json["id"] as? String,
+              let currentValue = json["currentValue"] as? String else { return nil }
+        self.init(id: id, category: json["category"] as? String ?? "",
+                  name: json["name"] as? String ?? id, currentValue: currentValue,
+                  options: (json["options"] as? [[String: Any]] ?? []).compactMap { choice in
+                      guard let value = choice["value"] as? String else { return nil }
+                      return AgentConfigChoice(value: value, name: choice["name"] as? String ?? value,
+                                               description: choice["description"] as? String)
+                  })
+    }
+
+    public static func parse(_ values: [[String: Any]]) -> [AgentConfigOption] {
+        values.compactMap(AgentConfigOption.init(json:))
+    }
 }

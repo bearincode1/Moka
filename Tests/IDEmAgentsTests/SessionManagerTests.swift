@@ -96,6 +96,32 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(status(restored, id), .doneUnreviewed)
     }
 
+    func testXalHeadlessSessionCompletesOnceAndRejectsResumeAndFurtherPrompts() async throws {
+        let script = try XCTUnwrap(Bundle.module.path(forResource: "fake_xal", ofType: "py", inDirectory: "Fixtures"))
+        let xal = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "/usr/bin/env",
+                               args: ["python3", script, "success"], runner: .xalHeadless)
+        var settings = AppSettings()
+        settings.maxConcurrentAgents = 1
+        let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
+                               settings: settings, projectSettings: ProjectSettings(), profiles: [xal])
+        managers.append(m)
+
+        let id = try await m.start(title: nil, prompt: "say hello", attachments: [], profileID: "xal",
+                                   isolate: false, inPlaceRoot: repo, provider: "fake-provider", model: "fake-model")
+        try await waitFor("Xal completion") { self.status(m, id) == .idle }
+        XCTAssertEqual(texts(m.transcript(id)).agentText, "hello from Xal")
+
+        do {
+            try await m.resume(id)
+            XCTFail("Xal sessions are one-shot and should not resume")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("cannot be resumed")) }
+
+        let userCount = texts(m.transcript(id)).user
+        await m.send(id, prompt: "another task", attachments: [])
+        XCTAssertEqual(texts(m.transcript(id)).user, userCount)
+        XCTAssertTrue(texts(m.transcript(id)).errors.contains { $0.contains("Start a new Xal session") })
+    }
+
     func testLaterTurnGroupsPreviouslyPendingFilesAndKeepsGitUntouched() async throws {
         let m = try manager("basic")
         let id = try await m.start(title: nil, prompt: "first", attachments: [], profileID: "fake")
