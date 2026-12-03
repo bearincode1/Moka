@@ -41,6 +41,7 @@ public enum SessionFormat {
 
     static func subtitle(_ r: AgentSessionRecord, agent: String) -> String {
         var s = "\(agent) · \(statusText(r.status)) · \(relative(r.lastActivity))"
+        if let origin = r.taskOrigin { s += " · \(origin.key)" }
         if let d = r.diffStat, d.added + d.removed > 0 { s += " · " + diffText(d) }
         return s
     }

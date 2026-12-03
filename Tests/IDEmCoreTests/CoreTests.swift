@@ -35,7 +35,7 @@ final class CoreTests: XCTestCase {
         let old = #"{"fontSize": 15, "enabledPlugins": ["phpIntelligence"], "someFutureKey": 1}"#
         let s = try JSONDecoder().decode(AppSettings.self, from: Data(old.utf8))
         XCTAssertEqual(s.fontSize, 15)
-        XCTAssertEqual(s.enabledPlugins, [.phpIntelligence, .agents, .swiftIntelligence])   // Agents and Swift are switched on once for files that predate them
+        XCTAssertEqual(s.enabledPlugins, [.phpIntelligence, .agents, .swiftIntelligence, .taskManager])   // Default-on plugins migrate older settings once.
         XCTAssertTrue(s.autoSave)          // default for missing key
         XCTAssertEqual(s.phpServer, .intelephense)
     }

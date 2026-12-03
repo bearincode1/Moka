@@ -2,6 +2,7 @@ import Foundation
 import IDEmCore
 import IDEmGit
 import IDEmGitUI
+import IDEmTasks
 
 public enum SessionManagerError: LocalizedError {
     case unknownProfile(String)
@@ -189,8 +190,8 @@ public final class SessionManager {
     }
 
     public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
-                      isolate: Bool = true, inPlaceRoot: String? = nil,
-                      provider: String? = nil, model: String? = nil) async throws -> UUID {
+                      isolate: Bool = true, inPlaceRoot: String? = nil, taskOrigin: TaskOrigin? = nil,
+                      branchTitle: String? = nil, provider: String? = nil, model: String? = nil) async throws -> UUID {
         guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
         guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
         let resolvedTitle = Self.makeTitle(title, prompt: prompt)
@@ -209,7 +210,7 @@ public final class SessionManager {
             let local = Set((try? await repo.localBranches()) ?? [])
             // No suspension between computing the name and reserving it, so concurrent starts cannot collide.
             let existing = local.union(sessions.map(\.branch)).union(reservedBranches)
-            branch = BranchNaming.branch(for: resolvedTitle, existing: existing)
+            branch = BranchNaming.branch(for: branchTitle ?? resolvedTitle, existing: existing)
             reservedBranches.insert(branch)
             defer { reservedBranches.remove(branch) }
             let w = try await repo.createWorktree(WorktreeCreateRequest(mode: .newBranch(name: branch, base: base), path: nil),
@@ -220,8 +221,9 @@ public final class SessionManager {
             branch = base
         }
         guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
-        let rec = AgentSessionRecord(title: resolvedTitle, profileID: profileID, worktreePath: worktree,
+        var rec = AgentSessionRecord(title: resolvedTitle, profileID: profileID, worktreePath: worktree,
                                      branch: branch, baseBranch: base, status: .starting)
+        rec.taskOrigin = taskOrigin
         let runtime = Runtime()
         runtime.xalProvider = provider
         runtime.xalModel = model

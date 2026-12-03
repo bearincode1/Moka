@@ -175,8 +175,24 @@ confirmation is logged in the session transcript. If a copied file cannot be fin
 Limits: IDEm cannot recognise a secret it was never shown, or one that was transformed (encoded, split, reformatted), and it
 cannot stop the agent from running `git push` itself, because the agent has your git access. It is a safety net, not a guarantee.
 
-**Privacy.** IDEm stores no credentials and runs no model. Login, API keys and billing stay with the agent's own CLI; IDEm only
-exchanges ACP messages with the subprocess you chose.
+**Agent privacy.** IDEm runs no model. Agent login, API keys and billing stay with the agent's own CLI; IDEm only exchanges
+ACP messages with the subprocess you chose.
+
+## Task Manager and Jira
+
+Open **Task Manager** from the left tool stripe. The Local board stores tasks under
+`~/Library/Application Support/IDEm/projects/` and supports create, edit, delete, status changes across To Do, In Progress,
+Review and Done, and links to agent sessions started from a task. Start Agent Session opens the existing session sheet with
+the task title, description and source prefilled; IDEm still creates the session's default isolated worktree.
+
+To use Jira, enable **Jira Integration** in Settings › Plugins, then open Settings › Tasks & Jira. Enter your Jira Cloud
+site, account email and project key, add an API token and save it to macOS Keychain, then load and select a Scrum board
+and map its Jira statuses to IDEm's four columns. The Jira board shows issues in that board's active sprint(s); if no
+sprint is active, it stays empty rather than showing the whole project. IDEm offers only transitions Jira reports as available.
+Task-to-session links are kept in IDEm's Application Support data; Jira issues themselves are not modified except when you
+choose a status transition. Disabling the Jira plugin leaves Local tasks available.
+
+Jira API tokens are stored in the macOS Keychain; IDEm stores no Jira token in project files or settings JSON.
 
 ## Everyday PhpStorm habits that carry over
 
