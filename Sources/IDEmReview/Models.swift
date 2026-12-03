@@ -188,9 +188,34 @@ struct CLIExec {
                 || low.contains("authentication required") || low.contains("no token found") {
                 throw ReviewError.notAuthenticated(provider)
             }
+            if Self.looksUnresolvable(err) {
+                let hint = await accountHint()
+                throw ReviewError.failed(err + "\n" + hint)
+            }
             throw ReviewError.failed(err.isEmpty ? "\(provider.cliName) exited with code \(r.exitCode)" : err)
         }
         return r.stdout
+    }
+
+    /// The CLI could not find the repository: usually the signed-in account cannot see it, or the remote points at a
+    /// host the CLI does not know.
+    static func looksUnresolvable(_ message: String) -> Bool {
+        let low = message.lowercased()
+        return low.contains("could not resolve to a repository") || low.contains("not found") || low.contains("404")
+    }
+
+    /// Who the CLI is acting as, so the message says what to change.
+    private func accountHint() async -> String {
+        switch provider {
+        case .github:
+            let login = (try? await runner.run("gh", ["api", "user", "-q", ".login"], cwd: worktree))?.stdout
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return login.isEmpty
+                ? "Check `gh auth status`."
+                : "`gh` is signed in as \(login). If this repository belongs to another account, switch with: gh auth switch -u <account>"
+        case .gitlab:
+            return "Check `glab auth status`."
+        }
     }
 }
 
