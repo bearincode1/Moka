@@ -11,6 +11,8 @@ final class AppEnvironment {
     static let shared = AppEnvironment()
 
     let store = ProjectStore.shared
+    /// User themes in Application Support, published to `ThemeRegistry.shared`.
+    let themeStore = ThemeStore(directory: ThemeStore.defaultDirectory, registry: .shared)
     private(set) var settings: AppSettings
 
     private init() {

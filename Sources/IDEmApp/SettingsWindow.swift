@@ -95,17 +95,19 @@ struct SettingsTabBar: View {
 
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    @ObservedObject var appearance: AppearanceModel
     @State private var tab = 0
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsTabBar(titles: ["Editor", "Plugins", "Language Servers", "Agents"], selection: $tab)
+            SettingsTabBar(titles: ["Appearance", "Editor", "Plugins", "Language Servers", "Agents"], selection: $tab)
             Group {
                 switch tab {
-                case 0: editorTab
-                case 1: pluginsTab.padding(UI.Space.l)
-                case 2: serversTab
+                case 0: AppearanceSettingsView(model: appearance)
+                case 1: editorTab
+                case 2: pluginsTab.padding(UI.Space.l)
+                case 3: serversTab
                 default: AgentsSettingsView(model: model)
                 }
             }
@@ -119,11 +121,6 @@ struct SettingsView: View {
 
     private var editorTab: some View {
         Form {
-            Picker("Theme", selection: $model.settings.theme) {
-                Text("Sync with macOS").tag("system")
-                Text("Dark").tag("dark")
-                Text("Light").tag("light")
-            }
             TextField("Font (PostScript name)", text: $model.settings.fontName)
             Stepper("Font size: \(Int(model.settings.fontSize))", value: $model.settings.fontSize, in: 8...32)
             Stepper("Tab width: \(model.settings.tabWidth)", value: $model.settings.tabWidth, in: 1...8)
@@ -322,13 +319,14 @@ struct AgentsSettingsView: View {
 @MainActor
 final class SettingsWindowController: NSWindowController {
     private let model = SettingsModel()
+    private lazy var appearance = AppearanceModel.live(settings: model)
     init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 520),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "IDEm Settings"
         w.isReleasedWhenClosed = false
         super.init(window: w)
-        w.contentViewController = NSHostingController(rootView: SettingsView(model: model))
+        w.contentViewController = NSHostingController(rootView: SettingsView(model: model, appearance: appearance))
         w.center()
     }
     required init?(coder: NSCoder) { fatalError() }
