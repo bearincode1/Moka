@@ -95,10 +95,12 @@ extension ProjectWindowController {
     /// Shows the request's findings for the active file as cards under their lines in the editor, and clears them
     /// everywhere else.
     func applyReviewAnnotations() {
-        let doc = current?.activeDocument
+        // Called while the window is still being set up, before there is an active worktree.
+        guard let current else { return }
+        let doc = current.activeDocument
         let reviewing = codeReviewEnabled && isReviewWorktree(current.path) && doc?.reviewBaseSHA != nil
         guard reviewing, let doc, let panel = reviewPanel else {
-            current?.documents.forEach { d in d.allEditors.forEach { $0.setAnnotations([]) } }
+            current.documents.forEach { d in d.allEditors.forEach { $0.setAnnotations([]) } }
             return
         }
         let worktree = canonicalPath(current.path)
