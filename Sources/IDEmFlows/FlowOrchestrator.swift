@@ -100,6 +100,7 @@ public final class FlowOrchestrator {
             f.plannerWorktree = nil
             f.update(.plan) { $0.state = .done; $0.endedAt = Date() }
         }
+        if let planner = flow.stage(.plan)?.sessionID { sessions.close(planner) }
         if let path = flow.plannerWorktree { Task { await workspace.removePlannerWorktree(path) } }
         if flow.pauseBetweenStages {
             update(id, event: ("Paused before Code", "info")) { $0.status = .paused }
@@ -182,6 +183,7 @@ public final class FlowOrchestrator {
     public func delete(_ id: UUID) async {
         guard let flow = flow(id) else { return }
         cancelWork(id)
+        if let planner = flow.stage(.plan)?.sessionID { sessions.close(planner) }
         lastCoderPrompt[id] = nil
         lastFindings[id] = nil
         flows.removeAll { $0.id == id }

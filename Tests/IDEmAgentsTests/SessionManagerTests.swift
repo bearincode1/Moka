@@ -89,6 +89,32 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(m.configOptions(id).first { $0.category == "model" }?.currentValue, "model-a")
     }
 
+    func testPreferredModelIsReappliedOnReconnectAfterRelaunch() async throws {
+        let m = try manager("config")
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("done") { self.status(m, id) == .doneUnreviewed }
+        m.shutdown()
+        let relaunched = try manager("config")
+        relaunched.setPreferredModel(id, "model-a")
+        await relaunched.send(id, prompt: "again", attachments: [])
+        try await waitFor("second turn") { relaunched.lastAgentReply(id) != nil && !(self.status(relaunched, id)?.isActive ?? true) }
+        XCTAssertEqual(relaunched.configOptions(id).first { $0.category == "model" }?.currentValue, "model-a")
+    }
+
+    func testIsolatedStartCanBranchFromAGivenCommit() async throws {
+        let first = try await Shell.output("git", ["rev-parse", "HEAD"], cwd: repo).trimmingCharacters(in: .whitespacesAndNewlines)
+        try "two".write(toFile: repo + "/two.txt", atomically: true, encoding: .utf8)
+        _ = try await Shell.output("git", ["add", "-A"], cwd: repo)
+        _ = try await Shell.output("git", ["commit", "-m", "two"], cwd: repo)
+        let m = try manager("basic")
+        let id = try await m.start(title: "From base", prompt: "go", attachments: [], profileID: "fake", baseCommit: first)
+        let rec = try XCTUnwrap(m.sessions.first { $0.id == id })
+        let head = try await Shell.output("git", ["rev-parse", "HEAD"], cwd: rec.worktreePath)
+        XCTAssertEqual(head.trimmingCharacters(in: .whitespacesAndNewlines), first)
+        XCTAssertEqual(rec.baseBranch, "main")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rec.worktreePath + "/two.txt"))
+    }
+
     func testUnknownModelIsIgnored() async throws {
         let m = try manager("config")
         let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake", acpModel: "nope")

@@ -22,6 +22,8 @@ public protocol FlowSessionHost: AnyObject {
     func lastReply(_ id: UUID) -> String?
     func worktreePath(_ id: UUID) -> String?
     func cancel(_ id: UUID)
+    /// Stops the session's agent process (its record and transcript stay).
+    func close(_ id: UUID)
     func isXal(_ profileID: String) -> Bool
     func onSessionChange(_ f: @escaping (UUID) -> Void)
 }

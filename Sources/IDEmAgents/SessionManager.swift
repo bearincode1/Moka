@@ -73,6 +73,8 @@ public final class SessionManager {
         var xalProvider: String?
         var xalModel: String?
         var acpModel: String?
+        /// Apply `acpModel` on the next connect even when the agent restores the session with `session/load`.
+        var forceAcpModel = false
         var xalFailedMessage: String?
         var xalFailureRecorded = false
         var connecting: Task<ACPClient, Error>?
@@ -209,6 +211,14 @@ public final class SessionManager {
         try? await c.setMode(modeId)
     }
 
+    /// The model an ACP session should use from its next connect on, also when the agent restores the session with
+    /// `session/load` (e.g. after a relaunch, where the start's `acpModel` is gone). Ignored when not advertised.
+    public func setPreferredModel(_ id: UUID, _ model: String) {
+        guard let rt = runtimes[id] else { return }
+        rt.acpModel = model
+        rt.forceAcpModel = true
+    }
+
     /// Changes one agent-advertised session setting, such as model or thinking effort.
     public func setConfigOption(_ id: UUID, configID: String, value: String) async {
         guard let c = runtimes[id]?.client else { return }
@@ -238,7 +248,7 @@ public final class SessionManager {
     public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
                       isolate: Bool = true, inPlaceRoot: String? = nil, taskOrigin: TaskOrigin? = nil,
                       branchTitle: String? = nil, provider: String? = nil, model: String? = nil,
-                      readOnly: Bool = false, acpModel: String? = nil) async throws -> UUID {
+                      readOnly: Bool = false, acpModel: String? = nil, baseCommit: String? = nil) async throws -> UUID {
         guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
         guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
         let resolvedTitle = Self.makeTitle(title, prompt: prompt)
@@ -260,7 +270,8 @@ public final class SessionManager {
             branch = BranchNaming.branch(for: branchTitle ?? resolvedTitle, existing: existing)
             reservedBranches.insert(branch)
             defer { reservedBranches.remove(branch) }
-            let w = try await repo.createWorktree(WorktreeCreateRequest(mode: .newBranch(name: branch, base: base), path: nil),
+            // `baseCommit` only moves the branch's starting point; the session still targets `base` when finished.
+            let w = try await repo.createWorktree(WorktreeCreateRequest(mode: .newBranch(name: branch, base: baseCommit ?? base), path: nil),
                                                   settings: projectSettings)
             worktree = canonicalPath(w.path)
         } else {
@@ -656,11 +667,12 @@ public final class SessionManager {
                 mutate(id, save: true) { $0.agentSessionID = newID }
             }
             cacheAdvertisedModels(profile.id, client.configOptions)
-            if let wanted = rt.acpModel, !(rec.agentSessionID != nil && client.supportsLoad),
+            if let wanted = rt.acpModel, rt.forceAcpModel || !(rec.agentSessionID != nil && client.supportsLoad),
                let opt = client.configOptions.first(where: { $0.category.lowercased() == "model" }),
                opt.options.contains(where: { $0.value == wanted }), opt.currentValue != wanted {
                 try? await client.setConfigOption(id: opt.id, value: wanted)
             }
+            rt.forceAcpModel = false
         } catch {
             client.stop()
             throw error

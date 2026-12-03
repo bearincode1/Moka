@@ -70,8 +70,13 @@ extension FlowOrchestrator {
         awaiting[id] = Awaited(session: session, stage: stage, begun: false)
         await sessions.send(session, prompt: prompt)
         // `send` may set .starting without a change callback; that still counts as the turn having begun.
-        if awaiting[id]?.session == session, awaiting[id]?.begun == false, sessions.status(session)?.isActive == true {
+        guard awaiting[id]?.session == session, awaiting[id]?.begun == false else { return }
+        if sessions.status(session)?.isActive == true {
             awaiting[id]?.begun = true
+        } else if isCurrent(id, launch), isRunning(id, stage) {
+            // An accepted prompt leaves the session starting or working; anything else means the send was refused
+            // (e.g. a Xal follow-up session that could not start), and no turn end would ever arrive.
+            fail(id, stage, "The \(stage.agentName) did not accept the prompt")
         }
     }
 

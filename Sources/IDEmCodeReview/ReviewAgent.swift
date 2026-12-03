@@ -30,17 +30,20 @@ public enum ReviewAgentError: Error, LocalizedError {
 public struct ACPReviewAgent: ReviewAgentRunner {
     public let profile: AgentProfile
     public let timeout: TimeInterval
+    /// Model to select after the session opens, when the agent advertises it; otherwise the agent's default is kept.
+    public let model: String?
 
-    public init(profile: AgentProfile, timeout: TimeInterval = 600) {
+    public init(profile: AgentProfile, timeout: TimeInterval = 600, model: String? = nil) {
         self.profile = profile
         self.timeout = timeout
+        self.model = model
     }
 
     public func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
         let client = ACPClient(profile: profile, cwd: cwd)
         client.readOnly = true
         let session = ACPReviewSession(client: client, timeout: timeout, onProgress: onProgress)
-        try await session.start()
+        try await session.start(model: model)
         return session
     }
 }
@@ -58,7 +61,7 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
         self.onProgress = onProgress
     }
 
-    func start() async throws {
+    func start(model: String? = nil) async throws {
         let buffer = self.buffer, exit = self.exit, onProgress = self.onProgress
         client.onUpdate = { update in
             switch update {
@@ -70,6 +73,13 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
         client.onExit = { message in exit.append(message) }
         try await client.start()
         _ = try await client.newSession()
+        if let model, !model.isEmpty {
+            let client = self.client
+            let option = await MainActor.run { client.configOptions.first { $0.category.lowercased() == "model" } }
+            if let option, option.options.contains(where: { $0.value == model }), option.currentValue != model {
+                try? await client.setConfigOption(id: option.id, value: model)
+            }
+        }
     }
 
     func ask(_ prompt: String) async throws -> String {

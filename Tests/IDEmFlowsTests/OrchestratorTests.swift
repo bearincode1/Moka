@@ -23,6 +23,9 @@ final class FakeSessionHost: FlowSessionHost {
     var statuses: [UUID: SessionStatus] = [:]
     var replies: [UUID: String] = [:]
     var cancelled: [UUID] = []
+    var closed: [UUID] = []
+    /// `send` starts no turn (like a Xal follow-up that could not start): the status stays as it was.
+    var rejectSends = false
     var xalProfiles: Set<String> = []
     /// Like `SessionManager.enqueue`: notify with the previous turn's status before switching to working.
     var staleCallbackOnSend = false
@@ -43,6 +46,7 @@ final class FakeSessionHost: FlowSessionHost {
     func send(_ id: UUID, prompt: String) async {
         sends.append((id, prompt))
         if staleCallbackOnSend { for c in callbacks { c(id) } }
+        if rejectSends { return }
         statuses[id] = .working
     }
 
@@ -50,6 +54,7 @@ final class FakeSessionHost: FlowSessionHost {
     func lastReply(_ id: UUID) -> String? { replies[id] }
     func worktreePath(_ id: UUID) -> String? { "/wt/\(id.uuidString)" }
     func cancel(_ id: UUID) { cancelled.append(id); statuses[id] = .idle }
+    func close(_ id: UUID) { closed.append(id) }
     func isXal(_ profileID: String) -> Bool { xalProfiles.contains(profileID) }
     func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }
 
@@ -215,6 +220,7 @@ final class OrchestratorTests: XCTestCase {
         XCTAssertFalse(host.starts[1].readOnly)
         XCTAssertEqual(host.starts[1].choice, codeChoice)
         await waitUntil("planner worktree removed") { ws.removed == ["/planner/1"] }
+        XCTAssertEqual(host.closed, [host.planner])
         XCTAssertNil(flow(id).plannerWorktree)
         XCTAssertEqual(flow(id).stage(.plan)?.state, .done)
 
@@ -228,6 +234,25 @@ final class OrchestratorTests: XCTestCase {
         XCTAssertEqual(flow(id).stage(.code)?.state, .done)
         XCTAssertTrue(flow(id).events.contains { $0.text == "Plan started · plan-model" })
         XCTAssertEqual(store.load().first?.status, .passed)
+    }
+
+    func testPlannerIsClosedRightAfterApproval() async throws {
+        let id = try await create(pause: true)
+        await writeSpec(id, "## Goal\nDark mode")
+        XCTAssertTrue(host.closed.isEmpty)
+        orch.approveSpec(id)
+        XCTAssertEqual(host.closed, [host.planner])
+        XCTAssertEqual(flow(id).status, .paused)
+    }
+
+    func testSendThatStartsNoTurnFailsTheStage() async throws {
+        let id = try await create()
+        await reachCoding(id)
+        reviewer.results = [.success([high()])]
+        host.rejectSends = true
+        finishCoderTurn(id)
+        await waitUntil("code failed") { if case .failed = flow(id).status { return true }; return false }
+        XCTAssertEqual(flow(id).stage(.code)?.state, .failed)
     }
 
     func testCreateClampsMaxRounds() async throws {
@@ -437,6 +462,7 @@ final class OrchestratorTests: XCTestCase {
         let id = try await create()
         await orch.delete(id)
         XCTAssertEqual(host.cancelled, [host.planner])
+        XCTAssertEqual(host.closed, [host.planner])
         XCTAssertEqual(ws.removed, ["/planner/1"])
         XCTAssertTrue(orch.flows.isEmpty)
         XCTAssertTrue(store.load().isEmpty)
