@@ -67,6 +67,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var sessionInspector: SessionInspectorView?
     var agentReview: ReviewChangesView?
     var agentsPanel: AgentsPanel?
+    private var boardVisible: Bool { mainSplit.isHidden && taskManagerController?.panel.superview != nil }
     var taskManagerController: TaskManagerController?
     var jiraTaskProvider: (any TaskProvider)?
     var agentObserver: SessionManager.ObserverToken?
@@ -710,6 +711,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func visibleTool(at anchor: ToolAnchor) -> StatusBar.Tool? {
+        if boardVisible { return anchor == .left ? .taskManager : nil }
         switch anchor { case .left: return leftTool; case .right: return rightTool; case .bottom: return activeTool }
     }
 
@@ -824,6 +826,25 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if tool == .agents && !agentsEnabled { return }
         if tool == .review && !codeReviewEnabled { return }
         if tool == .taskManager && !taskManagerEnabled { return }
+        if tool == .taskManager, let container = mainSplit.superview {
+            if !boardVisible {
+                let board = view(for: tool)
+                board.translatesAutoresizingMaskIntoConstraints = false
+                container.addSubview(board)
+                NSLayoutConstraint.activate([
+                    board.leadingAnchor.constraint(equalTo: mainSplit.leadingAnchor),
+                    board.trailingAnchor.constraint(equalTo: mainSplit.trailingAnchor),
+                    board.topAnchor.constraint(equalTo: mainSplit.topAnchor),
+                    board.bottomAnchor.constraint(equalTo: mainSplit.bottomAnchor),
+                ])
+                mainSplit.isHidden = true
+                window?.makeFirstResponder(board)
+            }
+            updateStripes()
+            Task { await taskManagerController?.refresh() }
+            return
+        }
+        dismissTaskBoard()
         let anchor = tool.anchor
         let d = dock(for: anchor)
         d.show(tool, view: view(for: tool))
@@ -848,11 +869,22 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             DispatchQueue.main.async { [weak self] in self?.applyDockSizes(.bottom, minFraction: 0.4) }
         }
         if tool == .terminal { terminalPanel.focusActive() }
-        if tool == .taskManager { Task { await taskManagerController?.refresh() } }
+
         if tool == .project { fileTree.focus() }
     }
 
+    private func dismissTaskBoard() {
+        guard boardVisible else { return }
+        taskManagerController?.panel.removeFromSuperview()
+        mainSplit.isHidden = false
+        updateStripes()
+    }
+
     func hideDock(_ anchor: ToolAnchor) {
+        if boardVisible && anchor == .left {
+            dismissTaskBoard()
+            return
+        }
         let d = dock(for: anchor)
         d.isHidden = true
         d.clear()
@@ -890,7 +922,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func updateStripes() {
-        let active = Set([leftTool, rightTool, activeTool].compactMap { $0 })
+        let active: Set<StatusBar.Tool> = boardVisible ? [.taskManager] : Set([leftTool, rightTool, activeTool].compactMap { $0 })
         leftStripe.setActive(active)
         rightStripe.setActive(active)
     }
