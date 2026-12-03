@@ -34,6 +34,12 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(state.contains("stale=false"), state)
     }
 
+    func testMissingWorktreeFolderIsReported() {
+        let p = panel()   // built on /nonexistent
+        p.refresh()
+        XCTAssertTrue(p.automationState().contains("no longer exists"), p.automationState())
+    }
+
     func testWorktreeSwitchResetsThePanel() {
         let p = panel()
         p.setWorktree("/nonexistent/other")
@@ -85,6 +91,7 @@ final class PanelTests: XCTestCase {
 
     func testScoreCellShowsTheScoreOnlyForReviewedRequests() {
         XCTAssertEqual(CodeReviewPanel.scoreCell(scorecard: nil).string, "")
+        XCTAssertEqual(CodeReviewPanel.scoreCell(scorecard: nil, running: true).string, "  …  ")
         let card = ReviewScorecardBuilder.build(findings: [], summary: ReviewSummary(),
                                                 coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
                                                 stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),

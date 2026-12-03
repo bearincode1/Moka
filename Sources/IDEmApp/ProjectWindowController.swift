@@ -446,7 +446,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         refreshEditorArea()
         terminalPanel.show(worktreePath: path, createIfEmpty: activeTool == .terminal)
         gitPanel?.setWorktree(path)
-        reviewPanel?.setWorktree(path)
+        // The review panel stays on a real project worktree: a review worktree is a temporary checkout and is removed
+        // when the review ends, so it must never become the folder the panel runs gh/glab in.
+        if !isReviewWorktree(path) { reviewPanel?.setWorktree(path) }
 
         watcher?.stop()
         watcher = FileWatcher(path: path) { [weak self] paths in self?.filesChanged(paths) }

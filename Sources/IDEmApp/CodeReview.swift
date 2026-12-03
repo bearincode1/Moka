@@ -58,6 +58,7 @@ extension ProjectWindowController {
     /// changed against its merge base.
     func openReviewFile(_ rawPath: String, line: Int, baseSHA: String) {
         let path = canonicalPath(rawPath)
+        guard FileManager.default.fileExists(atPath: path) else { return }
         let root = canonicalPath(reviewWorktreeRoot)
         if path.hasPrefix(root + "/") {
             let name = String(path.dropFirst(root.count + 1)).split(separator: "/").first.map(String.init)

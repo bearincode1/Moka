@@ -38,7 +38,9 @@ import IDEmReview
     private var workspacePath: String?
     /// Where "next change" and "next finding" continue from.
     private var navPosition: ReviewPosition?
-    private var runTask: Task<Void, Never>?
+    /// Reviews in flight, by request key, so they keep running while the reviewer looks at something else.
+    private var runningTasks: [String: Task<Void, Never>] = [:]
+    private var runningProgress: [String: String] = [:]
     /// Bumped whenever the selection or worktree changes, so a run that finishes late cannot land on another request.
     private var selectionToken = 0
     private var tab = 0
@@ -90,8 +92,7 @@ import IDEmReview
 
     public func setWorktree(_ path: String) {
         guard path != worktree else { return }
-        cancelReview()
-        closeReviewWorkspace()
+        if workspacePath != path { closeReviewWorkspace() }
         selectionToken += 1
         worktree = path
         backend = nil; backendLoaded = false
@@ -103,10 +104,32 @@ import IDEmReview
 
     public func apply(settings: AppSettings) { self.settings = settings }
 
-    /// Stops a running review; called when the tool window goes away.
-    public func cancelReview() { runTask?.cancel(); runTask = nil }
+    /// Stops every running review; called when the plugin is switched off.
+    public func cancelReview() {
+        runningTasks.values.forEach { $0.cancel() }
+        runningTasks.removeAll()
+        runningProgress.removeAll()
+    }
+
+    private func cancelSelectedReview() {
+        guard let key = selectedKey, let task = runningTasks[key] else { return }
+        task.cancel()
+    }
+
+    private var selectedKey: String? {
+        guard let sel = selected, let be = backend else { return nil }
+        return StoredReview.key(provider: be.provider.rawValue, number: sel.number)
+    }
+
+    /// A vanished working folder makes every CLI call fail with "not found", so say what really happened.
+    private func worktreeIsGone() -> Bool {
+        guard !FileManager.default.fileExists(atPath: worktree) else { return false }
+        setStatus("The folder \(worktree) no longer exists. Reopen the project to review its requests.")
+        return true
+    }
 
     public func refresh() {
+        if worktreeIsGone() { return }
         loadToken += 1
         let token = loadToken
         let wt = worktree, f = filter
@@ -287,7 +310,7 @@ import IDEmReview
 
     private func wire() {
         overview.onRun = { [weak self] in self?.runReview() }
-        overview.onCancel = { [weak self] in self?.runTask?.cancel() }
+        overview.onCancel = { [weak self] in self?.cancelSelectedReview() }
         overview.onPost = { [weak self] in self?.postSelected() }
         overview.onStatus = { [weak self] id, status, comment in self?.setFindingStatus(id, status, comment: comment) }
         overview.onSelectFinding = { [weak self] finding in
@@ -311,7 +334,12 @@ import IDEmReview
                 let path = try await ReviewWorkspace.ensure(projectRoot: root, root: ReviewEngine.defaultWorktreeRoot,
                                                              projectID: id, number: number, headSHA: head)
                 self.workspacePath = path
-                self.onOpenReviewFile?((path as NSString).appendingPathComponent(relativePath), line, base)
+                let file = (path as NSString).appendingPathComponent(relativePath)
+                guard FileManager.default.fileExists(atPath: file) else {
+                    self.setStatus("\(relativePath) is not in this revision.")
+                    return
+                }
+                self.onOpenReviewFile?(file, line, base)
             } catch {
                 self.showError(error)
             }
@@ -383,7 +411,7 @@ import IDEmReview
     private func begin() { busyCount += 1; spinner.startAnimation(nil); updateButtons() }
     private func end() { busyCount = max(0, busyCount - 1); if busyCount == 0 { spinner.stopAnimation(nil) }; updateButtons() }
     private func setStatus(_ s: String) { statusLabel.stringValue = s; statusLabel.isHidden = s.isEmpty }
-    private var reviewing: Bool { runTask != nil }
+    private var reviewing: Bool { selectedKey.map { runningTasks[$0] != nil } ?? false }
 
     private func updateButtons() {
         let has = selected != nil
@@ -426,7 +454,9 @@ import IDEmReview
     private func reloadListUI() {
         storedByKey = store.load()
         listTable.rows = requests.map { request in
-            [Self.listCell(request), Self.scoreCell(scorecard: scorecard(for: request))]
+            let key = backend.map { StoredReview.key(provider: $0.provider.rawValue, number: request.number) }
+            return [Self.listCell(request),
+                    Self.scoreCell(scorecard: scorecard(for: request), running: key.map { runningTasks[$0] != nil } ?? false)]
         }
         if let s = selected, let row = requests.firstIndex(where: { $0.number == s.number }) {
             listTable.table.selectRowIndexes([row], byExtendingSelection: false)
@@ -471,7 +501,11 @@ import IDEmReview
     }
 
     /// The score pill in the request list: the score in its readiness colour, or nothing when there is no review.
-    static func scoreCell(scorecard: ReviewScorecard?) -> NSAttributedString {
+    static func scoreCell(scorecard: ReviewScorecard?, running: Bool = false) -> NSAttributedString {
+        if running {
+            return NSAttributedString(string: "  …  ", attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor])
+        }
         guard let scorecard else { return NSAttributedString(string: "") }
         guard let score = scorecard.score else {
             return NSAttributedString(string: "–", attributes: [
@@ -510,7 +544,7 @@ import IDEmReview
     // MARK: Details
 
     private func loadDetails() {
-        guard let be = backend, let sel = selected else { return }
+        guard !worktreeIsGone(), let be = backend, let sel = selected else { return }
         detailToken += 1
         let token = detailToken
         begin()
@@ -530,7 +564,7 @@ import IDEmReview
 
     /// The forge's current head, for the stale check. Cheap: no git fetch.
     private func loadHead() {
-        guard let be = backend, let sel = selected else { return }
+        guard !worktreeIsGone(), let be = backend, let sel = selected else { return }
         let token = selectionToken
         Task { [weak self] in
             guard let self, let revisions = try? await be.revisions(number: sel.number),
@@ -547,7 +581,7 @@ import IDEmReview
     }
 
     private func loadDiff() {
-        guard let be = backend, let sel = selected else { return }
+        guard !worktreeIsGone(), let be = backend, let sel = selected else { return }
         let token = selectionToken
         let root = worktree
         diffLoading = true
@@ -629,6 +663,7 @@ import IDEmReview
         }
         overview.update(review: review, scorecard: scorecard, stale: isStale, busy: reviewing,
                         postable: review?.findings.filter(\.isPostable).count ?? 0)
+        if let key = selectedKey, let progress = runningProgress[key] { overview.setProgress(progress) }
         let message: String? = selected == nil ? "Select a request to see its changes."
             : (diffLoading ? "Loading the diff…" : (diffFailed ? "The diff could not be loaded. Press Refresh to try again." : nil))
         changes.update(diff: diff, findings: review?.findings ?? [], message: message)
@@ -685,45 +720,45 @@ import IDEmReview
     }
 
     private func runReview() {
-        guard let be = backend, let sel = selected else { return }
+        guard let be = backend, let sel = selected, let key = selectedKey else { return }
         guard let profile = reviewProfile else {
             showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
             return
         }
-        runTask?.cancel()
-        let token = selectionToken
+        guard runningTasks[key] == nil else { return }
         let engine = ReviewEngine(backend: be, projectRoot: worktree, projectID: projectID, profile: profile,
                                   store: store)
-        updateButtons()
-        refreshReviewViews()
-        runTask = Task { [weak self] in
+        runningProgress[key] = "Starting the review…"
+        runningTasks[key] = Task { [weak self] in
             guard let self else { return }
             do {
                 let result = try await engine.run(number: sel.number, summary: sel) { progress in
                     Task { @MainActor [weak self] in
-                        guard let self, self.selectionToken == token else { return }
-                        self.overview.setProgress(progress.displayMessage)
+                        guard let self else { return }
+                        self.runningProgress[key] = progress.displayMessage
+                        if self.selectedKey == key { self.overview.setProgress(progress.displayMessage) }
                     }
                 }
-                guard self.selectionToken == token else { return }
-                self.stored = result
                 self.storedByKey[result.key] = result
-                self.reloadListUI()
-                self.currentHead = result.headSHA
-                self.setStatus("")
-                self.refreshReviewViews()
+                if self.selectedKey == key {
+                    self.stored = result
+                    self.currentHead = result.headSHA
+                    self.setStatus("")
+                }
             } catch is CancellationError {
-                guard self.selectionToken == token else { return }
-                self.setStatus("Review cancelled.")
-                self.refreshReviewViews()
+                if self.selectedKey == key { self.setStatus("Review cancelled.") }
             } catch {
-                guard self.selectionToken == token else { return }
-                self.showError(error)
-                self.refreshReviewViews()
+                if self.selectedKey == key { self.showError(error) }
             }
-            self.runTask = nil
+            self.runningTasks[key] = nil
+            self.runningProgress[key] = nil
+            self.reloadListUI()
             self.updateButtons()
+            self.refreshReviewViews()
         }
+        reloadListUI()
+        updateButtons()
+        refreshReviewViews()
     }
 
     private func setFindingStatus(_ id: String, _ status: FindingStatus, comment: String?) {
