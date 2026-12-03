@@ -91,7 +91,7 @@ final class RichLayoutManager: NSLayoutManager {
 
         storage.enumerateAttribute(.idemPill, in: chars, options: []) { v, r, _ in
             guard v != nil else { return }
-            let font = (storage.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont) ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
+            let font = (storage.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)
             let g = glyphRange(forCharacterRange: r, actualCharacterRange: nil)
             enumerateLineFragments(forGlyphRange: g) { frag, _, _, fragGlyphs, _ in
                 let sub = NSIntersectionRange(g, fragGlyphs)
@@ -99,10 +99,11 @@ final class RichLayoutManager: NSLayoutManager {
                 let b = self.boundingRect(forGlyphRange: sub, in: tc)
                 let baseline = frag.minY + self.location(forGlyphAt: sub.location).y
                 let h = font.ascender - font.descender + 5
-                // The pill's last glyph carries a trailing kern (MarkdownRenderer.spacePills); keep it outside the pill.
-                let kern = (storage.attribute(.kern, at: min(NSMaxRange(r) - 1, storage.length - 1), effectiveRange: nil) as? CGFloat) ?? 0
-                let pad = UI.Space.xs
-                let rect = NSRect(x: origin.x + b.minX - pad, y: origin.y + baseline - font.ascender - 2.5, width: b.width - kern + 2 * pad, height: h)
+                // Padding is only as wide as the kern MarkdownRenderer.spacePills left on each side.
+                let endKern = (storage.attribute(.kern, at: min(NSMaxRange(r) - 1, storage.length - 1), effectiveRange: nil) as? CGFloat) ?? 0
+                let startKern = r.location > 0 ? ((storage.attribute(.kern, at: r.location - 1, effectiveRange: nil) as? CGFloat) ?? 0) : 0
+                let padL = startKern > 0 ? UI.Space.xs : 1.5, padR = endKern > 0 ? UI.Space.xs : 1.5
+                let rect = NSRect(x: origin.x + b.minX - padL, y: origin.y + baseline - font.ascender - 2.5, width: b.width - endKern + padL + padR, height: h)
                 TX.codePill.setFill()
                 NSBezierPath(roundedRect: rect, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
             }
@@ -117,7 +118,7 @@ final class RichLayoutManager: NSLayoutManager {
     var onLink: ((URL) -> Void)?
     /// Kept for source compatibility with label call sites; wrapping is unlimited.
     var maximumNumberOfLines = 0
-    private var baseFont = NSFont.systemFont(ofSize: 13)
+    private var baseFont = NSFont.systemFont(ofSize: UI.Font.base)
     private var baseColor: NSColor = TX.text
     private var shownWidth: CGFloat = 0
 
@@ -148,7 +149,7 @@ final class RichLayoutManager: NSLayoutManager {
     required init?(coder: NSCoder) { fatalError() }
 
     private var storageIsPlain = true
-    override var font: NSFont? { get { baseFont } set { baseFont = newValue ?? .systemFont(ofSize: 13) } }
+    override var font: NSFont? { get { baseFont } set { baseFont = newValue ?? .systemFont(ofSize: UI.Font.base) } }
     override var textColor: NSColor? { get { baseColor } set { baseColor = newValue ?? TX.text; if storageIsPlain { restyle() } } }
 
     /// NSTextField-style API used by the transcript items.

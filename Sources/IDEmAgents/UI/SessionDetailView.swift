@@ -60,7 +60,7 @@ import IDEmCore
         image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: "Send")?.withSymbolConfiguration(.init(pointSize: 12, weight: .bold))
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: 28).isActive = true
-        heightAnchor.constraint(equalToConstant: 28).isActive = true
+        heightAnchor.constraint(equalToConstant: UI.Control.regular).isActive = true
         toolTip = "Send (Enter)"
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -109,8 +109,8 @@ import IDEmCore
     private let attachmentLabel = oneLineLabel(size: 12, color: TX.secondary)
     private var attachments: [(name: String, block: ContentBlock)] = []
     private let chips = NSStackView()
-    private let modelChip = NSButton(title: "", target: nil, action: nil)
-    private let modeButton = NSButton(title: "Mode", target: nil, action: nil)
+    private let modelChip = FlatChipButton()
+    private let modeButton = FlatChipButton(title: "Mode")
     private var modeNames: [String] = []
     private var modeIndex = 0
     private let sendButton = SendButton()
@@ -174,7 +174,7 @@ import IDEmCore
             strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: UI.Space.xs), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -UI.Space.xs),
         ])
 
-        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: 13), codeFont: .monospacedSystemFont(ofSize: 12, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
+        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
         transcriptView.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(transcriptView)
 
@@ -296,7 +296,7 @@ import IDEmCore
                 for u in users.suffix(n) { queued.insert(u.id) }
             }
         }
-        return TranscriptContext(font: .systemFont(ofSize: 14), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
+        return TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
                                  queuedUserIDs: queued,
                                  onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
                                  onAnswer: { [weak self] pid, opt in
@@ -410,7 +410,7 @@ import IDEmCore
             let att = NSTextAttachment(); att.image = img.tinted(TX.secondary)
             s.append(NSAttributedString(attachment: att)); s.append(NSAttributedString(string: " "))
         }
-        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.secondary]))
+        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary]))
         b.attributedTitle = s
         b.invalidateIntrinsicContentSize()
         b.needsDisplay = true

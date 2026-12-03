@@ -95,6 +95,30 @@ final class FinalReviewTests: XCTestCase {
         XCTAssertEqual(sheet.finishKeyEquivalent, "", "Return must not push and open a pull request")
     }
 
+
+    /// Renders a sheet's content in light and dark into IDEM_SNAPSHOT_DIR (no-op otherwise).
+    func snapshotSheet(_ v: NSView, _ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"] else { return }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        for dark in [false, true] {
+            let ap = NSAppearance(named: dark ? .darkAqua : .aqua)
+            v.window?.appearance = ap; v.appearance = ap
+            v.layoutSubtreeIfNeeded(); v.displayIfNeeded()
+            guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/\(name)\(dark ? "-dark" : "").png"))
+        }
+        v.window?.appearance = nil; v.appearance = nil
+    }
+
+    func testFinishSheetSnapshot() async throws {
+        _ = NSApplication.shared
+        let m = try manager(); let id = try await finishedSession(m)
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: MockBackend())
+        try await waitFor("file list") { !sheet.filesToCommit.isEmpty }
+        snapshotSheet(sheet.snapshotView, "sheet-finish")
+    }
+
     func testReviewScanExcludesCopiedCredentialFiles() async throws {
         try "SECRET=hunter2\n".write(toFile: repo + "/.env", atomically: true, encoding: .utf8)
         let m = try manager(); let id = try await finishedSession(m)

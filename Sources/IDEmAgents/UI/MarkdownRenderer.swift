@@ -32,10 +32,20 @@ public enum MarkdownRenderer {
     static func spacePills(_ s: NSMutableAttributedString) {
         var ranges: [NSRange] = []
         s.enumerateAttribute(.idemPill, in: NSRange(location: 0, length: s.length), options: []) { v, r, _ in if v != nil { ranges.append(r) } }
+        let ns = s.string as NSString
+        let noLeading = CharacterSet(charactersIn: "([{\u{201C}\"")
+        let noTrailing = CharacterSet(charactersIn: ",.;:)]}!?\u{201D}\"")
         for r in ranges {
-            s.addAttribute(.kern, value: pillGap, range: NSRange(location: NSMaxRange(r) - 1, length: 1))
+            // Pad only where the pill meets words or spaces, not before closing punctuation or after openers.
+            let next = NSMaxRange(r) < ns.length ? ns.character(at: NSMaxRange(r)) : nil
+            if next.flatMap({ Unicode.Scalar($0) }).map({ noTrailing.contains($0) }) != true {
+                s.addAttribute(.kern, value: pillGap, range: NSRange(location: NSMaxRange(r) - 1, length: 1))
+            }
             if r.location > 0, s.attribute(.idemPill, at: r.location - 1, effectiveRange: nil) == nil {
-                s.addAttribute(.kern, value: pillGap, range: NSRange(location: r.location - 1, length: 1))
+                let prev = Unicode.Scalar(ns.character(at: r.location - 1))
+                if prev.map({ noLeading.contains($0) }) != true {
+                    s.addAttribute(.kern, value: pillGap, range: NSRange(location: r.location - 1, length: 1))
+                }
             }
         }
     }

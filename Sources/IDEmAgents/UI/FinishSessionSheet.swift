@@ -18,15 +18,15 @@ public final class FinishSessionSheet: NSObject {
     private var userChose = false
     private var removeTouched = false
     private let panel: NSPanel
-    private let requestRadio = NSButton(radioButtonWithTitle: "Push & open pull/merge request", target: nil, action: nil)
-    private let mergeRadio = NSButton(radioButtonWithTitle: "Merge locally", target: nil, action: nil)
-    private let discardRadio = NSButton(radioButtonWithTitle: "Discard (delete worktree and branch)", target: nil, action: nil)
-    private let strategyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let requestRadio = FlatToggleButton(title: "Push & open pull/merge request", radio: true, target: nil, action: nil)
+    private let mergeRadio = FlatToggleButton(title: "Merge locally", radio: true, target: nil, action: nil)
+    private let discardRadio = FlatToggleButton(title: "Discard (delete worktree and branch)", radio: true, target: nil, action: nil)
+    private let strategyPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
     private let titleField = NSTextField()
     private let bodyView = NSTextView()
     private let commitField = NSTextField()
     private let commitLabel = NSTextField(labelWithString: "Commit message (uncommitted changes will be committed)")
-    private let removeCheck = NSButton(checkboxWithTitle: "Remove worktree afterwards", target: nil, action: nil)
+    private let removeCheck = FlatToggleButton(title: "Remove worktree afterwards", target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: "")
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private let finishButton: FlatButton
@@ -120,16 +120,17 @@ public final class FinishSessionSheet: NSObject {
         for s in MergeStrategy.allCases { strategyPopup.addItem(withTitle: s.title) }
         strategyPopup.target = self; strategyPopup.action = #selector(optionChanged)
         titleField.placeholderString = "Title"
-        bodyView.isRichText = false; bodyView.font = .systemFont(ofSize: 12); bodyView.textColor = .labelColor
+        bodyView.isRichText = false; bodyView.font = .systemFont(ofSize: UI.Font.body); bodyView.textColor = .labelColor
         bodyView.isVerticallyResizable = true; bodyView.autoresizingMask = [.width]; bodyView.textContainerInset = NSSize(width: 4, height: 4)
-        let bodyScroll = NSScrollView(); bodyScroll.documentView = bodyView; bodyScroll.hasVerticalScroller = true
-        bodyScroll.borderType = .bezelBorder
+        let bodyScroll = FlatScrollView(); bodyScroll.documentView = bodyView; bodyScroll.hasVerticalScroller = true
+        bodyScroll.borderType = .noBorder
+        bodyView.drawsBackground = false
         bodyScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
-        commitLabel.font = .systemFont(ofSize: 11); commitLabel.textColor = .secondaryLabelColor
-        filesLabel.font = .systemFont(ofSize: 11); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
+        commitLabel.font = .systemFont(ofSize: UI.Font.caption); commitLabel.textColor = .secondaryLabelColor
+        filesLabel.font = .systemFont(ofSize: UI.Font.caption); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
         filesLabel.isSelectable = true
-        note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
-        errorLabel.font = .systemFont(ofSize: 12); errorLabel.textColor = UI.Status.danger
+        note.font = .systemFont(ofSize: UI.Font.caption); note.textColor = .secondaryLabelColor
+        errorLabel.font = .systemFont(ofSize: UI.Font.body); errorLabel.textColor = UI.Status.danger
         errorLabel.isSelectable = true
         removeCheck.target = self; removeCheck.action = #selector(removeToggled)
         finishButton.target = self; finishButton.action = #selector(finishTapped)
@@ -296,9 +297,9 @@ public final class FinishSessionSheet: NSObject {
             a.informativeText = "This \(error.operation) contains \(error.findings.count) secret values from your credential files. Publish anyway?"
             let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 130))
             text.string = error.findingLines.joined(separator: "\n")
-            text.isEditable = false; text.font = .systemFont(ofSize: 11)
+            text.isEditable = false; text.font = .systemFont(ofSize: UI.Font.caption)
             let scroll = NSScrollView(frame: text.frame)
-            scroll.documentView = text; scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
+            scroll.documentView = text; scroll.hasVerticalScroller = true; scroll.borderType = .noBorder
             a.accessoryView = scroll
         } else {
             a.informativeText = error.confirmationText
@@ -313,6 +314,9 @@ public final class FinishSessionSheet: NSObject {
     }
 
     private func isDiscard(_ a: FinishAction) -> Bool { if case .discard = a { return true } else { return false } }
+
+    /// The sheet's content view, for snapshot tests.
+    var snapshotView: NSView { panel.contentView! }
 
     public func present(in window: NSWindow) {
         Self.presented.append(self)
