@@ -42,6 +42,8 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     /// Relative paths IDEm copied into the worktree at setup (.env, auth.json ...): the developer's real credentials.
     /// nil on records from before this was stored: fall back to the `worktreeCopyFiles` patterns.
     var copiedPaths: [String]?
+    /// Git blob ids of the copied credential files (non-empty ones). nil on older records: derived from the project root.
+    var copiedBlobs: [String]?
 
     public init(id: UUID = UUID(), title: String, profileID: String, worktreePath: String, branch: String,
                 baseBranch: String, createdAt: Date = Date(),

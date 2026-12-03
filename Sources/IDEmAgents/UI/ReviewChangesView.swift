@@ -101,12 +101,12 @@ private final class ReviewButton: NSButton {
             cards.addArrangedSubview(heading)
             for file in group {
                 let open = expanded.contains(file.path)
-                let name = ReviewButton((open ? "▾ " : "▸ ") + file.path) { [weak self] in
+                let name = ReviewButton((open ? "▾ " : "▸ ") + (file.warning == nil ? "" : "⚠ ") + file.path) { [weak self] in
                     guard let self else { return }
                     if expanded.remove(file.path) == nil { expanded.insert(file.path) }; rebuild()
                 }
                 name.isBordered = false; name.alignment = .left; name.lineBreakMode = .byTruncatingMiddle
-                name.toolTip = "\(file.change.kind.rawValue.capitalized): \(file.path)"
+                name.toolTip = file.warning ?? "\(file.change.kind.rawValue.capitalized): \(file.path)"
                 name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                 let edit = ReviewButton("Edit") { [weak self] in self?.edit(file) }
                 edit.isEnabled = onEdit != nil && file.change.kind != .deleted

@@ -206,22 +206,23 @@ public final class GitRepository: @unchecked Sendable {
     // MARK: Copy files
 
     /// Splits a `worktreeCopyFiles` entry into (directory, last component); nil for entries that are never copied.
+    /// Normalised like git paths (empty and `.` components dropped, so `config/./x.key` is `config/x.key`).
     /// Globs (`*`, `?`) are only recognised in the last path component. Shared by the copy and by `matchesCopyPattern`.
     static func splitCopyPattern(_ pattern: String) -> (dir: String, last: String)? {
-        var trimmed = pattern.trimmingCharacters(in: .whitespaces)
-        while trimmed.hasPrefix("./") { trimmed.removeFirst(2) }
+        let trimmed = pattern.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.contains("..") else { return nil }
-        let ns = trimmed as NSString
-        let last = ns.lastPathComponent
-        guard !last.isEmpty else { return nil }
-        return (ns.deletingLastPathComponent, last)
+        let parts = trimmed.split(separator: "/", omittingEmptySubsequences: true).map(String.init).filter { $0 != "." }
+        guard let last = parts.last else { return nil }
+        return (parts.dropLast().joined(separator: "/"), last)
+    }
+
+    private static func normalizedPath(_ p: String) -> String {
+        p.split(separator: "/", omittingEmptySubsequences: true).map(String.init).filter { $0 != "." }.joined(separator: "/")
     }
 
     /// True when `relativePath` is something `copyUntrackedFiles(patterns, ...)` would copy (same glob rules).
     public static func matchesCopyPattern(_ relativePath: String, patterns: [String]) -> Bool {
-        var path = relativePath
-        while path.hasPrefix("./") { path.removeFirst(2) }
-        let ns = path as NSString
+        let ns = normalizedPath(relativePath) as NSString
         let dir = ns.deletingLastPathComponent, name = ns.lastPathComponent
         for pattern in patterns {
             guard let (d, last) = splitCopyPattern(pattern), d == dir else { continue }
@@ -231,28 +232,39 @@ public final class GitRepository: @unchecked Sendable {
         return false
     }
 
+    /// Relative paths of the regular files under `root` that the copy patterns select (what a copy would take).
+    public static func filesMatchingCopyPatterns(_ patterns: [String], in root: String) -> [String] {
+        let fm = FileManager.default
+        var found: [String] = []
+        for pattern in patterns {
+            guard let (dirPart, last) = splitCopyPattern(pattern) else { continue }
+            let srcDir = dirPart.isEmpty ? root : (root as NSString).appendingPathComponent(dirPart)
+            let names: [String]
+            if last.contains("*") || last.contains("?") {
+                names = ((try? fm.contentsOfDirectory(atPath: srcDir)) ?? []).filter { fnmatch(last, $0, 0) == 0 }.sorted()
+            } else { names = [last] }
+            for name in names {
+                let rel = dirPart.isEmpty ? name : dirPart + "/" + name
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: (root as NSString).appendingPathComponent(rel), isDirectory: &isDir), !isDir.boolValue,
+                   !found.contains(rel) { found.append(rel) }
+            }
+        }
+        return found
+    }
+
     /// Copies the matching files that exist in the main checkout into `destination`; returns the relative paths copied.
     /// Never overwrites: a path that already exists there (e.g. a tracked file) is skipped and not returned.
     public func copyUntrackedFiles(_ patterns: [String], to destination: String) throws -> [String] {
         let fm = FileManager.default
         var copied: [String] = []
-        for pattern in patterns {
-            guard let (dirPart, last) = Self.splitCopyPattern(pattern) else { continue }
-            let srcDir = dirPart.isEmpty ? mainWorktreePath : (mainWorktreePath as NSString).appendingPathComponent(dirPart)
-            var names: [String]
-            if last.contains("*") || last.contains("?") {
-                names = ((try? fm.contentsOfDirectory(atPath: srcDir)) ?? []).filter { fnmatch(last, $0, 0) == 0 }.sorted()
-            } else { names = [last] }
-            for name in names {
-                let rel = dirPart.isEmpty ? name : (dirPart as NSString).appendingPathComponent(name)
-                let src = (mainWorktreePath as NSString).appendingPathComponent(rel)
-                let dst = (destination as NSString).appendingPathComponent(rel)
-                var isDir: ObjCBool = false
-                guard fm.fileExists(atPath: src, isDirectory: &isDir), !isDir.boolValue, !fm.fileExists(atPath: dst) else { continue }
-                try fm.createDirectory(atPath: (dst as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-                try fm.copyItem(atPath: src, toPath: dst)
-                if !copied.contains(rel) { copied.append(rel) }
-            }
+        for rel in Self.filesMatchingCopyPatterns(patterns, in: mainWorktreePath) {
+            let src = (mainWorktreePath as NSString).appendingPathComponent(rel)
+            let dst = (destination as NSString).appendingPathComponent(rel)
+            guard !fm.fileExists(atPath: dst) else { continue }
+            try fm.createDirectory(atPath: (dst as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try fm.copyItem(atPath: src, toPath: dst)
+            copied.append(rel)
         }
         return copied
     }

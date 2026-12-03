@@ -158,7 +158,8 @@ public final class SessionManager {
 
     /// The credential files IDEm copied into this session's worktree (exact list; patterns only for old records).
     func copiedFiles(_ rec: AgentSessionRecord) -> CopiedFileSet {
-        CopiedFileSet(paths: isInPlace(rec) ? (rec.copiedPaths ?? []) : rec.copiedPaths, patterns: projectSettings.worktreeCopyFiles)
+        // In place nothing was copied, but the user's own .env/auth.json must still stay out of review.json: patterns apply.
+        CopiedFileSet(paths: isInPlace(rec) ? nil : rec.copiedPaths, patterns: projectSettings.worktreeCopyFiles)
     }
 
     public func isInPlace(_ rec: AgentSessionRecord) -> Bool {
@@ -228,7 +229,9 @@ public final class SessionManager {
     private func prepareWorktree(_ id: UUID, repo: GitRepository, path: String) async {
         do {
             let copied = try repo.copyUntrackedFiles(projectSettings.worktreeCopyFiles, to: path)
-            mutate(id, save: true, touch: false) { $0.copiedPaths = copied }
+            var blobs: [String] = []
+            for rel in copied { if let h = await Finisher.blobID(of: rel, root: path) { blobs.append(h) } }
+            mutate(id, save: true, touch: false) { $0.copiedPaths = copied; $0.copiedBlobs = blobs }
         } catch { record(id, .error(text: "Copying files into the worktree failed: \(error.localizedDescription)")) }
         guard let cmd = projectSettings.worktreeSetupCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty else { return }
         do {

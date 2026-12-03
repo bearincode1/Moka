@@ -25,8 +25,9 @@ public struct GitOperations: Sendable {
 
     // MARK: status / staging
 
-    public func status() async throws -> [StatusEntry] {
-        GitParsers.parseStatusZ(try await git(["status", "--porcelain=v1", "-z", "-uall"]))
+    /// `renames: false` reports a rename as a delete plus an add (the form `git diff --cached --no-renames` uses).
+    public func status(renames: Bool = true) async throws -> [StatusEntry] {
+        GitParsers.parseStatusZ(try await git(["status", "--porcelain=v1", "-z", "-uall"] + (renames ? [] : ["--no-renames"])))
     }
 
     public func stage(_ paths: [String]) async throws {

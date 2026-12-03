@@ -9,6 +9,12 @@ public struct PendingReviewFile: Equatable, Sendable {
     public let isLastTurn: Bool
     public let change: SessionChange
     public let version: String
+    /// Set for a copied credential file that was committed on the session branch: Finish is blocked until it is removed.
+    public var warning: String?
+}
+
+enum ReviewWarning {
+    static let committedCredential = "Credential file committed — Finish is blocked until it is removed from the branch"
 }
 
 /// A kept (or current) file state. Bytes are stored only for small UTF-8 text; everything else is mode + size + digest.
@@ -111,8 +117,9 @@ struct ReviewEntry: Codable, Equatable {
     let base: String
     let version: String
     var last: Bool
+    var warning: String?
     var file: PendingReviewFile {
-        PendingReviewFile(isLastTurn: last, change: SessionChange(path: path, oldPath: oldPath, kind: ChangedFile.Kind(rawValue: kind) ?? .other), version: version)
+        PendingReviewFile(isLastTurn: last, change: SessionChange(path: path, oldPath: oldPath, kind: ChangedFile.Kind(rawValue: kind) ?? .other), version: version, warning: warning)
     }
 }
 
@@ -148,11 +155,16 @@ struct FileReview: Codable, Equatable {
             let path = String(part)
             changes[path] = SessionChange(path: path, oldPath: nil, kind: .added)
         }
-        changes = changes.filter { !excluding.contains($0.key) }
+        // A copied credential that is in the committed range is not hidden: it is shown as a blocking warning.
+        let committedRange = try await Shell.output("git", ["diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--"], cwd: root)
+        let committedCredentials = Set(committedRange.split(separator: "\0").map(String.init).filter { excluding.contains($0) })
+        func hidden(_ p: String) -> Bool { excluding.contains(p) && !committedCredentials.contains(p) }
+        for p in committedCredentials where changes[p] == nil { changes[p] = SessionChange(path: p, oldPath: nil, kind: .modified) }
+        changes = changes.filter { !hidden($0.key) }
         var result = previous
-        result.kept = result.kept.filter { !excluding.contains($0.key) }
+        result.kept = result.kept.filter { !hidden($0.key) }
         result.pending = [:]
-        for path in Set(changes.keys).union(previous.kept.keys) where !excluding.contains(path) {
+        for path in Set(changes.keys).union(previous.kept.keys) where !hidden(path) {
             let value = (try? ReviewSnapshot.read(root: root, path: path)) ?? .init(mode: 0o100644, digest: "U", skip: .unreadable)
             var change = changes[path] ?? SessionChange(path: path, oldPath: nil, kind: .modified)
             if let kept = previous.kept[path] {
@@ -162,7 +174,8 @@ struct FileReview: Codable, Equatable {
             }
             let version = value.version
             let last = turnStart.map { $0[path] != version } ?? previous.pending[path]?.last ?? false
-            result.pending[path] = ReviewEntry(path: path, oldPath: change.oldPath, kind: change.kind.rawValue, base: base, version: version, last: last)
+            result.pending[path] = ReviewEntry(path: path, oldPath: change.oldPath, kind: change.kind.rawValue, base: base, version: version, last: last,
+                                                warning: committedCredentials.contains(path) ? ReviewWarning.committedCredential : nil)
         }
         return result
     }

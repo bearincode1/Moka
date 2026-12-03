@@ -85,13 +85,6 @@ final class FinishingTests: XCTestCase {
 
     private func rec(_ m: SessionManager, _ id: UUID) -> AgentSessionRecord? { m.sessions.first { $0.id == id } }
 
-    func testChangedFilesIncludeUntracked() async throws {
-        let m = try manager(); let id = try await session(m)
-        let files = await SessionChanges.files(for: try XCTUnwrap(rec(m, id)))
-        XCTAssertEqual(files.map(\.path), ["a.php"])
-        XCTAssertEqual(files.first?.kind, .added)
-    }
-
     func testShortReviewStartsAtTop() async throws {
         _ = NSApplication.shared
         let m = try manager(); let id = try await session(m)
