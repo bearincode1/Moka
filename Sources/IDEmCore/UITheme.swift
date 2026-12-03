@@ -1,5 +1,42 @@
 import AppKit
 
+// MARK: - Design tokens
+
+/// The one small token set every surface draws from: type scale, spacing, control heights, radii, icon sizes and
+/// semantic status colours. Prefer these over literals so chrome stays consistent.
+public enum UI {
+    /// Type scale: caption 11 / body 12 / base 13 / title 15.
+    public enum Font {
+        public static let caption: CGFloat = 11, body: CGFloat = 12, base: CGFloat = 13, title: CGFloat = 15
+        public static func caption(_ w: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: caption, weight: w) }
+        public static func body(_ w: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: body, weight: w) }
+        public static func base(_ w: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: base, weight: w) }
+        public static func title(_ w: NSFont.Weight = .semibold) -> NSFont { .systemFont(ofSize: title, weight: w) }
+        public static func mono(_ size: CGFloat = body, _ w: NSFont.Weight = .regular) -> NSFont { .monospacedSystemFont(ofSize: size, weight: w) }
+    }
+    /// Spacing scale 4 / 8 / 12 / 16 / 24.
+    public enum Space { public static let xs: CGFloat = 4, s: CGFloat = 8, m: CGFloat = 12, l: CGFloat = 16, xl: CGFloat = 24 }
+    /// Control heights: 24 small (toolbars, strips), 28 regular (dialogs, inputs); rows are 24, section headers 32.
+    public enum Control { public static let small: CGFloat = 24, regular: CGFloat = 28, row: CGFloat = 24, header: CGFloat = 32 }
+    /// Corner radii: 4 small (rows, pills), 6 medium (buttons, inputs), 10 large (cards, composer).
+    public enum Radius { public static let small: CGFloat = 4, medium: CGFloat = 6, large: CGFloat = 10 }
+    /// SF Symbol point sizes: 14 in toolbars/rows, 16 in headers and empty states.
+    public enum Icon { public static let small: CGFloat = 14, regular: CGFloat = 16 }
+
+    /// A colour that follows light/dark appearance and the active theme.
+    public static func dynamic(_ pick: @escaping (ChromeTheme) -> NSColor) -> NSColor {
+        NSColor(name: nil) { ap in pick(ThemeRegistry.shared.resolvedChrome(dark: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)) }
+    }
+    /// Semantic status colours (success / danger / warning / info / neutral), tuned for both appearances.
+    public enum Status {
+        public static let success = dynamic { $0.isDark ? ChromeTheme.hex(0x5FB865) : ChromeTheme.hex(0x067D17) }
+        public static let danger = dynamic { $0.isDark ? ChromeTheme.hex(0xF75464) : ChromeTheme.hex(0xC7222D) }
+        public static let warning = dynamic { $0.isDark ? ChromeTheme.hex(0xE5A04C) : ChromeTheme.hex(0xB5651D) }
+        public static let info = dynamic { $0.isDark ? ChromeTheme.hex(0x548AF7) : ChromeTheme.hex(0x2B5FD9) }
+        public static let neutral = dynamic { $0.secondaryText }
+    }
+}
+
 // MARK: - Chrome theme (PhpStorm New UI colours)
 
 /// Colours for the IDE chrome (panels, stripes, borders), matching PhpStorm's New UI "Dark" and "Light" themes.
@@ -126,7 +163,7 @@ public final class FlatRowView: NSTableRowView {
         let t = ChromeTheme.current(for: self)
         let focused = (window?.firstResponder as? NSView)?.isDescendant(of: superview ?? self) ?? false
         (focused ? t.treeSelection : t.selected).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 4, yRadius: 4).fill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
     }
     public override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 }
@@ -139,16 +176,16 @@ public final class ToolbarIconButton: NSButton {
     private var tracking: NSTrackingArea?
 
     public init(symbol: String, tip: String, target: AnyObject?, action: Selector?) {
-        super.init(frame: NSRect(x: 0, y: 0, width: 26, height: 26))
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        super.init(frame: NSRect(x: 0, y: 0, width: UI.Control.small, height: UI.Control.small))
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?.withSymbolConfiguration(.init(pointSize: UI.Icon.small, weight: .regular))
         imagePosition = .imageOnly
         isBordered = false
         toolTip = tip
         self.target = target
         self.action = action
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: 26).isActive = true
-        heightAnchor.constraint(equalToConstant: 26).isActive = true
+        widthAnchor.constraint(equalToConstant: UI.Control.small).isActive = true
+        heightAnchor.constraint(equalToConstant: UI.Control.small).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -161,7 +198,7 @@ public final class ToolbarIconButton: NSButton {
     public override func mouseExited(with event: NSEvent) { hovering = false }
     public override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        if hovering && isEnabled { t.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill() }
+        if hovering && isEnabled { t.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
         contentTintColor = isEnabled ? t.text.withAlphaComponent(0.85) : t.secondaryText.withAlphaComponent(0.5)
         super.draw(dirtyRect)
     }
@@ -170,26 +207,33 @@ public final class ToolbarIconButton: NSButton {
 /// Primary (filled accent) / secondary (outlined) buttons like New UI dialogs and the commit panel.
 public final class FlatButton: NSButton {
     public enum Style { case primary, secondary }
+    /// `.regular` is 28pt (dialogs, forms); `.small` is 24pt (toolbars and header strips).
+    public enum Size { case small, regular
+        var height: CGFloat { self == .small ? UI.Control.small : UI.Control.regular }
+        var fontSize: CGFloat { self == .small ? UI.Font.body : UI.Font.base }
+    }
+    public let size: Size
     public var style: Style { didSet { needsDisplay = true } }
     private var hovering = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
 
-    public init(title: String, style: Style, target: AnyObject?, action: Selector?) {
+    public init(title: String, style: Style, size: Size = .regular, target: AnyObject?, action: Selector?) {
         self.style = style
+        self.size = size
         super.init(frame: .zero)
         self.title = title
         isBordered = false
         self.target = target
         self.action = action
-        font = .systemFont(ofSize: 13, weight: style == .primary ? .semibold : .regular)
+        font = .systemFont(ofSize: size.fontSize, weight: style == .primary ? .semibold : .regular)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 28).isActive = true
+        heightAnchor.constraint(equalToConstant: size.height).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
     public override var intrinsicContentSize: NSSize {
-        let w = (title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 13)]).width
-        return NSSize(width: ceil(w) + 28, height: 28)
+        let w = (title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: size.fontSize)]).width
+        return NSSize(width: ceil(w) + (size == .small ? UI.Space.l + UI.Space.s : UI.Space.xl + UI.Space.xs), height: size.height)
     }
     public override func updateTrackingAreas() {
         if let tracking { removeTrackingArea(tracking) }
@@ -201,7 +245,7 @@ public final class FlatButton: NSButton {
     public override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6)
+        let path = NSBezierPath(roundedRect: r, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
         let fg: NSColor
         switch style {
         case .primary:
@@ -214,9 +258,9 @@ public final class FlatButton: NSButton {
             t.selected.setStroke(); path.lineWidth = 1; path.stroke()
             fg = isEnabled ? t.text : t.secondaryText
         }
-        let attrs: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 13), .foregroundColor: fg]
-        let size = (title as NSString).size(withAttributes: attrs)
-        (title as NSString).draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: size.fontSize), .foregroundColor: fg]
+        let textSize = (title as NSString).size(withAttributes: attrs)
+        (title as NSString).draw(at: NSPoint(x: (bounds.width - textSize.width) / 2, y: (bounds.height - textSize.height) / 2), withAttributes: attrs)
     }
 }
 
@@ -235,15 +279,15 @@ public final class FlatTabBar: ThemedView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 32),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            heightAnchor.constraint(equalToConstant: UI.Control.header),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UI.Space.s),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         for (i, t) in titles.enumerated() {
             let b = NSButton(title: t, target: self, action: #selector(tapped(_:)))
             b.isBordered = false
             b.tag = i
-            b.font = .systemFont(ofSize: 13)
+            b.font = UI.Font.base()
             b.translatesAutoresizingMaskIntoConstraints = false
             b.widthAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
             buttons.append(b)
@@ -261,7 +305,7 @@ public final class FlatTabBar: ThemedView {
         for (j, b) in buttons.enumerated() {
             b.contentTintColor = j == i ? t.text : t.secondaryText
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-                .font: NSFont.systemFont(ofSize: 13, weight: j == i ? .semibold : .regular),
+                .font: UI.Font.base(j == i ? .semibold : .regular),
                 .foregroundColor: j == i ? t.text : t.secondaryText])
         }
         needsDisplay = true
@@ -292,9 +336,14 @@ public enum UIStyle {
         }
     }
 
+    /// Dynamic version of `statusColor` for views that must follow appearance without refreshing.
+    public static func dynamicStatusColor(_ code: String) -> NSColor {
+        NSColor(name: nil) { ap in statusColor(code, dark: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua) }
+    }
+
     /// Standard tool window table setup: 24pt rows, flat selection, no grid.
     @MainActor public static func styleTable(_ t: NSTableView) {
-        t.rowHeight = 24
+        t.rowHeight = UI.Control.row
         t.style = .plain
         t.backgroundColor = .clear
         t.gridStyleMask = []
