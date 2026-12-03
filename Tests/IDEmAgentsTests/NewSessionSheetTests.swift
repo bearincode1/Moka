@@ -35,6 +35,32 @@ final class NewSessionSheetTests: XCTestCase {
         } else { XCTFail("symbol must be a resource_link") }
     }
 
+    func testNewSessionSheetSnapshot() {
+        _ = NSApplication.shared
+        let sel = Attachment.selection(path: "/p/app/User.php", root: "/p", text: "class User {}", startLine: 3, endLine: 9)
+        let sheet = NewSessionSheet(profiles: [claude, codex], defaultProfileID: "claude", initialAttachments: [sel], initialPrompt: "Refactor the User model to use typed properties")
+        sheet.isInstalled = { _ in true }
+        let v = sheet.snapshotView
+        let win = NSWindow(contentRect: v.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        _ = win
+        snapshotSheet(v, "sheet-newsession")
+    }
+
+    func snapshotSheet(_ v: NSView, _ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"] else { return }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        for dark in [false, true] {
+            let ap = NSAppearance(named: dark ? .darkAqua : .aqua)
+            v.window?.appearance = ap; v.appearance = ap
+            v.layoutSubtreeIfNeeded(); v.displayIfNeeded()
+            guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/\(name)\(dark ? "-dark" : "").png"))
+        }
+        v.window?.appearance = nil; v.appearance = nil
+    }
+
     func testMissingExecutableDisablesStart() {
         let sheet = NewSessionSheet(profiles: [claude, codex], defaultProfileID: "codex", initialAttachments: [])
         sheet.isInstalled = { $0.id != "codex" }

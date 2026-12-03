@@ -6,12 +6,11 @@ import IDEmGitUI
 private final class ReviewClip: NSClipView { override var isFlipped: Bool { true } }
 private final class ReviewStack: NSStackView { override var isFlipped: Bool { true } }
 
-private final class ReviewButton: NSButton {
+private final class ReviewButton: FlatButton {
     var perform: (() -> Void)?
     init(_ title: String, action: @escaping () -> Void) {
-        super.init(frame: .zero)
-        self.title = title; self.perform = action
-        bezelStyle = .rounded; controlSize = .small
+        super.init(title: title, style: .secondary, size: .small, target: nil, action: nil)
+        self.perform = action
         target = self; self.action = #selector(invoke)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -47,9 +46,9 @@ private final class ReviewButton: NSButton {
         super.init(frame: NSRect(x: 0, y: 0, width: 580, height: 600))
         let close = ReviewButton("Close") { [weak self] in self?.onClose?() }
         close.title = ""; close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close review"); close.isBordered = false; close.toolTip = "Close review"
-        summary.font = .systemFont(ofSize: 13, weight: .semibold)
+        summary.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
         let scope = NSTextField(labelWithString: record.map { "\($0.baseBranch)  →  \($0.branch)" } ?? "")
-        scope.font = .systemFont(ofSize: 11); scope.textColor = .secondaryLabelColor; scope.lineBreakMode = .byTruncatingMiddle
+        scope.font = .systemFont(ofSize: UI.Font.caption); scope.textColor = .secondaryLabelColor; scope.lineBreakMode = .byTruncatingMiddle
         let titles = NSStackView(views: [summary, scope]); titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 3
         let keepAll = ReviewButton("Keep all") { [weak self] in Task { await self?.keepAll() } }
         keepAll.toolTip = "Keep every pending file"
@@ -107,7 +106,7 @@ private final class ReviewButton: NSButton {
             let group = files.filter { $0.isLastTurn == latest }
             guard !group.isEmpty else { continue }
             let heading = NSTextField(labelWithString: latest ? "Last turn" : "Earlier · needs review")
-            heading.font = .systemFont(ofSize: 12, weight: .semibold)
+            heading.font = .systemFont(ofSize: UI.Font.body, weight: .semibold)
             heading.textColor = .secondaryLabelColor
             cards.addArrangedSubview(heading)
             for file in group {
@@ -128,7 +127,7 @@ private final class ReviewButton: NSButton {
                     button.toolTip = label; button.isBordered = false
                 }
                 keep.isBordered = false; keep.contentTintColor = .controlAccentColor
-                name.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+                name.font = .monospacedSystemFont(ofSize: UI.Font.body, weight: .medium)
                 let nameText = NSMutableAttributedString(string: (open ? "▾ " : "▸ ") + (file.warning == nil ? "" : "⚠ "), attributes: [.font: name.font!, .foregroundColor: TX.secondary])
                 nameText.append(FileChangeStyle.attributed(path: file.path, oldPath: file.change.oldPath, kind: file.change.kind, font: name.font!))
                 name.attributedTitle = nameText
@@ -152,7 +151,7 @@ private final class ReviewButton: NSButton {
                         case .text(let left, let right): content = InlinePatchView(left: left, right: right, fontSize: settings.fontSize)
                         case .notShown(let reason):
                             let note = NSTextField(labelWithString: reason.message)
-                            note.font = .systemFont(ofSize: 12); note.textColor = .secondaryLabelColor
+                            note.font = .systemFont(ofSize: UI.Font.body); note.textColor = .secondaryLabelColor
                             note.setAccessibilityIdentifier("review-not-shown")
                             content = note
                         }
@@ -191,12 +190,12 @@ private final class ReviewButton: NSButton {
             let available = !rec.worktreeRemoved && url.path.hasPrefix(root + "/") && FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && !directory.boolValue
             let button = ReviewButton(path) { [weak self] in self?.onEdit?(url.path) }
             if let change = files.first(where: { $0.path == path })?.change {
-                button.attributedTitle = FileChangeStyle.attributed(path: path, oldPath: change.oldPath, kind: change.kind, font: .systemFont(ofSize: 13))
+                button.attributedTitle = FileChangeStyle.attributed(path: path, oldPath: change.oldPath, kind: change.kind, font: .systemFont(ofSize: UI.Font.base))
             }
             button.isBordered = false; button.alignment = .left; button.lineBreakMode = .byTruncatingMiddle
             button.toolTip = path; button.isEnabled = available && onEdit != nil
             let state = NSTextField(labelWithString: !available ? "Unavailable" : pending.contains(path) ? "Pending" : "Kept")
-            state.textColor = .secondaryLabelColor; state.font = .systemFont(ofSize: 11)
+            state.textColor = .secondaryLabelColor; state.font = .systemFont(ofSize: UI.Font.caption)
             addRow(NSStackView(views: [button, NSView(), state]))
         }
     }

@@ -149,6 +149,9 @@ public final class SessionManager {
 
     /// Modes the connected agent offers; empty while not connected.
     public func modes(_ id: UUID) -> [(id: String, name: String)] { runtimes[id]?.client?.modes ?? [] }
+    /// The model / mode the connected agent reports (nil until connected or when it does not report them).
+    public func currentModel(_ id: UUID) -> String? { runtimes[id]?.client?.currentModel }
+    public func currentMode(_ id: UUID) -> String? { runtimes[id]?.client?.currentMode }
 
     /// Session config options advertised by the connected ACP agent.
     public func configOptions(_ id: UUID) -> [AgentConfigOption] { runtimes[id]?.client?.configOptions ?? [] }
@@ -238,6 +241,35 @@ public final class SessionManager {
             return rec.id
         }
         enqueue(rec.id, prompt: prompt, attachments: attachments)
+        return rec.id
+    }
+
+    /// Brings a Claude Code CLI session into IDEm: an in-place session (no worktree) on the directory and branch it ran on,
+    /// whose transcript is seeded from `events`. The agent resumes lazily via `session/load` (or the summary prompt when the
+    /// agent cannot load sessions) on the first message or `resume`.
+    public func adoptExternal(_ ext: ExternalSession, events: [TranscriptEvent], profileID: String = "claude") async throws -> UUID {
+        guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
+        if let existing = sessions.first(where: { $0.agentSessionID == ext.id }) { return existing.id }
+        let dir = ext.cwd.isEmpty ? projectRoot : canonicalPath(ext.cwd)
+        guard FileManager.default.fileExists(atPath: dir) else { throw SessionManagerError.failed("The directory \(dir) does not exist.") }
+        var base = await GitOperations(root: dir).currentBranch() ?? "HEAD"
+        if base == "HEAD", let sha = try? await Shell.output("git", ["rev-parse", "HEAD"], cwd: dir) {
+            let t = sha.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { base = t }
+        }
+        guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
+        if let existing = sessions.first(where: { $0.agentSessionID == ext.id }) { return existing.id }
+        var rec = AgentSessionRecord(title: ext.title, profileID: profileID, worktreePath: dir, branch: base, baseBranch: base,
+                                     createdAt: ext.lastActivity, status: .idle, agentSessionID: ext.id)
+        rec.lastActivity = ext.lastActivity
+        let rt = Runtime()
+        runtimes[rec.id] = rt
+        sessions.append(rec)
+        persist()
+        for e in events { rt.transcript.apply(e); store.appendTranscript(e.data(), session: rec.id) }
+        if let i = sessions.firstIndex(where: { $0.id == rec.id }) { sessions[i].lastActivity = ext.lastActivity }
+        persist()
+        changed(rec.id)
         return rec.id
     }
 
@@ -541,6 +573,11 @@ public final class SessionManager {
         client.writeFile = { [weak self] p, _ in self?.fileWritten?(p) }
         client.onRawUpdate = { [weak self, weak rt] raw in
             guard let self, let rt, !rt.replaySuppressed else { return }
+            if raw["sessionUpdate"] as? String == "usage_update", let cost = raw["cost"] as? [String: Any],
+               let amount = (cost["amount"] as? Double) ?? (cost["amount"] as? Int).map(Double.init),
+               (cost["currency"] as? String ?? "USD") == "USD" {
+                self.mutate(id, save: true, touch: false) { $0.costUSD = amount }
+            }
             self.record(id, .update(raw))
         }
         client.onConfigOptionsChanged = { [weak self] _ in self?.changed(id) }

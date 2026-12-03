@@ -46,10 +46,11 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
     }
 
     public func applyColors() {
-        let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        // PhpStorm New UI terminal: same background as the editor.
-        view.nativeBackgroundColor = dark ? NSColor(srgbRed: 0x1E/255, green: 0x1F/255, blue: 0x22/255, alpha: 1) : .white
-        view.nativeForegroundColor = dark ? NSColor(srgbRed: 0xBC/255, green: 0xBE/255, blue: 0xC4/255, alpha: 1) : NSColor(white: 0.03, alpha: 1)
+        // Same background as the editor, text from the theme (follows theme + appearance).
+        let t = ChromeTheme.current()
+        view.nativeBackgroundColor = t.editor
+        view.nativeForegroundColor = t.text
+        view.needsDisplay = true
     }
 
     // MARK: LocalProcessTerminalViewDelegate

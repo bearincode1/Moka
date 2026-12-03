@@ -178,7 +178,7 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let st = button("stop.fill", "Stop", #selector(stop))
         let close = button("xmark", "Close", #selector(closeTapped))
         progress.style = .spinning; progress.controlSize = .small; progress.isDisplayedWhenStopped = false
-        summary.font = .systemFont(ofSize: 12, weight: .medium)
+        summary.font = .systemFont(ofSize: UI.Font.body, weight: .medium)
         close.isHidden = true   // the tool window header has the hide button
         let bar = NSStackView(views: [rr, rf, st, progress, summary])
         bar.spacing = 10
@@ -199,7 +199,7 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let treeScroll = NSScrollView(); treeScroll.documentView = outline; treeScroll.hasVerticalScroller = true
 
         output.isEditable = false
-        output.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
+        output.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)
         output.textContainerInset = NSSize(width: 6, height: 6)
         let outScroll = NSTextView.scrollableTextView()
         outScroll.documentView = output
@@ -234,7 +234,7 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         outline.reloadData()
         output.string = "$ \(command)\n"
         summary.stringValue = "Running…"
-        summary.textColor = .secondaryLabelColor
+        summary.textColor = UI.dynamic { $0.secondaryText }
         progress.startAnimation(nil)
     }
 
@@ -253,10 +253,10 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let passed = leaves.count - failed - skipped
         if leaves.isEmpty {
             summary.stringValue = exitCode == 0 ? "No tests found" : "Test run failed (exit \(exitCode)), see output"
-            summary.textColor = exitCode == 0 ? .secondaryLabelColor : .systemRed
+            summary.textColor = exitCode == 0 ? UI.dynamic { $0.secondaryText } : UI.Status.danger
         } else {
             summary.stringValue = "\(failed == 0 ? "✓" : "✕") \(passed) passed\(failed > 0 ? ", \(failed) failed" : "")\(skipped > 0 ? ", \(skipped) skipped" : "") · \(String(format: "%.2f", elapsed)) s"
-            summary.textColor = failed == 0 ? .systemGreen : .systemRed
+            summary.textColor = failed == 0 ? UI.Status.success : UI.Status.danger
         }
         // Expand failing suites; collapse when everything passed.
         for r in roots where r.aggregate == .failed || r.aggregate == .error || roots.count == 1 {
@@ -304,17 +304,17 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         guard let n = item as? TestNode else { return nil }
         let (symbol, color): (String, NSColor) = {
             switch n.aggregate {
-            case .passed: return ("checkmark.circle.fill", .systemGreen)
-            case .failed, .error: return ("xmark.circle.fill", .systemRed)
-            case .skipped: return ("minus.circle", .systemGray)
-            case .running: return ("clock", .systemGray)
+            case .passed: return ("checkmark.circle.fill", UI.Status.success)
+            case .failed, .error: return ("xmark.circle.fill", UI.Status.danger)
+            case .skipped: return ("minus.circle", UI.Status.neutral)
+            case .running: return ("clock", UI.Status.neutral)
             }
         }()
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!)
         icon.contentTintColor = color
         let title = n.name.isEmpty ? (n.testClass ?? "Tests") : (n.name as NSString).lastPathComponent
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 12, weight: n.isSuite ? .medium : .regular)
+        label.font = .systemFont(ofSize: UI.Font.body, weight: n.isSuite ? .medium : .regular)
         label.lineBreakMode = .byTruncatingTail
         let time = NSTextField(labelWithString: n.time > 0 ? String(format: "%.0f ms", n.time * 1000) : "")
         time.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)

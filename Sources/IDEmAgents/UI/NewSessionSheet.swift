@@ -96,14 +96,14 @@ public final class NewSessionSheet: NSObject {
     private let panel: NSPanel
     private let promptView = NSTextView()
     private let chipStack = NSStackView()
-    private let agentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let xalProviderField = NSTextField()
     private let xalModelField = NSTextField()
     private var xalConfigRow: NSStackView?
     private var xalConfigNote: NSTextField?
+    private let agentPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
     private let warning = NSTextField(wrappingLabelWithString: "")
-    private let newRadio = NSButton(radioButtonWithTitle: "New worktree — branch agent/<slug>", target: nil, action: nil)
-    private let currentRadio = NSButton(radioButtonWithTitle: "Current worktree", target: nil, action: nil)
+    private let newRadio = FlatToggleButton(title: "New worktree — branch agent/<slug>", radio: true, target: nil, action: nil)
+    private let currentRadio = FlatToggleButton(title: "Current worktree", radio: true, target: nil, action: nil)
     private let isolationWarning = NSTextField(wrappingLabelWithString: "")
     private let isolationCaption = NSTextField(labelWithString: "")
     private let selectionButton: FlatButton
@@ -170,17 +170,18 @@ public final class NewSessionSheet: NSObject {
         let heading = label("New Agent Session", size: 15, weight: .semibold)
 
         promptView.isRichText = false
-        promptView.font = .systemFont(ofSize: 13)
+        promptView.font = .systemFont(ofSize: UI.Font.base)
         promptView.isAutomaticQuoteSubstitutionEnabled = false
         promptView.isAutomaticDashSubstitutionEnabled = false
         promptView.textContainerInset = NSSize(width: 6, height: 6)
         promptView.isVerticallyResizable = true
         promptView.autoresizingMask = [.width]
         promptView.delegate = self
-        let scroll = NSScrollView()
+        let scroll = FlatScrollView()
+        promptView.drawsBackground = false
         scroll.documentView = promptView
         scroll.hasVerticalScroller = true
-        scroll.borderType = .lineBorder
+        scroll.borderType = .noBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 5 * 17 + 12).isActive = true
 
@@ -211,17 +212,17 @@ public final class NewSessionSheet: NSObject {
         let xalNote = label("Blank values use Xal defaults. Thinking effort is controlled by Xal settings.", size: 11, weight: .regular)
         xalNote.textColor = .secondaryLabelColor
         xalConfigNote = xalNote
-        warning.font = .systemFont(ofSize: 12)
+        warning.font = .systemFont(ofSize: UI.Font.body)
         warning.maximumNumberOfLines = 3
 
         newRadio.target = self; newRadio.action = #selector(isolationChanged(_:))
         currentRadio.target = self; currentRadio.action = #selector(isolationChanged(_:))
         newRadio.state = .on
-        isolationWarning.font = .systemFont(ofSize: 12)
-        isolationWarning.textColor = NSColor.systemOrange
+        isolationWarning.font = .systemFont(ofSize: UI.Font.body)
+        isolationWarning.textColor = UI.Status.warning
         isolationWarning.stringValue = Self.currentWorktreeWarning
         isolationWarning.isHidden = true
-        isolationCaption.font = .systemFont(ofSize: 11); isolationCaption.textColor = .secondaryLabelColor
+        isolationCaption.font = .systemFont(ofSize: UI.Font.caption); isolationCaption.textColor = .secondaryLabelColor
         isolationCaption.stringValue = Self.newWorktreeCaption
 
         let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
@@ -290,7 +291,7 @@ public final class NewSessionSheet: NSObject {
             warning.textColor = .secondaryLabelColor
             warning.stringValue = p.command == "npx" && !p.installHint.isEmpty ? "Fetched on first run if needed: \(p.installHint)" : ""
         } else {
-            warning.textColor = .systemRed
+            warning.textColor = UI.Status.danger
             warning.stringValue = "“\(p.command)” was not found on your PATH." + (p.installHint.isEmpty ? "" : " Install: \(p.installHint)")
         }
         updateStart()
@@ -390,6 +391,9 @@ public final class NewSessionSheet: NSObject {
         close()
         handler?(r)
     }
+
+    /// The sheet's content view, for snapshot tests.
+    var snapshotView: NSView { panel.contentView! }
 
     public func present(in window: NSWindow) {
         selectionButton.isEnabled = selectionProvider?() != nil

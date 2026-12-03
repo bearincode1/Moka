@@ -30,7 +30,7 @@ import IDEmGit
 
         let content = NSView()
         let panels: [NSView] = [commitPanel, logPanel, branchesPanel]
-        for p in panels { UI.fill(p, in: content) }
+        for p in panels { GitKit.fill(p, in: content) }
 
         status.topBorder = true
         status.isHidden = true

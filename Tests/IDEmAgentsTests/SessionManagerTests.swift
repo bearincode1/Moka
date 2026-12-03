@@ -300,6 +300,66 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertFalse(texts(m2.transcript(id)).agentText.contains("replayed"))
     }
 
+    // MARK: continue an outside (CLI) session inside IDEm
+
+    private func external(_ id: String, cwd: String) -> ExternalSession {
+        ExternalSession(id: id, title: "Outside work", cwd: cwd, branch: "main", lastActivity: Date().addingTimeInterval(-3600),
+                        messageCount: 2, path: "/nonexistent.jsonl")
+    }
+
+    private func externalEvents() -> [TranscriptEvent] {
+        [.user(text: "Earlier question", attachments: []),
+         .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "Earlier answer"]])]
+    }
+
+    func testAdoptExternalCreatesInPlaceSessionAndResumesViaLoad() async throws {
+        let m = try manager("load")
+        let ext = external("s1", cwd: repo)
+        let id = try await m.adoptExternal(ext, events: externalEvents(), profileID: "fake")
+        let rec = try XCTUnwrap(m.sessions.first { $0.id == id })
+        XCTAssertEqual(rec.agentSessionID, "s1")
+        XCTAssertEqual(rec.worktreePath, canonicalPath(repo))
+        XCTAssertEqual(rec.branch, "main")
+        XCTAssertEqual(rec.baseBranch, "main")
+        XCTAssertTrue(m.isInPlace(rec), "no worktree: the in-place guards apply")
+        XCTAssertEqual(rec.status, .idle)
+        XCTAssertEqual(rec.title, "Outside work")
+        XCTAssertEqual(texts(m.transcript(id)).agentText, "Earlier answer")
+        XCTAssertEqual(texts(m.transcript(id)).user, 1)
+        // Adopting again returns the same session (it would otherwise show up twice).
+        let again = try await m.adoptExternal(ext, events: externalEvents(), profileID: "fake")
+        XCTAssertEqual(again, id)
+        XCTAssertEqual(m.sessions.count, 1)
+        // Resume = session/load: the replayed history is not appended, and the next prompt is accepted for session s1.
+        try await m.resume(id)
+        XCTAssertTrue(m.isLive(id))
+        XCTAssertFalse(texts(m.transcript(id)).agentText.contains("replayed"))
+        await m.send(id, prompt: "and now", attachments: [])
+        try await waitFor("turn done") { texts(m.transcript(id)).user == 2 && !(self.status(m, id)?.isActive ?? true) }
+        XCTAssertTrue(texts(m.transcript(id)).errors.isEmpty, "\(texts(m.transcript(id)).errors)")
+        XCTAssertFalse(texts(m.transcript(id)).agentText.contains("replayed"))
+        // Survives a restart as an ordinary session.
+        let m2 = try manager("load")
+        XCTAssertEqual(m2.sessions.first?.agentSessionID, "s1")
+        XCTAssertEqual(m2.transcript(id).items.count, m.transcript(id).items.count)
+    }
+
+    func testAdoptExternalFallsBackToSummaryWhenAgentCannotLoad() async throws {
+        let m = try manager("basic")
+        let id = try await m.adoptExternal(external("cli-9", cwd: repo), events: externalEvents(), profileID: "fake")
+        await m.send(id, prompt: "continue", attachments: [])
+        try await waitFor("turn done") { texts(m.transcript(id)).user == 2 && !(self.status(m, id)?.isActive ?? true) }
+        XCTAssertTrue(texts(m.transcript(id)).errors.isEmpty, "\(texts(m.transcript(id)).errors)")
+        XCTAssertEqual(m.sessions.first { $0.id == id }?.agentSessionID, "s1", "a fresh agent session replaces the CLI id")
+    }
+
+    func testAdoptExternalRejectsMissingDirectoryAndUnknownProfile() async throws {
+        let m = try manager("basic")
+        do { _ = try await m.adoptExternal(external("x", cwd: tempRoot + "/gone"), events: [], profileID: "fake"); XCTFail("expected failure") } catch {}
+        do { _ = try await m.adoptExternal(external("x", cwd: repo), events: [], profileID: "nope"); XCTFail("expected failure") } catch {}
+        XCTAssertTrue(m.sessions.isEmpty)
+    }
+
     func testNewSessionNeverUsesProjectRoot() async throws {
         let m = try manager("basic")
         let id = try await m.start(title: nil, prompt: "x", attachments: [], profileID: "fake")
