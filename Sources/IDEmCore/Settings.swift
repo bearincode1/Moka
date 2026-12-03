@@ -15,6 +15,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case codeReview             // Review tab for GitHub/GitLab requests, with an optional AI review
     case taskManager            // Local and Jira task boards
     case jiraIntegration        // Jira Cloud issue provider for Task Manager
+    case flows                  // Plan → code → review agent orchestration
 
     public var id: String { rawValue }
 
@@ -33,6 +34,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .codeReview: return "Code Review"
         case .taskManager: return "Task Manager"
         case .jiraIntegration: return "Jira Integration"
+        case .flows: return "Flows"
         }
     }
 
@@ -51,6 +53,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .codeReview: return "Review GitHub pull requests and GitLab merge requests in a tool window, with an AI review that scores the change and drafts inline comments."
         case .taskManager: return "Track local tasks and start agent sessions directly from a task."
         case .jiraIntegration: return "Connect a Jira Cloud project as a task board and start agent sessions from issues."
+        case .flows: return "Take a task from a spec to reviewed code: a planner writes the spec you approve, a coder implements it, a reviewer checks it and sends findings back."
         }
     }
 
@@ -63,12 +66,24 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Low"
         case .staticAnalysis: return "Medium (runs on save only)"
         case .agents: return "Medium (one agent process per session)"
+        case .flows: return "Medium (up to three agent processes per running flow)"
         case .codeReview: return "Low (one agent process per AI review)"
         case .taskManager, .jiraIntegration: return "Low"
         }
     }
 
     public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .swiftIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents, .codeReview, .taskManager]
+}
+
+/// Agent profile and model chosen for a flow stage.
+public struct FlowStageChoice: Codable, Hashable, Sendable {
+    public var profileID: String
+    public var model: String?
+
+    public init(profileID: String, model: String? = nil) {
+        self.profileID = profileID
+        self.model = model
+    }
 }
 
 /// Command used to launch a language server.
@@ -214,6 +229,10 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     public var excludedFolders: [String] = []
     /// Plugins force-disabled for this project.
     public var disabledPlugins: Set<PluginID> = []
+    /// Default agent profile/model per flow stage, keyed by "plan" | "code" | "review".
+    public var flowDefaults: [String: FlowStageChoice] = [:]
+    /// Maximum code/review rounds in a flow.
+    public var flowMaxRounds: Int = 3
 
     public init() {}
 
@@ -224,5 +243,7 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
         worktreeDirectory = try? c.decode(String.self, forKey: .worktreeDirectory)
         excludedFolders = (try? c.decode([String].self, forKey: .excludedFolders)) ?? []
         disabledPlugins = (try? c.decode(Set<PluginID>.self, forKey: .disabledPlugins)) ?? []
+        flowDefaults = (try? c.decodeIfPresent([String: FlowStageChoice].self, forKey: .flowDefaults)) ?? [:]
+        flowMaxRounds = (try? c.decodeIfPresent(Int.self, forKey: .flowMaxRounds)) ?? 3
     }
 }
