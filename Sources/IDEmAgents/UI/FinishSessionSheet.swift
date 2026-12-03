@@ -246,7 +246,7 @@ public final class FinishSessionSheet: NSObject {
         execute(action)
     }
 
-    private func execute(_ action: FinishAction) {
+    private func execute(_ action: FinishAction, allowSecretValues: Bool = false) {
         let remove = removeCheck.state == .on
         let commit = hasUncommitted && !commitField.isHidden
         let msg = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -255,8 +255,8 @@ public final class FinishSessionSheet: NSObject {
         let shown = filesToCommit
         Task {
             do {
-                if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg, expectedFiles: shown) }
-                let (state, warnings) = try await finisher.runReporting(id, action, removeWorktree: remove)
+                if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg, expectedFiles: shown, allowSecretValues: allowSecretValues) }
+                let (state, warnings) = try await finisher.runReporting(id, action, removeWorktree: remove, allowSecretValues: allowSecretValues)
                 let done = onFinished
                 let parent = panel.sheetParent
                 close()
@@ -270,7 +270,21 @@ public final class FinishSessionSheet: NSObject {
             } catch {
                 errorLabel.stringValue = error.localizedDescription
                 finishButton.isEnabled = true; cancelButton.isEnabled = true
+                if let secret = error as? SecretValueError { confirmSecretOverride(secret, action) }
             }
+        }
+    }
+
+    /// A secret value was found in what would be published: Cancel is the default; "Publish anyway" applies to this one attempt.
+    private func confirmSecretOverride(_ error: SecretValueError, _ action: FinishAction) {
+        let a = NSAlert()
+        a.messageText = "A secret value was found"
+        a.informativeText = error.confirmationText
+        a.alertStyle = .critical
+        a.addButton(withTitle: "Cancel")           // first button: the default
+        a.addButton(withTitle: "Publish anyway")
+        a.beginSheetModal(for: panel) { [weak self] r in
+            if r == .alertSecondButtonReturn { self?.execute(action, allowSecretValues: true) }
         }
     }
 

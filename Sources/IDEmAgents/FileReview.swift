@@ -14,7 +14,7 @@ public struct PendingReviewFile: Equatable, Sendable {
 }
 
 enum ReviewWarning {
-    static let committedCredential = "Credential file committed — Finish is blocked until it is removed from the branch"
+    static let committedCredential = "Credential file committed (a copy, or an edited copy) — Finish is blocked until it is removed from the branch"
 }
 
 /// A kept (or current) file state. Bytes are stored only for small UTF-8 text; everything else is mode + size + digest.
@@ -157,7 +157,14 @@ struct FileReview: Codable, Equatable {
         }
         // A copied credential that is in the committed range is not hidden: it is shown as a blocking warning.
         let committedRange = try await Shell.output("git", ["diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--"], cwd: root)
-        let committedCredentials = Set(committedRange.split(separator: "\0").map(String.init).filter { excluding.contains($0) })
+        var committedNames = committedRange.split(separator: "\0").map(String.init)
+        // The session branch itself, not only the worktree's HEAD (which can be moved elsewhere): that is what Finish publishes.
+        if let branchBase = try? await Shell.output("git", ["merge-base", rec.baseBranch, "refs/heads/\(rec.branch)"], cwd: root).trimmingCharacters(in: .whitespacesAndNewlines),
+           !branchBase.isEmpty,
+           let more = try? await Shell.output("git", ["diff", "--name-only", "-z", "--no-renames", branchBase, "refs/heads/\(rec.branch)", "--"], cwd: root) {
+            committedNames += more.split(separator: "\0").map(String.init)
+        }
+        let committedCredentials = Set(committedNames.filter { excluding.contains($0) })
         func hidden(_ p: String) -> Bool { excluding.contains(p) && !committedCredentials.contains(p) }
         for p in committedCredentials where changes[p] == nil { changes[p] = SessionChange(path: p, oldPath: nil, kind: .modified) }
         changes = changes.filter { !hidden($0.key) }

@@ -373,9 +373,10 @@ final class ResidualFixTests: XCTestCase {
 
     func testLiteralPathspecsInUnstage() async throws {
         // a copied file literally named "*.pem" must not unstage other files through glob expansion
-        try "K\n".write(toFile: repo + "/real.pem", atomically: true, encoding: .utf8)
-        let m = try manager(copy: ["real.pem"]); let id = try await finishedSession(m)
-        let wt = try XCTUnwrap(rec(m, id)).worktreePath
+        try "K\n".write(toFile: repo + "/*.pem", atomically: true, encoding: .utf8)
+        let m = try manager(copy: ["*.pem"]); let id = try await finishedSession(m)
+        let r = try XCTUnwrap(rec(m, id)); let wt = r.worktreePath
+        XCTAssertEqual(r.copiedPaths, ["*.pem"])
         try "other\n".write(toFile: wt + "/other.pem", atomically: true, encoding: .utf8)
         let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
         try await f.commitPending(id, message: "w")

@@ -135,6 +135,16 @@ your own (any ACP agent: command, arguments, environment).
 `~/Library/Application Support/IDEm/projects/<project-id>-agents/`. Settings (profiles, concurrency limit, default finish action)
 are in Settings › Agents.
 
+**Credentials.** To let the agent run your app, IDEm copies files like `.env`, `.env.local` and `auth.json` (the list is
+`worktreeCopyFiles` in the project settings, globs such as `*.pem` work) from your project into each session's worktree.
+Before Finish commits, pushes or merges, it checks what would be published (the session branch itself, not whatever the
+worktree currently has checked out) and refuses if it finds an exact copy of one of those files under any name, one of those
+file names (so an edited `.env` is caught too), or a secret value from them (a password, token or key, read from the files at
+that moment) anywhere in the commits. The first two are hard stops; for a secret value the Finish sheet names the key and the
+file, never the value, and lets you publish anyway after an explicit confirmation, which is logged in the session transcript.
+Limits: IDEm cannot recognise a secret it was never shown, or one that was transformed (encoded, split, reformatted), and it
+cannot stop the agent from running `git push` itself, because the agent has your git access. It is a safety net, not a guarantee.
+
 **Privacy.** IDEm stores no credentials and runs no model. Login, API keys and billing stay with the agent's own CLI; IDEm only
 exchanges ACP messages with the subprocess you chose.
 

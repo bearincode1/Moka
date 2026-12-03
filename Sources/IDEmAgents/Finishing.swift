@@ -57,7 +57,7 @@ public struct Finisher {
     /// Fail closed: the agent is stopped first, the credential files IDEm copied in are unstaged, and the staged set is
     /// verified (no copied path or content in it, nothing in it that `expectedFiles`, the list the sheet displayed, lacks)
     /// before anything is committed. Renames are a delete plus an add on both sides (`--no-renames`).
-    public func commitPending(_ id: UUID, message: String, expectedFiles: [String]? = nil) async throws {
+    public func commitPending(_ id: UUID, message: String, expectedFiles: [String]? = nil, allowSecretValues: Bool = false) async throws {
         var rec = try record(id)
         // Never stage-all in the user's own checkout: that would commit their unrelated work in progress.
         if manager.isInPlace(rec) {
@@ -89,15 +89,18 @@ public struct Finisher {
                 if !unseen.isEmpty { throw changedSinceShown(unseen) }
             }
             guard !staged.isEmpty else { return }
-            try await assertNoCredentialContent(rec, history: false)   // staged content under any file name
+            try await assertPublishable(rec, scope: .staged, allowSecretValues: allowSecretValues)   // staged content under any file name
         } catch {
             throw await abort(error)
         }
         try await ops.commit(message: message)
         // A pre-commit hook may have staged a copied file after the verification: check what was really committed.
-        do { try await assertNoCredentialContent(rec, range: "HEAD^..HEAD", staged: false) }
+        do { try await assertPublishable(rec, scope: .lastCommit, allowSecretValues: allowSecretValues) }
         catch {
-            _ = try? await ops.run(["--literal-pathspecs", "reset", "-q", "HEAD^"])   // keep the work, drop the commit and the index
+            do { _ = try await ops.run(["--literal-pathspecs", "reset", "-q", "HEAD^"]) }   // keep the work, drop the commit and the index
+            catch {
+                throw fail("A commit was created that contains credential content, and undoing it failed (\(error.localizedDescription)). Run `git reset HEAD^` in \(rec.worktreePath), then delete or move the credential file there.")
+            }
             throw error
         }
     }
@@ -118,59 +121,160 @@ public struct Finisher {
         return Array(Set(st.map(\.path).filter { !copied.contains($0) })).sorted()
     }
 
-    // MARK: Credential content gate
+    // MARK: Credential gate
 
-    /// Git blob id of a (non-empty) file: the identity of its content under any file name. nil for empty/missing files.
-    nonisolated static func blobID(of rel: String, root: String) async -> String? {
+    enum GateScope { case push, local, staged, lastCommit }
+
+    private enum BlobResult { case id(String), empty, unhashable }
+
+    private nonisolated static func blobResult(of rel: String, root: String) async -> BlobResult {
         let abs = (root as NSString).appendingPathComponent(rel)
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: abs))?[.size] as? Int, size > 0,
-              let out = try? await Shell.output("git", ["hash-object", "--", rel], cwd: root) else { return nil }
-        let id = out.trimmingCharacters(in: .whitespacesAndNewlines)
-        return id.isEmpty ? nil : id
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: abs))?[.size] as? Int, size > 0 else { return .empty }
+        for extra in [[String](), ["--no-filters"]] {   // a required filter that is not installed makes the first attempt fail
+            if let out = try? await Shell.output("git", ["hash-object"] + extra + ["--", rel], cwd: root) {
+                let id = out.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !id.isEmpty { return .id(id) }
+            }
+        }
+        return .unhashable
     }
 
-    /// The blob ids of the credentials IDEm copied: stored at copy time; older records derive them from the project root.
+    /// Git blob ids of the (non-empty) files, the identity of their content under any file name; plus the paths that could not be hashed.
+    nonisolated static func hashCopies(_ rels: [String], root: String) async -> (blobs: [String], unhashable: [String]) {
+        var blobs: [String] = [], bad: [String] = []
+        for rel in rels {
+            switch await blobResult(of: rel, root: root) {
+            case .id(let id): if !blobs.contains(id) { blobs.append(id) }
+            case .empty: break
+            case .unhashable: bad.append(rel)
+            }
+        }
+        return (blobs, bad)
+    }
+
+    /// The project's main checkout (where the copy sources are), even when the project was opened from a linked worktree.
+    private func sourceRoot() async -> String {
+        (await GitRepository.discover(path: mainWorktree))?.mainWorktreePath ?? mainWorktree
+    }
+
+    /// Blob ids of the copied credentials: stored at copy time, plus the current sources (the developer may have changed them);
+    /// older records derive them from the main checkout.
     private func credentialBlobs(_ rec: AgentSessionRecord) async -> Set<String> {
-        if let stored = rec.copiedBlobs { return Set(stored) }
-        var ids = Set<String>()
-        for rel in GitRepository.filesMatchingCopyPatterns(manager.worktreeCopyFiles, in: mainWorktree) {
-            if let h = await Self.blobID(of: rel, root: mainWorktree) { ids.insert(h) }
-        }
-        return ids
+        let root = await sourceRoot()
+        let current = await Self.hashCopies(GitRepository.filesMatchingCopyPatterns(manager.worktreeCopyFiles, in: root), root: root).blobs
+        return Set(rec.copiedBlobs ?? []).union(current)
     }
 
-    /// Throws (so nothing is pushed or merged) when a copied credential's content is in the session's history since the
-    /// merge-base (any file name, even if deleted later) or, with `staged`, in the index.
-    public func assertNoCredentialContent(_ rec: AgentSessionRecord, history: Bool = true, range: String? = nil, staged: Bool = true) async throws {
-        let blobs = await credentialBlobs(rec)
-        guard !blobs.isEmpty else { return }
-        let root = rec.worktreePath
-        var hits = Set<String>()
-        if history {
-            var span = range
-            if span == nil {
-                let base = try await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: root).trimmingCharacters(in: .whitespacesAndNewlines)
-                span = "\(base)..HEAD"
-            }
-            let out = try await Shell.output("git", ["rev-list", "--objects", span!], cwd: root)
-            for line in out.split(separator: "\n") {
-                let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
-                if let id = parts.first, blobs.contains(id) { hits.insert(parts.count > 1 ? parts[1] : id) }
-            }
+    /// Secret values of the copied credential files, read now from the worktree copies and the sources. Never stored.
+    private func secretValues(_ rec: AgentSessionRecord) async -> [SecretValue] {
+        let patterns = manager.worktreeCopyFiles
+        let root = await sourceRoot()
+        var sources: [(root: String, rel: String)] = GitRepository.filesMatchingCopyPatterns(patterns, in: root).map { (root, $0) }
+        let wtRels = rec.copiedPaths ?? GitRepository.filesMatchingCopyPatterns(patterns, in: rec.worktreePath)
+        sources += wtRels.map { (rec.worktreePath, $0) }
+        var seen = Set<String>(), out: [SecretValue] = []
+        for (base, rel) in sources {
+            let abs = (base as NSString).appendingPathComponent(rel)
+            guard let size = (try? FileManager.default.attributesOfItem(atPath: abs))?[.size] as? Int, size > 0, size <= 1 << 20,
+                  let data = FileManager.default.contents(atPath: abs) else { continue }
+            for v in SecretExtractor.extract(String(decoding: data, as: UTF8.self), file: rel) where seen.insert(v.value).inserted { out.append(v) }
         }
-        if staged {
-            let raw = try await Shell.output("git", ["diff", "--cached", "--raw", "-z", "--no-renames"], cwd: root)
-            let tokens = raw.split(separator: "\0").map(String.init)
+        return out
+    }
+
+    /// The revision arguments of exactly what Finish would publish or merge, resolved from the session BRANCH ref, never HEAD.
+    private func range(_ rec: AgentSessionRecord, _ scope: GateScope) async throws -> [String] {
+        let ref = "refs/heads/\(rec.branch)"
+        switch scope {
+        case .push:
+            guard await GitOperations(root: rec.worktreePath).refExists(ref) else {
+                throw fail("The session branch '\(rec.branch)' no longer exists. Nothing was pushed or merged.")
+            }
+            return [ref, "--not", "--remotes=origin"]   // everything origin does not have yet
+        case .local: return ["\(try await manager.mergeBaseOfBranch(rec))..\(ref)"]
+        case .lastCommit: return ["HEAD^..HEAD"]
+        case .staged: return []
+        }
+    }
+
+    private func ending(_ scope: GateScope) -> String {
+        switch scope {
+        case .push, .local: return "Nothing was pushed or merged."
+        case .staged: return "Nothing was committed."
+        case .lastCommit: return "The commit was undone (your work is kept, uncommitted)."
+        }
+    }
+
+    /// Throws (so nothing is committed, pushed or merged) when what is about to be published holds a copied credential: its exact
+    /// content under any name, any copied path name (an edited copy, even one deleted later), or (overridable) a secret value.
+    func assertPublishable(_ rec: AgentSessionRecord, scope: GateScope, allowSecretValues: Bool = false) async throws {
+        let root = rec.worktreePath
+        let copied = manager.copiedFiles(rec)
+        var entries: [(sha: String, path: String?)] = []
+        var revArgs: [String] = []
+        if scope == .staged {
+            let raw = try await Shell.output("git", ["diff-index", "--cached", "--full-index", "--no-renames", "-z", "HEAD"], cwd: root)
+            let t = raw.split(separator: "\0").map(String.init)
             var i = 0
-            while i + 1 < tokens.count {
-                let fields = tokens[i].split(separator: " ")
-                if fields.count >= 4, blobs.contains(String(fields[3])) { hits.insert(tokens[i + 1]) }
+            while i + 1 < t.count {
+                let f = t[i].split(separator: " ")
+                if f.count >= 5, !f[3].allSatisfy({ $0 == "0" }) { entries.append((String(f[3]), t[i + 1])) }
                 i += 2
             }
+        } else {
+            revArgs = try await range(rec, scope)
+            let out = try await Shell.output("git", ["rev-list", "--objects"] + revArgs, cwd: root)
+            for line in out.split(separator: "\n") {
+                let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+                if let id = parts.first { entries.append((id, parts.count > 1 ? parts[1] : nil)) }
+            }
         }
-        guard hits.isEmpty else {
-            throw fail("Credential file content (copied from the project, e.g. .env or auth.json) is in the session branch: \(hits.sorted().joined(separator: ", ")). Nothing was pushed or merged. Remove it from the branch (interactive rebase or git filter-repo on '\(rec.branch)') or discard the session.")
+        let infos = try await BlobScanner.infos(Array(Set(entries.map(\.sha))), root: root)
+        let blobs = entries.filter { infos[$0.sha]?.type == "blob" }
+        let credentials = await credentialBlobs(rec)
+        var hard = Set<String>()
+        for e in blobs {
+            if let p = e.path, copied.contains(p) { hard.insert(p) }                         // the copied name, whatever its content
+            else if credentials.contains(e.sha) { hard.insert(e.path ?? e.sha) }              // the copied content, whatever its name
         }
+        if !hard.isEmpty {
+            let what = "Credential file content (copied from the project, e.g. .env or auth.json, or an edited copy of it)"
+            let list = hard.sorted().joined(separator: ", ")
+            switch scope {
+            case .push, .local:
+                throw fail("\(what) is in the session branch: \(list). \(ending(scope)) Remove it from the branch (interactive rebase or git filter-repo on '\(rec.branch)') and delete or move the file in \(root), or discard the session.")
+            case .staged:
+                throw fail("Refusing to commit: \(what) is staged: \(list). \(ending(scope)) Delete or move the file in \(root) and try again.")
+            case .lastCommit:
+                throw fail("The commit contained \(what.lowercased()): \(list). \(ending(scope)) Delete or move the file in \(root), then finish again.")
+            }
+        }
+        let values = await secretValues(rec)
+        guard !values.isEmpty else { return }
+        let candidates = blobs.filter { (infos[$0.sha]?.size ?? 0) <= BlobScanner.maxBlobBytes }
+        let hits = try await BlobScanner.scan(Array(Set(candidates.map(\.sha))), values: values, root: root)
+        guard !hits.isEmpty else { return }
+        var findings = Set<SecretValueFinding>()
+        var shaPaths: [String: [String]] = [:]
+        for e in candidates where hits[e.sha] != nil { shaPaths[e.sha, default: []].append(e.path ?? "(unnamed file)") }
+        for (sha, idx) in hits {
+            let commit = scope == .staged ? nil : await commitIntroducing(sha, revArgs, root: root)
+            for path in shaPaths[sha] ?? ["(unnamed file)"] {
+                for i in idx { findings.insert(SecretValueFinding(key: values[i].key, file: values[i].file, path: path, commit: commit)) }
+            }
+        }
+        let sorted = findings.sorted { ($0.path, $0.key) < ($1.path, $1.key) }
+        if allowSecretValues {
+            for f in sorted { manager.recordFinishNote(rec.id, "Published anyway (confirmed): the value of \(f.key) from \(f.file) is in \(f.path)") }
+            return
+        }
+        throw SecretValueError(findings: sorted, ending: ending(scope) + (scope == .staged ? "" : " Remove the value from the branch, or confirm in the Finish sheet to publish anyway."))
+    }
+
+    private func commitIntroducing(_ sha: String, _ revArgs: [String], root: String) async -> String? {
+        guard let out = try? await Shell.output("git", ["log", "--format=%h", "-n1", "--find-object=\(sha)"] + revArgs, cwd: root) else { return nil }
+        let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 
     /// True when the session's base is a real branch (not a detached SHA), so a PR/MR target exists.
@@ -181,12 +285,12 @@ public struct Finisher {
         return await ops.refExists("refs/remotes/\(b)")
     }
 
-    public func run(_ id: UUID, _ action: FinishAction, removeWorktree: Bool) async throws -> FinishState {
-        try await runReporting(id, action, removeWorktree: removeWorktree).state
+    public func run(_ id: UUID, _ action: FinishAction, removeWorktree: Bool, allowSecretValues: Bool = false) async throws -> FinishState {
+        try await runReporting(id, action, removeWorktree: removeWorktree, allowSecretValues: allowSecretValues).state
     }
 
     /// Like `run`, also returning non-fatal warnings (e.g. a branch that could not be deleted) to show the user.
-    public func runReporting(_ id: UUID, _ action: FinishAction, removeWorktree: Bool) async throws -> (state: FinishState, warnings: [String]) {
+    public func runReporting(_ id: UUID, _ action: FinishAction, removeWorktree: Bool, allowSecretValues: Bool = false) async throws -> (state: FinishState, warnings: [String]) {
         var rec = try record(id)
         var warnings: [String] = []
         if rec.worktreeRemoved, !isDiscard(action) {
@@ -195,12 +299,12 @@ public struct Finisher {
         if case .discard = action {} else { rec = try await stopIfRunning(id) }
         switch action {
         case .pushAndOpenRequest(let title, let body):
-            let url = try await pushAndOpen(rec, title: title, body: body)
+            let url = try await pushAndOpen(rec, title: title, body: body, allowSecretValues: allowSecretValues)
             manager.markFinished(id, .mrOpened(url))
             if removeWorktree { warnings = try await manager.removeWorktree(id, branch: .keep) }   // the branch is pushed and the MR needs it
             return (.mrOpened(url), warnings)
         case .mergeLocally(let strategy):
-            try await merge(rec, strategy)
+            try await merge(rec, strategy, allowSecretValues: allowSecretValues)
             manager.markFinished(id, .merged)
             if removeWorktree {
                 // Squash and cherry-pick deliberately force-delete the branch: `git branch -d` always refuses after them
@@ -234,7 +338,7 @@ public struct Finisher {
 
     // MARK: Push + request
 
-    private func pushAndOpen(_ rec: AgentSessionRecord, title: String, body: String) async throws -> String {
+    private func pushAndOpen(_ rec: AgentSessionRecord, title: String, body: String, allowSecretValues: Bool) async throws -> String {
         if rec.branch == rec.baseBranch || manager.isInPlace(rec) {
             throw fail("This session works on '\(rec.branch)' itself, so a pull/merge request from it to itself is impossible. Nothing was pushed.")
         }
@@ -243,8 +347,8 @@ public struct Finisher {
         }
         let wt = GitOperations(root: rec.worktreePath)
         if !(try await pendingPaths(rec)).isEmpty { throw fail("Commit the pending changes before pushing.") }
-        try await assertNoCredentialContent(rec)
-        try await wt.run(["push", "-u", "origin", rec.branch])
+        try await assertPublishable(rec, scope: .push, allowSecretValues: allowSecretValues)
+        try await wt.run(["push", "-u", "origin", "refs/heads/\(rec.branch):refs/heads/\(rec.branch)"])
         var target = rec.baseBranch
         if target.hasPrefix("origin/") { target.removeFirst("origin/".count) }
         let b: ReviewBackend
@@ -256,13 +360,13 @@ public struct Finisher {
 
     // MARK: Local merge
 
-    private func merge(_ rec: AgentSessionRecord, _ strategy: MergeStrategy) async throws {
+    private func merge(_ rec: AgentSessionRecord, _ strategy: MergeStrategy, allowSecretValues: Bool) async throws {
         if canonicalPath(rec.worktreePath) == canonicalPath(mainWorktree) || manager.isInPlace(rec) {
             throw fail("This session works directly in the project; there is nothing to merge.")
         }
         let session = GitOperations(root: rec.worktreePath)
         if !(try await pendingPaths(rec)).isEmpty { throw fail("Commit the pending changes before merging.") }
-        try await assertNoCredentialContent(rec)
+        try await assertPublishable(rec, scope: .local, allowSecretValues: allowSecretValues)
         let main = GitOperations(root: mainWorktree)
         // Full status, no credential-name exemptions: a tracked modified .env must block (`reset --hard` would wipe it).
         // Untracked files are ignored: neither a merge nor `reset --hard` touches them (a colliding one makes git refuse up front).
@@ -280,9 +384,9 @@ public struct Finisher {
         }
         switch strategy {
         case .merge:
-            try await main.run(["merge", "--no-ff", "--no-edit", rec.branch])
+            try await main.run(["merge", "--no-ff", "--no-edit", "refs/heads/\(rec.branch)"])
         case .squash:
-            do { try await main.run(["merge", "--squash", rec.branch]) }
+            do { try await main.run(["merge", "--squash", "refs/heads/\(rec.branch)"]) }
             catch {
                 // A conflicted squash leaves no MERGE_HEAD, so `git merge --abort` fails.
                 throw fail("\(error.localizedDescription)\nThe project had no uncommitted changes to tracked files before the merge. `git reset --hard` in the project folder restores tracked files and leaves untracked files alone, but git may overwrite or remove IGNORED files that the branch added. `git merge --abort` does not work after --squash.")
@@ -290,9 +394,9 @@ public struct Finisher {
             let stagedNow = try await main.run(["diff", "--cached", "--name-only"]).trimmingCharacters(in: .whitespacesAndNewlines)
             if !stagedNow.isEmpty { try await main.commit(message: rec.title) }
         case .cherryPick:
-            let base = await manager.mergeBase(rec) ?? rec.baseBranch
-            let n = try await main.run(["rev-list", "--count", "\(base)..\(rec.branch)"]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if (Int(n) ?? 0) > 0 { try await main.run(["cherry-pick", "\(base)..\(rec.branch)"]) }
+            let base = try await manager.mergeBaseOfBranch(rec)
+            let n = try await main.run(["rev-list", "--count", "\(base)..refs/heads/\(rec.branch)"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if (Int(n) ?? 0) > 0 { try await main.run(["cherry-pick", "\(base)..refs/heads/\(rec.branch)"]) }
         }
     }
 

@@ -229,9 +229,8 @@ public final class SessionManager {
     private func prepareWorktree(_ id: UUID, repo: GitRepository, path: String) async {
         do {
             let copied = try repo.copyUntrackedFiles(projectSettings.worktreeCopyFiles, to: path)
-            var blobs: [String] = []
-            for rel in copied { if let h = await Finisher.blobID(of: rel, root: path) { blobs.append(h) } }
-            mutate(id, save: true, touch: false) { $0.copiedPaths = copied; $0.copiedBlobs = blobs }
+            let hashed = await Finisher.hashCopies(copied, root: path)
+            mutate(id, save: true, touch: false) { $0.copiedPaths = copied; $0.copiedBlobs = hashed.blobs; $0.copiedUnhashable = hashed.unhashable }
         } catch { record(id, .error(text: "Copying files into the worktree failed: \(error.localizedDescription)")) }
         guard let cmd = projectSettings.worktreeSetupCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty else { return }
         do {
@@ -795,11 +794,34 @@ public final class SessionManager {
         return .text(left: left, right: right)
     }
 
+    /// Where the session branch forked from its base, resolved from the BRANCH ref (never the worktree's HEAD, which the agent can
+    /// move). Throws a readable message when the base or the branch is gone or they share no history (fail closed).
+    func mergeBaseOfBranch(_ rec: AgentSessionRecord) async throws -> String {
+        let cwd = rec.worktreePath
+        let ref = "refs/heads/\(rec.branch)"
+        guard let r = try? await Shell.run("git", ["rev-parse", "--verify", "-q", "\(rec.baseBranch)^{commit}"], cwd: cwd), r.succeeded else {
+            throw SessionManagerError.failed("The base '\(rec.baseBranch)' of this session no longer exists, so IDEm cannot tell what the session added. Nothing was pushed or merged.")
+        }
+        guard let b = try? await Shell.run("git", ["rev-parse", "--verify", "-q", ref], cwd: cwd), b.succeeded else {
+            throw SessionManagerError.failed("The session branch '\(rec.branch)' no longer exists. Nothing was pushed or merged.")
+        }
+        guard let m = try? await Shell.run("git", ["merge-base", rec.baseBranch, ref], cwd: cwd), m.succeeded,
+              !m.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SessionManagerError.failed("The session branch '\(rec.branch)' and its base '\(rec.baseBranch)' have no common history. Nothing was pushed or merged.")
+        }
+        return m.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// For display (diff stat): the branch's merge-base, or the worktree HEAD's when the branch ref is not there (e.g. in place).
     func mergeBase(_ rec: AgentSessionRecord) async -> String? {
+        if let b = try? await mergeBaseOfBranch(rec) { return b }
         guard let out = try? await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: rec.worktreePath) else { return nil }
         let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
     }
+
+    /// A line in the session transcript about a Finish decision (never contains secret values).
+    func recordFinishNote(_ id: UUID, _ text: String) { record(id, .error(text: text)) }
 
     public func refreshDiffStat(_ id: UUID) async {
         guard let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }

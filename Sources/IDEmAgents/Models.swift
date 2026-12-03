@@ -44,6 +44,8 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     var copiedPaths: [String]?
     /// Git blob ids of the copied credential files (non-empty ones). nil on older records: derived from the project root.
     var copiedBlobs: [String]?
+    /// Copied files whose content could not be hashed (e.g. a required filter is missing): checked by path name and secret values only.
+    var copiedUnhashable: [String]?
 
     public init(id: UUID = UUID(), title: String, profileID: String, worktreePath: String, branch: String,
                 baseBranch: String, createdAt: Date = Date(),
