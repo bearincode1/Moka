@@ -45,9 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         themeStore = store
         ThemeRegistry.shared.apply(settings: AppEnvironment.shared.settings)
         store.reload()
-        themeWatcher = FileWatcher(path: store.directory.path) { _ in
+        themeWatcher = FileWatcher(path: store.directory.path) { paths in
+            guard paths.contains(where: { $0.lowercased().hasSuffix(".json") }) else { return }
+            let before = ThemeRegistry.shared.generation
             store.reload()
-            MainActor.assumeIsolated { ThemeApplier.reapplyAll() }
+            MainActor.assumeIsolated { if ThemeRegistry.shared.generation != before { ThemeApplier.reapplyAll() } }
         }
         NotificationCenter.default.addObserver(forName: .idemSettingsChanged, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {

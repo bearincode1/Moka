@@ -36,6 +36,8 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     var theme: EditorTheme
     private struct ThemeApplyKey: Equatable { var generation: Int; var dark: Bool }
     private var appliedThemeKey: ThemeApplyKey?
+    /// Number of times a theme was applied (diagnostics and tests).
+    public private(set) var themeApplyCount = 0
     var settings: AppSettings
     var font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
     var loading = false
@@ -460,6 +462,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
 
     func applyTheme(_ t: EditorTheme) {
         appliedThemeKey = ThemeApplyKey(generation: ThemeRegistry.shared.generation, dark: effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        themeApplyCount += 1
         theme = t
         let tv = editorTextView
         tv.backgroundColor = t.background

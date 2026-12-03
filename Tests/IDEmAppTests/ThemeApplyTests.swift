@@ -60,4 +60,17 @@ final class ThemeApplyTests: XCTestCase {
             XCTAssertTrue(v.needsDisplay, "\(name) was not redrawn")
         }
     }
+
+    func testOneThemeChangeAppliesOncePerEditor() {
+        let shared = ThemeRegistry.shared
+        let saved = shared.userThemes
+        defer { shared.userThemes = saved }
+        let editor = CodeEditorView(language: .plain, settings: AppSettings())
+        let w = window(editor); w.orderFront(nil)
+        defer { w.close() }
+        let before = editor.themeApplyCount
+        shared.userThemes = [Theme(id: "once", name: "Once", isDark: false)]
+        ThemeApplier.reapplyAll()
+        XCTAssertEqual(editor.themeApplyCount, before + 1)
+    }
 }

@@ -43,6 +43,9 @@ public enum ThemeDerivation {
         let fg = get(e, "foreground") ?? baseColor(base.editor, "foreground")
         e["background"] = ThemeColor.hex(bg); e["foreground"] = ThemeColor.hex(fg)
 
+        var tk0: [String: String] = [:]
+        for (k, v) in t.tokens where ThemeColor.parse(v) != nil { tk0[k] = v }
+
         // Chrome
         var c: [String: String] = [:]
         for (k, v) in t.chrome where ThemeColor.parse(v) != nil { c[k] = v }
@@ -51,9 +54,10 @@ public enum ThemeDerivation {
         c["editor"] = ThemeColor.hex(editorSurface)
         let panel = get(c, "panel") ?? shift(bg, dir * 0.04)
         c["panel"] = ThemeColor.hex(panel)
-        let text = get(c, "text") ?? baseColor(base.chrome, "text")
+        let text = get(c, "text") ?? fg
         c["text"] = ThemeColor.hex(text)
-        let accent = get(c, "accent") ?? baseColor(base.chrome, "accent")
+        let accent = get(c, "accent") ?? get(e, "infoColor") ?? get(tk0, "function") ?? get(tk0, "keyword")
+            ?? baseColor(base.chrome, "accent")
         c["accent"] = ThemeColor.hex(accent)
         if c["border"] == nil { c["border"] = ThemeColor.hex(blend(text, over: panel, 0.12)) }
         if c["hover"] == nil { c["hover"] = ThemeColor.hex(shift(panel, dir * 0.06)) }

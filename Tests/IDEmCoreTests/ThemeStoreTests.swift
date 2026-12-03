@@ -79,7 +79,7 @@ final class ThemeStoreTests: XCTestCase {
             XCTAssertEqual(c.tokens[k], "#DDDDEE", "token \(k)")
         }
         XCTAssertEqual(c.chrome["editor"], "#202030")
-        XCTAssertEqual(c.chrome["text"], ThemeColor.hex(ChromeTheme.dark.text))
+        XCTAssertEqual(c.chrome["text"], "#DDDDEE")
         XCTAssertEqual(c.editor["gutterBackground"], "#202030")
         // dark: panel is lighter than the editor background
         XCTAssertGreaterThan(Contrast.luminance(ThemeColor.parse(c.chrome["panel"]!)!), Contrast.luminance(ThemeColor.parse("#202030")!))
@@ -147,11 +147,60 @@ final class ThemeStoreTests: XCTestCase {
         XCTAssertEqual(try store.duplicate(base, name: "phpstorm dark").id, "phpstorm-dark-2")
     }
 
-    func testReloadInvalidatesAndPostsOnce() throws {
+    func testUnchangedReloadIsNoOp() throws {
         let (r, store) = make()
+        try store.save(Theme(id: "a", name: "A", isDark: true))
+        var posts = 0
+        let o = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: nil) { _ in posts += 1 }
+        defer { NotificationCenter.default.removeObserver(o) }
         let g = r.generation
+        store.reload(); store.reload()
+        XCTAssertEqual(r.generation, g)
+        XCTAssertEqual(posts, 0)
+        try Data("{\"id\":\"a\",\"name\":\"A2\",\"isDark\":true}".utf8).write(to: dir.appendingPathComponent("a.json"))
         store.reload()
-        XCTAssertGreaterThan(r.generation, g)
+        XCTAssertEqual(posts, 1)
+    }
+
+    func testFileNameIsTheIdentity() throws {
+        let (r, store) = make()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("{\"id\":\"bar\",\"name\":\"Foo\",\"isDark\":true}".utf8).write(to: dir.appendingPathComponent("foo.json"))
+        try Data("{\"id\":\"foo\",\"name\":\"Dup\",\"isDark\":true}".utf8).write(to: dir.appendingPathComponent("zzz.json"))
+        try Data("{\"id\":\"h\",\"name\":\"Hidden\"}".utf8).write(to: dir.appendingPathComponent(".hidden.json"))
+        store.reload()
+        XCTAssertEqual(r.userThemes.map(\.id).sorted(), ["foo", "zzz"])
+        XCTAssertNil(r.theme(id: "bar"))
+        try store.delete(id: "foo")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("foo.json").path))
+        XCTAssertEqual(r.userThemes.map(\.id), ["zzz"])
+    }
+
+    func testIdCannotEscapeDirectory() throws {
+        let (_, store) = make()
+        for bad in ["../x", "a/b", "", ".hid", "..", "x\\y"] {
+            XCTAssertThrowsError(try store.save(Theme(id: bad, name: "x", isDark: true)), bad)
+            XCTAssertThrowsError(try store.delete(id: bad), bad)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.deletingLastPathComponent().appendingPathComponent("x.json").path))
+    }
+
+    func testSlugFoldsDiacritics() throws {
+        let (r, store) = make()
+        XCTAssertEqual(try store.duplicate(r.theme(id: BuiltInThemes.darkID)!, name: "Café Noir").id, "cafe-noir")
+    }
+
+    func testEditorOnlyThemeDerivesChromeFromItself() {
+        let t = Theme(id: "mocha", name: "Mocha", isDark: true, editor: ["background": "#1E1E2E", "foreground": "#CDD6F4"],
+                      tokens: ["function": "#89B4FA", "keyword": "#CBA6F7"])
+        let c = ThemeDerivation.complete(t)
+        XCTAssertEqual(c.chrome["text"], "#CDD6F4")
+        XCTAssertEqual(c.chrome["accent"], "#89B4FA")
+        var t2 = t; t2.editor["infoColor"] = "#74C7EC"
+        XCTAssertEqual(ThemeDerivation.complete(t2).chrome["accent"], "#74C7EC")
+        t2.editor["infoColor"] = nil; t2.tokens["function"] = nil
+        XCTAssertEqual(ThemeDerivation.complete(t2).chrome["accent"], "#CBA6F7")
+        XCTAssertNotEqual(ThemeDerivation.complete(Theme(id: "z", name: "Z", isDark: true)).chrome["accent"], nil)
     }
 
     func testReloadWithMissingDirectoryIsEmpty() {

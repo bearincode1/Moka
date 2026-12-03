@@ -4,10 +4,11 @@ import IDEmEditor
 
 /// Re-applies the active theme to everything on screen after the registry changes.
 @MainActor enum ThemeApplier {
-    /// Invalidates the registry, then walks the view tree of every window (project, detached session, Database, Diff,
+    /// Walks the view tree of every window (project, detached session, Database, Diff,
     /// Settings, sheets and child windows alike) marking views for redraw and re-applying editor colours.
+    /// Does not invalidate: callers change the registry first (which already notifies observers once); editors skip a
+    /// re-apply they have already done. `FlatRowView`, buttons and other self-drawing chrome are refreshed only by this sweep.
     static func reapplyAll() {
-        ThemeRegistry.shared.invalidate()
         var seen = Set<ObjectIdentifier>()
         for window in NSApp.windows { sweep(window, seen: &seen) }
     }

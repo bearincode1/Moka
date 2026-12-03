@@ -68,7 +68,7 @@ final class ThemeTests: XCTestCase {
 
     func testActiveFollowsAppearance() {
         let reg = ThemeRegistry()
-        let custom = Theme(id: "mine", name: "Mine", isDark: true, chrome: ["panel": "#112233"])
+        let custom = Theme(id: "mine", name: "Mine", isDark: true, chrome: ["panel": "#112233", "text": "#DFE1E5"])
         reg.userThemes = [custom]
         var s = AppSettings()
         s.darkThemeID = "mine"

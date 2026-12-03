@@ -3,6 +3,8 @@ import AppKit
 /// Holds the built-in and user themes, knows which one is active per appearance, and caches the resolved result.
 public final class ThemeRegistry: @unchecked Sendable {
     public static let shared = ThemeRegistry()
+    /// Posted by `invalidate()` on the calling thread, which is the main thread in the app. Views that draw their own
+    /// colours are redrawn by `ThemeApplier.reapplyAll` (the window sweep), not by a bare `invalidate()`.
     public static let didChange = Notification.Name("IDEmThemesDidChange")
 
     private let lock = NSLock()
