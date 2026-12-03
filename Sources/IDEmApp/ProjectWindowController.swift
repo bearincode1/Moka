@@ -84,6 +84,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var appearanceObserver: NSKeyValueObservation?
     var themeObserver: Any?
     var islandLayout: IslandLayout?
+    var vibrancy: WindowVibrancy?
     var lastRunCommand: String?
     var httpWindows: [NSWindow] = []
     var testResultsPanel: TestResultsPanel?
@@ -197,6 +198,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                                     splits: [mainSplit, rightSplit, editorSplit, conversationReviewSplit],
                                     toolIslands: [leftDock, rightDock, bottomDock], editorIslands: [editorArea, editorArea2],
                                     edges: [(splitTop, 1), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1)])
+        vibrancy = WindowVibrancy(window: window, content: content,
+                                  translucent: [content, leftStripe, rightStripe, statusBar, leftDock, rightDock, bottomDock])
         applyIslands()
         themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyIslands() }
@@ -238,7 +241,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let style = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
         let theme = registry.resolvedTheme(dark: dark)
         islandLayout.apply(style, theme: theme)
-        window.backgroundColor = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
+        let opaque = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
+        vibrancy?.apply(style, opaqueBackground: opaque)
     }
 
     private var didInitialLayout = false

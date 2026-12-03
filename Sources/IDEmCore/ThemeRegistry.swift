@@ -89,6 +89,9 @@ public final class ThemeRegistry: @unchecked Sendable {
     /// Slider ranges for the style overrides (also applied to theme values).
     public static let cornerRadiusRange = 0.0...16.0
     public static let gapRange = 0.0...12.0
+    public static let opacityRange = 0.6...1.0
+    /// Background materials a theme or the settings may name.
+    public static let materials = ["none", "sidebar", "underWindow", "headerView", "popover"]
 
     /// The style in effect for an appearance: each settings override wins over the active theme's value, field by field.
     public func resolvedStyle(dark: Bool, settings: AppSettings) -> ThemeStyle {
@@ -96,6 +99,12 @@ public final class ThemeRegistry: @unchecked Sendable {
         if let v = settings.islandsOverride { s.islands = v }
         if let v = settings.cornerRadiusOverride { s.cornerRadius = v }
         if let v = settings.gapOverride { s.gap = v }
+        if let v = settings.materialOverride { s.material = v }
+        if let v = settings.chromeOpacityOverride { s.chromeOpacity = v }
+        if let v = settings.editorOpacityOverride { s.editorOpacity = v }
+        if !Self.materials.contains(s.material) { s.material = "none" }
+        s.chromeOpacity = min(max(s.chromeOpacity, Self.opacityRange.lowerBound), Self.opacityRange.upperBound)
+        s.editorOpacity = min(max(s.editorOpacity, Self.opacityRange.lowerBound), Self.opacityRange.upperBound)
         s.cornerRadius = min(max(s.cornerRadius, Self.cornerRadiusRange.lowerBound), Self.cornerRadiusRange.upperBound)
         s.gap = min(max(s.gap, Self.gapRange.lowerBound), Self.gapRange.upperBound)
         return s

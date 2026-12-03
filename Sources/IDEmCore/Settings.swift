@@ -84,6 +84,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var islandsOverride: Bool? = nil
     public var cornerRadiusOverride: Double? = nil
     public var gapOverride: Double? = nil
+    public var materialOverride: String? = nil
+    public var chromeOpacityOverride: Double? = nil
+    public var editorOpacityOverride: Double? = nil
     public var showMinimapLikeOverview: Bool = false
     public var enabledPlugins: Set<PluginID> = PluginID.defaultEnabled
     public var phpServer: LanguageServerCommand = .intelephense
@@ -132,6 +135,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         islandsOverride = try? c.decode(Bool.self, forKey: .islandsOverride)
         cornerRadiusOverride = try? c.decode(Double.self, forKey: .cornerRadiusOverride)
         gapOverride = try? c.decode(Double.self, forKey: .gapOverride)
+        materialOverride = try? c.decode(String.self, forKey: .materialOverride)
+        chromeOpacityOverride = try? c.decode(Double.self, forKey: .chromeOpacityOverride)
+        editorOpacityOverride = try? c.decode(Double.self, forKey: .editorOpacityOverride)
         showMinimapLikeOverview = (try? c.decode(Bool.self, forKey: .showMinimapLikeOverview)) ?? d.showMinimapLikeOverview
         enabledPlugins = (try? c.decode(Set<PluginID>.self, forKey: .enabledPlugins)) ?? d.enabledPlugins
         phpServer = (try? c.decode(LanguageServerCommand.self, forKey: .phpServer)) ?? d.phpServer

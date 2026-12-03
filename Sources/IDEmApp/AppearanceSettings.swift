@@ -107,6 +107,34 @@ final class AppearanceModel: ObservableObject {
         changeSettings { $0.cornerRadiusOverride = nil; $0.gapOverride = nil }
     }
 
+    // MARK: Transparency and vibrancy
+
+    var material: String {
+        get { currentStyle.material }
+        set { changeSettings { $0.materialOverride = newValue } }
+    }
+    var chromeOpacity: Double {
+        get { currentStyle.chromeOpacity }
+        set { changeSettings { $0.chromeOpacityOverride = newValue } }
+    }
+    var editorOpacity: Double {
+        get { currentStyle.editorOpacity }
+        set { changeSettings { $0.editorOpacityOverride = newValue } }
+    }
+    var vibrancyOverridden: Bool {
+        let s = readSettings()
+        return s.materialOverride != nil || s.chromeOpacityOverride != nil || s.editorOpacityOverride != nil
+    }
+    func useThemeVibrancy() {
+        changeSettings { $0.materialOverride = nil; $0.chromeOpacityOverride = nil; $0.editorOpacityOverride = nil }
+    }
+    /// Code on a see-through surface is harder to read: warn below 0.85 (only matters when a material is set).
+    var editorOpacityWarning: String? {
+        let s = currentStyle
+        guard s.material != "none", s.editorOpacity < 0.85 else { return nil }
+        return "Code is harder to read on a see-through editor. Keep it at 85% or more."
+    }
+
     private func changeSettings(_ change: (inout AppSettings) -> Void) {
         objectWillChange.send()
         writeSettings(change)
@@ -247,6 +275,33 @@ struct AppearanceSettingsView: View {
                 }
                 if model.metricsOverridden {
                     Button("Use the theme's radius and gap") { model.useThemeIslandMetrics() }
+                }
+            }
+            Section("Transparency") {
+                Picker("Background material", selection: Binding(get: { model.material }, set: { model.material = $0 })) {
+                    Text("None").tag("none")
+                    Text("Sidebar").tag("sidebar")
+                    Text("Under window").tag("underWindow")
+                    Text("Header").tag("headerView")
+                    Text("Popover").tag("popover")
+                }
+                LabeledContent("Chrome opacity") {
+                    Slider(value: Binding(get: { model.chromeOpacity }, set: { model.chromeOpacity = ($0 * 100).rounded() / 100 }),
+                           in: ThemeRegistry.opacityRange)
+                    Text("\(Int((model.chromeOpacity * 100).rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
+                }
+                .disabled(model.material == "none")
+                LabeledContent("Editor opacity") {
+                    Slider(value: Binding(get: { model.editorOpacity }, set: { model.editorOpacity = ($0 * 100).rounded() / 100 }),
+                           in: ThemeRegistry.opacityRange)
+                    Text("\(Int((model.editorOpacity * 100).rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
+                }
+                .disabled(model.material == "none")
+                if let w = model.editorOpacityWarning {
+                    Label(w, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                }
+                if model.vibrancyOverridden {
+                    Button("Use the theme's transparency") { model.useThemeVibrancy() }
                 }
             }
             Section("Themes") {

@@ -97,10 +97,18 @@ open class ThemedView: NSView {
         }
     }
     deinit { if let o = themeObserver { NotificationCenter.default.removeObserver(o) } }
-    open override var isOpaque: Bool { cornerRadius == 0 }
+    /// Opacity of the fill (vibrancy); below 1 the view is non-opaque so what is behind it shows through.
+    public var fillAlpha: CGFloat = 1 { didSet { if fillAlpha != oldValue { needsDisplay = true } } }
+    open override var isOpaque: Bool { cornerRadius == 0 && fillAlpha >= 1 }
     open override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        fill(t).setFill(); bounds.fill()
+        let f = fill(t)
+        if fillAlpha < 1 {
+            f.withAlphaComponent(f.alphaComponent * fillAlpha).setFill()
+            bounds.fill(using: .copy)   // replace, don't blend over stale pixels
+        } else {
+            f.setFill(); bounds.fill()
+        }
         t.border.setFill()
         if bottomBorder { NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill() }
         if topBorder { NSRect(x: 0, y: isFlipped ? 0 : bounds.maxY - 1, width: bounds.width, height: 1).fill() }
