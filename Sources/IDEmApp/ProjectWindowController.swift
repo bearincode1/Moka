@@ -38,8 +38,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var reviewBannerHeight: NSLayoutConstraint!
     /// The worktree to return to when leaving a review worktree.
     var reviewReturnPath: String?
-    /// The inline base-versus-head diff shown in place of the editor while comparing.
-    var reviewDiffView: FileDiffView?
+    /// The review diff shown in place of the editor; it is the default view of a review file.
+    var reviewDiffView: ReviewDiffView?
+    /// True while the review diff is the view of a review file; false shows the code editor instead.
+    var reviewCompareEnabled = true
     let conversationReviewSplit = ThemedSplitView()
     let editorSplit = ThemedSplitView()
     let statusBar = StatusBar()
@@ -164,7 +166,6 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         reviewBanner.onBack = { [weak self] in self?.leaveReviewWorktree() }
         reviewBanner.onNavigate = { [weak self] direction in self?.reviewPanel?.navigate(direction) }
         reviewBanner.onCompare = { [weak self] in self?.toggleReviewCompare() }
-        reviewBanner.onComment = { [weak self] in self?.addReviewComment() }
         workspace.addSubview(reviewBanner)
         reviewBannerHeight = reviewBanner.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
@@ -718,6 +719,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 r.onContextChanged = { [weak self] in
                     self?.updateReviewBanner()
                     self?.applyReviewAnnotations()
+                    self?.syncReviewCompare()
                 }
                 r.descriptionRenderer = { text, baseDir in
                     let preview = MarkdownPreviewView(frame: .zero)

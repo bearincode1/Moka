@@ -809,11 +809,20 @@ import IDEmReview
         refreshReviewViews()
     }
 
-    /// Adds a comment of the reviewer's own, anchored to `file` and `line`, ready to post.
+    /// The request's diff for one file, for the inline review view.
+    public func diffFile(for relativePath: String) -> ReviewDiffFile? { diff?.file(path: relativePath) }
+
+    /// Adds a comment of the reviewer's own on one line, ready to post.
     public func addManualComment(file: String, line: Int, body: String) {
+        addManualComment(file: file, startLine: line, endLine: line, body: body)
+    }
+
+    /// Adds a comment of the reviewer's own on a range of lines, ready to post.
+    public func addManualComment(file: String, startLine: Int, endLine: Int, body: String) {
         guard let stored else { setStatus("This request has no review to comment on yet."); return }
-        let finding = ReviewFinding(id: "manual-" + UUID().uuidString, file: file, line: max(1, line), title: "",
-                                    comment: body, rationale: "", nextAction: "", severity: .info,
+        let lower = max(1, min(startLine, endLine)), upper = max(1, max(startLine, endLine))
+        let finding = ReviewFinding(id: "manual-" + UUID().uuidString, file: file, line: upper, startLine: lower,
+                                    title: "", comment: body, rationale: "", nextAction: "", severity: .info,
                                     category: .unknown, anchored: true, status: .accepted)
         try? store.update(key: stored.key) { $0.findings.append(finding) }
         self.stored = store.review(key: stored.key)

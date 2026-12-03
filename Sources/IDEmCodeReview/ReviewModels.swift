@@ -127,6 +127,8 @@ public struct ReviewFinding: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var file: String
     public var line: Int
+    /// First line of the range the finding covers, when it covers more than one.
+    public var startLine: Int?
     public var title: String
     public var comment: String
     public var rationale: String
@@ -139,17 +141,22 @@ public struct ReviewFinding: Codable, Hashable, Identifiable, Sendable {
     public var status: FindingStatus
     public var postError: String?
 
-    public init(id: String, file: String, line: Int, title: String, comment: String, rationale: String,
-                nextAction: String, severity: FindingSeverity, category: FindingCategory, confidence: Double? = nil,
-                excerpt: String? = nil, anchored: Bool, status: FindingStatus = .pending, postError: String? = nil) {
-        self.id = id; self.file = file; self.line = line; self.title = title; self.comment = comment
+    public init(id: String, file: String, line: Int, startLine: Int? = nil, title: String, comment: String,
+                rationale: String, nextAction: String, severity: FindingSeverity, category: FindingCategory,
+                confidence: Double? = nil, excerpt: String? = nil, anchored: Bool,
+                status: FindingStatus = .pending, postError: String? = nil) {
+        self.id = id; self.file = file; self.line = line; self.startLine = startLine; self.title = title
+        self.comment = comment
         self.rationale = rationale; self.nextAction = nextAction; self.severity = severity; self.category = category
         self.confidence = confidence; self.excerpt = excerpt; self.anchored = anchored; self.status = status
         self.postError = postError
     }
 
     public var isPostable: Bool { anchored && (status == .accepted || status == .edited) }
-    public var locationLabel: String { "\(file):\(line)" }
+    public var locationLabel: String {
+        if let start = startLine, start < line { return "\(file):\(start)–\(line)" }
+        return "\(file):\(line)"
+    }
     public var heading: String { title.isEmpty ? comment : title }
 }
 
