@@ -25,6 +25,14 @@ struct DiagItem {
     var diag: Diagnostic
 }
 
+/// A view shown under one line of the document, pushing the text below it down.
+public struct EditorAnnotation {
+    /// Zero-based line index.
+    public let line: Int
+    public let view: NSView
+    public init(line: Int, view: NSView) { self.line = line; self.view = view }
+}
+
 public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDelegate {
     public weak var delegate: CodeEditorDelegate?
 
@@ -218,6 +226,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
 
     public override func layout() {
         super.layout()
+        if !annotations.isEmpty { layoutAnnotations() }
         let s = scrollView.contentSize
         editorTextView.minSize = NSSize(width: s.width, height: s.height)
         let f = editorTextView.frame.size
@@ -347,6 +356,44 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     public func setLineChanges(_ changes: [LineChange]) {
         gutter.changes = changes
         gutter.needsDisplay = true
+    }
+
+    private var annotations: [EditorAnnotation] = []
+
+    /// Shows `items` under their lines and reserves that space in the text layout, so the code below moves down.
+    /// Pass an empty array to clear them. The views must have a width constraint; their height comes from
+    /// `fittingSize`.
+    public func setAnnotations(_ items: [EditorAnnotation]) {
+        annotations.forEach { $0.view.removeFromSuperview() }
+        annotations = items
+        annotations.forEach { editorTextView.addSubview($0.view) }
+        layoutAnnotations()
+    }
+
+    /// Places every annotation under its line, applying the reserved space one at a time because each one moves the
+    /// lines below it.
+    func layoutAnnotations() {
+        guard let lm = editorTextView.layoutManager, let tc = editorTextView.textContainer else { return }
+        tc.exclusionPaths = []
+        guard !annotations.isEmpty, storage.length > 0 else { return }
+        let inset = editorTextView.textContainerOrigin
+        var paths: [NSBezierPath] = []
+        for item in annotations.sorted(by: { $0.line < $1.line }) {
+            let line = min(max(0, item.line), max(0, lineTable.lineCount - 1))
+            let start = min(lineTable.lineStart(line), max(0, storage.length - 1))
+            lm.ensureLayout(forCharacterRange: NSRange(location: start, length: 1))
+            let fragment = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: start), effectiveRange: nil)
+            let height = max(1, item.view.fittingSize.height)
+            let top = fragment.maxY + 4
+            paths.append(NSBezierPath(rect: NSRect(x: 0, y: top, width: tc.size.width, height: height + 8)))
+            tc.exclusionPaths = paths
+            item.view.frame = NSRect(x: inset.x + 8, y: top + 4 + inset.y, width: item.view.fittingSize.width,
+                                    height: height)
+        }
+        editorTextView.needsLayout = true
+        editorTextView.layoutSubtreeIfNeeded()
+        editorTextView.sizeToFit()
+        gutter?.needsDisplay = true
     }
 
     public func reveal(_ range: IDEmCore.TextRange, select: Bool) {

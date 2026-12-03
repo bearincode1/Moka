@@ -712,7 +712,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 r.onOpenFile = { [weak self] p, l in self?.openFile(p, line: l) }
                 r.onCheckoutInWorktree = { [weak self] branch, remoteRef in self?.checkoutReviewBranch(branch, remoteRef: remoteRef) }
                 r.onOpenReviewFile = { [weak self] path, line, base in self?.openReviewFile(path, line: line, baseSHA: base) }
-                r.onContextChanged = { [weak self] in self?.updateReviewBanner() }
+                r.onContextChanged = { [weak self] in
+                    self?.updateReviewBanner()
+                    self?.applyReviewAnnotations()
+                }
                 reviewPanel = r
             }
             return reviewPanel ?? NSView()

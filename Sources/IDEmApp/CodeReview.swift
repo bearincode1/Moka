@@ -1,5 +1,6 @@
 import AppKit
 import IDEmCore
+import IDEmEditor
 import IDEmGitUI
 import IDEmCodeReview
 
@@ -91,6 +92,32 @@ extension ProjectWindowController {
         }
     }
 
+    /// Shows the request's findings for the active file as cards under their lines in the editor, and clears them
+    /// everywhere else.
+    func applyReviewAnnotations() {
+        let doc = current?.activeDocument
+        let reviewing = codeReviewEnabled && isReviewWorktree(current.path) && doc?.reviewBaseSHA != nil
+        guard reviewing, let doc, let panel = reviewPanel else {
+            current?.documents.forEach { d in d.allEditors.forEach { $0.setAnnotations([]) } }
+            return
+        }
+        let worktree = canonicalPath(current.path)
+        let relative = doc.path.hasPrefix(worktree + "/") ? String(doc.path.dropFirst(worktree.count + 1)) : doc.path
+        let findings = panel.findings(forFile: relative).filter(\.anchored)
+        for editor in doc.allEditors {
+            let width = max(300, editor.bounds.width - 40)
+            let cards = findings.map { finding -> EditorAnnotation in
+                let card = ReviewInlineCardView(finding: finding, readOnly: panel.isStale, width: width)
+                card.onStatus = { [weak self] status in
+                    self?.reviewPanel?.setFindingStatus(finding.id, status, comment: nil)
+                }
+                card.onEdit = { [weak self] in self?.reviewPanel?.editFinding(finding) }
+                return EditorAnnotation(line: max(0, finding.line - 1), view: card)
+            }
+            editor.setAnnotations(cards)
+        }
+    }
+
     /// The side-by-side diff of the active review file against the request's merge base.
     func compareReviewFileWithBase() {
         guard let doc = current.activeDocument, let sha = doc.reviewBaseSHA else { return }
@@ -122,6 +149,7 @@ extension ProjectWindowController {
     /// Shows the banner while a review worktree is the active one.
     func updateReviewBanner() {
         guard reviewBannerHeight != nil else { return }
+        applyReviewAnnotations()
         let reviewing = Self.shouldShowReviewBanner(activeWorktree: current?.path, enabled: codeReviewEnabled,
                                                     projectID: project.id)
         reviewBanner.isHidden = !reviewing
@@ -129,6 +157,85 @@ extension ProjectWindowController {
         guard reviewing else { return }
         reviewBanner.update(title: reviewPanel?.reviewContextTitle ?? "Reviewing a request", subtitle: "")
     }
+}
+
+/// One AI finding shown under its line in the editor.
+@MainActor final class ReviewInlineCardView: NSView {
+    var onStatus: ((FindingStatus) -> Void)?
+    var onEdit: (() -> Void)?
+
+    init(finding: ReviewFinding, readOnly: Bool, width: CGFloat) {
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 10))
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = ReviewColors.severity(finding.severity).withAlphaComponent(0.55).cgColor
+
+        let severity = NSTextField(labelWithString: finding.severity.displayName.uppercased())
+        severity.font = .systemFont(ofSize: 9, weight: .bold)
+        severity.textColor = ReviewColors.severity(finding.severity)
+        let status = NSTextField(labelWithString: finding.status.displayName)
+        status.font = .systemFont(ofSize: 11)
+        status.textColor = .secondaryLabelColor
+        let header = NSStackView(views: [severity, status])
+        header.orientation = .horizontal
+        header.spacing = 8
+
+        let title = NSTextField(wrappingLabelWithString: finding.title)
+        title.font = .systemFont(ofSize: 12, weight: .semibold)
+        title.preferredMaxLayoutWidth = width - 24
+        title.isHidden = finding.title.isEmpty
+        let comment = NSTextField(wrappingLabelWithString: finding.comment)
+        comment.font = .systemFont(ofSize: 12)
+        comment.preferredMaxLayoutWidth = width - 24
+        let next = NSTextField(wrappingLabelWithString: finding.nextAction.isEmpty ? "" : "Next step: " + finding.nextAction)
+        next.font = .systemFont(ofSize: 11)
+        next.textColor = .secondaryLabelColor
+        next.preferredMaxLayoutWidth = width - 24
+        next.isHidden = finding.nextAction.isEmpty
+
+        let decided = finding.status == .posted
+        func button(_ text: String, _ action: Selector, enabled: Bool) -> NSButton {
+            let b = NSButton(title: text, target: self, action: action)
+            b.bezelStyle = .rounded
+            b.controlSize = .small
+            b.font = .systemFont(ofSize: 11)
+            b.isEnabled = !readOnly && !decided && enabled
+            return b
+        }
+        let buttons = NSStackView(views: [button("Accept", #selector(accept), enabled: finding.status != .accepted),
+                                          button("Edit…", #selector(edit), enabled: true),
+                                          button("Reject", #selector(reject), enabled: finding.status != .rejected)])
+        buttons.orientation = .horizontal
+        buttons.spacing = 6
+        let location = NSTextField(labelWithString: "\(finding.file):\(finding.line)")
+        location.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+        location.textColor = .tertiaryLabelColor
+        let footer = NSStackView(views: [buttons, location])
+        footer.orientation = .horizontal
+        footer.spacing = 10
+
+        let stack = NSStackView(views: [header, title, comment, next, footer])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 5
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            widthAnchor.constraint(equalToConstant: width),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func accept() { onStatus?(.accepted) }
+    @objc private func edit() { onEdit?() }
+    @objc private func reject() { onStatus?(.rejected) }
 }
 
 /// The strip above the editor while a review worktree is active.

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Severity of one finding. `unknown` covers anything the agent sends that IDEm does not recognise.
@@ -150,6 +151,39 @@ public struct ReviewFinding: Codable, Hashable, Identifiable, Sendable {
     public var isPostable: Bool { anchored && (status == .accepted || status == .edited) }
     public var locationLabel: String { "\(file):\(line)" }
     public var heading: String { title.isEmpty ? comment : title }
+}
+
+/// Colours shared by the review surfaces, so the tool window and the editor cards agree.
+public enum ReviewColors {
+    public static func severity(_ s: FindingSeverity) -> NSColor {
+        switch s {
+        case .critical, .high: return .systemRed
+        case .medium: return .systemOrange
+        case .low: return .systemYellow
+        case .info: return .secondaryLabelColor
+        case .unknown: return .tertiaryLabelColor
+        }
+    }
+
+    public static func readiness(_ r: ScorecardReadiness) -> NSColor {
+        switch r {
+        case .ready: return .systemGreen
+        case .waiting: return .systemYellow
+        case .needsAttention: return .systemOrange
+        case .needsChanges: return .systemRed
+        case .unavailable: return .secondaryLabelColor
+        }
+    }
+
+    public static func risk(_ value: Int) -> NSColor {
+        switch value {
+        case ..<13: return .systemGreen
+        case ..<38: return .systemYellow
+        case ..<63: return .systemOrange
+        case ..<88: return .systemRed
+        default: return .systemPurple
+        }
+    }
 }
 
 public struct ReviewSummary: Codable, Hashable, Sendable {

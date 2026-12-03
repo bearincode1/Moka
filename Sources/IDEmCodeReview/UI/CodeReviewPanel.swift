@@ -620,7 +620,12 @@ import IDEmReview
         stored = store.review(key: StoredReview.key(provider: be.provider.rawValue, number: sel.number))
     }
 
-    private var isStale: Bool {
+    /// The stored review's findings for one file of the request, by path relative to the worktree.
+    public func findings(forFile relativePath: String) -> [ReviewFinding] {
+        (stored?.findings ?? []).filter { $0.file == relativePath }
+    }
+
+    public var isStale: Bool {
         guard let stored else { return false }
         return stored.isStale(currentHead: currentHead)
     }
@@ -755,13 +760,14 @@ import IDEmReview
             self.reloadListUI()
             self.updateButtons()
             self.refreshReviewViews()
+            self.onContextChanged?()
         }
         reloadListUI()
         updateButtons()
         refreshReviewViews()
     }
 
-    private func setFindingStatus(_ id: String, _ status: FindingStatus, comment: String?) {
+    public func setFindingStatus(_ id: String, _ status: FindingStatus, comment: String?) {
         guard let stored else { return }
         try? store.update(key: stored.key) { review in
             guard let i = review.findings.firstIndex(where: { $0.id == id }) else { return }
@@ -770,10 +776,12 @@ import IDEmReview
             if let comment { review.findings[i].comment = comment }
         }
         self.stored = store.review(key: stored.key)
+        if let current = self.stored { storedByKey[current.key] = current }
         refreshReviewViews()
+        onContextChanged?()
     }
 
-    private func editFinding(_ finding: ReviewFinding) {
+    public func editFinding(_ finding: ReviewFinding) {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 140))
         let text = NSTextView(frame: scroll.bounds)
         text.isRichText = false
