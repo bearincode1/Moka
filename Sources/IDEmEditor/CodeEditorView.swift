@@ -358,6 +358,20 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         gutter.needsDisplay = true
     }
 
+    /// Zero-based line range covered by the current selection.
+    public var selectedLines: ClosedRange<Int> {
+        let range = editorTextView.selectedRange()
+        let start = lineTable.line(of: range.location)
+        let end = lineTable.line(of: max(range.location, range.location + max(0, range.length - 1)))
+        return start...max(start, end)
+    }
+
+    /// Set by surfaces that let the user comment on lines (code review). The gutter then shows a "+" on the caret
+    /// line, and clicking it reports that zero-based line.
+    public var onCommentRequested: ((Int) -> Void)? {
+        didSet { gutter?.needsDisplay = true }
+    }
+
     private var annotations: [EditorAnnotation] = []
 
     /// Shows `items` under their lines and reserves that space in the text layout, so the code below moves down.

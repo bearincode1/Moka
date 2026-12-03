@@ -38,10 +38,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var reviewBannerHeight: NSLayoutConstraint!
     /// The worktree to return to when leaving a review worktree.
     var reviewReturnPath: String?
-    /// The review diff shown in place of the editor; it is the default view of a review file.
-    var reviewDiffView: ReviewDiffView?
-    /// True while the review diff is the view of a review file; false shows the code editor instead.
-    var reviewCompareEnabled = true
+    /// The review view shown inside the editor area; it is the default view of a review file.
+    var reviewCodeView: ReviewCodeView?
+    /// How a review file is shown: the unified diff, the side-by-side diff, or the plain editor.
+    var reviewViewMode: ReviewViewMode = .unified
     let conversationReviewSplit = ThemedSplitView()
     let editorSplit = ThemedSplitView()
     let statusBar = StatusBar()
@@ -165,7 +165,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         reviewBanner.isHidden = true
         reviewBanner.onBack = { [weak self] in self?.leaveReviewWorktree() }
         reviewBanner.onNavigate = { [weak self] direction in self?.reviewPanel?.navigate(direction) }
-        reviewBanner.onCompare = { [weak self] in self?.toggleReviewCompare() }
+        reviewBanner.onMode = { [weak self] mode in
+            self?.reviewViewMode = mode
+            self?.syncReviewCompare()
+            self?.updateReviewBanner()
+        }
         workspace.addSubview(reviewBanner)
         reviewBannerHeight = reviewBanner.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
@@ -543,6 +547,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 return v
             })
         }
+        syncReviewCompare()
         let showSecond = !current.documents(inPane: 1).isEmpty
         if editorArea2.isHidden == showSecond {
             editorArea2.isHidden = !showSecond

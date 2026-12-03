@@ -4,6 +4,9 @@ import IDEmEditor
 import IDEmGitUI
 import IDEmCodeReview
 
+/// How a review file is shown.
+enum ReviewViewMode { case unified, sideBySide, editor }
+
 // MARK: - Code Review plugin (per-project integration)
 
 extension ProjectWindowController {
@@ -124,63 +127,44 @@ extension ProjectWindowController {
         }
     }
 
-    /// Switches between the review diff (the default view of a review file) and the code editor.
-    func toggleReviewCompare() {
-        reviewCompareEnabled.toggle()
-        syncReviewCompare()
-        updateReviewBanner()
-    }
-
-    /// Keeps the review diff in step with the active document while a review worktree is active, and shows the
-    /// editor again when it is not.
+    /// Keeps the review view in step with the active document while a review worktree is active, and shows the
+    /// editor itself when the review view is off or the active file is not a review file. The view sits inside the
+    /// editor area, so the tab strip stays usable.
     func syncReviewCompare() {
         let inReview = codeReviewEnabled && isReviewWorktree(current?.path ?? "")
-        guard inReview, reviewCompareEnabled, let doc = current?.activeDocument, doc.reviewBaseSHA != nil,
-              let panel = reviewPanel else {
-            dismissReviewCompare()
+        guard inReview, reviewViewMode != .editor, let doc = current?.activeDocument, doc.reviewBaseSHA != nil,
+              let panel = reviewPanel, panel.diffFile(for: relativePath(of: doc)) != nil else {
+            editorArea.setOverlay(nil)
+            editorArea2.setOverlay(nil)
             return
         }
-        let worktree = canonicalPath(current.path)
-        let relative = doc.path.hasPrefix(worktree + "/") ? String(doc.path.dropFirst(worktree.count + 1)) : doc.path
-        guard let file = panel.diffFile(for: relative) else { dismissReviewCompare(); return }
-        let view = reviewDiffView ?? makeReviewDiffView()
-        view.update(file: file, findings: panel.findings(forFile: relative), language: doc.language)
-        if view.superview == nil {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            workspace.addSubview(view)
-            NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: workspace.leadingAnchor),
-                view.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
-                view.topAnchor.constraint(equalTo: workspace.topAnchor),
-                view.bottomAnchor.constraint(equalTo: workspace.bottomAnchor),
-            ])
-        }
-        reviewDiffView = view
-        editorSplit.isHidden = true
+        let view = reviewCodeView ?? makeReviewCodeView()
+        view.update(head: doc.text, base: doc.reviewBaseContent ?? "",
+                    findings: panel.findings(forFile: relativePath(of: doc)),
+                    language: doc.language, settings: settings,
+                    mode: reviewViewMode == .sideBySide ? .sideBySide : .unified)
+        editorArea.setOverlay(view)
+        editorArea2.setOverlay(nil)
     }
 
-    private func makeReviewDiffView() -> ReviewDiffView {
-        let view = ReviewDiffView(frame: .zero)
+    /// The active document's path relative to its worktree.
+    private func relativePath(of doc: Document) -> String {
+        let worktree = canonicalPath(current.path)
+        return doc.path.hasPrefix(worktree + "/") ? String(doc.path.dropFirst(worktree.count + 1)) : doc.path
+    }
+
+    private func makeReviewCodeView() -> ReviewCodeView {
+        let view = ReviewCodeView(frame: .zero)
         view.onAddComment = { [weak self] start, end, body in
             guard let self, let doc = self.current.activeDocument else { return }
-            let worktree = canonicalPath(self.current.path)
-            let relative = doc.path.hasPrefix(worktree + "/")
-                ? String(doc.path.dropFirst(worktree.count + 1)) : doc.path
-            self.reviewPanel?.addManualComment(file: relative, startLine: start, endLine: end, body: body)
+            self.reviewPanel?.addManualComment(file: self.relativePath(of: doc), startLine: start, endLine: end,
+                                               body: body)
         }
         view.onStatus = { [weak self] id, status, comment in
             self?.reviewPanel?.setFindingStatus(id, status, comment: comment)
         }
         view.onEdit = { [weak self] finding in self?.reviewPanel?.editFinding(finding) }
         return view
-    }
-
-    /// Removes the review diff and shows the editor again.
-    func dismissReviewCompare() {
-        guard let view = reviewDiffView else { return }
-        view.removeFromSuperview()
-        reviewDiffView = nil
-        editorSplit.isHidden = false
     }
 
     /// Leaves the review worktree and returns to where the reviewer came from.
@@ -209,7 +193,7 @@ extension ProjectWindowController {
         guard reviewing else { return }
         reviewBanner.update(title: reviewPanel?.reviewContextTitle ?? "Reviewing a request",
                             subtitle: reviewPanel?.reviewContextSubtitle ?? "",
-                            comparing: reviewCompareEnabled)
+                            mode: reviewViewMode)
     }
 }
 
@@ -316,8 +300,8 @@ extension ProjectWindowController {
 @MainActor final class ReviewBannerView: ThemedView {
     var onBack: (() -> Void)?
     var onNavigate: ((ReviewNavigation) -> Void)?
-    var onCompare: (() -> Void)?
-    private let compareButton = NSButton(title: "Open in editor", target: nil, action: nil)
+    var onMode: ((ReviewViewMode) -> Void)?
+    private var modeButtons: [FlatButton] = []
 
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
@@ -343,17 +327,16 @@ extension ProjectWindowController {
         }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        compareButton.target = self
-        compareButton.action = #selector(compare)
-        compareButton.bezelStyle = .rounded
-        compareButton.controlSize = .small
-        compareButton.font = .systemFont(ofSize: 11)
+        for (index, text) in ["Unified", "Side by side", "Editor"].enumerated() {
+            let b = FlatButton(title: text, style: .secondary, target: self, action: #selector(modeTapped(_:)))
+            b.tag = index
+            modeButtons.append(b)
+        }
         let row = NSStackView(views: [title, subtitle, spacer,
                                       button("◀ Prev change", #selector(previousChange)),
                                       button("Next change ▶", #selector(nextChange)),
-                                      button("Next finding", #selector(nextFinding)),
-                                      compareButton,
-                                      button("Back", #selector(back))])
+                                      button("Next finding", #selector(nextFinding))]
+            + modeButtons + [button("Back", #selector(back))])
         row.orientation = .horizontal
         row.spacing = 6
         row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -366,15 +349,18 @@ extension ProjectWindowController {
         ])
     }
 
-    func update(title text: String, subtitle sub: String, comparing: Bool = false) {
+    func update(title text: String, subtitle sub: String, mode: ReviewViewMode) {
         title.stringValue = text
         subtitle.stringValue = sub
-        compareButton.title = comparing ? "Open in editor" : "Back to compare"
+        let active = mode == .unified ? 0 : (mode == .sideBySide ? 1 : 2)
+        for (index, b) in modeButtons.enumerated() { b.style = index == active ? .primary : .secondary }
     }
 
     @objc private func previousChange() { onNavigate?(.previousChange) }
     @objc private func nextChange() { onNavigate?(.nextChange) }
     @objc private func nextFinding() { onNavigate?(.nextFinding) }
-    @objc private func compare() { onCompare?() }
+    @objc private func modeTapped(_ sender: NSButton) {
+        onMode?([.unified, .sideBySide, .editor][max(0, min(2, sender.tag))])
+    }
     @objc private func back() { onBack?() }
 }
