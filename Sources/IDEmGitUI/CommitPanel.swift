@@ -82,8 +82,8 @@ final class ChangeCell: NSTableCellView {
     private let ctx: GitContext
     private let outline = CommitOutlineView()
     private let message = PlaceholderTextView()
-    private let amend = NSButton(checkboxWithTitle: "Amend", target: nil, action: nil)
-    private let signoff = NSButton(checkboxWithTitle: "Sign-off", target: nil, action: nil)
+    private let amend = FlatToggleButton(title: "Amend", target: nil, action: nil)
+    private let signoff = FlatToggleButton(title: "Sign-off", target: nil, action: nil)
     private let branchLabel = ThemedLabel("", size: 11, role: .secondary)
     private let emptyView = NSView()
     private var commitButton: FlatButton!
@@ -145,7 +145,7 @@ final class ChangeCell: NSTableCellView {
         outline.headerView = nil
         outline.dataSource = self
         outline.delegate = self
-        UI.themeTable(outline)
+        GitKit.themeTable(outline)
         outline.indentationPerLevel = 14
         outline.allowsMultipleSelection = true
         outline.target = self
@@ -154,7 +154,7 @@ final class ChangeCell: NSTableCellView {
         let menu = NSMenu()
         menu.delegate = self
         outline.menu = menu
-        let listScroll = UI.scroll(outline)
+        let listScroll = GitKit.scroll(outline)
 
         let title = ThemedLabel("No changes", size: 13, role: .secondary)
         let sub = ThemedLabel("All files are committed", size: 12, role: .secondary)
@@ -166,8 +166,8 @@ final class ChangeCell: NSTableCellView {
         emptyView.isHidden = true
 
         let tree = ThemedView()
-        UI.fill(listScroll, in: tree)
-        UI.fill(emptyView, in: tree)
+        GitKit.fill(listScroll, in: tree)
+        GitKit.fill(emptyView, in: tree)
 
         // Commit message + buttons
         message.isRichText = false
@@ -184,10 +184,10 @@ final class ChangeCell: NSTableCellView {
         message.minSize = NSSize(width: 0, height: 0)
         message.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         message.textContainer?.widthTracksTextView = true
-        let msgScroll = UI.scroll(message)
+        let msgScroll = GitKit.scroll(message)
         msgScroll.hasHorizontalScroller = false
         let box = BorderedBox()
-        UI.fill(msgScroll, in: box, insets: NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2))
+        GitKit.fill(msgScroll, in: box, insets: NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2))
 
         amend.target = self; amend.action = #selector(amendToggled)
         amend.controlSize = .regular; signoff.controlSize = .regular
@@ -254,7 +254,7 @@ final class ChangeCell: NSTableCellView {
         let t = ChromeTheme.current(for: self)
         for (b, on) in [(groupButton!, groupByDirectory), (monoButton!, monospaced)] {
             b.wantsLayer = true
-            b.layer?.cornerRadius = 5
+            b.layer?.cornerRadius = UI.Radius.small
             b.layer?.backgroundColor = on ? t.selected.cgColor : nil
         }
         groupButton.image = NSImage(systemSymbolName: groupByDirectory ? "folder.fill" : "folder", accessibilityDescription: "Group by Directory")?
@@ -264,8 +264,8 @@ final class ChangeCell: NSTableCellView {
     func applySettings() {
         let t = ChromeTheme.current(for: self)
         message.font = monospaced
-            ? (NSFont(name: ctx.settings.fontName, size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular))
-            : .systemFont(ofSize: 13)
+            ? (NSFont(name: ctx.settings.fontName, size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular))
+            : .systemFont(ofSize: UI.Font.base)
         message.textColor = t.text
         message.insertionPointColor = t.text
         message.needsDisplay = true
@@ -389,7 +389,7 @@ final class ChangeCell: NSTableCellView {
         (item as? CommitNode)?.children[index] ?? groups[index]
     }
     func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { !((item as? CommitNode)?.isFile ?? true) }
-    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { UI.rowView(o) }
+    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { GitKit.rowView(o) }
 
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? CommitNode else { return nil }
@@ -410,11 +410,11 @@ final class ChangeCell: NSTableCellView {
             cell.icon.isHidden = false
             cell.icon.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 12, weight: .regular).applying(.init(paletteColors: [t.secondaryText])))
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: t.text])
+            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base), .foregroundColor: t.text])
             cell.secondary.stringValue = Self.count(n)
         case .group:
             cell.icon.isHidden = true
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: t.text])
+            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: .medium), .foregroundColor: t.text])
             cell.secondary.stringValue = Self.count(n)
         }
         return cell

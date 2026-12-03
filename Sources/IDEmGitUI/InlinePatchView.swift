@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 
 /// Compact unified hunks for a file disclosure. Long patches scroll within the preview.
 @MainActor public final class InlinePatchView: NSScrollView {
@@ -17,8 +18,8 @@ import AppKit
             let start = max(end, h.oldStart - 2)
             if start > end { line("    ⋯", .tertiaryLabelColor) }
             for i in start..<h.oldStart { line("\(i + 1)    \(a[i])", .secondaryLabelColor) }
-            for i in h.oldStart..<(h.oldStart + h.oldCount) { line("\(i + 1)  − \(a[i])", .systemRed) }
-            for i in h.newStart..<(h.newStart + h.newCount) { line("\(i + 1)  + \(b[i])", .systemGreen) }
+            for i in h.oldStart..<(h.oldStart + h.oldCount) { line("\(i + 1)  − \(a[i])", UI.Status.danger) }
+            for i in h.newStart..<(h.newStart + h.newCount) { line("\(i + 1)  + \(b[i])", UI.Status.success) }
             end = h.oldStart + h.oldCount
         }
         if rows == 0 { line("No text differences", .secondaryLabelColor) }
@@ -31,7 +32,7 @@ import AppKit
         text.textStorage?.setAttributedString(patch)
         text.sizeToFit()
         documentView = text; hasVerticalScroller = true; hasHorizontalScroller = true; autohidesScrollers = true
-        drawsBackground = true; backgroundColor = .textBackgroundColor
+        drawsBackground = true; backgroundColor = UI.dynamic { $0.editor }
         heightAnchor.constraint(equalToConstant: min(320, CGFloat(rows) * ceil(font.ascender - font.descender + font.leading + 1) + 22)).isActive = true
     }
     public required init?(coder: NSCoder) { fatalError() }

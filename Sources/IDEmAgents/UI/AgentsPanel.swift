@@ -180,14 +180,14 @@ import IDEmGit
         emptyLabel.stringValue = "No agent sessions yet.\nClick + to start one."
         emptyLabel.alignment = .center
         emptyLabel.textColor = .secondaryLabelColor
-        emptyLabel.font = .systemFont(ofSize: 12)
+        emptyLabel.font = .systemFont(ofSize: UI.Font.body)
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
         leftPane.fill = { $0.panel }
         for v in [headerBox, filterBar, tableScroll, emptyLabel] as [NSView] { leftPane.addSubview(v) }
         NSLayoutConstraint.activate([
             headerBox.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), headerBox.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
-            headerBox.topAnchor.constraint(equalTo: leftPane.topAnchor), headerBox.heightAnchor.constraint(equalToConstant: 34),
+            headerBox.topAnchor.constraint(equalTo: leftPane.topAnchor), headerBox.heightAnchor.constraint(equalToConstant: UI.Control.header),
             titleLabel.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), titleLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             countsLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: plus.leadingAnchor, constant: -6),
@@ -534,9 +534,9 @@ import IDEmGit
             button.imagePosition = .imageLeading
             button.image = FileIcons.icon(for: file.path, size: 15)
             button.imageHugsTitle = true
-            button.font = .systemFont(ofSize: 13)
+            button.font = .systemFont(ofSize: UI.Font.base)
             button.cell?.lineBreakMode = .byTruncatingMiddle
-            button.attributedTitle = FileChangeStyle.attributed(path: (file.path as NSString).lastPathComponent, oldPath: nil, kind: file.change.kind, font: .systemFont(ofSize: 13))
+            button.attributedTitle = FileChangeStyle.attributed(path: (file.path as NSString).lastPathComponent, oldPath: nil, kind: file.change.kind, font: .systemFont(ofSize: UI.Font.base))
             button.toolTip = file.path
             return childCell(button, inset: 58)
         case .session(let r, let p):
@@ -562,7 +562,7 @@ import IDEmGit
 
     private func projectCell(_ name: String) -> NSView {
         let badge = NSTextField(labelWithString: String(name.prefix(2)).uppercased())
-        badge.font = .systemFont(ofSize: 10, weight: .bold); badge.textColor = .white; badge.alignment = .center
+        badge.font = .systemFont(ofSize: UI.Font.caption, weight: .bold); badge.textColor = .white; badge.alignment = .center
         badge.wantsLayer = true
         badge.translatesAutoresizingMaskIntoConstraints = false
         let chip = AccentChip(); chip.translatesAutoresizingMaskIntoConstraints = false
@@ -573,7 +573,7 @@ import IDEmGit
         v.addSubview(chip); v.addSubview(label)
         NSLayoutConstraint.activate([
             chip.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 16), chip.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            chip.widthAnchor.constraint(equalToConstant: 22), chip.heightAnchor.constraint(equalToConstant: 22),
+            chip.widthAnchor.constraint(equalToConstant: 22), chip.heightAnchor.constraint(equalToConstant: UI.Control.small),
             badge.centerXAnchor.constraint(equalTo: chip.centerXAnchor), badge.centerYAnchor.constraint(equalTo: chip.centerYAnchor),
             label.leadingAnchor.constraint(equalTo: chip.trailingAnchor, constant: 8), label.centerYAnchor.constraint(equalTo: v.centerYAnchor),
             label.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
@@ -587,8 +587,8 @@ import IDEmGit
         icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
         icon.translatesAutoresizingMaskIntoConstraints = false
         let l = oneLineLabel(size: 13)
-        let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: TX.text])
-        s.append(NSAttributedString(string: "   \(count) session\(count == 1 ? "" : "s")", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.dim]))
+        let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base), .foregroundColor: TX.text])
+        s.append(NSAttributedString(string: "   \(count) session\(count == 1 ? "" : "s")", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.dim]))
         l.attributedStringValue = s
         let v = NSView()
         v.addSubview(icon); v.addSubview(l)

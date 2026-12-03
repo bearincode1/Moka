@@ -12,7 +12,7 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
     private let panel: NSPanel
     private let table = NSTableView()
     private let search = NSSearchField()
-    private let allBox = NSButton(checkboxWithTitle: "All schemas", target: nil, action: nil)
+    private let allBox = FlatToggleButton(title: "All schemas", target: nil, action: nil)
     private let countLabel = NSTextField(labelWithString: "")
     /// Controls only hold weak references to their target/delegate: keep the sheet alive while it's on screen.
     private static var presented: [SchemaFilterSheet] = []
@@ -50,9 +50,9 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         panel.contentView = root
 
         let heading = NSTextField(labelWithString: title)
-        heading.font = .systemFont(ofSize: 15, weight: .semibold)
+        heading.font = .systemFont(ofSize: UI.Font.title, weight: .semibold)
         let hint = NSTextField(wrappingLabelWithString: "Only the checked schemas are shown in the database tree. With “All schemas”, new schemas appear automatically.")
-        hint.font = .systemFont(ofSize: 12)
+        hint.font = .systemFont(ofSize: UI.Font.body)
         hint.textColor = .secondaryLabelColor
 
         allBox.target = self
@@ -78,11 +78,11 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         let box = ThemedView()
         box.fill = { $0.editor }
         box.wantsLayer = true
-        box.layer?.cornerRadius = 6
+        box.layer?.cornerRadius = UI.Radius.medium
         box.layer?.borderWidth = 1
         box.layer?.borderColor = NSColor.separatorColor.cgColor
 
-        countLabel.font = .systemFont(ofSize: 12)
+        countLabel.font = .systemFont(ofSize: UI.Font.body)
         countLabel.textColor = .secondaryLabelColor
         let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
         cancel.keyEquivalent = "\u{1b}"
@@ -176,7 +176,7 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         let b = (tableView.makeView(withIdentifier: id, owner: nil) as? NSButton) ?? {
             let b = NSButton(checkboxWithTitle: "", target: nil, action: nil)
             b.identifier = id
-            b.font = .systemFont(ofSize: 13)
+            b.font = .systemFont(ofSize: UI.Font.base)
             b.lineBreakMode = .byTruncatingTail
             return b
         }()

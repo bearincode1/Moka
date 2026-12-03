@@ -15,7 +15,7 @@ import IDEmCore
         super.init(frame: frame)
         details.orientation = .vertical; details.alignment = .leading; details.spacing = 12
         func heading(_ title: String) -> NSTextField {
-            let label = NSTextField(labelWithString: title); label.font = .systemFont(ofSize: 12, weight: .semibold); label.textColor = .secondaryLabelColor; return label
+            let label = NSTextField(labelWithString: title); label.font = .systemFont(ofSize: UI.Font.body, weight: .semibold); label.textColor = .secondaryLabelColor; return label
         }
         details.addArrangedSubview(heading("Environment"))
         for (symbol, text) in [("desktopcomputer", NSTextField(labelWithString: "This computer")), ("folder", folder), ("arrow.triangle.branch", branch), ("sparkles", provider)] {

@@ -1,4 +1,5 @@
 import AppKit
+import IDEmCore
 
 /// Maps F7/F8/F9/Shift-F8 to session actions. Returns true when the event was consumed.
 public struct DebugKeyCommands {
@@ -44,8 +45,8 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     private let intoButton = NSButton()
     private let outButton = NSButton()
     private let stopButton = NSButton()
-    private let firstLineCheck = NSButton(checkboxWithTitle: "Break at first line", target: nil, action: nil)
-    private let mappingsButton = NSButton(title: "Path Mappings…", target: nil, action: nil)
+    private let firstLineCheck = FlatToggleButton(title: "Break at first line", target: nil, action: nil)
+    private let mappingsButton = FlatButton(title: "Path Mappings…", style: .secondary, size: .small, target: nil, action: nil)
     private let helpButton = NSButton()
     private let statusLabel = NSTextField(labelWithString: "Not listening")
 
@@ -81,7 +82,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
         if b.image == nil { b.title = fallback }
         b.toolTip = tip
-        b.bezelStyle = .texturedRounded
+        b.isBordered = false
         b.target = self; b.action = action
         b.imagePosition = .imageOnly
     }
@@ -109,7 +110,6 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         firstLineCheck.target = self; firstLineCheck.action = #selector(firstLineChanged)
         firstLineCheck.state = session.breakOnFirstLine ? .on : .off
         mappingsButton.target = self; mappingsButton.action = #selector(openMappings)
-        mappingsButton.bezelStyle = .texturedRounded
         helpButton.bezelStyle = .helpButton; helpButton.title = ""
         helpButton.target = self; helpButton.action = #selector(showHelp(_:))
         helpButton.toolTip = "How to configure Xdebug"
@@ -152,8 +152,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         evalField.target = self; evalField.action = #selector(runEval)
         watchField.placeholderString = "Add watch (Enter)"
         watchField.target = self; watchField.action = #selector(addWatch)
-        let removeWatch = NSButton(title: "−", target: self, action: #selector(removeSelectedWatch))
-        removeWatch.bezelStyle = .texturedRounded; removeWatch.toolTip = "Remove watch"
+        let removeWatch = ToolbarIconButton(symbol: "minus", tip: "Remove watch", target: self, action: #selector(removeSelectedWatch))
         let watchRow = NSStackView(views: [watchField, removeWatch]); watchRow.spacing = 4
         watchTable.addTableColumn(column("expr", "Watch", width: 110))
         watchTable.addTableColumn(column("result", "Value", width: 140))

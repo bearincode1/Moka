@@ -187,7 +187,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             let n = m.changeCount
             noteLabel.stringValue = n == 0 ? "Editable: \(m.table.qualifiedName) · key (\(m.table.keyColumns.joined(separator: ", ")))"
                 : "\(n) pending change\(n == 1 ? "" : "s")"
-            noteLabel.textColor = n == 0 ? DBChrome.secondary : .systemBlue
+            noteLabel.textColor = n == 0 ? DBChrome.secondary : UI.Status.info
             submitButton.isEnabled = n > 0 && !submitting
             revertButton.isEnabled = n > 0 && !submitting
             previewButton.isEnabled = n > 0
@@ -224,20 +224,20 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         case .modified:
             cell.stringValue = text
             cell.font = NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .bold)
-            cell.textColor = .systemBlue
+            cell.textColor = UI.Status.info
             cell.drawsBackground = true
-            cell.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.10)
+            cell.backgroundColor = UI.Status.info.withAlphaComponent(0.10)
         case .added:
             cell.stringValue = text
             cell.font = font
-            cell.textColor = dim ? NSColor.systemGreen.withAlphaComponent(0.6) : .systemGreen
+            cell.textColor = dim ? UI.Status.success.withAlphaComponent(0.6) : UI.Status.success
             cell.drawsBackground = true
-            cell.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.12)
+            cell.backgroundColor = UI.Status.success.withAlphaComponent(0.12)
         case .deleted:
             cell.attributedStringValue = NSAttributedString(string: text, attributes: [
-                .font: font, .foregroundColor: NSColor.systemRed, .strikethroughStyle: NSUnderlineStyle.single.rawValue])
+                .font: font, .foregroundColor: UI.Status.danger, .strikethroughStyle: NSUnderlineStyle.single.rawValue])
             cell.drawsBackground = true
-            cell.backgroundColor = NSColor.systemRed.withAlphaComponent(0.12)
+            cell.backgroundColor = UI.Status.danger.withAlphaComponent(0.12)
         }
     }
 
@@ -375,7 +375,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         guard let field = table.view(atColumn: tableCol, row: row, makeIfNecessary: true) as? NSTextField else { return }
         field.isEditable = true
         field.drawsBackground = true
-        field.backgroundColor = .textBackgroundColor
+        field.backgroundColor = UI.dynamic { $0.editor }
         field.textColor = .labelColor
         field.font = font
         field.stringValue = raw
@@ -400,9 +400,9 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         sv.autoresizingMask = [.width, .height]
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 260))
         container.addSubview(sv)
-        let apply = NSButton(title: "Apply", target: nil, action: nil)
-        apply.bezelStyle = .rounded
-        apply.frame = NSRect(x: 380, y: 2, width: 76, height: 26)
+        let apply = FlatButton(title: "Apply", style: .primary, size: .small, target: nil, action: nil)
+        apply.translatesAutoresizingMaskIntoConstraints = true
+        apply.frame = NSRect(x: 380, y: 2, width: 76, height: UI.Control.small)
         apply.autoresizingMask = [.minXMargin]
         container.addSubview(apply)
         let vc = NSViewController(); vc.view = container

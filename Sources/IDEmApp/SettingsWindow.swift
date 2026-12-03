@@ -57,17 +57,62 @@ final class SettingsModel: ObservableObject {
     }
 }
 
-struct SettingsView: View {
-    @ObservedObject var model: SettingsModel
+/// Theme tokens for SwiftUI (follows light/dark through `colorScheme`).
+enum SettingsStyle {
+    static func chrome(_ scheme: ColorScheme) -> ChromeTheme { ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
+    static func color(_ pick: (ChromeTheme) -> NSColor, _ scheme: ColorScheme) -> Color { Color(nsColor: pick(chrome(scheme))) }
+}
+
+/// Flat text tabs with an accent underline, matching `FlatTabBar` in the IDE chrome.
+struct SettingsTabBar: View {
+    let titles: [String]
+    @Binding var selection: Int
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        TabView {
-            editorTab.tabItem { Label("Editor", systemImage: "textformat") }
-            pluginsTab.tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
-            serversTab.tabItem { Label("Language Servers", systemImage: "server.rack") }
-            AgentsSettingsView(model: model).tabItem { Label("Agents", systemImage: "sparkles") }
+        HStack(spacing: UI.Space.xs) {
+            ForEach(titles.indices, id: \.self) { i in
+                Button { selection = i } label: {
+                    Text(titles[i])
+                        .font(.system(size: UI.Font.base, weight: i == selection ? .semibold : .regular))
+                        .foregroundColor(SettingsStyle.color(i == selection ? \.text : \.secondaryText, scheme))
+                        .padding(.horizontal, UI.Space.m)
+                        .frame(height: UI.Control.header)
+                        .overlay(alignment: .bottom) {
+                            if i == selection { SettingsStyle.color(\.accent, scheme).frame(height: 2).padding(.horizontal, UI.Space.xs) }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
         }
-        .padding(16)
+        .padding(.horizontal, UI.Space.s)
+        .background(SettingsStyle.color(\.panel, scheme))
+        .overlay(alignment: .bottom) { SettingsStyle.color(\.border, scheme).frame(height: 1) }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: SettingsModel
+    @State private var tab = 0
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsTabBar(titles: ["Editor", "Plugins", "Language Servers", "Agents"], selection: $tab)
+            Group {
+                switch tab {
+                case 0: editorTab
+                case 1: pluginsTab.padding(UI.Space.l)
+                case 2: serversTab
+                default: AgentsSettingsView(model: model)
+                }
+            }
+            .font(.system(size: UI.Font.base))
+            .scrollContentBackground(.hidden)
+            .background(SettingsStyle.color(\.editor, scheme))
+        }
         .frame(width: 620, height: 520)
         .onAppear { model.refreshInstalled() }
     }
@@ -100,13 +145,13 @@ struct SettingsView: View {
             List(PluginID.allCases) { p in
                 Toggle(isOn: model.binding(p)) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(p.title).font(.system(size: 13, weight: .medium))
+                        Text(p.title).font(.system(size: UI.Font.base, weight: .medium))
                         Text(p.summary).font(.caption).foregroundStyle(.secondary)
                         Text("Cost: \(p.cost)").font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
                 .toggleStyle(.switch)
-                .padding(.vertical, 3)
+                .padding(.vertical, UI.Space.xs)
             }
         }
     }
@@ -239,7 +284,7 @@ struct AgentsSettingsView: View {
     private func profileEditor(_ p: AgentProfile) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             TextField("Name", text: Binding(get: { p.name }, set: { v in model.updateProfile(p.id) { $0.name = v } }))
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: UI.Font.base, weight: .semibold))
             TextField("Command", text: Binding(get: { p.command }, set: { v in model.updateProfile(p.id) { $0.command = v } }))
                 .font(.system(.body, design: .monospaced))
             LinesEditor(title: "Arguments (one per line)", initial: ProfileText.formatArgs(p.args)) { v in

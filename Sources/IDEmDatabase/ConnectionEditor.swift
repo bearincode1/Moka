@@ -178,9 +178,9 @@ struct ConnectionEditorForm: View {
             if let r = model.testResult {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: model.testOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                        .foregroundColor(model.testOK ? Color(nsColor: ChromeTheme.hex(0x4CAF50)) : Color(nsColor: .systemRed))
+                        .foregroundColor(model.testOK ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.danger))
                     Text(r).font(.system(size: 12))
-                        .foregroundColor(model.testOK ? Color(nsColor: ChromeTheme.hex(0x4CAF50)) : Color(nsColor: .systemRed))
+                        .foregroundColor(model.testOK ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.danger))
                         .lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 }
             }

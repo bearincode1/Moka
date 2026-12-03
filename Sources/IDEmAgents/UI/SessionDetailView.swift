@@ -23,8 +23,10 @@ import IDEmCore
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
-        placeholder.draw(at: NSPoint(x: textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0), y: textContainerInset.height),
-                         withAttributes: [.font: font ?? .systemFont(ofSize: 14), .foregroundColor: TX.secondary])
+        let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
+        let x = textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0)
+        placeholder.draw(in: NSRect(x: x, y: textContainerInset.height, width: max(0, bounds.width - x - textContainerInset.width), height: 20),
+                         withAttributes: [.font: font ?? UI.Font.base(), .foregroundColor: TX.secondary, .paragraphStyle: p])
     }
     override func didChangeText() { super.didChangeText(); needsDisplay = true }
 }
@@ -35,7 +37,7 @@ import IDEmCore
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = UI.Radius.large
         translatesAutoresizingMaskIntoConstraints = false
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -58,7 +60,7 @@ import IDEmCore
         image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: "Send")?.withSymbolConfiguration(.init(pointSize: 12, weight: .bold))
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: 28).isActive = true
-        heightAnchor.constraint(equalToConstant: 28).isActive = true
+        heightAnchor.constraint(equalToConstant: UI.Control.regular).isActive = true
         toolTip = "Send (Enter)"
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -82,15 +84,15 @@ import IDEmCore
     var onResumeExternal: ((ExternalSession) -> Void)?
     var onContinueExternal: ((ExternalSession) -> Void)?
     private(set) var externalSession: ExternalSession?
-    private let resumeButton = FlatButton(title: "Resume in Terminal", style: .secondary, target: nil, action: nil)
-    private let continueButton = FlatButton(title: "Continue in IDEm", style: .primary, target: nil, action: nil)
+    private let resumeButton = FlatButton(title: "Resume in Terminal", style: .secondary, size: .small, target: nil, action: nil)
+    private let continueButton = FlatButton(title: "Continue in IDEm", style: .primary, size: .small, target: nil, action: nil)
 
     private let manager: SessionManager
     private let settings: AppSettings
-    private let titleLabel = oneLineLabel(size: 14, weight: .semibold)
-    private let subtitleLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
-    private let reviewButton = FlatButton(title: "Review Changes", style: .secondary, target: nil, action: nil)
-    private let finishButton = FlatButton(title: "Finish…", style: .primary, target: nil, action: nil)
+    private let titleLabel = oneLineLabel(size: UI.Font.title, weight: .semibold)  // the title lives in the tab / window title; kept for state
+    private let subtitleLabel = oneLineLabel(size: UI.Font.body, color: TX.secondary)
+    private let reviewButton = FlatButton(title: "All Changes", style: .secondary, size: .small, target: nil, action: nil)
+    private let finishButton = FlatButton(title: "Finish…", style: .primary, size: .small, target: nil, action: nil)
     private let worktreeButton: ToolbarIconButton
     private let stopButton: ToolbarIconButton
     private let windowButton: ToolbarIconButton
@@ -107,8 +109,8 @@ import IDEmCore
     private let attachmentLabel = oneLineLabel(size: 12, color: TX.secondary)
     private var attachments: [(name: String, block: ContentBlock)] = []
     private let chips = NSStackView()
-    private let modelChip = NSButton(title: "", target: nil, action: nil)
-    private let modeButton = NSButton(title: "Mode", target: nil, action: nil)
+    private let modelChip = FlatChipButton()
+    private let modeButton = FlatChipButton(title: "Mode")
     private var modeNames: [String] = []
     private var modeIndex = 0
     private let sendButton = SendButton()
@@ -144,40 +146,41 @@ import IDEmCore
         finishButton.target = self; finishButton.action = #selector(finish)
         for b in [worktreeButton, stopButton, windowButton] { b.target = self }
         worktreeButton.action = #selector(openWorktree); stopButton.action = #selector(stop); windowButton.action = #selector(openWindow)
-        let titles = NSStackView(views: [titleLabel, subtitleLabel])
-        titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 1
+        titleLabel.isHidden = true
+        let titles = NSStackView(views: [subtitleLabel])
+        titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 0
         titles.translatesAutoresizingMaskIntoConstraints = false
         titles.setContentHuggingPriority(.init(100), for: .horizontal)
         titles.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         // One compact strip: [title / subtitle ... Review Finish | folder stop window], all controls 28pt tall.
         let divider = ThemedView(); self.divider = divider; divider.fill = { $0.selected }; divider.translatesAutoresizingMaskIntoConstraints = false
         divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        divider.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        divider.heightAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
         resumeButton.target = self; resumeButton.action = #selector(resumeTapped); resumeButton.isHidden = true
         continueButton.target = self; continueButton.action = #selector(continueTapped); continueButton.isHidden = true
         let controls = NSStackView(views: [continueButton, resumeButton, reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton])
-        controls.orientation = .horizontal; controls.spacing = 4; controls.alignment = .centerY
-        controls.setCustomSpacing(6, after: reviewButton); controls.setCustomSpacing(8, after: finishButton); controls.setCustomSpacing(8, after: divider)
+        controls.orientation = .horizontal; controls.spacing = UI.Space.xs; controls.alignment = .centerY
+        controls.setCustomSpacing(UI.Space.s, after: finishButton); controls.setCustomSpacing(UI.Space.s, after: divider)
         controls.translatesAutoresizingMaskIntoConstraints = false
         controls.setContentHuggingPriority(.required, for: .horizontal)
         controls.setContentCompressionResistancePriority(.init(900), for: .horizontal)
         let strip = NSStackView(views: [titles, controls])
-        strip.orientation = .horizontal; strip.spacing = 12; strip.alignment = .centerY
+        strip.orientation = .horizontal; strip.spacing = UI.Space.m; strip.alignment = .centerY
         strip.translatesAutoresizingMaskIntoConstraints = false
         headerBox.addSubview(strip)
         titleLabel.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         NSLayoutConstraint.activate([
-            strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -10),
-            strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 8), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -8),
+            strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: UI.Space.m), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -UI.Space.s),
+            strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: UI.Space.xs), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -UI.Space.xs),
         ])
 
-        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: 13), codeFont: .monospacedSystemFont(ofSize: 12, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
+        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
         transcriptView.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(transcriptView)
 
         composer.delegate = self
         composer.isRichText = false
-        composer.font = .systemFont(ofSize: 14)
+        composer.font = UI.Font.base()
         composer.textColor = TX.text
         composer.drawsBackground = false
         composer.isAutomaticQuoteSubstitutionEnabled = false
@@ -293,7 +296,7 @@ import IDEmCore
                 for u in users.suffix(n) { queued.insert(u.id) }
             }
         }
-        return TranscriptContext(font: .systemFont(ofSize: 14), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
+        return TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
                                  queuedUserIDs: queued,
                                  onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
                                  onAnswer: { [weak self] pid, opt in
@@ -352,9 +355,11 @@ import IDEmCore
         let agent = manager.profile(rec.profileID)?.name ?? rec.profileID
         subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status)) · \(rec.branch)"
         if let d = rec.diffStat, d.added + d.removed > 0 {
-            reviewButton.title = "Review Changes (\(SessionFormat.diffText(d)))"
+            reviewButton.title = "All Changes"
+            reviewButton.toolTip = "Review changes (\(SessionFormat.diffText(d)))"
         } else {
-            reviewButton.title = "Review Changes"
+            reviewButton.title = "All Changes"
+            reviewButton.toolTip = "Review changes"
         }
         reviewButton.invalidateIntrinsicContentSize()
         reviewButton.needsDisplay = true
@@ -405,7 +410,7 @@ import IDEmCore
             let att = NSTextAttachment(); att.image = img.tinted(TX.secondary)
             s.append(NSAttributedString(attachment: att)); s.append(NSAttributedString(string: " "))
         }
-        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.secondary]))
+        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary]))
         b.attributedTitle = s
         b.invalidateIntrinsicContentSize()
         b.needsDisplay = true

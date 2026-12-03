@@ -90,7 +90,7 @@ import IDEmCore
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
-            layer?.cornerRadius = 7
+            layer?.cornerRadius = UI.Radius.medium
             translatesAutoresizingMaskIntoConstraints = false
             icon.translatesAutoresizingMaskIntoConstraints = false
             icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
@@ -104,7 +104,7 @@ import IDEmCore
             label.setContentCompressionResistancePriority(.init(300), for: .horizontal)
             for v in [icon, label, close, spinner] as [NSView] { addSubview(v) }
             NSLayoutConstraint.activate([
-                heightAnchor.constraint(equalToConstant: 30),
+                heightAnchor.constraint(equalToConstant: UI.Control.regular),
                 icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), icon.centerYAnchor.constraint(equalTo: centerYAnchor),
                 icon.widthAnchor.constraint(equalToConstant: 16), icon.heightAnchor.constraint(equalToConstant: 16),
                 label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6), label.centerYAnchor.constraint(equalTo: centerYAnchor),

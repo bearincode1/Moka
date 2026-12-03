@@ -62,7 +62,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        header.font = .systemFont(ofSize: 13, weight: .semibold)
+        header.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
         header.textColor = .labelColor
         header.lineBreakMode = .byTruncatingMiddle
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -229,7 +229,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             let iv = NSImageView()
             let tf = NSTextField(labelWithString: "")
             tf.lineBreakMode = .byTruncatingTail
-            tf.font = .systemFont(ofSize: 13)
+            tf.font = .systemFont(ofSize: UI.Font.base)
             iv.translatesAutoresizingMaskIntoConstraints = false
             tf.translatesAutoresizingMaskIntoConstraints = false
             c.addSubview(iv); c.addSubview(tf)
@@ -247,10 +247,10 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         cell.textField?.stringValue = node.name
         cell.imageView?.image = icon(for: node)
         switch gitStatuses[node.path] {
-        case "M": cell.textField?.textColor = .systemBlue
-        case "A", "?": cell.textField?.textColor = .systemGreen
-        case "D": cell.textField?.textColor = .systemRed
-        case "C": cell.textField?.textColor = .systemOrange
+        case "M": cell.textField?.textColor = UI.Status.info
+        case "A", "?": cell.textField?.textColor = UI.Status.success
+        case "D": cell.textField?.textColor = UI.Status.danger
+        case "C": cell.textField?.textColor = UI.Status.warning
         default: cell.textField?.textColor = node.name.hasPrefix(".") ? .secondaryLabelColor : .labelColor
         }
         return cell
@@ -261,16 +261,16 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         if let i = iconCache[key] { return i }
         let symbol: String
         var tint: NSColor = .secondaryLabelColor
-        if node.isDirectory { symbol = "folder.fill"; tint = .systemBlue.withAlphaComponent(0.75) } else {
+        if node.isDirectory { symbol = "folder.fill"; tint = UI.Status.info.withAlphaComponent(0.75) } else {
             switch Language.detect(path: node.path) {
             case .php: symbol = "p.square.fill"; tint = .systemIndigo
-            case .blade, .twig, .html: symbol = "chevron.left.forwardslash.chevron.right"; tint = .systemOrange
+            case .blade, .twig, .html: symbol = "chevron.left.forwardslash.chevron.right"; tint = UI.Status.warning
             case .javascript: symbol = "j.square.fill"; tint = .systemYellow
-            case .typescript: symbol = "t.square.fill"; tint = .systemBlue
+            case .typescript: symbol = "t.square.fill"; tint = UI.Status.info
             case .python: symbol = "p.circle.fill"; tint = .systemTeal
-            case .swift: symbol = "swift"; tint = .systemOrange
+            case .swift: symbol = "swift"; tint = UI.Status.warning
             case .css: symbol = "number.square.fill"; tint = .systemPurple
-            case .json, .yaml, .xml: symbol = "curlybraces.square"; tint = .systemGray
+            case .json, .yaml, .xml: symbol = "curlybraces.square"; tint = UI.Status.neutral
             case .markdown: symbol = "text.alignleft"
             case .shell: symbol = "terminal"
             case .sql: symbol = "cylinder"

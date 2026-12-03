@@ -69,7 +69,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let palette = PaletteController()
     let worktreeButton = NSButton(title: "", target: nil, action: nil)
     let projectButton = NSButton(title: "", target: nil, action: nil)
-    let runConfigPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let runConfigPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
 
     // Background machinery
     var watcher: FileWatcher?
@@ -259,7 +259,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         switch id.rawValue {
         case "project":
             projectButton.title = project.name
-            projectButton.font = .systemFont(ofSize: 13, weight: .semibold)
+            projectButton.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
             projectButton.image = Self.projectBadge(project.name)
             projectButton.imagePosition = .imageLeading
             projectButton.isBordered = false
@@ -269,7 +269,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             item.view = projectButton
         case "vcs":
             worktreeButton.isBordered = false
-            worktreeButton.font = .systemFont(ofSize: 13)
+            worktreeButton.font = .systemFont(ofSize: UI.Font.base)
             worktreeButton.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)
             worktreeButton.imagePosition = .imageLeading
             worktreeButton.target = self
@@ -280,7 +280,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             runConfigPopup.removeAllItems()
             runConfigPopup.addItems(withTitles: ["Current File", "Test at Cursor", "Tests in File", "All Tests"])
             runConfigPopup.isBordered = false
-            runConfigPopup.font = .systemFont(ofSize: 13)
+            runConfigPopup.font = .systemFont(ofSize: UI.Font.base)
             runConfigPopup.toolTip = "Run configuration"
             item.view = runConfigPopup
         case "run": item.view = toolbarButton("play.fill", "Run (⌃R)", #selector(runSelectedConfiguration(_:)), tint: ChromeTheme.hex(0x5FB865))
@@ -301,9 +301,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let color = ChromeTheme.hex(palette[h % palette.count])
         return NSImage(size: NSSize(width: 20, height: 20), flipped: false) { r in
             color.setFill()
-            NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
+            NSBezierPath(roundedRect: r, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
             let s = NSAttributedString(string: letters.isEmpty ? "P" : letters, attributes: [
-                .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: NSColor.white])
+                .font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .bold), .foregroundColor: NSColor.white])
             let sz = s.size()
             s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2))
             return true
@@ -919,10 +919,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             statusBar.problems.stringValue = errors + warnings == 0 ? "" : "⛔ \(errors)  ⚠︎ \(warnings)"
             let st = current.lsp.status(for: d.language)
             switch st {
-            case .running: statusBar.server.title = "● \(serverName(for: d.language))"; statusBar.server.contentTintColor = .systemGreen
+            case .running: statusBar.server.title = "● \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.Status.success
             case .starting: statusBar.server.title = "◌ \(serverName(for: d.language))"; statusBar.server.contentTintColor = .secondaryLabelColor
-            case .notInstalled: statusBar.server.title = "⚠︎ \(serverName(for: d.language)) not installed"; statusBar.server.contentTintColor = .systemOrange
-            case .failed: statusBar.server.title = "✕ \(serverName(for: d.language))"; statusBar.server.contentTintColor = .systemRed
+            case .notInstalled: statusBar.server.title = "⚠︎ \(serverName(for: d.language)) not installed"; statusBar.server.contentTintColor = UI.Status.warning
+            case .failed: statusBar.server.title = "✕ \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.Status.danger
             case .stopped: statusBar.server.title = ""
             }
             statusBar.server.isHidden = statusBar.server.title.isEmpty
