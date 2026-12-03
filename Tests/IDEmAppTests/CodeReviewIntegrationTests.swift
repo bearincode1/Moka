@@ -44,6 +44,16 @@ final class CodeReviewIntegrationTests: XCTestCase {
         XCTAssertFalse(ProjectWindowController.isReviewWorktree("/Users/me/project/src/a.php", projectID: id))
     }
 
+    func testBannerIsHiddenUntilAReviewWorktreeIsActive() {
+        let id = UUID()
+        let root = ReviewEngine.defaultWorktreeRoot.appendingPathComponent(id.uuidString, isDirectory: true).path
+        XCTAssertFalse(ProjectWindowController.shouldShowReviewBanner(activeWorktree: nil, enabled: true, projectID: id))
+        XCTAssertFalse(ProjectWindowController.shouldShowReviewBanner(activeWorktree: "", enabled: true, projectID: id))
+        XCTAssertFalse(ProjectWindowController.shouldShowReviewBanner(activeWorktree: "/Users/me/project", enabled: true, projectID: id))
+        XCTAssertFalse(ProjectWindowController.shouldShowReviewBanner(activeWorktree: root + "/pr-1-abcdef12", enabled: false, projectID: id))
+        XCTAssertTrue(ProjectWindowController.shouldShowReviewBanner(activeWorktree: root + "/pr-1-abcdef12", enabled: true, projectID: id))
+    }
+
     func testReviewAgentDefaultsToTheDefaultAgentProfile() throws {
         var s = AppSettings()
         XCTAssertNil(s.reviewAgentProfileID)

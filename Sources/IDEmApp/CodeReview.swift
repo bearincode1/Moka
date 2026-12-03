@@ -44,7 +44,7 @@ extension ProjectWindowController {
         if !codeReviewEnabled {
             reviewPanel?.cancelReview()
             reviewPanel?.closeReviewWorkspace()
-            if leftTool == .review { showTool(.project) }
+            if leftTool == .review, current != nil { showTool(.project) }
             reviewPanel = nil
             reviewReturnPath = nil
         }
@@ -111,10 +111,18 @@ extension ProjectWindowController {
         if canonicalPath(current.path) != canonicalPath(target) { switchToWorktree(path: target) }
     }
 
+    /// Whether the review banner belongs above the editor. The active worktree is nil while the window is still
+    /// loading, and the plugin can be off.
+    static func shouldShowReviewBanner(activeWorktree: String?, enabled: Bool, projectID: UUID) -> Bool {
+        guard enabled, let activeWorktree, !activeWorktree.isEmpty else { return false }
+        return isReviewWorktree(activeWorktree, projectID: projectID)
+    }
+
     /// Shows the banner while a review worktree is the active one.
     func updateReviewBanner() {
         guard reviewBannerHeight != nil else { return }
-        let reviewing = codeReviewEnabled && isReviewWorktree(current.path)
+        let reviewing = Self.shouldShowReviewBanner(activeWorktree: current?.path, enabled: codeReviewEnabled,
+                                                    projectID: project.id)
         reviewBanner.isHidden = !reviewing
         reviewBannerHeight.constant = reviewing ? 30 : 0
         guard reviewing else { return }
