@@ -267,7 +267,7 @@ final class AgentUIPolishTests: XCTestCase {
         let d = SessionDetailView(manager: m, settings: AppSettings())
         let win = host(d, 900, 700)
         d.show(rec.id); settle(d)
-        XCTAssertEqual(d.composerPlaceholderText, "Type a message and press Enter (Shift+Enter for a new line)")
+        XCTAssertEqual(d.composerPlaceholderText, SessionDetailView.composerPlaceholder)
         let c = d.composerView
         XCTAssertTrue(win.makeFirstResponder(c))
         c.string = "line one"
@@ -288,7 +288,59 @@ final class AgentUIPolishTests: XCTestCase {
 
     // MARK: Session tree and tabs
 
-    func testTreeColumnsTabsAndExpandedFiles() async throws {
+    func testDraftSurvivesSwitchingSessions() async throws {
+        let a = AgentSessionRecord(title: "A", profileID: "silent", worktreePath: repo, branch: "main", baseBranch: "main", status: .idle)
+        let b = AgentSessionRecord(title: "B", profileID: "silent", worktreePath: repo, branch: "main", baseBranch: "main", status: .idle)
+        let m = makeManager(seed: [a, b], profiles: [try fakeProfile("silent", "basic")])
+        let d = SessionDetailView(manager: m, settings: AppSettings())
+        let win = host(d, 900, 700)
+        d.show(a.id); settle(d)
+        XCTAssertTrue(win.makeFirstResponder(d.composerView))
+        d.composerView.insertText("half-written thought", replacementRange: NSRange(location: NSNotFound, length: 0))
+        d.attach([URL(fileURLWithPath: repo + "/a.php")])
+        d.show(b.id)
+        XCTAssertEqual(d.composerText, "", "another session starts with its own (empty) composer")
+        XCTAssertTrue(d.pendingAttachmentNames.isEmpty)
+        d.composerText = "for B"
+        d.show(a.id)
+        XCTAssertEqual(d.composerText, "half-written thought", "coming back restores the draft")
+        XCTAssertEqual(d.pendingAttachmentNames, ["a.php"])
+        d.show(b.id)
+        XCTAssertEqual(d.composerText, "for B")
+        // A second view of the same session (detached window) sees the draft too.
+        let other = SessionDetailView(manager: m, settings: AppSettings())
+        other.show(a.id)
+        XCTAssertEqual(other.composerText, "half-written thought")
+        // Sending clears it.
+        d.show(a.id)
+        d.send()
+        XCTAssertNil(m.draft(a.id))
+        d.show(b.id); d.show(a.id)
+        XCTAssertEqual(d.composerText, "")
+    }
+
+    func testSessionInspectorListsChangesAndHides() async throws {
+        let m = makeManager(profiles: [try fakeProfile("basic", "basic")])
+        let id = try await m.start(title: "Task", prompt: "go", attachments: [], profileID: "basic")
+        try await waitFor("done") { m.sessions.first?.status == .doneUnreviewed }
+        try await waitFor("review") { !m.pendingFiles(id).isEmpty }
+        let i = SessionInspectorView(manager: m)
+        _ = host(i, 280, 700)
+        var hidden = false, reviewed: String?
+        i.onHide = { hidden = true }
+        i.onReviewFile = { _, f in reviewed = f.path }
+        i.show(id); settle(i)
+        XCTAssertEqual(i.sectionTitles, ["Status", "Agent", "Workspace", "Changes"])
+        XCTAssertEqual(i.fileNames, ["a.php"])
+        let file = try XCTUnwrap(allViews(i).compactMap { $0 as? NSButton }.first { $0.title.contains("a.php") })
+        file.performClick(nil)
+        XCTAssertEqual(reviewed.map { ($0 as NSString).lastPathComponent }, "a.php")
+        let hide = try XCTUnwrap(allViews(i).compactMap { $0 as? ToolbarIconButton }.first)
+        hide.performClick(nil)
+        XCTAssertTrue(hidden)
+    }
+
+    func testTreeColumnsAndExpandedFiles() async throws {
         let m = makeManager(profiles: [try fakeProfile("basic", "basic")])
         let panel = AgentsPanel(manager: m, settings: AppSettings(), hosted: true, externalScanner: nil)
         _ = host(panel.listPane, 380, 700)
@@ -304,28 +356,17 @@ final class AgentUIPolishTests: XCTestCase {
         try await Task.sleep(nanoseconds: 200_000_000)
         settle(panel.listPane)
         XCTAssertEqual(panel.projectRowTitles, ["java-backend"], "sessions hang under their project")
-        XCTAssertTrue(panel.tabBarView.isHidden, "no tabs until a session is opened")
 
         panel.select(a); panel.select(b)
         settle(panel.listPane); settle(rightHost)
-        XCTAssertEqual(panel.tabTitles, ["First task", "Second task"])
-        XCTAssertFalse(panel.tabBarView.isHidden)
         XCTAssertEqual(panel.selectedSessionID, b)
-        XCTAssertFalse(panel.fileRowNames.isEmpty, "the expanded session lists its changed files")
-        XCTAssertTrue(panel.fileRowNames.contains("a.php"))
+        XCTAssertTrue(panel.fileRowNames.isEmpty, "files stay collapsed; the details sidebar lists them")
         // Row columns: age and (no) diff are separate right-aligned labels.
         let row = try XCTUnwrap(allViews(panel.listPane).compactMap { $0 as? SessionRowView }.first)
         XCTAssertTrue(row.ageText.hasSuffix("now") || row.ageText.hasSuffix("ago"), row.ageText)
 
-        panel.selectTab(at: 0)
+        panel.select(a)
         XCTAssertEqual(panel.selectedSessionID, a)
-        panel.closeTab(at: 0)
-        XCTAssertEqual(panel.tabTitles, ["Second task"])
-        XCTAssertEqual(panel.selectedSessionID, b, "closing the selected tab selects its neighbour")
-        panel.closeTab(at: 0)
-        XCTAssertTrue(panel.tabTitles.isEmpty)
-        XCTAssertNil(panel.selectedSessionID)
-        XCTAssertEqual(m.sessions.count, 2, "closing a tab does not delete the session")
     }
 
     func testRowColumnsFormatting() {
@@ -368,7 +409,6 @@ final class AgentUIPolishTests: XCTestCase {
         XCTAssertEqual(rec.profileID, "claude")
         XCTAssertTrue(m.isInPlace(rec))
         XCTAssertEqual(m.transcript(id).items.count, 2, "seeded from the CLI transcript")
-        XCTAssertEqual(panel.tabTitles, ["Hello there"])
         try await waitFor("loaded") { m.isLive(id) }
         XCTAssertEqual(m.transcript(id).items.count, 2, "session/load replay is not appended")
         // It now behaves like any IDEm session: it answers a new message.

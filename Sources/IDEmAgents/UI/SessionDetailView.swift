@@ -90,8 +90,17 @@ import IDEmTasks
 
     private let manager: SessionManager
     private let settings: AppSettings
-    private let titleLabel = oneLineLabel(size: UI.Font.title, weight: .semibold)  // the title lives in the tab / window title; kept for state
-    private let subtitleLabel = oneLineLabel(size: UI.Font.body, color: TX.secondary)
+    private let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold)
+    private let subtitleLabel = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
+    private let headerBadge = ProviderBadge(size: 26)
+    private let headerSpinner = NSProgressIndicator()
+    private let headerPill = SessionPill()
+    private let moreButton: ToolbarIconButton
+    private let inspectorButton: ToolbarIconButton
+    /// Shows / hides the session details sidebar; nil (detached windows) hides the toggle.
+    public var onToggleInspector: (() -> Void)? { didSet { inspectorButton.isHidden = onToggleInspector == nil } }
+    /// Tints the toggle while the details sidebar is open.
+    public var inspectorShown = false { didSet { inspectorButton.contentTintColor = inspectorShown ? TX.accent : nil; inspectorButton.needsDisplay = true } }
     private let reviewButton = FlatButton(title: "All Changes", style: .secondary, size: .small, target: nil, action: nil)
     private let finishButton = FlatButton(title: "Finish…", style: .primary, size: .small, target: nil, action: nil)
     private let worktreeButton: ToolbarIconButton
@@ -129,6 +138,8 @@ import IDEmTasks
         worktreeButton = ToolbarIconButton(symbol: "folder", tip: "Open Worktree", target: nil, action: nil)
         stopButton = ToolbarIconButton(symbol: "stop.fill", tip: "Stop", target: nil, action: nil)
         windowButton = ToolbarIconButton(symbol: "macwindow.badge.plus", tip: "Open in Window", target: nil, action: nil)
+        moreButton = ToolbarIconButton(symbol: "ellipsis", tip: "More", target: nil, action: nil)
+        inspectorButton = ToolbarIconButton(symbol: "sidebar.right", tip: "Show / Hide Session Details (⌥⌘I)", target: nil, action: nil)
         super.init(frame: .zero)
         build()
     }
@@ -140,42 +151,63 @@ import IDEmTasks
 
     private func build() {
         headerBox.fill = { $0.editor }
-        headerBox.bottomBorder = true
+        headerBox.bottomBorder = false
         composerBox.fill = { $0.editor }
         for v in [headerBox, content, composerBox, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         placeholder.stringValue = "Select a session"
         placeholder.alignment = .center
 
         reviewButton.target = self; reviewButton.action = #selector(review)
+        reviewButton.toolTip = "Review changes"
         finishButton.target = self; finishButton.action = #selector(finish)
         for b in [worktreeButton, stopButton, windowButton] { b.target = self }
         worktreeButton.action = #selector(openWorktree); stopButton.action = #selector(stop); windowButton.action = #selector(openWindow)
-        titleLabel.isHidden = true
-        let titles = NSStackView(views: [subtitleLabel])
+        // Header: [tile | title / agent · branch | spinner] pill on the left, actions on the right.
+        headerSpinner.style = .spinning; headerSpinner.controlSize = .small; headerSpinner.isDisplayedWhenStopped = false
+        headerSpinner.translatesAutoresizingMaskIntoConstraints = false
+        let titles = NSStackView(views: [titleLabel, subtitleLabel])
         titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 0
         titles.translatesAutoresizingMaskIntoConstraints = false
         titles.setContentHuggingPriority(.init(100), for: .horizontal)
         titles.setContentCompressionResistancePriority(.init(100), for: .horizontal)
-        // One compact strip: [title / subtitle ... Review Finish | folder stop window], all controls 28pt tall.
+        let pillContent = NSStackView(views: [headerBadge, titles, headerSpinner])
+        pillContent.orientation = .horizontal; pillContent.spacing = UI.Space.s; pillContent.alignment = .centerY
+        pillContent.translatesAutoresizingMaskIntoConstraints = false
+        headerPill.addSubview(pillContent)
+        NSLayoutConstraint.activate([
+            pillContent.leadingAnchor.constraint(equalTo: headerPill.leadingAnchor, constant: 6), pillContent.trailingAnchor.constraint(equalTo: headerPill.trailingAnchor, constant: -14),
+            pillContent.centerYAnchor.constraint(equalTo: headerPill.centerYAnchor), headerPill.heightAnchor.constraint(equalToConstant: 38),
+            headerSpinner.widthAnchor.constraint(equalToConstant: 14), headerSpinner.heightAnchor.constraint(equalToConstant: 14),
+        ])
+        headerPill.setContentCompressionResistancePriority(.init(100), for: .horizontal)
+        let pillMin = headerPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 200)
+        pillMin.priority = .init(800); pillMin.isActive = true
         let divider = ThemedView(); self.divider = divider; divider.fill = { $0.selected }; divider.translatesAutoresizingMaskIntoConstraints = false
         divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
         divider.heightAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
         resumeButton.target = self; resumeButton.action = #selector(resumeTapped); resumeButton.isHidden = true
         continueButton.target = self; continueButton.action = #selector(continueTapped); continueButton.isHidden = true
-        let controls = NSStackView(views: [continueButton, resumeButton, reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton])
+        moreButton.target = self; moreButton.action = #selector(showMoreMenu)
+        inspectorButton.target = self; inspectorButton.action = #selector(toggleInspector)
+        inspectorButton.isHidden = true
+        // Stop / worktree / window live in the "…" menu; the buttons stay as state for the menu items.
+        for b in [worktreeButton, stopButton, windowButton] { b.isHidden = true }
+        let controls = NSStackView(views: [continueButton, resumeButton, reviewButton, finishButton, divider, moreButton, inspectorButton])
         controls.orientation = .horizontal; controls.spacing = UI.Space.xs; controls.alignment = .centerY
         controls.setCustomSpacing(UI.Space.s, after: finishButton); controls.setCustomSpacing(UI.Space.s, after: divider)
         controls.translatesAutoresizingMaskIntoConstraints = false
         controls.setContentHuggingPriority(.required, for: .horizontal)
         controls.setContentCompressionResistancePriority(.init(900), for: .horizontal)
-        let strip = NSStackView(views: [titles, controls])
+        let spacer = NSView(); spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let strip = NSStackView(views: [headerPill, spacer, controls])
         strip.orientation = .horizontal; strip.spacing = UI.Space.m; strip.alignment = .centerY
         strip.translatesAutoresizingMaskIntoConstraints = false
         headerBox.addSubview(strip)
         titleLabel.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         NSLayoutConstraint.activate([
-            strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: UI.Space.m), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -UI.Space.s),
-            strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: UI.Space.xs), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -UI.Space.xs),
+            strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: UI.Space.s), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -UI.Space.s),
+            strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: UI.Space.s), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -UI.Space.xs),
         ])
 
         transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
@@ -264,7 +296,7 @@ import IDEmTasks
         show(nil)
     }
 
-    static let composerPlaceholder = "Type a message and press Enter (Shift+Enter for a new line)"
+    static let composerPlaceholder = "Message the agent…   ⏎ send  ·  ⇧⏎ new line  ·  ⎋ interrupt"
     static let composerMinHeight: CGFloat = 52
     static let composerMaxHeight: CGFloat = 200
 
@@ -273,6 +305,30 @@ import IDEmTasks
         lm.ensureLayout(for: tc)
         let h = lm.usedRect(for: tc).height + composer.textContainerInset.height * 2
         composerHeight.constant = min(Self.composerMaxHeight, max(Self.composerMinHeight, ceil(h)))
+        saveDraft()
+    }
+
+    // MARK: Drafts
+
+    /// Keeps the unsent text and attachments with the session (shared with detached windows through the manager).
+    private func saveDraft() {
+        guard let id = sessionID, record != nil else { return }
+        manager.setDraft(id, SessionManager.Draft(text: composer.string, attachments: attachments))
+    }
+
+    private func restoreDraft() {
+        let d = sessionID.flatMap { manager.draft($0) }
+        composer.string = d?.text ?? ""
+        attachments = d?.attachments ?? []
+        attachmentLabel.stringValue = attachments.isEmpty ? "" : "📎 " + attachments.map(\.name).joined(separator: ", ")
+        attachmentLabel.isHidden = attachments.isEmpty
+        composer.needsDisplay = true
+        if let lm = composer.layoutManager, let tc = composer.textContainer {
+            lm.ensureLayout(for: tc)
+            let h = lm.usedRect(for: tc).height + composer.textContainerInset.height * 2
+            composerHeight.constant = min(Self.composerMaxHeight, max(Self.composerMinHeight, ceil(h)))
+        }
+        if !composer.string.isEmpty { composer.setSelectedRange(NSRange(location: (composer.string as NSString).length, length: 0)) }
     }
 
     @objc private func attachTapped() {
@@ -291,6 +347,7 @@ import IDEmTasks
         for u in urls { attachments.append((u.lastPathComponent, .resourceLink(uri: u.absoluteString, name: u.lastPathComponent))) }
         attachmentLabel.stringValue = "📎 " + attachments.map(\.name).joined(separator: ", ")
         attachmentLabel.isHidden = attachments.isEmpty
+        saveDraft()
     }
     var pendingAttachmentNames: [String] { attachments.map(\.name) }
 
@@ -318,30 +375,35 @@ import IDEmTasks
     /// Shows a session (nil clears the view).
     public func show(_ id: UUID?) {
         let changed = id != sessionID || externalSession != nil
+        if changed { saveDraft() }
         sessionID = id
         if externalSession != nil {
             externalSession = nil
             resumeButton.isHidden = true; continueButton.isHidden = true
-            for v in [reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton] as [NSView] { v.isHidden = false }
+            for v in [reviewButton, finishButton, divider, moreButton] as [NSView] { v.isHidden = false }
+            inspectorButton.isHidden = onToggleInspector == nil
         }
         let has = record != nil
         for v in [headerBox, content, composerBox] as [NSView] { v.isHidden = !has }
         placeholder.isHidden = has
-        if changed { transcriptView.reset(); composer.string = "" }
+        if changed { transcriptView.reset(); restoreDraft() }
         refresh(forceBottom: changed)
     }
 
     /// Shows a Claude Code CLI session read-only, with a Resume in Terminal button instead of the composer.
     func showExternal(_ session: ExternalSession, items: [TranscriptItem]) {
+        saveDraft()
         sessionID = nil
         externalSession = session
         for v in [headerBox, content] as [NSView] { v.isHidden = false }
         composerBox.isHidden = true
         placeholder.isHidden = true
-        for v in [reviewButton, finishButton, divider, worktreeButton, stopButton, windowButton] as [NSView] { v.isHidden = true }
+        for v in [reviewButton, finishButton, divider, moreButton, inspectorButton] as [NSView] { v.isHidden = true }
         resumeButton.isHidden = false; continueButton.isHidden = false
         titleLabel.stringValue = session.title
         subtitleLabel.stringValue = "Ran in Claude Code CLI · read-only" + (session.branch.map { " · \($0)" } ?? "")
+        headerBadge.profileID = "claude"; headerBadge.symbol = "terminal"; headerBadge.muted = false
+        headerSpinner.stopAnimation(nil)
         transcriptView.reset()
         transcriptView.update(items, forceBottom: true)
     }
@@ -360,14 +422,18 @@ import IDEmTasks
             return
         }
         titleLabel.stringValue = rec.title
-        let agent = manager.profile(rec.profileID)?.name ?? rec.profileID
+        let profile = manager.profile(rec.profileID) ?? AgentProfile.builtIns.first { $0.id == rec.profileID }
+        let agent = profile?.name ?? rec.profileID
         let task = rec.taskOrigin.map { " · \($0.source == .jira ? "Jira" : "Task") \($0.key)" } ?? ""
         subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status)) · \(rec.branch)\(task)"
+        headerBadge.profileID = rec.profileID; headerBadge.symbol = profile?.icon ?? "sparkles"; headerBadge.muted = rec.status == .done
+        if rec.status == .working || rec.status == .starting { headerSpinner.startAnimation(nil) } else { headerSpinner.stopAnimation(nil) }
+        headerPill.toolTip = "\(rec.title)\n\(rec.worktreePath)"
         if let d = rec.diffStat, d.added + d.removed > 0 {
-            reviewButton.title = "All Changes"
+            reviewButton.title = "Changes  " + SessionFormat.diffText(d)
             reviewButton.toolTip = "Review changes (\(SessionFormat.diffText(d)))"
         } else {
-            reviewButton.title = "All Changes"
+            reviewButton.title = "Changes"
             reviewButton.toolTip = "Review changes"
         }
         reviewButton.invalidateIntrinsicContentSize()
@@ -465,6 +531,30 @@ import IDEmTasks
     @objc private func openWorktree() { if let r = record { onOpenWorktree?(r.worktreePath) } }
     @objc private func stop() { if let id = sessionID { manager.stop(id) } }
     @objc private func openWindow() { if let id = sessionID { onOpenInWindow?(id) } }
+    @objc private func toggleInspector() { onToggleInspector?() }
+    @objc private func showMoreMenu() {
+        guard let rec = record else { return }
+        let menu = NSMenu()
+        func add(_ title: String, _ symbol: String, _ sel: Selector, enabled: Bool = true) {
+            let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            it.target = self; it.isEnabled = enabled
+            it.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(it)
+        }
+        menu.autoenablesItems = false
+        add("Stop Agent", "stop.fill", #selector(stop), enabled: rec.status.isActive)
+        menu.addItem(.separator())
+        add("Open Worktree", "folder", #selector(openWorktree), enabled: !rec.worktreeRemoved && onOpenWorktree != nil)
+        add("Reveal in Finder", "magnifyingglass", #selector(revealWorktree), enabled: !rec.worktreeRemoved)
+        add("Copy Branch Name", "arrow.triangle.branch", #selector(copyBranch))
+        if onOpenInWindow != nil { menu.addItem(.separator()); add("Open in New Window", "macwindow.badge.plus", #selector(openWindow)) }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 4), in: moreButton)
+    }
+    @objc private func revealWorktree() { if let r = record { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.worktreePath)]) } }
+    @objc private func copyBranch() {
+        guard let r = record else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(r.branch, forType: .string)
+    }
     @objc private func sendTapped() { send() }
     @objc private func cancelTapped() { cancelTurn() }
     @objc private func showModeMenu() {
@@ -534,6 +624,7 @@ import IDEmTasks
         let blocks = attachments.map(\.block)
         attachments = []
         attachmentLabel.isHidden = true
+        manager.setDraft(id, nil)
         Task { await manager.send(id, prompt: text, attachments: blocks) }
     }
 
@@ -551,4 +642,24 @@ import IDEmTasks
     var composerText: String { get { composer.string } set { composer.string = newValue } }
     var composerEnabledForTesting: Bool { composer.isEditable && sendButton.isEnabled }
     var composerPlaceholderForTesting: String { composer.placeholder }
+}
+
+/// The rounded capsule behind the session title in the conversation header.
+@MainActor final class SessionPill: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        let t = ChromeTheme.current(for: self)
+        layer?.cornerRadius = 19
+        layer?.cornerCurve = .continuous
+        layer?.backgroundColor = (t.isDark ? t.hover.withAlphaComponent(0.55) : t.hover.withAlphaComponent(0.7)).cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = t.selected.withAlphaComponent(0.6).cgColor
+    }
 }

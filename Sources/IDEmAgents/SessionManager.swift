@@ -41,6 +41,17 @@ public final class SessionManager {
     public var fileProvider: ((String) -> String?)?
     public var fileWritten: ((String) -> Void)?
 
+    /// Unsent composer text and attachments per session, so switching sessions (or windows) keeps what was typed.
+    public struct Draft: Equatable {
+        public var text: String
+        public var attachments: [(name: String, block: ContentBlock)]
+        public var isEmpty: Bool { text.isEmpty && attachments.isEmpty }
+        public static func == (a: Draft, b: Draft) -> Bool { a.text == b.text && a.attachments.map(\.name) == b.attachments.map(\.name) }
+    }
+    private var drafts: [UUID: Draft] = [:]
+    public func draft(_ id: UUID) -> Draft? { drafts[id] }
+    public func setDraft(_ id: UUID, _ draft: Draft?) { drafts[id] = (draft?.isEmpty ?? true) ? nil : draft }
+
     public var counts: (working: Int, needsUser: Int) {
         (sessions.filter { $0.status == .working }.count, sessions.filter { $0.status.needsUser }.count)
     }
@@ -865,6 +876,7 @@ public final class SessionManager {
         if removeWorktree { warnings = try await removeWorktreeAndBranch(rec, branch) }
         sessions.removeAll { $0.id == id }
         runtimes[id] = nil
+        drafts[id] = nil
         waiting.removeAll { $0 == id }
         store.delete(session: id)
         persist()
