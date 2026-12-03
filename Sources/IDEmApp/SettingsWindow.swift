@@ -59,9 +59,11 @@ final class SettingsModel: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    @ObservedObject var appearance: AppearanceModel
 
     var body: some View {
         TabView {
+            AppearanceSettingsView(model: appearance).tabItem { Label("Appearance", systemImage: "paintpalette") }
             editorTab.tabItem { Label("Editor", systemImage: "textformat") }
             pluginsTab.tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
             serversTab.tabItem { Label("Language Servers", systemImage: "server.rack") }
@@ -74,11 +76,6 @@ struct SettingsView: View {
 
     private var editorTab: some View {
         Form {
-            Picker("Theme", selection: $model.settings.theme) {
-                Text("Sync with macOS").tag("system")
-                Text("Dark").tag("dark")
-                Text("Light").tag("light")
-            }
             TextField("Font (PostScript name)", text: $model.settings.fontName)
             Stepper("Font size: \(Int(model.settings.fontSize))", value: $model.settings.fontSize, in: 8...32)
             Stepper("Tab width: \(model.settings.tabWidth)", value: $model.settings.tabWidth, in: 1...8)
@@ -274,13 +271,14 @@ struct AgentsSettingsView: View {
 @MainActor
 final class SettingsWindowController: NSWindowController {
     private let model = SettingsModel()
+    private lazy var appearance = AppearanceModel.live(settings: model)
     init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 520),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "IDEm Settings"
         w.isReleasedWhenClosed = false
         super.init(window: w)
-        w.contentViewController = NSHostingController(rootView: SettingsView(model: model))
+        w.contentViewController = NSHostingController(rootView: SettingsView(model: model, appearance: appearance))
         w.center()
     }
     required init?(coder: NSCoder) { fatalError() }

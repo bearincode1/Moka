@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Loads user themes and re-applies them live whenever the themes directory changes or the selection changes.
     private func startThemes() {
-        let store = ThemeStore(directory: ThemeStore.defaultDirectory, registry: .shared)
+        let store = AppEnvironment.shared.themeStore
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
         themeStore = store
         ThemeRegistry.shared.apply(settings: AppEnvironment.shared.settings)

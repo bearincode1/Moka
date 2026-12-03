@@ -1,0 +1,272 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import IDEmCore
+
+/// State and actions behind Settings › Appearance: which theme each appearance uses, and the theme list.
+@MainActor
+final class AppearanceModel: ObservableObject {
+    enum Kind { case builtIn, imported, custom
+        var label: String {
+            switch self { case .builtIn: "built-in"; case .imported: "imported"; case .custom: "custom" }
+        }
+    }
+
+    struct ImportError: LocalizedError {
+        var errorDescription: String? {
+            "Not a theme file. Expected a VS Code theme (with \"colors\" or \"tokenColors\") or an IDEm theme (with \"chrome\", \"editor\" or \"tokens\")."
+        }
+    }
+
+    struct NotDeletable: LocalizedError {
+        var errorDescription: String? { "Built-in themes can't be deleted. Duplicate one to make your own copy." }
+    }
+
+    let store: ThemeStore
+    let registry: ThemeRegistry
+    private let readSettings: () -> AppSettings
+    private let writeSettings: ((inout AppSettings) -> Void) -> Void
+    private let reapply: () -> Void
+    private var observer: NSObjectProtocol?
+
+    /// Every theme, completed (no missing colours), built-ins first.
+    @Published private(set) var themes: [Theme] = []
+    @Published var selectedID: String?
+
+    init(store: ThemeStore, registry: ThemeRegistry,
+         readSettings: @escaping () -> AppSettings,
+         writeSettings: @escaping ((inout AppSettings) -> Void) -> Void,
+         reapply: @escaping () -> Void) {
+        self.store = store; self.registry = registry
+        self.readSettings = readSettings; self.writeSettings = writeSettings; self.reapply = reapply
+        refresh()
+        observer = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+    /// The model the Settings window uses: the app's theme store and window sweep. Settings are read and written
+    /// through the window's `SettingsModel`, so the tabs share one copy (a second copy would overwrite the other's edits).
+    static func live(settings: SettingsModel) -> AppearanceModel {
+        AppearanceModel(store: AppEnvironment.shared.themeStore, registry: .shared,
+                        readSettings: { [unowned settings] in settings.settings },
+                        writeSettings: { [unowned settings] change in change(&settings.settings) },
+                        reapply: { ThemeApplier.reapplyAll() })
+    }
+
+    func refresh() {
+        let new = registry.all.map(ThemeDerivation.complete)
+        if new != themes { themes = new }
+        if let s = selectedID, !new.contains(where: { $0.id == s }) { selectedID = nil }
+    }
+
+    var lightThemes: [Theme] { themes.filter { !$0.isDark } }
+    var darkThemes: [Theme] { themes.filter(\.isDark) }
+
+    var appearance: String { readSettings().theme }
+    func setAppearance(_ v: String) {
+        objectWillChange.send()
+        writeSettings { $0.theme = v }
+        reapply()
+    }
+
+    func themeID(dark: Bool) -> String { dark ? readSettings().darkThemeID : readSettings().lightThemeID }
+    func setThemeID(_ id: String, dark: Bool) {
+        objectWillChange.send()
+        writeSettings { if dark { $0.darkThemeID = id } else { $0.lightThemeID = id } }
+        reapply()
+    }
+
+    func kind(of t: Theme) -> Kind {
+        guard let user = registry.userThemes.first(where: { $0.id == t.id }) else { return .builtIn }
+        return user.source?.hasPrefix(ThemeStore.duplicatePrefix) == true ? .custom : .imported
+    }
+
+    func isEditable(_ t: Theme) -> Bool { kind(of: t) != .builtIn }
+
+    /// Copies any theme to a new user theme named "<name> Copy" and selects it.
+    @discardableResult
+    func duplicate(id: String) throws -> Theme {
+        guard let t = registry.theme(id: id) else { throw CocoaError(.fileNoSuchFile) }
+        let copy = try store.duplicate(t, name: "\(t.name) Copy")
+        refresh()
+        selectedID = copy.id
+        reapply()
+        return copy
+    }
+
+    /// The id to open in the colour editor: the theme itself when it is a user theme, else a fresh duplicate of it.
+    func editableID(for id: String) throws -> String {
+        if let t = themes.first(where: { $0.id == id }), isEditable(t) { return id }
+        return try duplicate(id: id).id
+    }
+
+    /// Deletes a user theme. A light/dark slot that pointed at it falls back to the built-in default
+    /// (unless the delete uncovered a built-in with the same id, which then stays selected).
+    func delete(id: String) throws {
+        guard let t = themes.first(where: { $0.id == id }), isEditable(t) else { throw NotDeletable() }
+        try store.delete(id: id)
+        if registry.theme(id: id) == nil {
+            let s = readSettings()
+            if s.lightThemeID == id || s.darkThemeID == id {
+                writeSettings {
+                    if $0.lightThemeID == id { $0.lightThemeID = BuiltInThemes.lightID }
+                    if $0.darkThemeID == id { $0.darkThemeID = BuiltInThemes.darkID }
+                }
+            }
+        }
+        refresh()
+        if selectedID == id { selectedID = nil }
+        reapply()
+    }
+
+    /// Installs a theme file, VS Code or IDEm format (told apart by its keys), selects it, and returns a summary.
+    func importTheme(at url: URL) throws -> String {
+        let h = try FileHandle(forReadingFrom: url)
+        defer { try? h.close() }
+        let data = try h.read(upToCount: VSCodeThemeImport.maxBytes + 1) ?? Data()
+        guard data.count <= VSCodeThemeImport.maxBytes else { throw CocoaError(.fileReadTooLarge) }
+        let text = VSCodeThemeImport.stripJSONC(String(decoding: data, as: UTF8.self))
+        guard var dict = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { throw ImportError() }
+
+        let summary: String, id: String
+        if dict["tokenColors"] != nil || dict["colors"] != nil {
+            let result = try store.importVSCode(url: url)
+            summary = result.summary
+            id = result.theme.id
+        } else if dict["chrome"] != nil || dict["editor"] != nil || dict["tokens"] != nil {
+            let fileName = url.deletingPathExtension().lastPathComponent
+            dict["id"] = fileName
+            if dict["name"] == nil { dict["name"] = fileName }
+            if dict["isDark"] == nil, let bg = ((dict["editor"] as? [String: Any])?["background"] as? String).flatMap(ThemeColor.parse) {
+                dict["isDark"] = Contrast.luminance(bg) < 0.5
+            }
+            let t = try JSONDecoder().decode(Theme.self, from: JSONSerialization.data(withJSONObject: dict))
+            let saved = try store.saveNew(t, name: t.name, source: t.source ?? "file:\(url.lastPathComponent)")
+            summary = "Imported \(saved.name)"
+            id = saved.id
+        } else {
+            throw ImportError()
+        }
+        refresh()
+        selectedID = id
+        reapply()
+        return summary
+    }
+
+    /// The theme's file in Finder; for a built-in, the themes folder.
+    func reveal(id: String) {
+        if let url = store.fileURL(for: id) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(store.directory)
+        }
+    }
+
+    /// Panel, editor, accent and five token colours, for the list's swatch strip.
+    static func swatches(_ t: Theme) -> [Color] {
+        let hexes = [t.chrome["panel"], t.editor["background"], t.chrome["accent"]]
+            + ["keyword", "string", "number", "function", "comment"].map { t.tokens[$0] }
+        return hexes.map { $0.flatMap(ThemeColor.parse).map(Color.init(nsColor:)) ?? .clear }
+    }
+}
+
+/// Settings › Appearance.
+struct AppearanceSettingsView: View {
+    @ObservedObject var model: AppearanceModel
+    @State private var message: String?
+    @State private var confirmDelete: Theme?
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Appearance", selection: Binding(get: { model.appearance }, set: { model.setAppearance($0) })) {
+                    Text("Sync with macOS").tag("system")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
+                }
+                themePicker("Light theme", dark: false, themes: model.lightThemes)
+                themePicker("Dark theme", dark: true, themes: model.darkThemes)
+            }
+            Section("Themes") {
+                List(model.themes, selection: $model.selectedID) { t in row(t).tag(t.id) }
+                    .frame(minHeight: 200)
+                buttons
+                if let message {
+                    Text(message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .confirmationDialog("Delete “\(confirmDelete?.name ?? "")”?", isPresented: Binding(
+            get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), presenting: confirmDelete) { t in
+            Button("Delete", role: .destructive) { run { try model.delete(id: t.id); return "Deleted \(t.name)." } }
+        } message: { _ in
+            Text("Its file is deleted from IDEm's themes folder. If a light or dark slot used it, that slot goes back to the default theme.")
+        }
+    }
+
+    private func themePicker(_ title: String, dark: Bool, themes: [Theme]) -> some View {
+        Picker(title, selection: Binding(get: { model.themeID(dark: dark) }, set: { model.setThemeID($0, dark: dark) })) {
+            ForEach(themes) { Text($0.name).tag($0.id) }
+            // Keep an unknown id selectable so the picker never shows blank; the registry already falls back.
+            if !themes.contains(where: { $0.id == model.themeID(dark: dark) }) {
+                Text("Missing theme (using default)").tag(model.themeID(dark: dark))
+            }
+        }
+    }
+
+    private func row(_ t: Theme) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                ForEach(Array(AppearanceModel.swatches(t).enumerated()), id: \.offset) { _, c in
+                    Rectangle().fill(c).frame(width: 12, height: 16)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.4), lineWidth: 0.5))
+            Text(t.name)
+            Spacer()
+            Text(t.isDark ? "dark" : "light").font(.caption).foregroundStyle(.secondary)
+            Text(model.kind(of: t).label)
+                .font(.caption2)
+                .padding(.horizontal, 6).padding(.vertical, 1)
+                .background(Capsule().fill(Color.secondary.opacity(0.15)))
+        }
+    }
+
+    private var selected: Theme? { model.themes.first { $0.id == model.selectedID } }
+
+    private var buttons: some View {
+        HStack {
+            Button("Duplicate") { run { let c = try model.duplicate(id: selected!.id); return "Created \(c.name)." } }
+                .disabled(selected == nil)
+            Button("Edit…") {
+                // Task 6 wires the colour editor; until then Edit… only makes the editable copy.
+                run { let id = try model.editableID(for: selected!.id); return id == selected?.id ? nil : "Built-in themes are read-only, so IDEm made an editable copy." }
+            }
+            .disabled(selected == nil)
+            Button("Delete") { confirmDelete = selected }
+                .disabled(selected.map { !model.isEditable($0) } ?? true)
+            Spacer()
+            Button("Import…") { importFile() }
+            Button("Reveal in Finder") { model.reveal(id: selected?.id ?? "") }
+        }
+    }
+
+    private func importFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a VS Code theme or an IDEm theme (.json)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        run { try model.importTheme(at: url) }
+    }
+
+    private func run(_ action: () throws -> String?) {
+        do { message = try action() } catch { message = error.localizedDescription }
+    }
+}
