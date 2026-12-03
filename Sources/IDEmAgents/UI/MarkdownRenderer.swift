@@ -27,6 +27,20 @@ public enum MarkdownRenderer {
 
     private enum Kind { case paragraph, list, code, heading, quote, table }
 
+    /// Breathing room around inline-code pills without touching the text: kern after the pill's last glyph and after
+    /// the glyph before it (see `RichLayoutManager`, which draws the pill inside that gap).
+    static func spacePills(_ s: NSMutableAttributedString) {
+        var ranges: [NSRange] = []
+        s.enumerateAttribute(.idemPill, in: NSRange(location: 0, length: s.length), options: []) { v, r, _ in if v != nil { ranges.append(r) } }
+        for r in ranges {
+            s.addAttribute(.kern, value: pillGap, range: NSRange(location: NSMaxRange(r) - 1, length: 1))
+            if r.location > 0, s.attribute(.idemPill, at: r.location - 1, effectiveRange: nil) == nil {
+                s.addAttribute(.kern, value: pillGap, range: NSRange(location: r.location - 1, length: 1))
+            }
+        }
+    }
+    static let pillGap: CGFloat = 6
+
     public static func render(_ md: String, font: NSFont, codeFont: NSFont) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let codeFont = NSFont(descriptor: codeFont.fontDescriptor, size: max(10, font.pointSize - 1)) ?? codeFont
@@ -118,6 +132,7 @@ public enum MarkdownRenderer {
             i += 1
         }
         flushAll()
+        spacePills(out)
         return out
     }
 
@@ -188,7 +203,7 @@ public enum MarkdownRenderer {
             var st = Style(); st.color = TX.secondary
             let s = inline(text, base: st)
             s.addAttribute(.idemQuote, value: true, range: NSRange(location: 0, length: s.length))
-            s.addAttribute(.paragraphStyle, value: style { $0.firstLineHeadIndent = 14; $0.headIndent = 14 }, range: NSRange(location: 0, length: s.length))
+            s.addAttribute(.paragraphStyle, value: style { $0.firstLineHeadIndent = UI.Space.l; $0.headIndent = UI.Space.l }, range: NSRange(location: 0, length: s.length))
             return s
         }
 

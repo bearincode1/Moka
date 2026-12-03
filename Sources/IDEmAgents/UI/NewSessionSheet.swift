@@ -184,7 +184,7 @@ public final class NewSessionSheet: NSObject {
         currentRadio.target = self; currentRadio.action = #selector(isolationChanged(_:))
         newRadio.state = .on
         isolationWarning.font = .systemFont(ofSize: 12)
-        isolationWarning.textColor = NSColor.systemOrange
+        isolationWarning.textColor = UI.Status.warning
         isolationWarning.stringValue = Self.currentWorktreeWarning
         isolationWarning.isHidden = true
         isolationCaption.font = .systemFont(ofSize: 11); isolationCaption.textColor = .secondaryLabelColor
@@ -253,7 +253,7 @@ public final class NewSessionSheet: NSObject {
             warning.textColor = .secondaryLabelColor
             warning.stringValue = p.command == "npx" && !p.installHint.isEmpty ? "Fetched on first run if needed: \(p.installHint)" : ""
         } else {
-            warning.textColor = .systemRed
+            warning.textColor = UI.Status.danger
             warning.stringValue = "“\(p.command)” was not found on your PATH." + (p.installHint.isEmpty ? "" : " Install: \(p.installHint)")
         }
         updateStart()

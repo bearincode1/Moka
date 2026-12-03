@@ -6,12 +6,11 @@ import IDEmGitUI
 private final class ReviewClip: NSClipView { override var isFlipped: Bool { true } }
 private final class ReviewStack: NSStackView { override var isFlipped: Bool { true } }
 
-private final class ReviewButton: NSButton {
+private final class ReviewButton: FlatButton {
     var perform: (() -> Void)?
     init(_ title: String, action: @escaping () -> Void) {
-        super.init(frame: .zero)
-        self.title = title; self.perform = action
-        bezelStyle = .rounded; controlSize = .small
+        super.init(title: title, style: .secondary, size: .small, target: nil, action: nil)
+        self.perform = action
         target = self; self.action = #selector(invoke)
     }
     required init?(coder: NSCoder) { fatalError() }

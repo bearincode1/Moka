@@ -205,7 +205,7 @@ public final class ToolbarIconButton: NSButton {
 }
 
 /// Primary (filled accent) / secondary (outlined) buttons like New UI dialogs and the commit panel.
-public final class FlatButton: NSButton {
+open class FlatButton: NSButton {
     public enum Style { case primary, secondary }
     /// `.regular` is 28pt (dialogs, forms); `.small` is 24pt (toolbars and header strips).
     public enum Size { case small, regular
@@ -229,7 +229,7 @@ public final class FlatButton: NSButton {
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: size.height).isActive = true
     }
-    required init?(coder: NSCoder) { fatalError() }
+    public required init?(coder: NSCoder) { fatalError() }
 
     public override var intrinsicContentSize: NSSize {
         let w = (title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: size.fontSize)]).width

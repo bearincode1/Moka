@@ -129,7 +129,7 @@ public final class FinishSessionSheet: NSObject {
         filesLabel.font = .systemFont(ofSize: 11); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
         filesLabel.isSelectable = true
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
-        errorLabel.font = .systemFont(ofSize: 12); errorLabel.textColor = .systemRed
+        errorLabel.font = .systemFont(ofSize: 12); errorLabel.textColor = UI.Status.danger
         errorLabel.isSelectable = true
         removeCheck.target = self; removeCheck.action = #selector(removeToggled)
         finishButton.target = self; finishButton.action = #selector(finishTapped)

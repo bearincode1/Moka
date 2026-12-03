@@ -73,7 +73,7 @@ final class RichLayoutManager: NSLayoutManager {
             }
             guard !union.isNull else { return }
             let rect = NSRect(x: origin.x, y: origin.y + union.minY - 8, width: tc.size.width, height: union.height + 16)
-            let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
+            let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
             TX.codeBlock.setFill(); path.fill()
             TX.border.setStroke(); path.lineWidth = 1; path.stroke()
         }
@@ -85,8 +85,8 @@ final class RichLayoutManager: NSLayoutManager {
                 union = union.union(used)
             }
             guard !union.isNull else { return }
-            TX.border.setFill()
-            NSBezierPath(roundedRect: NSRect(x: origin.x, y: origin.y + union.minY, width: 3, height: union.height), xRadius: 1.5, yRadius: 1.5).fill()
+            TX.quoteBar.setFill()
+            NSBezierPath(roundedRect: NSRect(x: origin.x, y: origin.y + union.minY, width: 4, height: union.height), xRadius: 2, yRadius: 2).fill()
         }
 
         storage.enumerateAttribute(.idemPill, in: chars, options: []) { v, r, _ in
@@ -99,9 +99,12 @@ final class RichLayoutManager: NSLayoutManager {
                 let b = self.boundingRect(forGlyphRange: sub, in: tc)
                 let baseline = frag.minY + self.location(forGlyphAt: sub.location).y
                 let h = font.ascender - font.descender + 5
-                let rect = NSRect(x: origin.x + b.minX - 3, y: origin.y + baseline - font.ascender - 2.5, width: b.width + 6, height: h)
+                // The pill's last glyph carries a trailing kern (MarkdownRenderer.spacePills); keep it outside the pill.
+                let kern = (storage.attribute(.kern, at: min(NSMaxRange(r) - 1, storage.length - 1), effectiveRange: nil) as? CGFloat) ?? 0
+                let pad = UI.Space.xs
+                let rect = NSRect(x: origin.x + b.minX - pad, y: origin.y + baseline - font.ascender - 2.5, width: b.width - kern + 2 * pad, height: h)
                 TX.codePill.setFill()
-                NSBezierPath(roundedRect: rect, xRadius: 4.5, yRadius: 4.5).fill()
+                NSBezierPath(roundedRect: rect, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
             }
         }
     }
