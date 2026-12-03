@@ -44,6 +44,10 @@ public final class FinishSessionSheet: NSObject {
         return "Files that will be committed (\(files.count)):\n" + shown + more + "\nCopied credential files such as .env are never committed."
     }
     public private(set) var requestAvailable = true
+    /// Set when a copied credential file could not be fingerprinted (shown under the target note).
+    public private(set) var unhashableWarning = ""
+    /// Findings the user confirmed for this Finish attempt; any other finding asks again.
+    private var confirmed = Set<SecretValueFinding>()
 
     public init(manager: SessionManager, sessionID: UUID, mainWorktree: String, backend: ReviewBackend? = nil,
                 defaultAction: String = "mr") {
@@ -196,6 +200,13 @@ public final class FinishSessionSheet: NSObject {
                 requestRadio.isEnabled = false
                 note.stringValue = "This session works directly on '\(rec.branch)' in your project: there is no separate branch to merge or open a pull/merge request from, and IDEm never commits your own changes. Commit and push them yourself; here you can only discard the session record."
             }
+            if !inPlace {
+                let unhashable = await finisher.unhashableCopies(rec)
+                if !unhashable.isEmpty {
+                    unhashableWarning = "Couldn't fingerprint: \(unhashable.joined(separator: ", ")) — only the file-name and secret-value checks apply to \(unhashable.count == 1 ? "it" : "them")."
+                    note.stringValue += "\n" + unhashableWarning
+                }
+            }
             applyOption(resetRemove: !removeTouched)
         }
     }
@@ -246,7 +257,7 @@ public final class FinishSessionSheet: NSObject {
         execute(action)
     }
 
-    private func execute(_ action: FinishAction, allowSecretValues: Bool = false) {
+    private func execute(_ action: FinishAction) {
         let remove = removeCheck.state == .on
         let commit = hasUncommitted && !commitField.isHidden
         let msg = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -255,8 +266,8 @@ public final class FinishSessionSheet: NSObject {
         let shown = filesToCommit
         Task {
             do {
-                if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg, expectedFiles: shown, allowSecretValues: allowSecretValues) }
-                let (state, warnings) = try await finisher.runReporting(id, action, removeWorktree: remove, allowSecretValues: allowSecretValues)
+                if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg, expectedFiles: shown, confirmed: confirmed) }
+                let (state, warnings) = try await finisher.runReporting(id, action, removeWorktree: remove, confirmed: confirmed)
                 let done = onFinished
                 let parent = panel.sheetParent
                 close()
@@ -270,21 +281,34 @@ public final class FinishSessionSheet: NSObject {
             } catch {
                 errorLabel.stringValue = error.localizedDescription
                 finishButton.isEnabled = true; cancelButton.isEnabled = true
-                if let secret = error as? SecretValueError { confirmSecretOverride(secret, action) }
+                if let secret = error as? SecretValueError { confirmSecretOverride(secret, action) } else { confirmed = [] }
             }
         }
     }
 
-    /// A secret value was found in what would be published: Cancel is the default; "Publish anyway" applies to this one attempt.
+    /// Secret values were found in what would be published: the alert lists ALL of them; Cancel is the default. "Publish anyway"
+    /// confirms exactly these findings for this attempt; a different one found by a later check asks again.
     private func confirmSecretOverride(_ error: SecretValueError, _ action: FinishAction) {
         let a = NSAlert()
         a.messageText = "A secret value was found"
-        a.informativeText = error.confirmationText
         a.alertStyle = .critical
+        if error.findings.count > 4 {
+            a.informativeText = "This \(error.operation) contains \(error.findings.count) secret values from your credential files. Publish anyway?"
+            let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 130))
+            text.string = error.findingLines.joined(separator: "\n")
+            text.isEditable = false; text.font = .systemFont(ofSize: 11)
+            let scroll = NSScrollView(frame: text.frame)
+            scroll.documentView = text; scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
+            a.accessoryView = scroll
+        } else {
+            a.informativeText = error.confirmationText
+        }
         a.addButton(withTitle: "Cancel")           // first button: the default
         a.addButton(withTitle: "Publish anyway")
         a.beginSheetModal(for: panel) { [weak self] r in
-            if r == .alertSecondButtonReturn { self?.execute(action, allowSecretValues: true) }
+            guard let self else { return }
+            if r == .alertSecondButtonReturn { self.confirmed.formUnion(error.findings); self.execute(action) }
+            else { self.confirmed = [] }
         }
     }
 

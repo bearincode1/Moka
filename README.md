@@ -137,11 +137,14 @@ are in Settings › Agents.
 
 **Credentials.** To let the agent run your app, IDEm copies files like `.env`, `.env.local` and `auth.json` (the list is
 `worktreeCopyFiles` in the project settings, globs such as `*.pem` work) from your project into each session's worktree.
-Before Finish commits, pushes or merges, it checks what would be published (the session branch itself, not whatever the
-worktree currently has checked out) and refuses if it finds an exact copy of one of those files under any name, one of those
-file names (so an edited `.env` is caught too), or a secret value from them (a password, token or key, read from the files at
-that moment) anywhere in the commits. The first two are hard stops; for a secret value the Finish sheet names the key and the
-file, never the value, and lets you publish anyway after an explicit confirmation, which is logged in the session transcript.
+Before Finish commits, pushes or merges, it checks exactly what would be published: the session branch itself (not whatever the
+worktree has checked out), and for a push only what the remote does not have yet. It refuses if it finds an exact copy of one of
+those files under any name, or one of those file names (so an edited `.env` is caught too). Those two are hard stops. It also looks
+for secret values (passwords, tokens and keys, read from your credential files at that moment) in file contents, commit and tag
+messages and file names. Well-known placeholders such as `password` or `changeme` and plain URLs are ignored. Files over 5 MiB and
+binary files are not searched. For a secret value the Finish sheet names the key and the file, never the value. It lists every
+finding and lets you publish anyway after you confirm those findings; anything else it finds later asks again, and each
+confirmation is logged in the session transcript. If a copied file cannot be fingerprinted, the sheet says so.
 Limits: IDEm cannot recognise a secret it was never shown, or one that was transformed (encoded, split, reformatted), and it
 cannot stop the agent from running `git push` itself, because the agent has your git access. It is a safety net, not a guarantee.
 

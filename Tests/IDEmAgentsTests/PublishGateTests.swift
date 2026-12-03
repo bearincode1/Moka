@@ -249,11 +249,15 @@ final class PublishGateTests: XCTestCase {
     func testOverridePublishesAndRecordsKeyNameOnly() async throws {
         let bare = try await bareOrigin()
         let (m, id, f, _) = try await session { wt in try await self.codeFile(wt, "<?php return ['pw' => '\(self.password)'];\n") }
-        _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false, allowSecretValues: true)
+        var confirmed = Set<SecretValueFinding>()
+        do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false); XCTFail("must prompt first") }
+        catch let e as SecretValueError { confirmed = Set(e.findings) }
+        _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false, confirmed: confirmed)
         let state = try await originState(bare)
         XCTAssertTrue(state.contains("refs/heads/agent/"), state)
         let note = m.transcript(id).items.compactMap { item -> String? in if case .error(_, let t) = item { return t } else { return nil } }
         XCTAssertTrue(note.contains { $0.contains("DB_PASSWORD") && $0.contains(".env") }, "\(note)")
+        XCTAssertEqual(note.filter { $0.contains("DB_PASSWORD") }.count, 1, "recorded once")
         // no raw secret value anywhere IDEm stores
         let files = FileManager.default.enumerator(atPath: storeDir)?.compactMap { $0 as? String } ?? []
         XCTAssertFalse(files.isEmpty)
@@ -271,7 +275,7 @@ final class PublishGateTests: XCTestCase {
     func testOverrideDoesNotBypassHardRefusal() async throws {
         let bare = try await bareOrigin()
         let (_, id, f, _) = try await session { wt in try await self.commitAll(wt) }
-        do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false, allowSecretValues: true); XCTFail("must refuse") } catch {}
+        do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false, confirmed: [SecretValueFinding(key: ".env", file: ".env", path: ".env", commit: nil)]); XCTFail("must refuse") } catch {}
         let state = try await originState(bare)
         XCTAssertFalse(state.contains("agent/"))
     }
@@ -295,5 +299,121 @@ final class PublishGateTests: XCTestCase {
         XCTAssertEqual(json.map(\.value), ["abcdefgh1"])
         let pem = SecretExtractor.extract("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nshort\n-----END PRIVATE KEY-----\n", file: "k.pem")
         XCTAssertEqual(pem.map(\.value), ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"])
+    }
+
+    // MARK: Round 4
+
+    func testSecretInCommitMessageIsRefused() async throws {
+        let bare = try await bareOrigin()
+        let (_, id, f, _) = try await session { wt in
+            try await self.git(["add", "a.php"], cwd: wt); try await self.git(["commit", "-m", "use token \(self.apiToken) here"], cwd: wt)
+        }
+        let before = try await originState(bare)
+        do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false); XCTFail("must refuse") }
+        catch let e as SecretValueError {
+            XCTAssertTrue(e.localizedDescription.contains("commit message"), e.localizedDescription)
+            XCTAssertTrue(e.localizedDescription.contains("token"), e.localizedDescription)
+            XCTAssertFalse(e.localizedDescription.contains(apiToken))
+        }
+        let after = try await originState(bare)
+        XCTAssertEqual(before, after)
+    }
+
+    func testSecretInCommitMessageIsRefusedAndCommitUndone() async throws {
+        let (_, id, f, wt) = try await session { _ in }
+        let head = try await git(["rev-parse", "HEAD"], cwd: wt)
+        do { try await f.commitPending(id, message: "pw \(password)"); XCTFail("must refuse") }
+        catch let e as SecretValueError { XCTAssertFalse(e.localizedDescription.contains(password)); XCTAssertTrue(e.localizedDescription.contains("commit was undone")) }
+        let now = try await git(["rev-parse", "HEAD"], cwd: wt)
+        XCTAssertEqual(head, now)
+    }
+
+    func testSecretInAFileNameIsRefusedWithoutEchoingIt() async throws {
+        _ = try await bareOrigin()
+        let (_, id, f, _) = try await session { wt in try await self.codeFile(wt, "x\n", "src/\(self.apiToken).txt") }
+        do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false); XCTFail("must refuse") }
+        catch let e as SecretValueError {
+            XCTAssertFalse(e.localizedDescription.contains(apiToken), e.localizedDescription)
+            XCTAssertTrue(e.localizedDescription.contains("[redacted]"), e.localizedDescription)
+        }
+    }
+
+    func testConfirmingOneFindingDoesNotCoverAnother() async throws {
+        let bare = try await bareOrigin()
+        let (_, id, f, _) = try await session { wt in
+            try self.write("const T = '\(self.apiToken)';\n", wt + "/src/old.js")
+            try await self.git(["add", "src/old.js"], cwd: wt); try await self.git(["commit", "-m", "old"], cwd: wt)
+            try await self.codeFile(wt, "<?php return ['pw' => '\(self.password)'];\n")
+        }
+        var all: [SecretValueFinding] = []
+        do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false); XCTFail("must refuse") }
+        catch let e as SecretValueError { all = e.findings }
+        XCTAssertEqual(all.count, 2, "\(all)")
+        let a = try XCTUnwrap(all.first { $0.key == "DB_PASSWORD" })
+        let before = try await originState(bare)
+        do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false, confirmed: [a]); XCTFail("B must prompt again") }
+        catch let e as SecretValueError { XCTAssertEqual(e.findings.map(\.key), ["token"]) }
+        let after = try await originState(bare)
+        XCTAssertEqual(before, after)
+        _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false, confirmed: Set(all))
+        let pushed = try await originState(bare)
+        XCTAssertTrue(pushed.contains("refs/heads/agent/"), pushed)
+    }
+
+    func testStaleLocalRemoteRefIsNotTrusted() async throws {
+        let bare = try await bareOrigin()
+        try write("<?php return ['pw' => '\(password)'];\n", repo + "/config/old.php")
+        try await git(["add", "config/old.php"]); try await git(["commit", "-m", "unpushed"])
+        let unpushed = try await git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        try await git(["update-ref", "refs/remotes/origin/main", unpushed])   // claims the server has it; it does not
+        let (_, id, f, _) = try await session { wt in try await self.commitAll(wt, ["a.php"]) }
+        let before = try await originState(bare)
+        do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false); XCTFail("must refuse") }
+        catch let e as SecretValueError { XCTAssertTrue(e.findings.contains { $0.path == "config/old.php" }, e.localizedDescription) }
+        let after = try await originState(bare)
+        XCTAssertEqual(before, after)
+    }
+
+    func testReviewWarnsForACopyCommittedThenDeleted() async throws {
+        let (m, id, _, _) = try await session { wt in
+            try await self.git(["add", "-f", ".env"], cwd: wt); try await self.git(["commit", "-m", "add"], cwd: wt)
+            try await self.git(["rm", "-q", "--cached", ".env"], cwd: wt); try await self.git(["commit", "-m", "del"], cwd: wt)
+        }
+        await m.refreshReview(id)
+        let entry = try XCTUnwrap(m.pendingFiles(id).first { $0.path == ".env" })
+        XCTAssertNotNil(entry.warning)
+    }
+
+    func testPlaceholdersAndUrlsAreNotSecrets() {
+        let env = """
+        DB_PASSWORD=password
+        REDIS_PASSWORD=null
+        MAIL_PASSWORD=secret
+        DB_USERNAME=sail
+        APP_KEY=changeme
+        APP_URL=http://localhost:8000
+        VITE_URL=https://example.com/some/long/path?x=1
+        DATABASE_URL=mysql://appuser:Zq9xTr7vLm2@db.internal/app
+        """
+        let vals = SecretExtractor.extract(env, file: ".env")
+        XCTAssertEqual(vals.map(\.key), ["DATABASE_URL"])
+        XCTAssertEqual(vals.first?.value, "appuser:Zq9xTr7vLm2")
+    }
+
+    func testInlinePemInEnvOnlyMakesThoseLinesKeyMaterial() {
+        let env = """
+        DB_PASSWORD=Zq9!xTr7vLm2#pWk
+        SIGNING_KEY="-----BEGIN PRIVATE KEY-----
+        MIIEvQIBADANBgkqhkiG9w0BAQEFAASC
+        -----END PRIVATE KEY-----"
+        OTHER_TOKEN=abcd1234efgh5678ijkl
+        ONE_LINE="-----BEGIN PRIVATE KEY-----\\nQWERTYUIOPasdfghjklZXCVBNM12\\n-----END PRIVATE KEY-----"
+        """
+        let vals = SecretExtractor.extract(env, file: ".env")
+        let byKey = Dictionary(grouping: vals, by: \.key)
+        XCTAssertEqual(byKey["DB_PASSWORD"]?.first?.value, "Zq9!xTr7vLm2#pWk")
+        XCTAssertEqual(byKey["SIGNING_KEY"]?.first?.value, "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC")
+        XCTAssertEqual(byKey["OTHER_TOKEN"]?.first?.value, "abcd1234efgh5678ijkl")
+        XCTAssertEqual(byKey["ONE_LINE"]?.first?.value, "QWERTYUIOPasdfghjklZXCVBNM12")
     }
 }

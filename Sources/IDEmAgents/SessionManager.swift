@@ -796,9 +796,9 @@ public final class SessionManager {
 
     /// Where the session branch forked from its base, resolved from the BRANCH ref (never the worktree's HEAD, which the agent can
     /// move). Throws a readable message when the base or the branch is gone or they share no history (fail closed).
-    func mergeBaseOfBranch(_ rec: AgentSessionRecord) async throws -> String {
+    func mergeBaseOfBranch(_ rec: AgentSessionRecord, tip: String? = nil) async throws -> String {
         let cwd = rec.worktreePath
-        let ref = "refs/heads/\(rec.branch)"
+        let ref = tip ?? "refs/heads/\(rec.branch)"
         guard let r = try? await Shell.run("git", ["rev-parse", "--verify", "-q", "\(rec.baseBranch)^{commit}"], cwd: cwd), r.succeeded else {
             throw SessionManagerError.failed("The base '\(rec.baseBranch)' of this session no longer exists, so IDEm cannot tell what the session added. Nothing was pushed or merged.")
         }
@@ -821,7 +821,12 @@ public final class SessionManager {
     }
 
     /// A line in the session transcript about a Finish decision (never contains secret values).
-    func recordFinishNote(_ id: UUID, _ text: String) { record(id, .error(text: text)) }
+    /// Each distinct note is written once per session (a retry or a second check must not repeat it).
+    func recordFinishNote(_ id: UUID, _ text: String) {
+        guard finishNotes.insert("\(id.uuidString) \(text)").inserted else { return }
+        record(id, .error(text: text))
+    }
+    private var finishNotes = Set<String>()
 
     public func refreshDiffStat(_ id: UUID) async {
         guard let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }

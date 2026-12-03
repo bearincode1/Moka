@@ -158,11 +158,15 @@ struct FileReview: Codable, Equatable {
         // A copied credential that is in the committed range is not hidden: it is shown as a blocking warning.
         let committedRange = try await Shell.output("git", ["diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--"], cwd: root)
         var committedNames = committedRange.split(separator: "\0").map(String.init)
-        // The session branch itself, not only the worktree's HEAD (which can be moved elsewhere): that is what Finish publishes.
+        // The session branch itself, and every path in its history since the fork (a copy committed and deleted later too): exactly
+        // the set the Finish gate looks at, so the warning shows whenever Finish would block.
         if let branchBase = try? await Shell.output("git", ["merge-base", rec.baseBranch, "refs/heads/\(rec.branch)"], cwd: root).trimmingCharacters(in: .whitespacesAndNewlines),
            !branchBase.isEmpty,
-           let more = try? await Shell.output("git", ["diff", "--name-only", "-z", "--no-renames", branchBase, "refs/heads/\(rec.branch)", "--"], cwd: root) {
-            committedNames += more.split(separator: "\0").map(String.init)
+           let objects = try? await Shell.output("git", ["rev-list", "--objects", "\(branchBase)..refs/heads/\(rec.branch)"], cwd: root) {
+            for line in objects.split(separator: "\n") {
+                let parts = line.split(separator: " ", maxSplits: 1)
+                if parts.count == 2 { committedNames.append(String(parts[1])) }
+            }
         }
         let committedCredentials = Set(committedNames.filter { excluding.contains($0) })
         func hidden(_ p: String) -> Bool { excluding.contains(p) && !committedCredentials.contains(p) }

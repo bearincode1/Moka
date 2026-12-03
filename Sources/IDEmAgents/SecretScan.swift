@@ -18,10 +18,12 @@ public struct SecretValueFinding: Hashable, Sendable {
 }
 
 /// The commit or publish contains the VALUE of a copied credential. Unlike an exact copy of the file, this can be a false
-/// positive, so the Finish sheet may offer an explicit, one-attempt override.
+/// positive, so the Finish sheet may offer an explicit override for exactly these findings (see `Finisher` `confirmed`).
 public struct SecretValueError: LocalizedError {
     public let findings: [SecretValueFinding]
     let ending: String
+    /// "commit", "push" or "merge": what the user is about to do.
+    public let operation: String
 
     public var errorDescription: String? {
         let shown = findings.prefix(5).map { f -> String in
@@ -33,12 +35,21 @@ public struct SecretValueError: LocalizedError {
         return "A secret value from your credential files was found: " + shown.joined(separator: "; ") + more + ". " + ending
     }
 
-    /// The sentence the confirmation alert shows (names the key, never the value).
+    /// One line per finding (names the key, never the value).
+    public var findingLines: [String] {
+        findings.map { f in
+            "\(f.key) from \(f.file) in \(f.path)" + (f.commit.map { " (commit \($0))" } ?? "")
+        }
+    }
+
+    /// The confirmation alert text: every finding, worded for the operation.
     public var confirmationText: String {
-        let f = findings[0]
-        var s = "This commit contains the value of \(f.key) from your \(f.file) in \(f.path)."
-        if findings.count > 1 { s += " (\(findings.count - 1) more found.)" }
-        return s + " Publish anyway?"
+        if findings.count == 1 {
+            let f = findings[0]
+            return "This \(operation) contains the value of \(f.key) from your \(f.file) in \(f.path). Publish anyway?"
+        }
+        return "This \(operation) contains \(findings.count) secret values from your credential files:\n"
+            + findingLines.map { "• " + $0 }.joined(separator: "\n") + "\nPublish anyway?"
     }
 }
 
@@ -46,8 +57,23 @@ enum SecretExtractor {
     static let keyHints = ["KEY", "SECRET", "TOKEN", "PASS", "PWD", "AUTH", "CREDENTIAL", "PRIVATE", "DSN", "CERT", "SALT", "SIGNATURE"]
     static let keyFileExtensions: Set<String> = ["pem", "key", "crt", "cer", "p8", "p12", "pfx", "ppk", "der"]
 
+    /// Well-known placeholders and framework defaults (Laravel Sail uses `password`): matching them everywhere is only noise.
+    static let placeholders: Set<String> = ["true", "false", "null", "localhost", "127.0.0.1", "password", "secret", "changeme", "change-me",
+                                            "root", "admin", "example", "test", "testing", "local", "homestead", "sail", "development",
+                                            "production", "staging", "postgres", "mysql", "default", "none", "undefined"]
+
     static func isTrivial(_ v: String) -> Bool {
-        v.count < 8 || ["true", "false", "null", "localhost", "127.0.0.1"].contains(v.lowercased()) || v.allSatisfy(\.isNumber)
+        v.count < 8 || placeholders.contains(v.lowercased()) || v.allSatisfy(\.isNumber)
+    }
+
+    /// A URL is not a secret (APP_URL=http://localhost:8000): only the `user:pass` of `scheme://user:pass@host` is. nil = skip.
+    static func normalized(_ v: String) -> String? {
+        guard let r = v.range(of: "://"), !v[..<r.lowerBound].isEmpty, v[..<r.lowerBound].allSatisfy({ $0.isLetter || $0.isNumber || "+.-".contains($0) }) else { return v }
+        let rest = v[r.upperBound...]
+        let authority = rest.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+        guard let at = authority.lastIndex(of: "@") else { return nil }
+        let cred = String(authority[..<at])
+        return cred.contains(":") ? cred : nil
     }
 
     static func looksHighEntropy(_ v: String) -> Bool {
@@ -69,23 +95,46 @@ enum SecretExtractor {
         let name = (file as NSString).lastPathComponent.lowercased()
         let ext = (name as NSString).pathExtension
         var out: [SecretValue] = []
-        func add(_ key: String, _ value: String) {
-            if !isTrivial(value) { out.append(SecretValue(key: key, file: file, value: value)) }
+        func add(_ key: String, _ raw: String) {
+            if let value = normalized(raw), !isTrivial(value) { out.append(SecretValue(key: key, file: file, value: value)) }
         }
         if ext == "json", let data = text.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) {
             walk(obj, key: file) { add($0, $1) }
             return out
         }
-        if text.contains("-----BEGIN") || keyFileExtensions.contains(ext) {
+        let firstLine = text.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        if firstLine.hasPrefix("-----BEGIN") || keyFileExtensions.contains(ext) {
             for line in text.split(whereSeparator: \.isNewline) {
                 let t = line.trimmingCharacters(in: .whitespaces)
                 if t.count >= 16, !t.hasPrefix("-----") { add("key material", t) }
             }
             return out
         }
+        // Env style. A PEM block inside the file (multi-line, or one line with literal \n) only makes those lines key material.
+        var pemKey: String?
         for line in text.split(whereSeparator: \.isNewline) {
             var t = line.trimmingCharacters(in: .whitespaces)
+            if let key = pemKey {
+                if t.contains("-----END") { pemKey = nil; continue }
+                let body = t.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                if body.count >= 16, !body.hasPrefix("-----") { add(key, body) }
+                continue
+            }
+            if t.contains("-----BEGIN") {
+                var key = "key material"
+                if let eq = t.firstIndex(of: "=") {
+                    let k = t[..<eq].replacingOccurrences(of: "export ", with: "").trimmingCharacters(in: .whitespaces)
+                    if !k.isEmpty { key = k }
+                }
+                if t.contains("\\n") {   // the whole block on one line, newlines written as \n
+                    for seg in t.components(separatedBy: "\\n") {
+                        let body = seg.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+                        if body.count >= 16, !body.contains("-----") { add(key, body) }
+                    }
+                } else if !t.contains("-----END") { pemKey = key }
+                continue
+            }
             if t.isEmpty || t.hasPrefix("#") { continue }
             if t.hasPrefix("export ") { t = String(t.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
             guard let eq = t.firstIndex(of: "=") else { continue }
