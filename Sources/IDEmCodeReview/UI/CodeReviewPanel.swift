@@ -223,8 +223,11 @@ import IDEmReview
         descScroll.hasVerticalScroller = true
         descScroll.borderType = .bezelBorder
         descScroll.translatesAutoresizingMaskIntoConstraints = false
+        // The description is secondary: it never grows past a few lines, so the tab content keeps the pane.
         descScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
-        descScroll.setContentHuggingPriority(.init(60), for: .vertical)
+        descScroll.heightAnchor.constraint(lessThanOrEqualToConstant: 110).isActive = true
+        descScroll.setContentHuggingPriority(.required, for: .vertical)
+        descScroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
         let right = NSStackView(views: [titleLabel, metaLabel, descScroll, buttonRow, overview, changes, commentsScroll])
         right.orientation = .vertical
@@ -234,6 +237,14 @@ import IDEmReview
         right.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         for v in [titleLabel, metaLabel, descScroll, overview, changes, commentsScroll] as [NSView] {
             v.widthAnchor.constraint(equalTo: right.widthAnchor, constant: -16).isActive = true
+        }
+        // The visible tab content takes all the height the detail pane has; the header rows only take what they need.
+        for v in [overview, changes, commentsScroll] as [NSView] {
+            v.setContentHuggingPriority(.init(1), for: .vertical)
+            v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        }
+        for v in [titleLabel, metaLabel, buttonRow] as [NSView] {
+            v.setContentHuggingPriority(.required, for: .vertical)
         }
         right.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).withPriority(.init(300)).isActive = true
         for st in [left, right, filterRow, buttonRow] {
@@ -400,6 +411,7 @@ import IDEmReview
         loadDetails()
         loadStored()
         loadHead()
+        if tab == 1 { loadDiffIfNeeded() }
     }
 
     // MARK: Details
@@ -522,7 +534,7 @@ import IDEmReview
         }
         overview.update(review: review, scorecard: scorecard, stale: isStale, busy: reviewing,
                         postable: review?.findings.filter(\.isPostable).count ?? 0)
-        let message: String? = selected == nil ? nil
+        let message: String? = selected == nil ? "Select a request to see its changes."
             : (diffLoading ? "Loading the diff…" : (diffFailed ? "The diff could not be loaded. Press Refresh to try again." : nil))
         changes.update(diff: diff, findings: review?.findings ?? [], readOnly: isStale, message: message)
     }

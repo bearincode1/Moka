@@ -69,8 +69,13 @@ import IDEmCore
         let stack = NSStackView(views: [note, split])
         stack.orientation = .vertical
         stack.alignment = .leading
+        stack.distribution = .fill
         stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
+        // The split takes all the height the view is given; the note only takes what it needs.
+        split.setContentHuggingPriority(.init(1), for: .vertical)
+        split.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        note.setContentHuggingPriority(.required, for: .vertical)
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -78,6 +83,8 @@ import IDEmCore
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             note.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            split.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            split.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
             fileTable.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
         ])
         DispatchQueue.main.async { [weak self] in

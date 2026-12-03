@@ -109,6 +109,49 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(ReviewDiffView.lineText(diff.files[0].hunks[0].lines[2]).contains("+ $new = 1;"))
     }
 
+    func testDiffViewFillsItsBounds() throws {
+        let view = ReviewDiffView(frame: NSRect(x: 0, y: 0, width: 700, height: 400))
+        view.update(diff: ReviewDiffParser.parse("""
+        diff --git a/src/a.php b/src/a.php
+        index 1111111..2222222 100644
+        --- a/src/a.php
+        +++ b/src/a.php
+        @@ -1,2 +1,2 @@
+         <?php
+        -$old = 1;
+        +$new = 1;
+        """), findings: [], readOnly: false)
+        view.layoutSubtreeIfNeeded()
+        let stack = try XCTUnwrap(view.subviews.compactMap { $0 as? NSStackView }.first)
+        let split = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSSplitView }.first)
+        XCTAssertGreaterThan(split.frame.width, 300, "the diff split collapsed horizontally")
+        XCTAssertGreaterThan(split.frame.height, 100, "the diff split collapsed vertically")
+        let table = try XCTUnwrap(split.arrangedSubviews.compactMap { $0 as? NSScrollView }.first?.documentView as? NSTableView)
+        XCTAssertGreaterThan(table.enclosingScrollView?.frame.height ?? 0, 50, "the diff table has no height")
+    }
+
+    func testTabContentFillsTheDetailPane() throws {
+        let p = panel()
+        let split = try XCTUnwrap(p.subviews.compactMap { $0 as? NSSplitView }.first)
+        let right = try XCTUnwrap(split.arrangedSubviews.last as? NSStackView)
+        let diffView = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? ReviewDiffView }.first)
+        let overview = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? ReviewOverviewView }.first)
+        p.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(overview.frame.height, 100, "the Overview tab collapsed")
+
+        // Switch to Changes the way a click does.
+        let tabs = try XCTUnwrap(right.arrangedSubviews.flatMap { view -> [NSSegmentedControl] in
+            if let stack = view as? NSStackView { return stack.arrangedSubviews.compactMap { $0 as? NSSegmentedControl } }
+            return view.subviews.compactMap { $0 as? NSSegmentedControl }
+        }.first)
+        tabs.selectedSegment = 1
+        if let action = tabs.action, let target = tabs.target { _ = target.perform(action, with: tabs) }
+        p.layoutSubtreeIfNeeded()
+        XCTAssertFalse(diffView.isHidden, "the Changes tab stayed hidden")
+        XCTAssertGreaterThan(diffView.frame.height, 100, "the Changes tab collapsed")
+        XCTAssertGreaterThan(diffView.frame.width, 200, "the Changes tab collapsed horizontally")
+    }
+
     func testCardHeightGrowsWithText() {
         let short = ReviewFinding(id: "a", file: "a.php", line: 1, title: "T", comment: "Short", rationale: "",
                                   nextAction: "", severity: .low, category: .correctness, anchored: true)
