@@ -43,7 +43,7 @@ let package = Package(
         .testTarget(name: "IDEmGitUITests", dependencies: ["IDEmGitUI"]),
         .testTarget(name: "IDEmAgentsTests", dependencies: ["IDEmAgents", "IDEmCore", "IDEmGitUI"], resources: [.copy("Fixtures")]),
         .testTarget(name: "IDEmCodeReviewTests", dependencies: ["IDEmCodeReview", "IDEmCore", "IDEmReview"], resources: [.copy("Fixtures")]),
-        .testTarget(name: "IDEmFlowsTests", dependencies: ["IDEmFlows", "IDEmCore", "IDEmTasks"]),
+        .testTarget(name: "IDEmFlowsTests", dependencies: ["IDEmFlows", "IDEmCore", "IDEmTasks", "IDEmCodeReview"]),
         .testTarget(name: "IDEmDatabaseTests", dependencies: ["IDEmDatabase"]),
     ]
 )
