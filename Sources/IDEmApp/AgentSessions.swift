@@ -308,7 +308,7 @@ extension ProjectWindowController {
             let split = conversationReviewSplit
             split.isVertical = split.bounds.width >= 780
             var previousPosition: CGFloat = 0
-            review.onFocusChange = { [weak self, weak split] focused in
+            review.onMaximizeChange = { [weak self, weak split] focused in
                 guard let self, let split else { return }
                 if focused { previousPosition = split.isVertical ? self.workspace.frame.width : self.workspace.frame.height }
                 self.workspace.isHidden = focused

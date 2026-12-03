@@ -962,6 +962,9 @@ public final class SessionManager {
         applyReview(next, id, rt)
     }
 
+    /// Whether the review compares this file with a version the user kept earlier (otherwise: with the base branch).
+    func hasKeptVersion(_ id: UUID, path: String) -> Bool { runtimes[id]?.review.kept[path] != nil }
+
     public func reviewSides(_ id: UUID, file: PendingReviewFile) async -> ReviewSides {
         guard let rt = runtimes[id], let entry = rt.review.pending[file.path], entry.version == file.version,
               let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved,

@@ -67,4 +67,35 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual(rows[1].left, .modified); XCTAssertEqual(rows[1].right, .modified)
         XCTAssertEqual(rows[2].left, .filler); XCTAssertEqual(rows[2].right, .added)
     }
+
+    func testInlineRangesAreTheDifferingMiddle() {
+        let (l, r) = DiffAligner.inlineRanges("let a = foo(1)", "let a = bar(1)")
+        XCTAssertEqual(l, 8..<11); XCTAssertEqual(r, 8..<11)
+        let (pl, pr) = DiffAligner.inlineRanges("let x = 1", "let x = 1 + y")
+        XCTAssertNil(pl); XCTAssertEqual(pr, 9..<13)
+        let (wl, wr) = DiffAligner.inlineRanges("x of the readme", "x changed here")
+        XCTAssertEqual(wl, 2..<15); XCTAssertEqual(wr, 2..<14, "the shared trailing 'e' does not split 'here'")
+        let (nl, nr) = DiffAligner.inlineRanges("abc", "xyz")
+        XCTAssertNil(nl); XCTAssertNil(nr)
+    }
+
+    func testSideBySideRowsAlignAndCarryLineNumbers() {
+        let d = DiffAligner.sideBySide(old: ["a", "b", "c"], new: ["a", "B", "c", "d"])
+        XCTAssertEqual(d.left.count, d.right.count)
+        XCTAssertEqual(d.left.map(\.old), [0, 1, 2, nil])
+        XCTAssertEqual(d.right.map(\.new), [0, 1, 2, 3])
+        XCTAssertEqual(d.left[1].kind, .modified)
+        XCTAssertEqual(d.right[3].kind, .added)
+        XCTAssertEqual(d.hunks, [1..<2, 3..<4])
+    }
+
+    func testUnifiedListsRemovedThenAdded() {
+        let d = DiffAligner.unified(old: ["a", "b", "c"], new: ["a", "x", "y", "c"])
+        XCTAssertEqual(d.left.map(\.text), ["a", "b", "x", "y", "c"])
+        XCTAssertEqual(d.left.map(\.kind), [.same, .removed, .added, .added, .same])
+        XCTAssertEqual(d.left.map(\.old), [0, 1, nil, nil, 2])
+        XCTAssertEqual(d.left.map(\.new), [0, nil, 1, 2, 3])
+        XCTAssertEqual(d.hunks, [1..<4])
+        XCTAssertTrue(d.right.isEmpty)
+    }
 }

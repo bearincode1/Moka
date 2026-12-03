@@ -86,43 +86,47 @@ final class FinishingTests: XCTestCase {
 
     private func rec(_ m: SessionManager, _ id: UUID) -> AgentSessionRecord? { m.sessions.first { $0.id == id } }
 
-    func testShortReviewStartsAtTop() async throws {
+    func testReviewShowsSelectedFileAsHighlightedDiff() async throws {
         _ = NSApplication.shared
         let m = try manager(); let id = try await session(m)
         let root = try XCTUnwrap(rec(m, id)).worktreePath
         try "<?php\necho \"Welcome!\";\n".write(toFile: root + "/a.php", atomically: true, encoding: .utf8)
+        try "<?php\nfunction b() { return 1; }\n".write(toFile: root + "/b.php", atomically: true, encoding: .utf8)
         await m.refreshReview(id)
         let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
         win.contentView = view
         win.appearance = NSAppearance(named: .darkAqua)
-        await view.open(try XCTUnwrap(view.files.first))
+        let a = try XCTUnwrap(view.files.first { $0.path == "a.php" })
+        await view.open(a)
+        XCTAssertEqual(view.selectedFile, a)
         func descendants(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(descendants) }
-        for _ in 0..<40 {
-            if descendants(view).contains(where: { $0 is NSTextView }) { break }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
         view.layoutSubtreeIfNeeded()
-        let heading = try XCTUnwrap(descendants(view).compactMap { $0 as? NSTextField }.first { $0.stringValue == "Last turn" })
-        XCTAssertLessThan(view.bounds.maxY - heading.convert(heading.bounds, to: view).maxY, 100)
-        let texts = descendants(view).compactMap { $0 as? NSTextView }
-        XCTAssertEqual(texts.count, 1, "A short addition needs one unified diff, not two editors")
-        XCTAssertTrue(texts.first?.string.contains("Welcome!") == true)
+        let texts = descendants(view).compactMap { $0 as? NSTextView }.filter { !$0.isHiddenOrHasHiddenAncestor }
+        XCTAssertEqual(texts.count, FileDiffView.preferredMode == .sideBySide ? 2 : 1)
+        XCTAssertTrue(texts.contains { $0.string.contains("Welcome!") })
+        // Both files are listed; nothing is kept by viewing them.
+        let table = try XCTUnwrap(descendants(view).compactMap { $0 as? NSTableView }.first)
+        XCTAssertEqual(table.numberOfRows, 2 + Set(view.files.map(\.isLastTurn)).count, "a heading per group and two files")
+        XCTAssertEqual(m.pendingFiles(id).count, 2)
         if let path = ProcessInfo.processInfo.environment["IDEM_REVIEW_SNAPSHOT"], let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
             view.cacheDisplay(in: view.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         }
     }
 
-    func testFilesAndInfoDoNotAcceptChanges() async throws {
+    func testKeepMovesToTheNextFile() async throws {
+        _ = NSApplication.shared
         let m = try manager(); let id = try await session(m)
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        try "<?php\n".write(toFile: root + "/b.php", atomically: true, encoding: .utf8)
+        await m.refreshReview(id)
         let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
-        let file = try XCTUnwrap(view.files.first)
-        view.selectTab(.files); view.selectTab(.info)
-        XCTAssertEqual(m.pendingFiles(id), [file])
-        await view.keep(file)
-        XCTAssertEqual(m.artifactPaths(id), [file.path])
-        XCTAssertTrue(m.pendingFiles(id).isEmpty)
+        let a = try XCTUnwrap(view.files.first { $0.path == "a.php" })
+        await view.open(a)
+        await view.keep(a)
+        try await waitFor("next file selected") { view.selectedFile?.path == "b.php" }
+        XCTAssertEqual(m.pendingFiles(id).map(\.path), ["b.php"])
     }
 
     func testReviewKeepsOnlyOnExplicitAction() async throws {
@@ -135,11 +139,11 @@ final class FinishingTests: XCTestCase {
         defer { NSApp.windows.filter { !existingWindows.contains(ObjectIdentifier($0)) }.forEach { $0.close() } }
         await view.open(file)
         XCTAssertTrue(NSApp.windows.allSatisfy { existingWindows.contains(ObjectIdentifier($0)) }, "Review should stay inline")
-        var focusChanges: [Bool] = []
-        view.onFocusChange = { focusChanges.append($0) }
-        await view.focus(file)
-        view.leaveFocus()
-        XCTAssertEqual(focusChanges, [true, false])
+        var maximized: [Bool] = []
+        view.onMaximizeChange = { maximized.append($0) }
+        view.setMaximized(true)
+        view.setMaximized(false)
+        XCTAssertEqual(maximized, [true, false])
         XCTAssertTrue(NSApp.windows.allSatisfy { existingWindows.contains(ObjectIdentifier($0)) })
         var edited: String?
         view.onEdit = { edited = $0 }
@@ -481,7 +485,7 @@ final class FinishingTests: XCTestCase {
         XCTAssertEqual(rec(restored, id)?.status, .doneUnreviewed)
     }
 
-    func testFocusOnBinaryFileKeepsListAndShowsReason() async throws {
+    func testBinaryFileShowsReasonInsteadOfDiff() async throws {
         _ = NSApplication.shared
         let m = try manager(); let id = try await session(m)
         let root = try XCTUnwrap(rec(m, id)).worktreePath
@@ -491,18 +495,12 @@ final class FinishingTests: XCTestCase {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
         win.contentView = view
         let bin = try XCTUnwrap(view.files.first { $0.path == "bin.dat" })
-        var focusChanges: [Bool] = []
-        view.onFocusChange = { focusChanges.append($0) }
-        await view.focus(bin)
-        XCTAssertNil(view.focusedFile)
-        XCTAssertEqual(focusChanges, [])
-        func descendants(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(descendants) }
-        try await waitFor("placeholder") {
-            descendants(view).contains { ($0 as? NSTextField)?.stringValue.hasPrefix("Binary file") == true }
-        }
-        // open() on a binary file never routes into a stuck focus either.
         await view.open(bin)
-        XCTAssertNil(view.focusedFile)
+        XCTAssertEqual(view.selectedFile, bin, "a binary file is still selected, so it can be kept or reverted")
+        func descendants(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(descendants) }
+        let reason = try XCTUnwrap(descendants(view).compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Binary file") })
+        XCTAssertFalse(reason.isHidden)
+        XCTAssertTrue(descendants(view).compactMap { $0 as? FileDiffView }.allSatisfy(\.isHidden))
     }
 
     func testRevertRefreshesReviewAndKeepWorksAfterEdit() async throws {

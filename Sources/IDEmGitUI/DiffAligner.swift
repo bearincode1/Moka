@@ -73,3 +73,83 @@ enum DiffAligner {
         return parts
     }
 }
+
+/// One displayed line of a diff pane: its text, how it changed, its zero-based numbers in the old and new file and,
+/// for a changed line that has a counterpart, the UTF-16 range of the words that differ.
+struct DiffLine: Equatable {
+    var text: String
+    var kind: DiffRowKind
+    var old: Int?
+    var new: Int?
+    var inline: Range<Int>? = nil
+}
+
+/// What a diff viewer shows: the left (or only, when unified) pane, the right pane, and the change blocks as line ranges
+/// into `left` (side by side, both panes have the same rows).
+struct DiffLayout: Equatable {
+    var left: [DiffLine] = []
+    var right: [DiffLine] = []
+    var hunks: [Range<Int>] = []
+}
+
+extension DiffAligner {
+    /// The differing middle of two lines (common prefix and suffix removed), as UTF-16 ranges; nil when a side has
+    /// nothing of its own, or when nothing at all is shared (the whole line is already tinted).
+    static func inlineRanges(_ a: String, _ b: String) -> (Range<Int>?, Range<Int>?) {
+        let x = Array(a.utf16), y = Array(b.utf16)
+        var p = 0
+        while p < x.count && p < y.count && x[p] == y[p] { p += 1 }
+        var s = 0
+        while s < x.count - p && s < y.count - p && x[x.count - 1 - s] == y[y.count - 1 - s] { s += 1 }
+        // Whole words: a change inside a word marks the word.
+        func word(_ c: UInt16) -> Bool { c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c > 127 }
+        func wordAt(_ z: [UInt16], _ i: Int) -> Bool { i >= 0 && i < z.count && word(z[i]) }
+        while p > 0 && word(x[p - 1]) && (wordAt(x, p) || wordAt(y, p)) { p -= 1 }
+        while s > 0 && word(x[x.count - s]) && (wordAt(x, x.count - s - 1) && x.count - s - 1 >= p || wordAt(y, y.count - s - 1) && y.count - s - 1 >= p) { s -= 1 }
+        if p == 0 && s == 0 { return (nil, nil) }
+        let l = p..<(x.count - s), r = p..<(y.count - s)
+        return (l.isEmpty ? nil : l, r.isEmpty ? nil : r)
+    }
+
+    static func sideBySide(old a: [String], new b: [String]) -> DiffLayout {
+        var out = DiffLayout()
+        var start: Int?
+        for (i, r) in rows(old: a, new: b).enumerated() {
+            var left = DiffLine(text: r.leftLine.map { a[$0] } ?? "", kind: r.left, old: r.leftLine, new: nil)
+            var right = DiffLine(text: r.rightLine.map { b[$0] } ?? "", kind: r.right, old: nil, new: r.rightLine)
+            if r.left == .modified { (left.inline, right.inline) = inlineRanges(left.text, right.text) }
+            out.left.append(left); out.right.append(right)
+            let changed = !(r.left == .same && r.right == .same)
+            if changed && start == nil { start = i }
+            if !changed, let s = start { out.hunks.append(s..<i); start = nil }
+        }
+        if let s = start { out.hunks.append(s..<out.left.count) }
+        return out
+    }
+
+    /// The whole file once: unchanged lines with both numbers, each change block as its removed lines then its added lines.
+    static func unified(old a: [String], new b: [String]) -> DiffLayout {
+        var out = DiffLayout()
+        var i = 0, j = 0
+        func same(until oldEnd: Int) {
+            while i < oldEnd && j < b.count { out.left.append(DiffLine(text: a[i], kind: .same, old: i, new: j)); i += 1; j += 1 }
+        }
+        for h in hunks(old: a, new: b) {
+            same(until: h.oldStart)
+            let start = out.left.count
+            let common = min(h.oldCount, h.newCount)
+            var inline: [(Range<Int>?, Range<Int>?)] = []
+            for k in 0..<common { inline.append(inlineRanges(a[h.oldStart + k], b[h.newStart + k])) }
+            for k in 0..<h.oldCount {
+                out.left.append(DiffLine(text: a[h.oldStart + k], kind: .removed, old: h.oldStart + k, new: nil, inline: k < common ? inline[k].0 : nil))
+            }
+            for k in 0..<h.newCount {
+                out.left.append(DiffLine(text: b[h.newStart + k], kind: .added, old: nil, new: h.newStart + k, inline: k < common ? inline[k].1 : nil))
+            }
+            out.hunks.append(start..<out.left.count)
+            i = h.oldStart + h.oldCount; j = h.newStart + h.newCount
+        }
+        same(until: a.count)
+        return out
+    }
+}

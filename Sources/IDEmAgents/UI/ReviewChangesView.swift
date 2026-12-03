@@ -3,76 +3,61 @@ import IDEmCore
 import IDEmGit
 import IDEmGitUI
 
-private final class ReviewClip: NSClipView { override var isFlipped: Bool { true } }
-private final class ReviewStack: NSStackView { override var isFlipped: Bool { true } }
-
-private final class ReviewButton: FlatButton {
-    var perform: (() -> Void)?
-    init(_ title: String, action: @escaping () -> Void) {
-        super.init(title: title, style: .secondary, size: .small, target: nil, action: nil)
-        self.perform = action
-        target = self; self.action = #selector(invoke)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    @objc private func invoke() { perform?() }
-}
-
-/// Scrollable file disclosures beside the active conversation.
-@MainActor public final class ReviewChangesView: NSView {
+/// The review of an agent session, laid out like an IDE code review: the changed files on the left, the selected file's
+/// diff (side by side or unified, highlighted, with line numbers) on the right, and a feedback line for the agent below.
+/// Nothing is accepted by looking: a file leaves the review only through Keep (or Revert).
+@MainActor public final class ReviewChangesView: ThemedView, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     public let sessionID: UUID
     private let manager: SessionManager
     private let settings: AppSettings
     public private(set) var files: [PendingReviewFile] = []
-    public var onEdit: ((String) -> Void)? { didSet { rebuild() } }
-    public var onFocusChange: ((Bool) -> Void)?
-    private(set) var focusedFile: PendingReviewFile?
-    private var focusedView: NSView?
+    /// The file whose diff is shown.
+    public private(set) var selectedFile: PendingReviewFile?
+    public var onEdit: ((String) -> Void)? { didSet { updateToolbar() } }
     public var onClose: (() -> Void)?
+    /// The review takes the whole workspace (true) or sits beside the conversation (false).
+    public var onMaximizeChange: ((Bool) -> Void)?
+    public private(set) var isMaximized = false
     private var observer: SessionManager.ObserverToken?
-    enum Tab: Int { case changes, files, info }
-    private var tab = Tab.changes
-    private let tabs = NSSegmentedControl(labels: ["Changes", "Files", "Info"], trackingMode: .selectOne, target: nil, action: nil)
-    private var changesControls: [NSView] = []
-    private let summary = NSTextField(labelWithString: "")
-    private let feedback = NSTextField()
-    private let cards = ReviewStack()
-    private let scroll = NSScrollView()
-    private var expanded = Set<String>()
-    private var previews: [String: NSView] = [:]
     private var record: AgentSessionRecord? { manager.sessions.first { $0.id == sessionID } }
+
+    private enum Item: Equatable { case heading(String, Int), file(PendingReviewFile) }
+    private var items: [Item] = []
+    private var loadToken = 0
+    private var selecting = false
+    private var loaded = false
+
+    // Header
+    private let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold, color: TX.text)
+    private let statLabel = oneLineLabel(size: UI.Font.body, color: TX.secondary)
+    private let scopeLabel = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
+    private var keepAllButton: FlatButton!
+    private var maximizeButton: ToolbarIconButton!
+    // File list
+    private let listPane = ThemedView()
+    private let table = NSTableView()
+    // Diff
+    private let pathLabel = oneLineLabel(size: UI.Font.body, weight: .medium, color: TX.text)
+    private let pathIcon = NSImageView()
+    private let countLabel = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
+    private let placeholder = NSTextField(wrappingLabelWithString: "")
+    private var diffActions: [NSControl] = []
+    private var editButton: ToolbarIconButton!
+    private var revertButton: ToolbarIconButton!
+    private var modeButton: ToolbarIconButton!
+    private var keepButton: FlatButton!
+    private let diff: FileDiffView
+    // Feedback
+    private let feedback = NSTextField()
 
     public init(manager: SessionManager, sessionID: UUID, settings: AppSettings) {
         self.manager = manager; self.sessionID = sessionID; self.settings = settings
-        super.init(frame: NSRect(x: 0, y: 0, width: 580, height: 600))
-        let close = ReviewButton("Close") { [weak self] in self?.onClose?() }
-        close.title = ""; close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close review"); close.isBordered = false; close.toolTip = "Close review"
-        summary.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
-        let scope = NSTextField(labelWithString: record.map { "\($0.baseBranch)  →  \($0.branch)" } ?? "")
-        scope.font = .systemFont(ofSize: UI.Font.caption); scope.textColor = .secondaryLabelColor; scope.lineBreakMode = .byTruncatingMiddle
-        let titles = NSStackView(views: [summary, scope]); titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 3
-        let keepAll = ReviewButton("Keep all") { [weak self] in Task { await self?.keepAll() } }
-        keepAll.toolTip = "Keep every pending file"
-        tabs.target = self; tabs.action = #selector(tabChanged); tabs.selectedSegment = 0
-        let bar = NSStackView(views: [tabs, NSView(), keepAll, close])
-        let header = NSStackView(views: [bar, titles]); header.orientation = .vertical; header.alignment = .leading
-        bar.widthAnchor.constraint(equalTo: header.widthAnchor).isActive = true
-        bar.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 8, right: 12)
-        cards.orientation = .vertical; cards.alignment = .leading; cards.spacing = 6
-        cards.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
-        scroll.contentView = ReviewClip()
-        scroll.drawsBackground = false
-        scroll.documentView = cards; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
-        feedback.placeholderString = "Feedback for the agent (e.g. src/app.php:12 should validate input)"
-        feedback.target = self; feedback.action = #selector(feedbackEntered)
-        let send = ReviewButton("Send Feedback") { [weak self] in self?.feedbackEntered() }
-        let feedbackBar = NSStackView(views: [feedback, send]); feedbackBar.spacing = 8
-        feedbackBar.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 10, right: 14)
-        changesControls = [feedbackBar, keepAll]
-        for v in [header, scroll, feedbackBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
-        cards.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([header.leadingAnchor.constraint(equalTo: leadingAnchor), header.trailingAnchor.constraint(equalTo: trailingAnchor), header.topAnchor.constraint(equalTo: topAnchor), scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: feedbackBar.topAnchor), feedbackBar.leadingAnchor.constraint(equalTo: leadingAnchor), feedbackBar.trailingAnchor.constraint(equalTo: trailingAnchor), feedbackBar.bottomAnchor.constraint(equalTo: bottomAnchor), scroll.topAnchor.constraint(equalTo: header.bottomAnchor), cards.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor), cards.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), cards.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor)])
+        diff = FileDiffView(title: "", leftTitle: "", left: "", rightTitle: "", right: "", language: .plain, settings: settings, showsToolbar: false)
+        super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 640))
+        fill = { $0.editor }
+        build()
         observer = manager.addObserver { [weak self] id in if id == sessionID { self?.reload() } }
-        reload(); rebuild()
+        reload()
     }
     public required init?(coder: NSCoder) { fatalError() }
     deinit { MainActor.assumeIsolated { if let observer { manager.removeObserver(observer) } } }
@@ -87,177 +72,258 @@ private final class ReviewButton: FlatButton {
         }
     }
 
+    // MARK: Building
+
+    private func icon(_ symbol: String, _ tip: String, _ action: Selector) -> ToolbarIconButton {
+        ToolbarIconButton(symbol: symbol, tip: tip, target: self, action: action)
+    }
+
+    private func bar(_ left: [NSView], _ right: [NSView], height: CGFloat, fill: @escaping (ChromeTheme) -> NSColor,
+                     top: Bool = false, bottom: Bool = true) -> ThemedView {
+        let v = ThemedView()
+        v.fill = fill; v.bottomBorder = bottom; v.topBorder = top
+        let l = NSStackView(views: left), r = NSStackView(views: right)
+        for s in [l, r] {
+            s.orientation = .horizontal; s.spacing = UI.Space.xs; s.alignment = .centerY
+            s.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(s)
+        }
+        l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        r.setContentCompressionResistancePriority(.required, for: .horizontal)
+        NSLayoutConstraint.activate([
+            v.heightAnchor.constraint(equalToConstant: height),
+            l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: UI.Space.s), l.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            r.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -UI.Space.s), r.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            l.trailingAnchor.constraint(lessThanOrEqualTo: r.leadingAnchor, constant: -UI.Space.s),
+        ])
+        return v
+    }
+
+    private func separator() -> NSView {
+        let s = ThemedView(); s.fill = { $0.selected }
+        s.translatesAutoresizingMaskIntoConstraints = false
+        s.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        s.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        return s
+    }
+
+    private func build() {
+        // Header: what is reviewed, and the actions on the whole review.
+        titleLabel.stringValue = "Review"
+        scopeLabel.stringValue = record.map { "\($0.baseBranch)  →  \($0.branch)" } ?? ""
+        scopeLabel.lineBreakMode = .byTruncatingMiddle
+        let titles = NSStackView(views: [titleLabel, statLabel, scopeLabel]); titles.spacing = UI.Space.s; titles.alignment = .firstBaseline
+        keepAllButton = FlatButton(title: "Keep All", style: .secondary, size: .small, target: self, action: #selector(keepAllTapped))
+        keepAllButton.toolTip = "Keep every pending file"
+        let toggleList = icon("sidebar.left", "Show / Hide Changed Files", #selector(toggleFileList))
+        maximizeButton = icon("arrow.up.left.and.arrow.down.right", "Maximize Review", #selector(toggleMaximized))
+        let close = icon("xmark", "Close Review", #selector(closeTapped))
+        let header = bar([titles], [keepAllButton, separator(), toggleList, maximizeButton, close], height: 40, fill: { $0.panel })
+
+        // Changed files.
+        let column = NSTableColumn(identifier: .init("file"))
+        table.addTableColumn(column)
+        table.headerView = nil
+        UIStyle.styleTable(table)
+        table.selectionHighlightStyle = .regular
+        table.dataSource = self; table.delegate = self
+        table.target = self; table.doubleAction = #selector(editSelected)
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.setAccessibilityIdentifier("review-files")
+        let menu = NSMenu(); menu.delegate = self; table.menu = menu
+        let listScroll = NSScrollView()
+        listScroll.documentView = table; listScroll.drawsBackground = false
+        listScroll.hasVerticalScroller = true; listScroll.autohidesScrollers = true
+        listScroll.translatesAutoresizingMaskIntoConstraints = false
+        listPane.fill = { $0.panel }
+        listPane.addSubview(listScroll)
+        NSLayoutConstraint.activate([
+            listScroll.topAnchor.constraint(equalTo: listPane.topAnchor, constant: UI.Space.xs), listScroll.bottomAnchor.constraint(equalTo: listPane.bottomAnchor),
+            listScroll.leadingAnchor.constraint(equalTo: listPane.leadingAnchor), listScroll.trailingAnchor.constraint(equalTo: listPane.trailingAnchor),
+        ])
+        listPane.translatesAutoresizingMaskIntoConstraints = false
+        listPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
+        let preferred = listPane.widthAnchor.constraint(equalToConstant: 250); preferred.priority = .init(255); preferred.isActive = true
+
+        // Diff of the selected file, with its own toolbar.
+        let prev = icon("arrow.up", "Previous Difference (⇧F7)", #selector(previousChange))
+        prev.keyEquivalent = String(UnicodeScalar(NSF7FunctionKey)!); prev.keyEquivalentModifierMask = [.shift]
+        let next = icon("arrow.down", "Next Difference (F7)", #selector(nextChange))
+        next.keyEquivalent = String(UnicodeScalar(NSF7FunctionKey)!); next.keyEquivalentModifierMask = []
+        pathIcon.translatesAutoresizingMaskIntoConstraints = false
+        pathIcon.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        pathLabel.lineBreakMode = .byTruncatingMiddle
+        modeButton = icon("rectangle.split.2x1", "Side-by-side / Unified Viewer", #selector(toggleMode))
+        editButton = icon("pencil", "Edit File (double-click)", #selector(editSelected))
+        revertButton = icon("arrow.uturn.backward", "Revert File…", #selector(revertSelected))
+        keepButton = FlatButton(title: "Keep", style: .primary, size: .small, target: self, action: #selector(keepSelected))
+        keepButton.toolTip = "Accept this file and go to the next one"
+        diffActions = [prev, next, modeButton, editButton, revertButton, keepButton]
+        let diffBar = bar([prev, next, countLabel, separator(), pathIcon, pathLabel],
+                          [modeButton, editButton, revertButton, separator(), keepButton], height: 34, fill: { $0.editor })
+        countLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        placeholder.font = .systemFont(ofSize: UI.Font.base); placeholder.textColor = TX.secondary; placeholder.alignment = .center
+        placeholder.setAccessibilityIdentifier("review-not-shown")
+        diff.onStatusChange = { [weak self] in self?.countLabel.stringValue = $0 }
+        diff.onNavigatePastEnd = { [weak self] forward in Task { await self?.step(forward) } }
+        let diffPane = ThemedView(); diffPane.fill = { $0.editor }
+        for v in [diffBar, diff, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; diffPane.addSubview(v) }
+        NSLayoutConstraint.activate([
+            diffBar.topAnchor.constraint(equalTo: diffPane.topAnchor), diffBar.leadingAnchor.constraint(equalTo: diffPane.leadingAnchor),
+            diffBar.trailingAnchor.constraint(equalTo: diffPane.trailingAnchor),
+            diff.topAnchor.constraint(equalTo: diffBar.bottomAnchor), diff.bottomAnchor.constraint(equalTo: diffPane.bottomAnchor),
+            diff.leadingAnchor.constraint(equalTo: diffPane.leadingAnchor), diff.trailingAnchor.constraint(equalTo: diffPane.trailingAnchor),
+            placeholder.centerXAnchor.constraint(equalTo: diff.centerXAnchor), placeholder.centerYAnchor.constraint(equalTo: diff.centerYAnchor),
+            placeholder.widthAnchor.constraint(lessThanOrEqualTo: diff.widthAnchor, constant: -40),
+        ])
+        diffPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 320).isActive = true
+
+        let split = ThemedSplitView()
+        split.isVertical = true
+        split.addArrangedSubview(listPane)
+        split.addArrangedSubview(diffPane)
+        split.setHoldingPriority(.init(260), forSubviewAt: 0)
+        split.setHoldingPriority(.init(250), forSubviewAt: 1)
+
+        // Feedback for the agent.
+        feedback.placeholderString = "Ask the agent for a change (e.g. a.php:12 should validate input)…"
+        feedback.isBordered = false; feedback.drawsBackground = false; feedback.focusRingType = .none
+        feedback.font = .systemFont(ofSize: UI.Font.base)
+        feedback.target = self; feedback.action = #selector(feedbackEntered)
+        let box = FeedbackBox(field: feedback)
+        let send = FlatButton(title: "Send", style: .secondary, size: .small, target: self, action: #selector(feedbackEntered))
+        let feedbackBar = ThemedView(); feedbackBar.fill = { $0.panel }; feedbackBar.topBorder = true
+        for v in [box, send] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; feedbackBar.addSubview(v) }
+        NSLayoutConstraint.activate([
+            feedbackBar.heightAnchor.constraint(equalToConstant: 44),
+            box.leadingAnchor.constraint(equalTo: feedbackBar.leadingAnchor, constant: UI.Space.m), box.centerYAnchor.constraint(equalTo: feedbackBar.centerYAnchor),
+            send.leadingAnchor.constraint(equalTo: box.trailingAnchor, constant: UI.Space.s), send.centerYAnchor.constraint(equalTo: feedbackBar.centerYAnchor),
+            send.trailingAnchor.constraint(equalTo: feedbackBar.trailingAnchor, constant: -UI.Space.m),
+        ])
+
+        for v in [header, split, feedbackBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor), header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            split.topAnchor.constraint(equalTo: header.bottomAnchor), split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
+            split.bottomAnchor.constraint(equalTo: feedbackBar.topAnchor),
+            feedbackBar.leadingAnchor.constraint(equalTo: leadingAnchor), feedbackBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            feedbackBar.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        updateModeButton()
+    }
+
+    // MARK: Content
+
     public func reload() {
         let pending = manager.pendingFiles(sessionID)
-        guard files != pending else { if tab != .changes { rebuild() }; return }
-        if let focusedFile, !pending.contains(focusedFile) { leaveFocus() }
-        if files.isEmpty { expanded.formUnion(pending.prefix(3).map(\.path)) }
-        files = pending; expanded.formIntersection(files.map(\.path)); rebuild()
-    }
-
-    private func rebuild() {
-        cards.arrangedSubviews.forEach { cards.removeArrangedSubview($0); $0.removeFromSuperview() }
-        previews.removeAll()
-        for control in changesControls { control.isHidden = tab != .changes }
-        if tab == .files { showFiles(); return }
-        if tab == .info { showInfo(); return }
-        summary.stringValue = files.isEmpty ? "Changes · No pending files" : "Changes · \(files.count) pending"
+        if let r = record, let stat = r.diffStat, stat.added + stat.removed > 0 {
+            statLabel.attributedStringValue = SessionRowView.diffString(stat)
+        } else { statLabel.stringValue = "" }
+        guard pending != files || !loaded else { return }
+        let first = !loaded
+        loaded = true
+        let previousIndex = selectedFile.flatMap { s in ordered(files).firstIndex { $0.path == s.path } } ?? 0
+        files = pending
+        let sorted = ordered(pending)
+        items = []
         for latest in [true, false] {
-            let group = files.filter { $0.isLastTurn == latest }
+            let group = sorted.filter { $0.isLastTurn == latest }
             guard !group.isEmpty else { continue }
-            let heading = NSTextField(labelWithString: latest ? "Last turn" : "Earlier · needs review")
-            heading.font = .systemFont(ofSize: UI.Font.body, weight: .semibold)
-            heading.textColor = .secondaryLabelColor
-            cards.addArrangedSubview(heading)
-            for file in group {
-                let open = expanded.contains(file.path)
-                let name = ReviewButton((open ? "▾ " : "▸ ") + (file.warning == nil ? "" : "⚠ ") + file.path) { [weak self] in
-                    guard let self else { return }
-                    if expanded.remove(file.path) == nil { expanded.insert(file.path) }; rebuild()
-                }
-                name.isBordered = false; name.alignment = .left; name.lineBreakMode = .byTruncatingMiddle
-                name.toolTip = file.warning ?? "\(file.change.kind.rawValue.capitalized): \(file.path)"
-                name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-                let edit = ReviewButton("Edit") { [weak self] in self?.edit(file) }
-                edit.isEnabled = onEdit != nil && file.change.kind != .deleted
-                let keep = ReviewButton("Keep") { [weak self] in Task { await self?.keep(file) } }
-                let undo = ReviewButton("Revert") { [weak self] in self?.confirmRevert(file.change) }
-                for (button, symbol, label) in [(edit, "pencil", "Edit file"), (undo, "arrow.uturn.backward", "Revert file")] {
-                    button.title = ""; button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-                    button.toolTip = label; button.isBordered = false
-                }
-                keep.isBordered = false; keep.contentTintColor = .controlAccentColor
-                name.font = .monospacedSystemFont(ofSize: UI.Font.body, weight: .medium)
-                let nameText = NSMutableAttributedString(string: (open ? "▾ " : "▸ ") + (file.warning == nil ? "" : "⚠ "), attributes: [.font: name.font!, .foregroundColor: TX.secondary])
-                nameText.append(FileChangeStyle.attributed(path: file.path, oldPath: file.change.oldPath, kind: file.change.kind, font: name.font!))
-                name.attributedTitle = nameText
-                let spacer = NSView()
-                spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-                let expand = ReviewButton("Expand") { [weak self] in Task { await self?.focus(file) } }
-                expand.toolTip = "View side-by-side diff in the full editor area"; expand.isBordered = false
-                let row = NSStackView(views: [name, spacer, expand, edit, undo, keep]); row.spacing = 8
-                row.distribution = .fill
-                name.setContentHuggingPriority(.defaultLow, for: .horizontal)
-                addRow(row)
-                if open {
-                    let holder = NSView(); addRow(holder); previews[file.path] = holder
-
-                    Task { [weak self, weak holder] in
-                        guard let self, let holder else { return }
-                        let sides = await manager.reviewSides(sessionID, file: file)
-                        guard previews[file.path] === holder else { return }
-                        let content: NSView
-                        switch sides {
-                        case .text(let left, let right): content = InlinePatchView(left: left, right: right, fontSize: settings.fontSize)
-                        case .notShown(let reason):
-                            let note = NSTextField(labelWithString: reason.message)
-                            note.font = .systemFont(ofSize: UI.Font.body); note.textColor = .secondaryLabelColor
-                            note.setAccessibilityIdentifier("review-not-shown")
-                            content = note
-                        }
-                        content.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(content)
-                        NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: holder.leadingAnchor), content.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor), content.topAnchor.constraint(equalTo: holder.topAnchor), content.bottomAnchor.constraint(equalTo: holder.bottomAnchor)])
-                    }
-                }
-            }
+            items.append(.heading(latest ? "Last turn" : "Earlier", group.count))
+            items += group.map { .file($0) }
         }
+        titleLabel.stringValue = pending.isEmpty ? "Review" : "Review · \(pending.count) file\(pending.count == 1 ? "" : "s")"
+        keepAllButton.isEnabled = !pending.isEmpty
+        selecting = true; table.reloadData(); selecting = false
+        // Keep the file under review; when it left (kept, reverted), move on to the one that took its place.
+        let next = selectedFile.flatMap { s in pending.first { $0.path == s.path } } ?? (sorted.isEmpty ? nil : sorted[min(previousIndex, sorted.count - 1)])
+        if next != selectedFile || first || next == nil { Task { await select(next) } } else { syncTableSelection() }
     }
 
-    @objc private func tabChanged() { selectTab(Tab(rawValue: tabs.selectedSegment) ?? .changes) }
-
-    func selectTab(_ next: Tab) {
-        guard tab != next else { return }
-        tab = next; tabs.selectedSegment = next.rawValue; rebuild()
-        scroll.contentView.scroll(to: .zero); scroll.reflectScrolledClipView(scroll.contentView)
+    /// Last-turn files first, then the earlier ones; by path within each group.
+    private func ordered(_ list: [PendingReviewFile]) -> [PendingReviewFile] {
+        list.filter(\.isLastTurn).sorted { $0.path < $1.path } + list.filter { !$0.isLastTurn }.sorted { $0.path < $1.path }
     }
 
-    private func note(_ text: String, heading: Bool = false) {
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.font = .systemFont(ofSize: heading ? 12 : 13, weight: heading ? .semibold : .regular)
-        label.textColor = heading ? .secondaryLabelColor : .labelColor
-        label.isSelectable = true; addRow(label)
+    private func syncTableSelection() {
+        guard let s = selectedFile, let row = items.firstIndex(of: .file(s)) else { table.deselectAll(nil); return }
+        selecting = true
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+        selecting = false
     }
 
-    private func showFiles() {
-        let paths = manager.artifactPaths(sessionID)
-        summary.stringValue = "Session files · \(paths.count)"
-        guard let rec = record, !paths.isEmpty else { note("No files recorded for this session yet."); return }
-        let root = URL(fileURLWithPath: rec.worktreePath).resolvingSymlinksInPath().standardizedFileURL.path
-        let pending = Set(files.map(\.path))
-        for path in paths {
-            let url = URL(fileURLWithPath: root).appendingPathComponent(path).resolvingSymlinksInPath().standardizedFileURL
-            var directory: ObjCBool = false
-            let available = !rec.worktreeRemoved && url.path.hasPrefix(root + "/") && FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && !directory.boolValue
-            let button = ReviewButton(path) { [weak self] in self?.onEdit?(url.path) }
-            if let change = files.first(where: { $0.path == path })?.change {
-                button.attributedTitle = FileChangeStyle.attributed(path: path, oldPath: change.oldPath, kind: change.kind, font: .systemFont(ofSize: UI.Font.base))
-            }
-            button.isBordered = false; button.alignment = .left; button.lineBreakMode = .byTruncatingMiddle
-            button.toolTip = path; button.isEnabled = available && onEdit != nil
-            let state = NSTextField(labelWithString: !available ? "Unavailable" : pending.contains(path) ? "Pending" : "Kept")
-            state.textColor = .secondaryLabelColor; state.font = .systemFont(ofSize: UI.Font.caption)
-            addRow(NSStackView(views: [button, NSView(), state]))
-        }
-    }
-
-    private func showInfo() {
-        guard let rec = record else { return }
-        summary.stringValue = rec.title
-        let items = manager.transcript(sessionID).items
-        let turns = items.reduce(0) { count, item in if case .user = item { return count + 1 }; return count }
-        let seconds = max(0, Int(rec.lastActivity.timeIntervalSince(rec.createdAt)))
-        note("Session", heading: true)
-        note("\(manager.profile(rec.profileID)?.name ?? rec.profileID) · \(SessionFormat.statusText(rec.status))")
-        note("\(turns) prompt(s) · \(seconds / 60)m \(seconds % 60)s from start to last activity")
-        note(rec.worktreePath)
-        note("Latest agent response", heading: true)
-        note(items.reversed().compactMap { if case .agent(_, let text) = $0 { return text }; return nil }.first ?? "No agent response yet.")
-        note("Latest plan", heading: true)
-        if let plan = items.reversed().compactMap({ item -> [(content: String, status: String)]? in if case .plan(_, let entries) = item { return entries }; return nil }).first, !plan.isEmpty {
-            for entry in plan { note("\(entry.status) · \(entry.content)") }
-        } else { note("The agent has not provided a plan.") }
-    }
-
-    private func addRow(_ row: NSView) {
-        cards.addArrangedSubview(row)
-        row.widthAnchor.constraint(equalTo: cards.widthAnchor, constant: -28).isActive = true
-    }
-
-    public func open(_ file: PendingReviewFile) async {
-        guard files.contains(file) else { return }
-        selectTab(.changes)
-        if focusedFile != nil { await focus(file); return }
-        if expanded.insert(file.path).inserted { rebuild() }
-        layoutSubtreeIfNeeded()
-        if let preview = previews[file.path] { cards.scrollToVisible(preview.frame.insetBy(dx: 0, dy: -30)) }
-    }
-
-    func focus(_ file: PendingReviewFile) async {
-        let sides = await manager.reviewSides(sessionID, file: file)
-        guard case .text(let left, let right) = sides, files.contains(file) else {
-            // Binary, too large or stale: stay in the list and show the reason inline.
-            if files.contains(file), expanded.insert(file.path).inserted { rebuild() }
+    /// Shows a file's diff (nil: the empty state). Returns once the diff, or the reason it is not shown, is on screen.
+    private func select(_ file: PendingReviewFile?, atLastChange: Bool = false) async {
+        loadToken += 1
+        let token = loadToken
+        selectedFile = file
+        syncTableSelection()
+        updateToolbar()
+        guard let file else {
+            showPlaceholder(files.isEmpty ? (record?.diffStat.map { $0.added + $0.removed > 0 } == true ? "Everything is reviewed." : "No changes yet.") : "Select a file to review.")
             return
         }
-        focusedFile = file
-        focusedView?.removeFromSuperview()
-        let diff = FileDiffView(title: file.path, leftTitle: "Review baseline", left: left, rightTitle: "Current", right: right,
-                                language: Language.detect(path: file.path), settings: settings)
-        let back = ReviewButton("‹ Back to review") { [weak self] in self?.leaveFocus() }
-        let keep = ReviewButton("Keep file") { [weak self] in Task { await self?.keep(file) } }
-        let bar = NSStackView(views: [back, NSView(), keep]); bar.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
-        let surface = NSView()
-        subviews.forEach { $0.isHidden = true }
-        surface.translatesAutoresizingMaskIntoConstraints = false; addSubview(surface)
-        NSLayoutConstraint.activate([surface.leadingAnchor.constraint(equalTo: leadingAnchor), surface.trailingAnchor.constraint(equalTo: trailingAnchor), surface.topAnchor.constraint(equalTo: topAnchor), surface.bottomAnchor.constraint(equalTo: bottomAnchor)])
-        for v in [bar, diff] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; surface.addSubview(v) }
-        NSLayoutConstraint.activate([bar.leadingAnchor.constraint(equalTo: surface.leadingAnchor), bar.trailingAnchor.constraint(equalTo: surface.trailingAnchor), bar.topAnchor.constraint(equalTo: surface.topAnchor), diff.topAnchor.constraint(equalTo: bar.bottomAnchor), diff.leadingAnchor.constraint(equalTo: surface.leadingAnchor), diff.trailingAnchor.constraint(equalTo: surface.trailingAnchor), diff.bottomAnchor.constraint(equalTo: surface.bottomAnchor)])
-        focusedView = surface; onFocusChange?(true)
+        let sides = await manager.reviewSides(sessionID, file: file)
+        guard token == loadToken else { return }
+        switch sides {
+        case .text(let left, let right):
+            let base = manager.hasKeptVersion(sessionID, path: file.path) ? "Last kept" : (record?.baseBranch ?? "Base")
+            diff.show(title: file.path, leftTitle: file.change.kind == .added ? "\(base) · new file" : base + (file.change.oldPath.map { " · \($0)" } ?? ""),
+                      left: left, rightTitle: file.change.kind == .deleted ? "Deleted" : "Current", right: right,
+                      language: Language.detect(path: file.path), atLastChange: atLastChange)
+            diff.isHidden = false; placeholder.isHidden = true
+        case .notShown(let reason):
+            showPlaceholder(reason.message)
+        }
+        updateToolbar()
     }
 
-    func leaveFocus() {
-        focusedFile = nil; focusedView?.removeFromSuperview(); focusedView = nil
-        subviews.forEach { $0.isHidden = false }; onFocusChange?(false)
+    private func showPlaceholder(_ text: String) {
+        placeholder.stringValue = text
+        placeholder.isHidden = false; diff.isHidden = true
+        countLabel.stringValue = ""
+    }
+
+    private func updateToolbar() {
+        guard let keepButton else { return }
+        let file = selectedFile
+        pathLabel.attributedStringValue = file.map {
+            FileChangeStyle.attributed(path: $0.path, oldPath: $0.change.oldPath, kind: $0.change.kind, font: .systemFont(ofSize: UI.Font.body, weight: .medium))
+        } ?? NSAttributedString(string: "")
+        pathLabel.toolTip = file?.warning.map { "⚠︎ \($0)" } ?? file?.path
+        pathIcon.image = file.map { FileIcons.icon(for: $0.path, size: 14) }
+        for c in diffActions { c.isEnabled = file != nil }
+        editButton.isEnabled = file != nil && onEdit != nil && file?.change.kind != .deleted
+        modeButton.isEnabled = true
+        keepButton.isEnabled = file != nil
+    }
+
+    private func updateModeButton() {
+        let side = diff.mode == .sideBySide
+        modeButton.image = NSImage(systemSymbolName: side ? "rectangle.split.2x1" : "rectangle.grid.1x2", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: UI.Icon.small, weight: .regular))
+        modeButton.toolTip = side ? "Switch to Unified Viewer" : "Switch to Side-by-side Viewer"
+    }
+
+    // MARK: Public actions
+
+    /// Shows a file's diff (from the session details or a transcript card).
+    public func open(_ file: PendingReviewFile) async {
+        guard files.contains(file) else { return }
+        await select(file)
+    }
+
+    public func setMaximized(_ on: Bool) {
+        guard on != isMaximized else { return }
+        isMaximized = on
+        maximizeButton.image = NSImage(systemSymbolName: on ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                                       accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: UI.Icon.small, weight: .regular))
+        maximizeButton.toolTip = on ? "Restore Review (Esc)" : "Maximize Review"
+        onMaximizeChange?(on)
+    }
+
+    public override func cancelOperation(_ sender: Any?) {
+        if isMaximized { setMaximized(false) } else { super.cancelOperation(sender) }
     }
 
     public func keep(_ file: PendingReviewFile) async { await manager.keepFile(sessionID, file: file) }
@@ -274,21 +340,98 @@ private final class ReviewButton: FlatButton {
     }
 
     public func sendFeedback(_ text: String) async {
-        let preferred = focusedFile?.path ?? files.first(where: { expanded.contains($0.path) })?.path
-        guard let prompt = Self.feedbackPrompt(text, files: files, preferred: preferred) else { return }
+        guard let prompt = Self.feedbackPrompt(text, files: files, preferred: selectedFile?.path) else { return }
         await manager.send(sessionID, prompt: prompt, attachments: [])
-    }
-
-    @objc private func feedbackEntered() {
-        let text = feedback.stringValue
-        feedback.stringValue = ""
-        Task { await sendFeedback(text) }
     }
 
     public func edit(_ file: PendingReviewFile) {
         guard let rec = record, file.change.kind != .deleted else { return }
         onEdit?(URL(fileURLWithPath: rec.worktreePath).appendingPathComponent(file.path).path)
     }
+
+    // MARK: Toolbar targets
+
+    @objc private func keepAllTapped() { Task { await keepAll() } }
+    @objc private func closeTapped() { onClose?() }
+    @objc private func toggleMaximized() { setMaximized(!isMaximized) }
+    @objc private func toggleFileList() { listPane.isHidden.toggle(); (listPane.superview as? NSSplitView)?.adjustSubviews() }
+    @objc private func toggleMode() { diff.toggleMode(); updateModeButton() }
+    @objc private func nextChange() { if diff.isHidden { Task { await step(true) } } else { diff.nextChange() } }
+    @objc private func previousChange() { if diff.isHidden { Task { await step(false) } } else { diff.previousChange() } }
+    @objc private func keepSelected() { if let f = selectedFile { Task { await keep(f) } } }
+    @objc private func editSelected() { if let f = clickedOrSelected { edit(f) } }
+    @objc private func revertSelected() { if let f = clickedOrSelected { confirmRevert(f.change) } }
+    @objc private func feedbackEntered() {
+        let text = feedback.stringValue
+        feedback.stringValue = ""
+        Task { await sendFeedback(text) }
+    }
+
+    /// Next or previous file, landing on its first (or last) change: F7 runs through the whole review.
+    private func step(_ forward: Bool) async {
+        let list = ordered(files)
+        guard !list.isEmpty else { return }
+        let i = selectedFile.flatMap { s in list.firstIndex { $0.path == s.path } } ?? (forward ? -1 : list.count)
+        let j = i + (forward ? 1 : -1)
+        guard list.indices.contains(j) else { NSSound.beep(); return }
+        await select(list[j], atLastChange: !forward)
+    }
+
+    // MARK: File list
+
+    public func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        if case .heading = items[row] { return row == 0 ? 24 : 32 }
+        return UI.Control.row
+    }
+
+    public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        if case .file = items[row] { return true }
+        return false
+    }
+
+    public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FlatRowView() }
+
+    public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        switch items[row] {
+        case .heading(let title, let count):
+            return ReviewHeadingCell(title: title, count: count)
+        case .file(let f):
+            return ReviewFileCell(file: f)
+        }
+    }
+
+    public func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !selecting, table.selectedRow >= 0, case .file(let f) = items[table.selectedRow], f != selectedFile else { return }
+        Task { await select(f) }
+    }
+
+    private var clickedOrSelected: PendingReviewFile? {
+        if table.clickedRow >= 0, table.clickedRow < items.count, case .file(let f) = items[table.clickedRow] { return f }
+        return selectedFile
+    }
+
+    public func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard table.clickedRow >= 0, table.clickedRow < items.count, case .file(let f) = items[table.clickedRow] else { return }
+        let keep = NSMenuItem(title: "Keep", action: #selector(keepClicked), keyEquivalent: "")
+        let edit = NSMenuItem(title: "Edit File", action: #selector(editSelected), keyEquivalent: "")
+        edit.isEnabled = onEdit != nil && f.change.kind != .deleted
+        let revert = NSMenuItem(title: "Revert…", action: #selector(revertSelected), keyEquivalent: "")
+        let copy = NSMenuItem(title: "Copy Path", action: #selector(copyPath), keyEquivalent: "")
+        for item in [keep, edit, revert] { item.target = self; menu.addItem(item) }
+        menu.addItem(.separator())
+        copy.target = self; menu.addItem(copy)
+    }
+
+    @objc private func keepClicked() { if let f = clickedOrSelected { Task { await keep(f) } } }
+    @objc private func copyPath() {
+        guard let f = clickedOrSelected else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(f.path, forType: .string)
+    }
+
+    // MARK: Revert
 
     static func revertMessage(baseBranch: String, inPlace: Bool) -> String {
         "The file goes back to its state on \(baseBranch). This cannot be undone."
@@ -350,5 +493,88 @@ private final class ReviewButton: FlatButton {
         }
         return message
     }
+}
 
+// MARK: - Cells
+
+/// "LAST TURN  3": a group of the changed-files list.
+@MainActor private final class ReviewHeadingCell: NSTableCellView {
+    init(title: String, count: Int) {
+        super.init(frame: .zero)
+        let l = oneLineLabel(size: UI.Font.caption, weight: .semibold, color: TX.secondary)
+        l.stringValue = title.uppercased()
+        l.setAccessibilityLabel(title)
+        let n = oneLineLabel(size: UI.Font.caption, color: TX.dim)
+        n.stringValue = "\(count)"
+        for v in [l, n] { addSubview(v) }
+        NSLayoutConstraint.activate([
+            l.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UI.Space.m), l.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
+            n.leadingAnchor.constraint(equalTo: l.trailingAnchor, constant: 6), n.firstBaselineAnchor.constraint(equalTo: l.firstBaselineAnchor),
+            n.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -UI.Space.s),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// File icon, name in its change colour, folder dimmed; a warning sign for a blocked file.
+@MainActor private final class ReviewFileCell: NSTableCellView {
+    init(file: PendingReviewFile) {
+        super.init(frame: .zero)
+        let icon = NSImageView(image: FileIcons.icon(for: file.path, size: 14))
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let name = oneLineLabel(size: UI.Font.base)
+        let base = NSMutableAttributedString(attributedString: FileChangeStyle.attributed(
+            path: (file.path as NSString).lastPathComponent, oldPath: nil, kind: file.change.kind, font: .systemFont(ofSize: UI.Font.base)))
+        let dir = (file.path as NSString).deletingLastPathComponent
+        if !dir.isEmpty {
+            base.append(NSAttributedString(string: "  " + dir, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: TX.dim]))
+        }
+        name.attributedStringValue = base
+        name.lineBreakMode = .byTruncatingTail
+        var views: [NSView] = [icon, name]
+        if file.warning != nil {
+            let warn = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning") ?? NSImage())
+            warn.contentTintColor = UI.Status.warning
+            warn.symbolConfiguration = .init(pointSize: 11, weight: .regular)
+            warn.translatesAutoresizingMaskIntoConstraints = false
+            views.append(warn)
+        }
+        let row = NSStackView(views: views); row.spacing = 6; row.alignment = .centerY
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 14),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UI.Space.m + 2), row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -UI.Space.s),
+        ])
+        toolTip = file.warning.map { "\(file.path)\n⚠︎ \($0)" } ?? "\(file.change.kind.rawValue.capitalized): \(file.path)"
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// Rounded, editor-filled box around the feedback field; the border turns accent while typing.
+@MainActor private final class FeedbackBox: NSView {
+    let field: NSTextField
+    init(field: NSTextField) {
+        self.field = field
+        super.init(frame: .zero)
+        field.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(field)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: UI.Control.regular),
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UI.Space.s),
+            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -UI.Space.s),
+            field.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        let editing = field.currentEditor() != nil && window?.firstResponder === field.currentEditor()
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
+        t.editor.setFill(); path.fill()
+        (editing ? t.accent : t.selected).setStroke(); path.lineWidth = 1; path.stroke()
+    }
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
