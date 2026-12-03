@@ -695,7 +695,16 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             refreshStructure()
             return structurePanel
         case .terminal:
-            if let current { terminalPanel.show(worktreePath: current.path, createIfEmpty: true) }
+            if let current {
+                let path: String
+                if leftTool == .agents, let id = agentsPanel?.selectedSessionID,
+                   let session = agentManager?.sessions.first(where: { $0.id == id }), !session.worktreeRemoved {
+                    path = session.worktreePath
+                } else {
+                    path = current.path
+                }
+                terminalPanel.show(worktreePath: path, createIfEmpty: true)
+            }
             return terminalPanel
         case .find: return findPanel
         case .problems:
