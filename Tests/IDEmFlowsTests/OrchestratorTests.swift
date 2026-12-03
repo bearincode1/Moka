@@ -1,0 +1,482 @@
+import XCTest
+import IDEmAgents
+import IDEmCodeReview
+import IDEmCore
+import IDEmTasks
+@testable import IDEmFlows
+
+// MARK: - Fakes
+
+@MainActor
+final class FakeSessionHost: FlowSessionHost {
+    struct Start {
+        let id: UUID
+        let title: String
+        let prompt: String
+        let choice: FlowStageChoice
+        let worktree: FlowWorktree
+        let readOnly: Bool
+    }
+
+    var starts: [Start] = []
+    var sends: [(id: UUID, prompt: String)] = []
+    var statuses: [UUID: SessionStatus] = [:]
+    var replies: [UUID: String] = [:]
+    var cancelled: [UUID] = []
+    var xalProfiles: Set<String> = []
+    private var callbacks: [(UUID) -> Void] = []
+
+    func startSession(title: String, prompt: String, choice: FlowStageChoice, worktree: FlowWorktree, readOnly: Bool,
+                      taskOrigin: TaskOrigin?) async throws -> UUID {
+        let id = UUID()
+        starts.append(Start(id: id, title: title, prompt: prompt, choice: choice, worktree: worktree, readOnly: readOnly))
+        statuses[id] = .working
+        return id
+    }
+
+    func send(_ id: UUID, prompt: String) async {
+        sends.append((id, prompt))
+        statuses[id] = .working
+    }
+
+    func status(_ id: UUID) -> SessionStatus? { statuses[id] }
+    func lastReply(_ id: UUID) -> String? { replies[id] }
+    func worktreePath(_ id: UUID) -> String? { "/wt/\(id.uuidString)" }
+    func cancel(_ id: UUID) { cancelled.append(id); statuses[id] = .idle }
+    func isXal(_ profileID: String) -> Bool { xalProfiles.contains(profileID) }
+    func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }
+
+    /// Ends the session's current turn with `reply`.
+    func complete(_ id: UUID, _ reply: String) {
+        replies[id] = reply
+        set(id, .idle)
+    }
+
+    func set(_ id: UUID, _ status: SessionStatus) {
+        statuses[id] = status
+        for c in callbacks { c(id) }
+    }
+
+    var planner: UUID { starts[0].id }
+    var coder: UUID { starts[1].id }
+}
+
+@MainActor
+final class FakeReviewer: FlowReviewer {
+    struct Call: Equatable { let key: String; let title: String; let base: String; let worktree: String; let choice: FlowStageChoice }
+    var calls: [Call] = []
+    var results: [Result<[ReviewFinding], Error>] = []
+    var fallback: [ReviewFinding] = []
+    var hang = false
+    var cancellations = 0
+
+    func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice) async throws
+        -> StoredReview {
+        calls.append(Call(key: key, title: title, base: base, worktree: worktree, choice: choice))
+        if hang {
+            do { while true { try await Task.sleep(nanoseconds: 2_000_000) } } catch { cancellations += 1; throw error }
+        }
+        let findings = try (results.isEmpty ? .success(fallback) : results.removeFirst()).get()
+        return StoredReview(
+            key: key, provider: "flow", number: 0, headSHA: "h", baseSHA: base, summary: ReviewSummary(), risk: 1,
+            riskRationale: "", findings: findings, coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
+            stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
+            run: ReviewRunMetadata(runID: "r", profileID: choice.profileID, profileName: "R", startedAt: Date(),
+                                   completedAt: Date(), batchCount: 1, contextMode: "x", inputCharacters: 1),
+            ciStatus: nil)
+    }
+}
+
+@MainActor
+final class FakeWorkspace: FlowWorkspace {
+    var made: [String] = []
+    var removed: [String] = []
+
+    func makePlannerWorktree(base: String) async throws -> String {
+        let p = "/planner/\(made.count + 1)"
+        made.append(p)
+        return p
+    }
+    func removePlannerWorktree(_ path: String) async { removed.append(path) }
+    func diffStat(base: String, worktree: String) async -> String { "1 file changed, 3 insertions(+)" }
+    func headCommit() async throws -> String { "base123" }
+    func isDirty() async -> Bool { false }
+}
+
+// MARK: - Tests
+
+@MainActor
+final class OrchestratorTests: XCTestCase {
+    private var store: FlowStore!
+    private var host: FakeSessionHost!
+    private var reviewer: FakeReviewer!
+    private var ws: FakeWorkspace!
+    private var orch: FlowOrchestrator!
+    private var history: [UUID: [FlowStatus]] = [:]
+
+    private let planChoice = FlowStageChoice(profileID: "p-plan", model: "plan-model")
+    private let codeChoice = FlowStageChoice(profileID: "p-code", model: "code-model")
+    private let reviewChoice = FlowStageChoice(profileID: "p-review")
+
+    override func setUp() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("orch-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        store = FlowStore(directory: dir)
+        host = FakeSessionHost()
+        reviewer = FakeReviewer()
+        ws = FakeWorkspace()
+        orch = makeOrchestrator()
+    }
+
+    private func makeOrchestrator() -> FlowOrchestrator {
+        let o = FlowOrchestrator(store: store, sessions: host, reviewer: reviewer, workspace: ws)
+        o.onChange = { [unowned self, unowned o] id in
+            guard let s = o.flows.first(where: { $0.id == id })?.status else { return }
+            if self.history[id]?.last != s { self.history[id, default: []].append(s) }
+        }
+        return o
+    }
+
+    private func flow(_ id: UUID) -> Flow { orch.flows.first { $0.id == id }! }
+
+    private func high(_ title: String = "Null deref") -> ReviewFinding {
+        ReviewFinding(id: title, file: "A.swift", line: 3, title: title, comment: "c", rationale: "r",
+                      nextAction: "guard it", severity: .high, category: .correctness, anchored: true)
+    }
+
+    private func low(_ title: String) -> ReviewFinding {
+        ReviewFinding(id: title, file: "B.swift", line: 1, title: title, comment: "c", rationale: "r",
+                      nextAction: "n", severity: .low, category: .maintainability, anchored: true)
+    }
+
+    private func waitUntil(_ what: String = "condition", timeout: TimeInterval = 2,
+                           file: StaticString = #filePath, line: UInt = #line,
+                           _ cond: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !cond(), Date() < deadline { try? await Task.sleep(nanoseconds: 2_000_000) }
+        XCTAssertTrue(cond(), "Timed out waiting for \(what)", file: file, line: line)
+    }
+
+    private func create(pause: Bool = false, maxRounds: Int = 3) async throws -> UUID {
+        try await orch.create(title: "Dark mode", task: "Add dark mode", taskOrigin: nil,
+                              choices: [.plan: planChoice, .code: codeChoice, .review: reviewChoice],
+                              maxRounds: maxRounds, pause: pause)
+    }
+
+    private func writeSpec(_ id: UUID, _ spec: String) async {
+        host.complete(host.planner, spec)
+        await waitUntil("spec approval") { flow(id).status == .needsUser(.specApproval) }
+    }
+
+    /// Plan → spec → approve; returns once the coder session exists.
+    private func reachCoding(_ id: UUID, spec: String = "## Goal\nDark mode") async {
+        await writeSpec(id, spec)
+        orch.approveSpec(id)
+        await waitUntil("coder start") { host.starts.count == 2 }
+    }
+
+    private func finishCoderTurn(_ id: UUID) {
+        host.complete(host.coder, "Implemented.")
+    }
+
+    func testHappyPathPlanApproveCodeReviewPasses() async throws {
+        let id = try await create()
+        XCTAssertEqual(host.starts.count, 1)
+        XCTAssertEqual(host.starts[0].worktree, .readOnlyAt(path: "/planner/1"))
+        XCTAssertTrue(host.starts[0].readOnly)
+        XCTAssertEqual(host.starts[0].choice, planChoice)
+        XCTAssertTrue(host.starts[0].prompt.contains("Add dark mode"))
+        XCTAssertEqual(flow(id).plannerWorktree, "/planner/1")
+        XCTAssertEqual(flow(id).baseCommit, "base123")
+
+        await reachCoding(id)
+        XCTAssertEqual(host.starts[1].worktree, .isolatedFrom(commit: "base123"))
+        XCTAssertFalse(host.starts[1].readOnly)
+        XCTAssertEqual(host.starts[1].choice, codeChoice)
+        await waitUntil("planner worktree removed") { ws.removed == ["/planner/1"] }
+        XCTAssertNil(flow(id).plannerWorktree)
+        XCTAssertEqual(flow(id).stage(.plan)?.state, .done)
+
+        finishCoderTurn(id)
+        await waitUntil("passed") { flow(id).status == .passed }
+        XCTAssertEqual(reviewer.calls, [FakeReviewer.Call(key: "flow|\(id.uuidString)|1", title: "Dark mode",
+                                                          base: "base123", worktree: "/wt/\(host.coder.uuidString)",
+                                                          choice: reviewChoice)])
+        XCTAssertEqual(history[id], [.planning, .needsUser(.specApproval), .coding, .reviewing, .passed])
+        XCTAssertEqual(flow(id).stage(.review)?.state, .done)
+        XCTAssertEqual(flow(id).stage(.code)?.state, .done)
+        XCTAssertTrue(flow(id).events.contains { $0.text == "Plan started · plan-model" })
+        XCTAssertEqual(store.load().first?.status, .passed)
+    }
+
+    func testCreateClampsMaxRounds() async throws {
+        let id = try await create(maxRounds: 0)
+        XCTAssertEqual(flow(id).maxRounds, 1)
+    }
+
+    func testQuestionsRoundThenSpec() async throws {
+        let id = try await create()
+        host.complete(host.planner, "## Questions\n1. Which DB? — Guess: SQLite\n2. Migrate? — Guess: no")
+        await waitUntil("questions") { flow(id).status == .needsUser(.questions) }
+        XCTAssertEqual(flow(id).questions.map(\.text), ["Which DB?", "Migrate?"])
+        XCTAssertEqual(flow(id).stage(.plan)?.state, .needsUser)
+
+        orch.answerQuestions(id, answers: ["Postgres", nil])
+        await waitUntil("answers sent") { host.sends.count == 1 }
+        XCTAssertEqual(host.sends[0].id, host.planner)
+        var answered = flow(id).questions
+        XCTAssertEqual(answered.map(\.answer), ["Postgres", nil])
+        answered[1].answer = nil
+        XCTAssertEqual(host.sends[0].prompt, FlowPrompts.answers(answered))
+        XCTAssertEqual(flow(id).status, .planning)
+
+        let second = "## Questions\n1. One more? — Guess: yes"
+        host.complete(host.planner, second)
+        await waitUntil("spec approval") { flow(id).status == .needsUser(.specApproval) }
+        XCTAssertEqual(orch.spec(id), second)
+        XCTAssertEqual(flow(id).specVersions, 1)
+    }
+
+    func testRequestChangesKeepsPreviousSpec() async throws {
+        let id = try await create()
+        await writeSpec(id, "spec one")
+        orch.requestChanges(id, feedback: "shorter please")
+        await waitUntil("revise sent") { host.sends.count == 1 }
+        XCTAssertEqual(host.sends[0].id, host.planner)
+        XCTAssertEqual(host.sends[0].prompt, FlowPrompts.revise(feedback: "shorter please"))
+        XCTAssertEqual(flow(id).status, .planning)
+        host.complete(host.planner, "spec two")
+        await waitUntil("v2") { flow(id).specVersions == 2 && flow(id).status == .needsUser(.specApproval) }
+        XCTAssertEqual(store.spec(flow: id, version: 1), "spec one")
+        XCTAssertEqual(store.spec(flow: id, version: 2), "spec two")
+        XCTAssertEqual(orch.spec(id), "spec two")
+    }
+
+    func testApproveUsesTheEditedSpecFile() async throws {
+        let id = try await create()
+        await writeSpec(id, "original spec")
+        try store.writeSpec("EDITED SPEC", flow: id, version: 1)
+        orch.approveSpec(id)
+        await waitUntil("coder start") { host.starts.count == 2 }
+        XCTAssertTrue(host.starts[1].prompt.contains("EDITED SPEC"))
+        XCTAssertFalse(host.starts[1].prompt.contains("original spec"))
+    }
+
+    func testBlockingFindingsLoopUntilClean() async throws {
+        reviewer.results = [.success([high(), low("nit")]), .success([])]
+        let id = try await create()
+        await reachCoding(id, spec: "THE SPEC")
+        finishCoderTurn(id)
+        await waitUntil("fix prompt") { host.sends.count == 1 }
+        XCTAssertEqual(host.sends[0].id, host.coder)
+        XCTAssertTrue(host.sends[0].prompt.contains("Null deref"))
+        XCTAssertFalse(host.sends[0].prompt.contains("nit"))
+        XCTAssertFalse(host.sends[0].prompt.contains("THE SPEC"))
+        XCTAssertEqual(flow(id).status, .coding)
+        XCTAssertEqual(flow(id).stage(.review)?.rounds,
+                       [FlowReviewRound(key: "flow|\(id.uuidString)|1", blocking: 1, advisory: 1, sentBack: true)])
+
+        finishCoderTurn(id)
+        await waitUntil("passed") { flow(id).status == .passed }
+        XCTAssertEqual(reviewer.calls.map(\.key), ["flow|\(id.uuidString)|1", "flow|\(id.uuidString)|2"])
+        XCTAssertEqual(flow(id).stage(.review)?.rounds.count, 2)
+        XCTAssertEqual(flow(id).stage(.review)?.rounds.last?.sentBack, false)
+        XCTAssertTrue(flow(id).events.contains { $0.text == "Review round 1 · 1 blocking → sent to coder" })
+
+        // Advisory-only review passes at once.
+        let host2 = FakeSessionHost(), rev2 = FakeReviewer()
+        rev2.results = [.success([low("a"), low("b")])]
+        host = host2; reviewer = rev2
+        orch = makeOrchestrator()
+        let id2 = try await create()
+        await reachCoding(id2)
+        finishCoderTurn(id2)
+        await waitUntil("passed") { flow(id2).status == .passed }
+        XCTAssertTrue(host2.sends.isEmpty)
+        XCTAssertEqual(flow(id2).stage(.review)?.rounds,
+                       [FlowReviewRound(key: "flow|\(id2.uuidString)|1", blocking: 0, advisory: 2, sentBack: false)])
+    }
+
+    func testRoundLimitNeedsUser() async throws {
+        reviewer.fallback = [high()]
+        let id = try await create(maxRounds: 2)
+        await reachCoding(id)
+        finishCoderTurn(id)
+        await waitUntil("round 1 sent back") { host.sends.count == 1 }
+        finishCoderTurn(id)
+        await waitUntil("round limit") { flow(id).status == .needsUser(.roundLimit) }
+        XCTAssertEqual(host.sends.count, 1)
+        XCTAssertEqual(flow(id).stage(.review)?.rounds.map(\.sentBack), [true, false])
+        XCTAssertEqual(flow(id).stage(.review)?.state, .needsUser)
+
+        orch.sendBackAgain(id)
+        await waitUntil("round 2 sent back") { host.sends.count == 2 }
+        XCTAssertEqual(flow(id).status, .coding)
+        XCTAssertEqual(flow(id).stage(.review)?.rounds.map(\.sentBack), [true, true])
+        finishCoderTurn(id)
+        await waitUntil("round 3 reviewed") { reviewer.calls.count == 3 && flow(id).status == .needsUser(.roundLimit) }
+        XCTAssertEqual(reviewer.calls.last?.key, "flow|\(id.uuidString)|3")
+    }
+
+    func testPauseStopsBeforeCodeAndFirstReviewOnly() async throws {
+        reviewer.results = [.success([high()]), .success([])]
+        let id = try await create(pause: true)
+        await writeSpec(id, "spec")
+        orch.approveSpec(id)
+        await waitUntil("paused before code") { flow(id).status == .paused }
+        XCTAssertEqual(host.starts.count, 1)
+        XCTAssertEqual(flow(id).stage(.code)?.state, .pending)
+
+        orch.continueFlow(id)
+        await waitUntil("coder start") { host.starts.count == 2 }
+        XCTAssertEqual(flow(id).status, .coding)
+        finishCoderTurn(id)
+        await waitUntil("paused before review") { flow(id).status == .paused }
+        XCTAssertTrue(reviewer.calls.isEmpty)
+
+        orch.continueFlow(id)
+        await waitUntil("round 1 sent back") { host.sends.count == 1 }
+        finishCoderTurn(id)
+        await waitUntil("passed") { flow(id).status == .passed }
+        XCTAssertEqual(history[id]?.filter { $0 == .paused }.count, 2)
+        XCTAssertEqual(reviewer.calls.count, 2)
+    }
+
+    func testXalCoderGetsFullContextInFixPrompt() async throws {
+        host.xalProfiles = ["p-code"]
+        reviewer.results = [.success([high()]), .success([])]
+        let id = try await create()
+        await reachCoding(id, spec: "THE SPEC")
+        finishCoderTurn(id)
+        await waitUntil("fix prompt") { host.sends.count == 1 }
+        let p = host.sends[0].prompt
+        XCTAssertTrue(p.contains("THE SPEC"))
+        XCTAssertTrue(p.contains("Add dark mode"))
+        XCTAssertTrue(p.contains("1 file changed, 3 insertions(+)"))
+        XCTAssertTrue(p.contains("Null deref"))
+    }
+
+    func testCoderFailureFailsTheFlow() async throws {
+        let id = try await create()
+        await reachCoding(id, spec: "THE SPEC")
+        host.set(host.coder, .failed)
+        await waitUntil("failed") { if case .failed = flow(id).status { return true } else { return false } }
+        XCTAssertEqual(flow(id).stage(.code)?.state, .failed)
+        XCTAssertTrue(reviewer.calls.isEmpty)
+        XCTAssertEqual(flow(id).events.last?.level, "error")
+
+        orch.resume(id)
+        await waitUntil("resent") { host.sends.count == 1 }
+        XCTAssertEqual(host.sends[0].id, host.coder)
+        XCTAssertEqual(host.sends[0].prompt, host.starts[1].prompt)
+        XCTAssertEqual(flow(id).status, .coding)
+        XCTAssertEqual(flow(id).stage(.code)?.state, .running)
+
+        // A reviewer error also fails the flow.
+        reviewer.results = [.failure(NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: "boom"]))]
+        finishCoderTurn(id)
+        await waitUntil("review failed") { flow(id).status == .failed("boom") }
+        XCTAssertEqual(flow(id).stage(.review)?.state, .failed)
+    }
+
+    func testEmptyDiffNeedsUser() async throws {
+        reviewer.results = [.failure(ReviewEngineError.noReviewableFiles)]
+        let id = try await create()
+        await reachCoding(id)
+        finishCoderTurn(id)
+        await waitUntil("nothing to review") { flow(id).status == .needsUser(.nothingToReview) }
+        XCTAssertTrue(host.sends.isEmpty)
+        XCTAssertTrue(flow(id).stage(.review)?.rounds.isEmpty ?? false)
+    }
+
+    func testRunningStageIsInterruptedAfterReload() async throws {
+        let id = try await create()
+        let planner = host.planner
+        XCTAssertEqual(flow(id).stage(.plan)?.state, .running)
+
+        let host2 = FakeSessionHost()
+        host = host2
+        orch = makeOrchestrator()
+        XCTAssertEqual(flow(id).status, .stopped)
+        XCTAssertEqual(flow(id).stage(.plan)?.state, .interrupted)
+        XCTAssertEqual(store.load().first?.status, .stopped)
+
+        orch.resume(id)
+        await waitUntil("plan resent") { host2.sends.count == 1 }
+        XCTAssertEqual(host2.sends[0].id, planner)
+        XCTAssertTrue(host2.sends[0].prompt.contains("Add dark mode"))
+        XCTAssertEqual(flow(id).status, .planning)
+        host2.complete(planner, "spec")
+        await waitUntil("spec approval") { flow(id).status == .needsUser(.specApproval) }
+    }
+
+    func testDeleteCancelsAndCleansUp() async throws {
+        let id = try await create()
+        await orch.delete(id)
+        XCTAssertEqual(host.cancelled, [host.planner])
+        XCTAssertEqual(ws.removed, ["/planner/1"])
+        XCTAssertTrue(orch.flows.isEmpty)
+        XCTAssertTrue(store.load().isEmpty)
+        // Late callbacks for the deleted flow's session are ignored.
+        host.complete(host.planner, "spec")
+        await Task.yield()
+        XCTAssertTrue(orch.flows.isEmpty)
+
+        // Deleting during a review cancels the review task.
+        reviewer.hang = true
+        let host2 = FakeSessionHost()
+        host = host2
+        orch = makeOrchestrator()
+        let id2 = try await create()
+        await reachCoding(id2)
+        finishCoderTurn(id2)
+        await waitUntil("reviewing") { reviewer.calls.count == 1 }
+        await orch.delete(id2)
+        await waitUntil("review cancelled") { reviewer.cancellations == 1 }
+        XCTAssertTrue(orch.flows.isEmpty)
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    func testStopDuringReviewThenResumeRerunsIt() async throws {
+        reviewer.hang = true
+        let id = try await create()
+        await reachCoding(id)
+        finishCoderTurn(id)
+        await waitUntil("reviewing") { reviewer.calls.count == 1 }
+        orch.stop(id)
+        XCTAssertEqual(flow(id).status, .stopped)
+        XCTAssertEqual(flow(id).stage(.review)?.state, .interrupted)
+        await waitUntil("review cancelled") { reviewer.cancellations == 1 }
+        XCTAssertEqual(flow(id).status, .stopped)
+
+        reviewer.hang = false
+        orch.resume(id)
+        await waitUntil("passed") { flow(id).status == .passed }
+        XCTAssertEqual(reviewer.calls.map(\.key), ["flow|\(id.uuidString)|1", "flow|\(id.uuidString)|1"])
+    }
+
+    func testAgentWaitingIsSurfaced() async throws {
+        let id = try await create()
+        host.set(host.planner, .needsApproval)
+        await waitUntil("agent waiting") { flow(id).status == .needsUser(.agentWaiting) }
+        host.set(UUID(), .needsInput) // not this flow's session
+        host.set(host.planner, .working)
+        await waitUntil("planning again") { flow(id).status == .planning }
+
+        await reachCoding(id)
+        host.set(host.coder, .needsInput)
+        await waitUntil("agent waiting") { flow(id).status == .needsUser(.agentWaiting) }
+        host.set(host.coder, .working)
+        await waitUntil("coding again") { flow(id).status == .coding }
+        finishCoderTurn(id)
+        await waitUntil("passed") { flow(id).status == .passed }
+    }
+
+    func testMarkFinishedRemovesPlannerWorktree() async throws {
+        let id = try await create()
+        orch.markFinished(id, outcome: "Discarded")
+        await waitUntil("worktree removed") { ws.removed == ["/planner/1"] }
+        XCTAssertEqual(flow(id).status, .finished("Discarded"))
+        XCTAssertNil(flow(id).plannerWorktree)
+    }
+}

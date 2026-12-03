@@ -1,0 +1,282 @@
+import Foundation
+import IDEmCodeReview
+import IDEmCore
+import IDEmTasks
+import os
+
+public enum FlowOrchestratorError: Error, LocalizedError {
+    case missingChoice(FlowStageKind)
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingChoice(let k): return "No agent chosen for the \(k.title) stage."
+        }
+    }
+}
+
+/// Drives flows through Plan → Code → Review. Talks to agents, the review engine and git only through
+/// `FlowSessionHost`, `FlowReviewer` and `FlowWorkspace`. Every transition appends an event and saves.
+@MainActor
+public final class FlowOrchestrator {
+    public private(set) var flows: [Flow]
+    public var onChange: ((UUID) -> Void)?
+
+    let store: FlowStore
+    let sessions: FlowSessionHost
+    let reviewer: FlowReviewer
+    let workspace: FlowWorkspace
+    let log = Logger(subsystem: "IDEm", category: "FlowOrchestrator")
+
+    /// The session turn a flow is waiting on.
+    struct Awaited { let session: UUID; let stage: FlowStageKind }
+    var awaiting: [UUID: Awaited] = [:]
+    var reviewTasks: [UUID: Task<Void, Never>] = [:]
+    /// Last prompt sent to each flow's coder, resent on resume. In memory only.
+    var lastCoderPrompt: [UUID: String] = [:]
+    /// Blocking findings of the last review that hit the round limit, for `sendBackAgain`. In memory only.
+    var lastFindings: [UUID: [ReviewFinding]] = [:]
+
+    public init(store: FlowStore, sessions: FlowSessionHost, reviewer: FlowReviewer, workspace: FlowWorkspace) {
+        self.store = store
+        self.sessions = sessions
+        self.reviewer = reviewer
+        self.workspace = workspace
+        self.flows = store.load()
+        // Nothing survives a relaunch: a stage persisted as running was cut off.
+        for i in flows.indices where flows[i].stages.contains(where: { $0.state == .running }) {
+            for j in flows[i].stages.indices where flows[i].stages[j].state == .running {
+                flows[i].stages[j].state = .interrupted
+            }
+            flows[i].status = .stopped
+            Self.addEvent(&flows[i], "Interrupted when IDEm quit", "warn")
+            persist(flows[i])
+        }
+        sessions.onSessionChange { [weak self] id in
+            MainActor.assumeIsolated { self?.sessionChanged(id) }
+        }
+    }
+
+    // MARK: - Public API
+
+    public func create(title: String, task: String, taskOrigin: TaskOrigin?,
+                       choices: [FlowStageKind: FlowStageChoice], maxRounds: Int, pause: Bool) async throws -> UUID {
+        let stages = try [FlowStageKind.plan, .code, .review].map { kind -> FlowStage in
+            guard let c = choices[kind] else { throw FlowOrchestratorError.missingChoice(kind) }
+            return FlowStage(kind: kind, choice: c)
+        }
+        let base = try await workspace.headCommit()
+        var flow = Flow(title: title, task: task, taskOrigin: taskOrigin, baseCommit: base, status: .planning,
+                        maxRounds: max(1, maxRounds), pauseBetweenStages: pause, stages: stages)
+        Self.addEvent(&flow, "Flow created at \(base.prefix(8))", "info")
+        flows.append(flow)
+        persist(flow)
+        onChange?(flow.id)
+        begin(flow.id, .plan, event: "Plan started · \(Self.label(stages[0].choice))")
+        await launchPlanner(flow.id)
+        return flow.id
+    }
+
+    public func answerQuestions(_ id: UUID, answers: [String?]) {
+        guard let flow = flow(id), flow.status == .needsUser(.questions),
+              let sid = flow.stage(.plan)?.sessionID else { return }
+        var qs = flow.questions
+        for i in qs.indices where i < answers.count { qs[i].answer = answers[i] }
+        update(id) { $0.questions = qs }
+        begin(id, .plan, event: "Answers sent to the planner")
+        Task { await sendTurn(id, session: sid, stage: .plan, prompt: FlowPrompts.answers(qs)) }
+    }
+
+    /// Approves the latest spec version as saved on disk (so edits made in the editor count).
+    public func approveSpec(_ id: UUID) {
+        guard let flow = flow(id), flow.status == .needsUser(.specApproval) else { return }
+        awaiting[id] = nil
+        update(id, event: ("Spec v\(flow.specVersions) approved", "ok")) { f in
+            f.plannerWorktree = nil
+            f.update(.plan) { $0.state = .done; $0.endedAt = Date() }
+        }
+        if let path = flow.plannerWorktree { Task { await workspace.removePlannerWorktree(path) } }
+        if flow.pauseBetweenStages {
+            update(id, event: ("Paused before Code", "info")) { $0.status = .paused }
+        } else {
+            startCode(id)
+        }
+    }
+
+    public func requestChanges(_ id: UUID, feedback: String) {
+        guard let flow = flow(id), flow.status == .needsUser(.specApproval),
+              let sid = flow.stage(.plan)?.sessionID else { return }
+        begin(id, .plan, event: "Changes requested on spec v\(flow.specVersions)")
+        Task { await sendTurn(id, session: sid, stage: .plan, prompt: FlowPrompts.revise(feedback: feedback)) }
+    }
+
+    /// Leaves `paused`: starts Code, or the first review if Code is done.
+    public func continueFlow(_ id: UUID) {
+        guard let flow = flow(id), flow.status == .paused else { return }
+        if flow.stage(.code)?.state != .done { startCode(id) } else { startReview(id) }
+    }
+
+    /// One more review round after the round limit.
+    public func sendBackAgain(_ id: UUID) {
+        guard let flow = flow(id), flow.status == .needsUser(.roundLimit) else { return }
+        let rounds = flow.stage(.review)?.rounds.count ?? 0
+        update(id, event: ("Sent back to the coder for round \(rounds + 1)", "info")) { f in
+            f.update(.review) { s in
+                if !s.rounds.isEmpty { s.rounds[s.rounds.count - 1].sentBack = true }
+                s.state = .pending
+            }
+        }
+        sendFix(id, lastFindings.removeValue(forKey: id) ?? [])
+    }
+
+    public func stop(_ id: UUID) {
+        guard let flow = flow(id), flow.stages.contains(where: { $0.state == .running }) else { return }
+        cancelWork(id)
+        update(id, event: ("Stopped", "warn")) { f in
+            for i in f.stages.indices where f.stages[i].state == .running { f.stages[i].state = .interrupted }
+            f.status = .stopped
+        }
+    }
+
+    /// Re-runs the interrupted or failed stage (or the review, when there was nothing to review).
+    public func resume(_ id: UUID) {
+        guard let flow = flow(id) else { return }
+        let stage: FlowStage?
+        switch flow.status {
+        case .stopped, .failed:
+            stage = flow.stages.first { $0.state == .interrupted || $0.state == .failed }
+        case .needsUser(.nothingToReview):
+            stage = flow.stage(.review)
+        default:
+            stage = nil
+        }
+        guard let stage else { return }
+        switch stage.kind {
+        case .plan:
+            begin(id, .plan, event: "Plan resumed")
+            guard let sid = stage.sessionID, flow.plannerWorktree != nil else {
+                Task { await launchPlanner(id) }
+                return
+            }
+            let prompt = FlowPrompts.plan(task: flow.task, allowQuestions: flow.questions.isEmpty)
+            Task { await sendTurn(id, session: sid, stage: .plan, prompt: prompt) }
+        case .code:
+            guard let sid = stage.sessionID else { return startCode(id) }
+            let prompt = lastCoderPrompt[id] ?? resumePrompt(flow)
+            lastCoderPrompt[id] = prompt
+            begin(id, .code, event: "Code resumed")
+            Task { await sendTurn(id, session: sid, stage: .code, prompt: prompt) }
+        case .review:
+            startReview(id)
+        }
+    }
+
+    public func delete(_ id: UUID) async {
+        guard let flow = flow(id) else { return }
+        cancelWork(id)
+        lastCoderPrompt[id] = nil
+        lastFindings[id] = nil
+        flows.removeAll { $0.id == id }
+        do { try store.delete(id) } catch { log.error("Could not delete flow: \(error.localizedDescription)") }
+        if let path = flow.plannerWorktree { await workspace.removePlannerWorktree(path) }
+        onChange?(id)
+    }
+
+    public func markFinished(_ id: UUID, outcome: String) {
+        guard let flow = flow(id) else { return }
+        cancelWork(id)
+        update(id, event: ("Finished · \(outcome)", "ok")) { f in
+            for i in f.stages.indices where f.stages[i].state == .running { f.stages[i].state = .interrupted }
+            f.plannerWorktree = nil
+            f.status = .finished(outcome)
+        }
+        if let path = flow.plannerWorktree { Task { await workspace.removePlannerWorktree(path) } }
+    }
+
+    /// The latest spec version as saved on disk.
+    public func spec(_ id: UUID) -> String? {
+        guard let flow = flow(id), flow.specVersions > 0 else { return nil }
+        return store.spec(flow: id, version: flow.specVersions)
+    }
+
+    // MARK: - State helpers
+
+    func flow(_ id: UUID) -> Flow? { flows.first { $0.id == id } }
+
+    func isRunning(_ id: UUID, _ kind: FlowStageKind) -> Bool { flow(id)?.stage(kind)?.state == .running }
+
+    /// Applies `change`, appends `event`, saves and notifies.
+    func update(_ id: UUID, event: (text: String, level: String)? = nil, _ change: (inout Flow) -> Void) {
+        guard let i = flows.firstIndex(where: { $0.id == id }) else { return }
+        change(&flows[i])
+        if let event { Self.addEvent(&flows[i], event.text, event.level) }
+        flows[i].updatedAt = Date()
+        persist(flows[i])
+        onChange?(id)
+    }
+
+    /// Marks `kind` running and the flow in that stage's running status.
+    func begin(_ id: UUID, _ kind: FlowStageKind, event: String) {
+        update(id, event: (event, "info")) { f in
+            f.status = Self.runningStatus(kind)
+            f.update(kind) { s in
+                s.state = .running
+                if s.startedAt == nil { s.startedAt = Date() }
+                s.endedAt = nil
+            }
+        }
+    }
+
+    func fail(_ id: UUID, _ kind: FlowStageKind, _ message: String) {
+        awaiting[id] = nil
+        reviewTasks[id] = nil
+        update(id, event: ("\(kind.title) failed · \(message)", "error")) { f in
+            f.update(kind) { $0.state = .failed; $0.endedAt = Date() }
+            f.status = .failed(message)
+        }
+    }
+
+    /// Cancels the session turn and review task a flow is running, if any.
+    func cancelWork(_ id: UUID) {
+        reviewTasks.removeValue(forKey: id)?.cancel()
+        if let a = awaiting.removeValue(forKey: id) { sessions.cancel(a.session) }
+    }
+
+    private func persist(_ flow: Flow) {
+        do { try store.save(flow) } catch { log.error("Could not save flow: \(error.localizedDescription)") }
+    }
+
+    static func addEvent(_ flow: inout Flow, _ text: String, _ level: String) {
+        flow.events.append(FlowEvent(at: Date(), text: text, level: level))
+    }
+
+    static func runningStatus(_ kind: FlowStageKind) -> FlowStatus {
+        switch kind {
+        case .plan: return .planning
+        case .code: return .coding
+        case .review: return .reviewing
+        }
+    }
+
+    static func label(_ choice: FlowStageChoice) -> String {
+        if let m = choice.model, !m.isEmpty { return m }
+        return choice.profileID
+    }
+}
+
+extension FlowStageKind {
+    var title: String {
+        switch self {
+        case .plan: return "Plan"
+        case .code: return "Code"
+        case .review: return "Review"
+        }
+    }
+
+    var agentName: String {
+        switch self {
+        case .plan: return "planner"
+        case .code: return "coder"
+        case .review: return "reviewer"
+        }
+    }
+}
