@@ -56,7 +56,6 @@ public final class ThemeStore: @unchecked Sendable {
                 if let bg = t.editor["background"].flatMap(ThemeColor.parse), (Contrast.luminance(bg) < 0.5) != t.isDark {
                     log.warning("Theme \(id, privacy: .public): isDark=\(t.isDark) disagrees with its editor background")
                 }
-                t.source = f.lastPathComponent
                 themes.append(t)
                 found[id] = f
             } catch {
@@ -77,14 +76,16 @@ public final class ThemeStore: @unchecked Sendable {
         return url
     }
 
+    /// The file a user theme was loaded from (nil for built-ins).
+    public func fileURL(for id: String) -> URL? { lock.withLock { files[id] } }
+
     public func save(_ t: Theme) throws {
         try lock.withLock {
             let url = try targetURL(t.id)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let enc = JSONEncoder()
             enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-            var copy = t; copy.source = nil
-            try enc.encode(copy).write(to: url, options: .atomic)
+            try enc.encode(t).write(to: url, options: .atomic)
         }
         reload()
     }
@@ -108,14 +109,23 @@ public final class ThemeStore: @unchecked Sendable {
         reload()
     }
 
+    /// Marks a theme made by `duplicate`; the rest of `source` is the id it was copied from.
+    public static let duplicatePrefix = "duplicate:"
+
     /// A copy of `t` under a new name; the id is the slugged name, with `-2`, `-3`… on collision (built-in ids included).
+    /// The copy's `source` is `duplicate:<original id>`.
     public func duplicate(_ t: Theme, name: String) throws -> Theme {
+        try saveNew(t, name: name, source: Self.duplicatePrefix + t.id)
+    }
+
+    /// Saves `t` as a new user theme named `name` under a fresh id (never replaces an existing theme or shadows a built-in).
+    public func saveNew(_ t: Theme, name: String, source: String?) throws -> Theme {
         let slug = Self.slug(name)
         let taken = Set(registry.all.map(\.id))
         var id = slug, n = 2
         while taken.contains(id) || lock.withLock({ files[id] != nil }) || FileManager.default.fileExists(atPath: directory.appendingPathComponent("\(id).json").path) { id = "\(slug)-\(n)"; n += 1 }
         var copy = t
-        copy.id = id; copy.name = name; copy.source = nil
+        copy.id = id; copy.name = name; copy.source = source
         try save(copy)
         return copy
     }
