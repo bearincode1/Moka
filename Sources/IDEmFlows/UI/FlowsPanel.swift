@@ -5,7 +5,7 @@ import IDEmTasks
 
 /// The Flows tool window: the flows on the left; for the selected flow a header with its actions and stage rail,
 /// and Spec · Code · Review · Activity.
-@MainActor public final class FlowsPanel: NSView, NSSplitViewDelegate {
+@MainActor public final class FlowsPanel: ThemedView, NSSplitViewDelegate {
     /// Open a session in the Agents tab.
     public var onOpenSession: ((UUID) -> Void)?
     /// Open a spec file in the editor.
