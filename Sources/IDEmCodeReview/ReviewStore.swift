@@ -49,6 +49,16 @@ public final class ReviewStore: @unchecked Sendable {
         try writeUnlocked(all)
     }
 
+    /// Removes every review whose key starts with `prefix`.
+    public func remove(keysWithPrefix prefix: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        var all = loadUnlocked()
+        let before = all.count
+        all = all.filter { !$0.key.hasPrefix(prefix) }
+        guard all.count != before else { return }
+        try writeUnlocked(all)
+    }
+
     private func loadUnlocked() -> [String: StoredReview] {
         guard fm.fileExists(atPath: fileURL.path) else { return [:] }
         do {

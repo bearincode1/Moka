@@ -52,4 +52,49 @@ final class FlowPromptsTests: XCTestCase {
         let c = FlowPrompts.code(task: "T", spec: "S")
         XCTAssertTrue(c.contains("T") && c.contains("S") && c.contains("tests"))
     }
+
+    // MARK: Final-review fixes
+
+    func testPlanPromptAsksForTheSpecInTheMessage() {
+        for allow in [true, false] {
+            let p = FlowPrompts.plan(task: "x", allowQuestions: allow)
+            XCTAssertTrue(p.contains("Reply with the spec in your message. Do not create or write files."), p)
+        }
+        XCTAssertTrue(FlowPrompts.answers([]).contains("Do not create or write files."))
+        XCTAssertTrue(FlowPrompts.revise(feedback: "x").contains("Do not create or write files."))
+    }
+
+    func testSpecIsPickedFromTheTurnsMessages() {
+        let spec = "## Goal\nG.\n## Approach\nA.\n## Changes\n- x"
+        let longer = spec + "\n## Tests\n- t"
+        XCTAssertEqual(FlowPrompts.plannerReply(["intro", spec, "I couldn't write the file; the spec is above."]), spec)
+        XCTAssertEqual(FlowPrompts.plannerReply([spec, "noise", longer, "done"]), longer, "the longest spec-like message")
+        XCTAssertEqual(FlowPrompts.plannerReply(["intro", spec]), spec)
+        XCTAssertEqual(FlowPrompts.plannerReply(["old", "## Questions\n1. Q? — Guess: g"]), "## Questions\n1. Q? — Guess: g")
+        XCTAssertEqual(FlowPrompts.plannerReply(["just prose", "more prose"]), "more prose", "nothing spec-like: the last message")
+        XCTAssertEqual(FlowPrompts.plannerReply([]), "")
+        // A last message that is a spec itself wins over a longer earlier one.
+        XCTAssertEqual(FlowPrompts.plannerReply([longer, spec]), spec)
+    }
+
+    func testLooksLikeSpec() {
+        XCTAssertTrue(FlowPrompts.looksLikeSpec("## Goal\nx"))
+        XCTAssertTrue(FlowPrompts.looksLikeSpec("**Approach**\nx"))
+        XCTAssertTrue(FlowPrompts.looksLikeSpec("# Changes:\n- a"))
+        XCTAssertFalse(FlowPrompts.looksLikeSpec(""))
+        XCTAssertFalse(FlowPrompts.looksLikeSpec("I couldn't write the file; the spec is above."))
+        XCTAssertFalse(FlowPrompts.looksLikeSpec("The goal is to add dark mode."), "a heading, not a word in prose")
+    }
+
+    func testQuestionsStopAtTheNextHeadingAndAcceptDecoratedHeadings() {
+        let reply = "## Questions\n1. Which DB? — **Guess:** SQLite\n\n## Notes\n1. Not a question\n"
+        XCTAssertEqual(FlowPrompts.parsePlanner(reply), .questions([FlowQuestion(text: "Which DB?", guess: "SQLite")]))
+        for heading in ["## **Questions**", "**Questions**", "## Questions:", "### questions", "**Questions:**"] {
+            let r = "\(heading)\n1. Q1? — Guess: g1"
+            XCTAssertEqual(FlowPrompts.parsePlanner(r), .questions([FlowQuestion(text: "Q1?", guess: "g1")]), heading)
+        }
+        // "Open questions" inside a spec keeps it a spec.
+        let spec = "## Goal\nG.\n## Open questions\n1. Should X? — Guess: yes"
+        XCTAssertEqual(FlowPrompts.parsePlanner(spec), .spec(spec))
+    }
 }

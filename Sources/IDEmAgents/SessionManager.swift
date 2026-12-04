@@ -184,6 +184,32 @@ public final class SessionManager {
         return reply
     }
 
+    /// Text of every agent message after the last user prompt, oldest first.
+    public func agentReplies(_ id: UUID) -> [String] {
+        var replies: [String] = []
+        for item in transcript(id).items {
+            switch item {
+            case .user: replies = []
+            case .agent(_, let t): replies.append(t)
+            default: break
+            }
+        }
+        return replies
+    }
+
+    /// Text of the last error recorded after the last user prompt (agent exit, refused prompt …); nil when none.
+    public func lastError(_ id: UUID) -> String? {
+        var error: String?
+        for item in transcript(id).items {
+            switch item {
+            case .user: error = nil
+            case .error(_, let t): error = t
+            default: break
+            }
+        }
+        return error
+    }
+
     private static func advertisedModelsKey(_ profileID: String) -> String { "IDEm.advertisedModels.\(profileID)" }
 
     /// Models the profile's agent advertised the last time a session of it connected; empty when never seen.
@@ -236,7 +262,7 @@ public final class SessionManager {
     public var worktreeCopyFiles: [String] { projectSettings.worktreeCopyFiles }
 
     /// The credential files IDEm copied into this session's worktree (exact list; patterns only for old records).
-    func copiedFiles(_ rec: AgentSessionRecord) -> CopiedFileSet {
+    public func copiedFiles(_ rec: AgentSessionRecord) -> CopiedFileSet {
         // In place nothing was copied, but the user's own .env/auth.json must still stay out of review.json: patterns apply.
         CopiedFileSet(paths: isInPlace(rec) ? nil : rec.copiedPaths, patterns: projectSettings.worktreeCopyFiles)
     }

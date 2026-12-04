@@ -25,6 +25,8 @@ public final class SessionManagerFlowHost: FlowSessionHost {
     private var models: [UUID: String]
     /// Logical ids whose last send could not start a turn; reported as `.failed` until the next send.
     private var failures: Set<UUID> = []
+    /// Why the last send of a logical id could not start a turn, when known.
+    private var sendErrors: [UUID: String] = [:]
     private var callbacks: [(UUID) -> Void] = []
 
     public init(manager: SessionManager, defaults: UserDefaults = .standard) {
@@ -45,6 +47,10 @@ public final class SessionManagerFlowHost: FlowSessionHost {
                              taskOrigin: TaskOrigin?) async throws -> UUID {
         guard let profile = manager.profile(choice.profileID) else { throw SessionManagerError.unknownProfile(choice.profileID) }
         let xal = profile.runner == .xalHeadless
+        // Xal has no read-only mode: never run it where read-only was asked for.
+        if xal && readOnly {
+            throw SessionManagerError.failed("\(profile.name) cannot run read-only; choose an ACP agent for this stage.")
+        }
         let model = Self.nonEmpty(choice.model)
         let id: UUID
         switch worktree {
@@ -68,6 +74,7 @@ public final class SessionManagerFlowHost: FlowSessionHost {
 
     public func send(_ id: UUID, prompt: String) async {
         failures.remove(id)
+        sendErrors[id] = nil
         let current = resolve(id)
         guard let rec = manager.sessions.first(where: { $0.id == current }) else { return failSend(id) }
         if manager.profile(rec.profileID)?.runner == .xalHeadless {
@@ -86,6 +93,26 @@ public final class SessionManagerFlowHost: FlowSessionHost {
 
     public func lastReply(_ id: UUID) -> String? { manager.lastAgentReply(resolve(id)) }
 
+    public func agentReplies(_ id: UUID) -> [String] { manager.agentReplies(resolve(id)) }
+
+    public func lastError(_ id: UUID) -> String? {
+        if failures.contains(id), let e = sendErrors[id] { return e }
+        return manager.lastError(resolve(id))
+    }
+
+    public func currentSession(_ id: UUID) -> UUID { resolve(id) }
+
+    /// The model option's current value when the agent advertises one, else the model the agent reports.
+    public func currentModel(_ id: UUID) -> String? {
+        let current = resolve(id)
+        if let option = manager.configOptions(current).first(where: { $0.category.lowercased() == "model" }),
+           !option.currentValue.isEmpty {
+            return option.currentValue
+        }
+        if let m = manager.currentModel(current), !m.isEmpty { return m }
+        return nil
+    }
+
     public func worktreePath(_ id: UUID) -> String? {
         let current = resolve(id)
         return manager.sessions.first { $0.id == current }?.worktreePath
@@ -101,6 +128,16 @@ public final class SessionManagerFlowHost: FlowSessionHost {
 
     public func isXal(_ profileID: String) -> Bool { manager.profile(profileID)?.runner == .xalHeadless }
 
+    /// The credential files IDEm copied into the session worktree at `worktree`. For a worktree no session owns,
+    /// the project's copy patterns, so a user's own .env never slips through.
+    public func copiedFiles(worktree: String) -> CopiedFileSet {
+        let path = canonicalPath(worktree)
+        let owners = manager.sessions.filter { canonicalPath($0.worktreePath) == path }
+        // The session that made the worktree (a Xal fix round runs in place in it and copied nothing).
+        if let rec = owners.first(where: { !manager.isInPlace($0) }) ?? owners.first { return manager.copiedFiles(rec) }
+        return CopiedFileSet(paths: nil, patterns: manager.worktreeCopyFiles)
+    }
+
     public func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }
 
     /// Drops the persisted alias and model of these logical session ids (their flow was deleted).
@@ -110,6 +147,7 @@ public final class SessionManagerFlowHost: FlowSessionHost {
         aliases = aliases.filter { !ids.contains($0.key) }
         models = models.filter { !ids.contains($0.key) }
         failures.subtract(ids)
+        for id in ids { sendErrors[id] = nil }
         if aliases.count != aliasCount { saveAliases() }
         if models.count != modelCount { saveModels() }
     }
@@ -133,8 +171,9 @@ public final class SessionManagerFlowHost: FlowSessionHost {
 
     private func notify(_ id: UUID) { for c in callbacks { c(id) } }
 
-    private func failSend(_ id: UUID) {
+    private func failSend(_ id: UUID, _ message: String? = nil) {
         failures.insert(id)
+        sendErrors[id] = message
         notify(id)
     }
 
@@ -151,6 +190,11 @@ public final class SessionManagerFlowHost: FlowSessionHost {
 
     /// A Xal follow-up: a new in-place Xal session in the coder's worktree, aliased to the logical id.
     private func sendXal(_ id: UUID, current rec: AgentSessionRecord, prompt: String) async {
+        // A fix round runs in place in the coder's worktree: never in the user's own checkout.
+        guard canonicalPath(rec.worktreePath) != canonicalPath(manager.projectRootPath) else {
+            return failSend(id, "The coder's session works in the project checkout, not in its own worktree; "
+                            + "a flow never sends fix rounds there.")
+        }
         let baseTitle = manager.sessions.first { $0.id == id }?.title ?? rec.title
         let fixes = manager.sessions.filter { $0.title.hasPrefix(baseTitle + " · fix ") }.count
         do {
@@ -162,7 +206,7 @@ public final class SessionManagerFlowHost: FlowSessionHost {
             if manager.sessions.first(where: { $0.id == next })?.status.isActive != true { failures.insert(id) }
             notify(id)
         } catch {
-            failSend(id)
+            failSend(id, error.localizedDescription)
         }
     }
 
@@ -195,16 +239,27 @@ public final class EngineFlowReviewer: FlowReviewer {
     private let projectID: String
     private let store: ReviewStore
     private let profiles: () -> [AgentProfile]
+    private let excluding: (String) -> CopiedFileSet
 
-    public init(projectRoot: String, projectID: String, store: ReviewStore, profiles: @escaping () -> [AgentProfile]) {
+    /// `excluding`: for a worktree, the credential files IDEm copied into it (see `SessionManager.copiedFiles`).
+    /// They never reach the review model or the stored review.
+    public init(projectRoot: String, projectID: String, store: ReviewStore, profiles: @escaping () -> [AgentProfile],
+                excluding: @escaping (String) -> CopiedFileSet = { _ in .none }) {
         self.projectRoot = projectRoot
         self.projectID = projectID
         self.store = store
         self.profiles = profiles
+        self.excluding = excluding
     }
 
-    public func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice) async throws
-        -> StoredReview {
+    public func removeReviews(flowID: UUID) {
+        do { try store.remove(keysWithPrefix: "flow|\(flowID.uuidString)|") } catch {
+            Logger(subsystem: "IDEm", category: "EngineFlowReviewer").error("Could not remove reviews: \(error.localizedDescription)")
+        }
+    }
+
+    public func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice,
+                       onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
         guard let profile = profiles().first(where: { $0.id == choice.profileID }) else {
             throw SessionManagerError.unknownProfile(choice.profileID)
         }
@@ -215,7 +270,11 @@ public final class EngineFlowReviewer: FlowReviewer {
         let engine = ReviewEngine(backend: nil, projectRoot: projectRoot, projectID: projectID, profile: profile,
                                   runner: ACPReviewAgent(profile: profile, model: model?.isEmpty == false ? model : nil),
                                   store: store)
-        return try await engine.runLocal(key: key, title: title, base: base, worktree: worktree) { _ in }
+        return try await engine.runLocal(key: key, title: title, base: base, worktree: worktree,
+                                         excluding: excluding(worktree)) { progress in
+            let text = progress.displayMessage
+            Task { @MainActor in onProgress(text) }
+        }
     }
 }
 
@@ -226,11 +285,14 @@ public final class EngineFlowReviewer: FlowReviewer {
 public final class GitFlowWorkspace: FlowWorkspace {
     private let projectRoot: String
     private let worktreeRoot: URL
+    private let excluding: (String) -> CopiedFileSet
     private let log = Logger(subsystem: "IDEm", category: "GitFlowWorkspace")
 
-    public init(projectRoot: String, worktreeRoot: URL) {
+    /// `excluding`: for a worktree, the credential files IDEm copied into it; they are not listed as changes.
+    public init(projectRoot: String, worktreeRoot: URL, excluding: @escaping (String) -> CopiedFileSet = { _ in .none }) {
         self.projectRoot = projectRoot
         self.worktreeRoot = worktreeRoot
+        self.excluding = excluding
     }
 
     /// A detached worktree at `base`, write-protected with `chmod -R a-w`.
@@ -287,6 +349,39 @@ public final class GitFlowWorkspace: FlowWorkspace {
             }
         }
         return lines.isEmpty ? "No changes" : lines.joined(separator: "\n")
+    }
+
+    public func changedFiles(base: String, worktree: String) async -> [FlowChangedFile] {
+        let hidden = excluding(worktree)
+        var files: [FlowChangedFile] = []
+        var status: [String: String] = [:]
+        if let out = try? await Shell.output("git", ["diff", "--name-status", "--no-renames", "-z", base], cwd: worktree) {
+            let parts = out.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
+            var i = 0
+            while i + 1 < parts.count { status[parts[i + 1]] = String(parts[i].prefix(1)); i += 2 }
+        }
+        if let out = try? await Shell.output("git", ["diff", "--numstat", "--no-renames", "-z", base], cwd: worktree) {
+            for entry in out.split(separator: "\0", omittingEmptySubsequences: true) {
+                let cols = entry.split(separator: "\t", maxSplits: 2).map(String.init)
+                guard cols.count == 3, !hidden.contains(cols[2]) else { continue }
+                files.append(FlowChangedFile(status: status[cols[2]] ?? "M", path: cols[2],
+                                             additions: Int(cols[0]) ?? 0, deletions: Int(cols[1]) ?? 0))
+            }
+        }
+        if let out = try? await Shell.output("git", ["ls-files", "--others", "--exclude-standard", "-z"], cwd: worktree) {
+            for path in out.split(separator: "\0", omittingEmptySubsequences: true).map(String.init) where !hidden.contains(path) {
+                let text = (try? String(contentsOfFile: (worktree as NSString).appendingPathComponent(path), encoding: .utf8)) ?? ""
+                let lines = text.isEmpty ? 0 : text.components(separatedBy: "\n").count - (text.hasSuffix("\n") ? 1 : 0)
+                files.append(FlowChangedFile(status: "A", path: path, additions: lines, deletions: 0))
+            }
+        }
+        return files.sorted { $0.path < $1.path }
+    }
+
+    public func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String) {
+        let old = (try? await Shell.run("git", ["show", "\(base):\(path)"], cwd: worktree)).flatMap { $0.succeeded ? $0.stdout : nil } ?? ""
+        let new = (try? String(contentsOfFile: (worktree as NSString).appendingPathComponent(path), encoding: .utf8)) ?? ""
+        return (old, new)
     }
 
     public func headCommit() async throws -> String {

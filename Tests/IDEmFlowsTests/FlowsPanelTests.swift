@@ -264,8 +264,11 @@ final class RecordingReviewer: FlowReviewer {
     let inner: FakeReviewer
     let store: ReviewStore
     init(inner: FakeReviewer, store: ReviewStore) { self.inner = inner; self.store = store }
-    func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice) async throws -> StoredReview {
-        let r = try await inner.review(key: key, title: title, base: base, worktree: worktree, choice: choice)
+    func removeReviews(flowID: UUID) { inner.removeReviews(flowID: flowID) }
+    func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice,
+                onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
+        let r = try await inner.review(key: key, title: title, base: base, worktree: worktree, choice: choice,
+                                       onProgress: onProgress)
         try store.save(r)
         return r
     }

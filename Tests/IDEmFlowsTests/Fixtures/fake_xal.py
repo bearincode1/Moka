@@ -9,6 +9,11 @@ def emit(event):
     print(json.dumps(event), flush=True)
 
 emit({"type": "session_started", "provider": "fake", "model": "fake-model", "thinking": "low"})
+if scenario == "write":
+    import os
+    path = os.path.join(os.getcwd(), "feature.txt")
+    with open(path, "a") as f:
+        f.write("feature\n")
 emit({"type": "assistant_message", "text": "hello from Xal"})
 if scenario == "slow":
     time.sleep(30)

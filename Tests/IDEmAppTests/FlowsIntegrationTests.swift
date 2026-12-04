@@ -15,6 +15,11 @@ import IDEmTasks
     func send(_ id: UUID, prompt: String) async {}
     func status(_ id: UUID) -> SessionStatus? { nil }
     func lastReply(_ id: UUID) -> String? { nil }
+    func agentReplies(_ id: UUID) -> [String] { [] }
+    func lastError(_ id: UUID) -> String? { nil }
+    func currentSession(_ id: UUID) -> UUID { aliases[id] ?? id }
+    func currentModel(_ id: UUID) -> String? { nil }
+    var aliases: [UUID: UUID] = [:]
     func worktreePath(_ id: UUID) -> String? { nil }
     func cancel(_ id: UUID) {}
     func close(_ id: UUID) {}
@@ -24,14 +29,17 @@ import IDEmTasks
 
 @MainActor private final class FakeReviewer: FlowReviewer {
     struct Unused: Error {}
-    func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice) async throws
-        -> StoredReview { throw Unused() }
+    func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice,
+                onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview { throw Unused() }
+    func removeReviews(flowID: UUID) {}
 }
 
 @MainActor private final class FakeWorkspace: FlowWorkspace {
     func makePlannerWorktree(base: String) async throws -> String { "" }
     func removePlannerWorktree(_ path: String) async {}
     func diffStat(base: String, worktree: String) async -> String { "" }
+    func changedFiles(base: String, worktree: String) async -> [FlowChangedFile] { [] }
+    func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String) { ("", "") }
     func headCommit() async throws -> String { "abc" }
     func isDirty() async -> Bool { false }
 }

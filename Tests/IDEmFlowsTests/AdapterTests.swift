@@ -54,10 +54,10 @@ final class AdapterTests: XCTestCase {
                      args: ["python3", try fixture("fake_xal"), scenario], runner: .xalHeadless)
     }
 
-    private func manager(_ profiles: [AgentProfile]) -> SessionManager {
+    private func manager(_ profiles: [AgentProfile], projectSettings: ProjectSettings = ProjectSettings()) -> SessionManager {
         let m = SessionManager(projectRoot: repo,
                                store: SessionStore(directory: URL(fileURLWithPath: tempRoot + "/sessions")),
-                               settings: AppSettings(), projectSettings: ProjectSettings(), profiles: profiles)
+                               settings: AppSettings(), projectSettings: projectSettings, profiles: profiles)
         managers.append(m)
         return m
     }
@@ -226,6 +226,8 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(host.worktreePath(id), wt)
         let stored = defaults.dictionary(forKey: "IDEm.flowSessionAliases") as? [String: String]
         XCTAssertEqual(stored?[id.uuidString], fix.id.uuidString)
+        XCTAssertEqual(host.currentSession(id), fix.id)
+        XCTAssertEqual(host.currentSession(fix.id), fix.id)
         // Once aliased, the fix session's changes are reported as the logical id.
         changes = []
 
@@ -270,14 +272,200 @@ final class AdapterTests: XCTestCase {
         let store = ReviewStore(directory: URL(fileURLWithPath: tempRoot + "/reviews"))
         let reviewer = EngineFlowReviewer(projectRoot: repo, projectID: "proj", store: store, profiles: { [reviewProfile] })
         let result = try await reviewer.review(key: "flow|x|1", title: "F", base: base, worktree: repo,
-                                               choice: FlowStageChoice(profileID: "rev", model: "not-advertised"))
+                                               choice: FlowStageChoice(profileID: "rev", model: "not-advertised"),
+                                               onProgress: { _ in })
         XCTAssertEqual(result.key, "flow|x|1")
         XCTAssertEqual(result.run.profileID, "rev")
         XCTAssertNotNil(store.review(key: "flow|x|1"))
 
         do {
-            _ = try await reviewer.review(key: "k", title: "F", base: base, worktree: repo, choice: FlowStageChoice(profileID: "gone"))
+            _ = try await reviewer.review(key: "k", title: "F", base: base, worktree: repo, choice: FlowStageChoice(profileID: "gone"),
+                                          onProgress: { _ in })
             XCTFail("expected an error for an unknown profile")
         } catch {}
+    }
+
+    // MARK: Final-review fixes
+
+    func testReviewLeavesOutTheCredentialFilesCopiedIntoTheCoderWorktree() async throws {
+        // Not gitignored, so `--exclude-standard` alone would send it to the review model.
+        try "SECRET=hunter2\n".write(toFile: repo + "/.env", atomically: true, encoding: .utf8)
+        var settings = ProjectSettings()
+        settings.worktreeCopyFiles = [".env"]
+        let m = manager([try acpProfile("basic")], projectSettings: settings)
+        let host = SessionManagerFlowHost(manager: m, defaults: defaults)
+        let id = try await host.startSession(title: "F · Code", prompt: "code it", choice: FlowStageChoice(profileID: "fake"),
+                                             worktree: .isolatedFrom(commit: base), readOnly: false, taskOrigin: nil)
+        try await waitFor("turn end") { !(host.status(id)?.isActive ?? true) }
+        let wt = try XCTUnwrap(host.worktreePath(id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wt + "/.env"), "IDEm copied the credentials")
+
+        let reviewProfile = AgentProfile(id: "rev", name: "Rev", icon: "x", command: "/usr/bin/env",
+                                         args: ["python3", try fixture("fake_review_agent"), "review"])
+        let store = ReviewStore(directory: URL(fileURLWithPath: tempRoot + "/reviews"))
+        let reviewer = EngineFlowReviewer(projectRoot: repo, projectID: "proj", store: store, profiles: { [reviewProfile] },
+                                          excluding: { host.copiedFiles(worktree: $0) })
+        let result = try await reviewer.review(key: "flow|x|1", title: "F", base: base, worktree: wt,
+                                               choice: FlowStageChoice(profileID: "rev"), onProgress: { _ in })
+        XCTAssertEqual(result.stats.files, 1, "only the agent's a.php")
+        XCTAssertEqual(result.coverage.reviewedFiles, 1)
+        let saved = try String(contentsOfFile: tempRoot + "/reviews/reviews.json", encoding: .utf8)
+        XCTAssertFalse(saved.contains("hunter2"))
+        XCTAssertFalse(saved.contains(".env"))
+
+        // The Code tab's changed files leave it out too.
+        let ws = GitFlowWorkspace(projectRoot: repo, worktreeRoot: URL(fileURLWithPath: tempRoot + "/worktrees"),
+                                  excluding: { host.copiedFiles(worktree: $0) })
+        let changes = await ws.changedFiles(base: base, worktree: wt)
+        XCTAssertEqual(changes.map(\.path), ["a.php"])
+        // A worktree no session owns falls back to the copy patterns.
+        XCTAssertTrue(host.copiedFiles(worktree: repo).contains(".env"))
+    }
+
+    func testReviewerReportsProgressAndRemovesAFlowsReviews() async throws {
+        try "new file\n".write(toFile: repo + "/added.txt", atomically: true, encoding: .utf8)
+        let reviewProfile = AgentProfile(id: "rev", name: "Rev", icon: "x", command: "/usr/bin/env",
+                                         args: ["python3", try fixture("fake_review_agent"), "review"])
+        let store = ReviewStore(directory: URL(fileURLWithPath: tempRoot + "/reviews"))
+        let reviewer = EngineFlowReviewer(projectRoot: repo, projectID: "proj", store: store, profiles: { [reviewProfile] })
+        let flowID = UUID(), other = UUID()
+        var progress: [String] = []
+        for key in ["flow|\(flowID.uuidString)|1", "flow|\(flowID.uuidString)|2", "flow|\(other.uuidString)|1"] {
+            _ = try await reviewer.review(key: key, title: "F", base: base, worktree: repo,
+                                          choice: FlowStageChoice(profileID: "rev"), onProgress: { progress.append($0) })
+        }
+        try await waitFor("progress") { progress.contains { $0.contains("batch 1 of 1") } }
+        reviewer.removeReviews(flowID: flowID)
+        XCTAssertEqual(Set(store.load().keys), ["flow|\(other.uuidString)|1"])
+    }
+
+    func testChangedFilesAndVersions() async throws {
+        try "changed\nmore\n".write(toFile: repo + "/README.md", atomically: true, encoding: .utf8)
+        try "a\nb\nc\n".write(toFile: repo + "/new.txt", atomically: true, encoding: .utf8)
+        let ws = workspace()
+        let files = await ws.changedFiles(base: base, worktree: repo)
+        XCTAssertEqual(files, [FlowChangedFile(status: "M", path: "README.md", additions: 2, deletions: 1),
+                               FlowChangedFile(status: "A", path: "new.txt", additions: 3, deletions: 0)])
+        let readme = await ws.fileVersions(base: base, worktree: repo, path: "README.md")
+        XCTAssertEqual(readme.old, "hello\n")
+        XCTAssertEqual(readme.new, "changed\nmore\n")
+        let added = await ws.fileVersions(base: base, worktree: repo, path: "new.txt")
+        XCTAssertEqual(added.old, "")
+    }
+
+    func testXalIsRefusedReadOnly() async throws {
+        let m = manager([try xalProfile()])
+        let host = SessionManagerFlowHost(manager: m, defaults: defaults)
+        do {
+            _ = try await host.startSession(title: "F · Plan", prompt: "plan", choice: FlowStageChoice(profileID: "xal"),
+                                            worktree: .readOnlyAt(path: repo), readOnly: true, taskOrigin: nil)
+            XCTFail("a Xal session cannot run read-only")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("cannot run read-only"), error.localizedDescription)
+        }
+        XCTAssertTrue(m.sessions.isEmpty)
+    }
+
+    func testXalFixRoundIsRefusedInTheProjectCheckout() async throws {
+        let m = manager([try xalProfile()])
+        let host = SessionManagerFlowHost(manager: m, defaults: defaults)
+        let id = try await host.startSession(title: "F · Code", prompt: "code", choice: FlowStageChoice(profileID: "xal"),
+                                             worktree: .readOnlyAt(path: repo), readOnly: false, taskOrigin: nil)
+        try await waitFor("first turn") { !(host.status(id)?.isActive ?? true) }
+        await host.send(id, prompt: "fix it")
+        XCTAssertEqual(host.status(id), .failed)
+        XCTAssertEqual(m.sessions.count, 1, "no fix session in the user's checkout")
+        XCTAssertTrue(host.lastError(id)?.contains("project checkout") == true, host.lastError(id) ?? "nil")
+    }
+
+    func testLastErrorAndCurrentModelComeFromTheSession() async throws {
+        let m = manager([try xalProfile("fail"), try acpProfile("config")])
+        let host = SessionManagerFlowHost(manager: m, defaults: defaults)
+        let failing = try await host.startSession(title: "F · Code", prompt: "code", choice: FlowStageChoice(profileID: "xal"),
+                                                  worktree: .isolatedFrom(commit: base), readOnly: false, taskOrigin: nil)
+        try await waitFor("failure") { host.status(failing) == .failed }
+        XCTAssertTrue(host.lastError(failing)?.contains("fake failure") == true, host.lastError(failing) ?? "nil")
+
+        let acp = try await host.startSession(title: "F · Plan", prompt: "go", choice: FlowStageChoice(profileID: "fake"),
+                                              worktree: .readOnlyAt(path: repo), readOnly: true, taskOrigin: nil)
+        try await waitFor("turn end") { !(host.status(acp)?.isActive ?? true) }
+        XCTAssertEqual(host.currentModel(acp), "model-b", "the agent's own model when none was chosen")
+        XCTAssertNil(host.lastError(acp))
+    }
+
+    // MARK: End to end
+
+    private func reviewProfile(_ args: [String]) throws -> AgentProfile {
+        AgentProfile(id: "rev", name: "Rev", icon: "x", command: "/usr/bin/env",
+                     args: ["python3", try fixture("fake_review_agent")] + args)
+    }
+
+    private func orchestrator(_ profiles: [AgentProfile]) -> (FlowOrchestrator, SessionManagerFlowHost, ReviewStore) {
+        let m = manager(profiles)
+        let host = SessionManagerFlowHost(manager: m, defaults: defaults)
+        let reviews = ReviewStore(directory: URL(fileURLWithPath: tempRoot + "/flows"))
+        let reviewer = EngineFlowReviewer(projectRoot: repo, projectID: "proj", store: reviews, profiles: { profiles },
+                                          excluding: { host.copiedFiles(worktree: $0) })
+        let ws = GitFlowWorkspace(projectRoot: repo, worktreeRoot: URL(fileURLWithPath: tempRoot + "/worktrees"),
+                                  excluding: { host.copiedFiles(worktree: $0) })
+        let o = FlowOrchestrator(store: FlowStore(directory: URL(fileURLWithPath: tempRoot + "/flows")), sessions: host,
+                                 reviewer: reviewer, workspace: ws)
+        return (o, host, reviews)
+    }
+
+    func testEndToEndPlanApproveCodeReviewPasses() async throws {
+        let planner = AgentProfile(id: "plan", name: "Planner", icon: "x", command: "/usr/bin/env",
+                                   args: ["python3", try fixture("fake_acp_agent"), "flow"])
+        let coder = AgentProfile(id: "code", name: "Coder", icon: "x", command: "/usr/bin/env",
+                                 args: ["python3", try fixture("fake_acp_agent"), "flow"])
+        let (o, _, reviews) = orchestrator([planner, coder, try reviewProfile(["review"])])
+        func flow() -> Flow { o.flows[0] }
+
+        let id = try await o.create(title: "Feature", task: "Add a feature file", taskOrigin: nil,
+                                    choices: [.plan: FlowStageChoice(profileID: "plan"), .code: FlowStageChoice(profileID: "code"),
+                                              .review: FlowStageChoice(profileID: "rev")], maxRounds: 3, pause: false)
+        try await waitFor("spec", timeout: 30) { flow().status == .needsUser(.specApproval) }
+        let spec = try XCTUnwrap(o.spec(id))
+        XCTAssertTrue(spec.hasPrefix("## Goal"), "the spec message, not the closing sentence: \(spec)")
+        XCTAssertTrue(FlowPrompts.looksLikeSpec(spec))
+        let plannerWorktree = try XCTUnwrap(flow().plannerWorktree)
+
+        o.approveSpec(id)
+        try await waitFor("passed", timeout: 60) {
+            if case .failed(let m) = flow().status { XCTFail(m); return true }
+            return flow().status == .passed
+        }
+        XCTAssertEqual(flow().status, .passed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: plannerWorktree), "planner worktree removed")
+        let round = try XCTUnwrap(flow().stage(.review)?.rounds.first)
+        XCTAssertEqual(round.blocking, 0)
+        let stored = try XCTUnwrap(reviews.review(key: round.key))
+        XCTAssertEqual(stored.stats.files, 1)
+        let coderSession = try XCTUnwrap(flow().stage(.code)?.sessionID)
+        XCTAssertNotEqual(coderSession, flow().stage(.plan)?.sessionID)
+    }
+
+    func testEndToEndXalCoderFixRound() async throws {
+        let planner = AgentProfile(id: "plan", name: "Planner", icon: "x", command: "/usr/bin/env",
+                                   args: ["python3", try fixture("fake_acp_agent"), "flow"])
+        let state = tempRoot + "/review-state"
+        let (o, host, _) = orchestrator([planner, try xalProfile("write"), try reviewProfile(["findings-once", state])])
+        func flow() -> Flow { o.flows[0] }
+
+        let id = try await o.create(title: "Feature", task: "Add a feature file", taskOrigin: nil,
+                                    choices: [.plan: FlowStageChoice(profileID: "plan"), .code: FlowStageChoice(profileID: "xal"),
+                                              .review: FlowStageChoice(profileID: "rev")], maxRounds: 3, pause: false)
+        try await waitFor("spec", timeout: 30) { flow().status == .needsUser(.specApproval) }
+        o.approveSpec(id)
+        try await waitFor("passed", timeout: 60) {
+            if case .failed(let m) = flow().status { XCTFail(m); return true }
+            return flow().status == .passed
+        }
+        let rounds = try XCTUnwrap(flow().stage(.review)?.rounds)
+        XCTAssertEqual(rounds.map(\.blocking), [1, 0])
+        XCTAssertEqual(rounds.map(\.sentBack), [true, false])
+        let coder = try XCTUnwrap(flow().stage(.code)?.sessionID)
+        XCTAssertNotEqual(host.currentSession(coder), coder, "the fix round ran in a new Xal session")
+        XCTAssertEqual(host.worktreePath(coder), host.worktreePath(host.currentSession(coder)))
     }
 }

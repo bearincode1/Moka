@@ -17,6 +17,9 @@ public enum FlowPrompts {
         }
     }
 
+    /// Planners tend to try writing SPEC.md (refused: they are read-only) and then reply "the spec is above".
+    static let noFiles = "Reply with the spec in your message. Do not create or write files."
+
     public static func plan(task: String, allowQuestions: Bool) -> String {
         var p = """
         Plan this task. Investigate the codebase freely (read and search), but do not modify anything and do not use the network.
@@ -36,6 +39,7 @@ public enum FlowPrompts {
         }
         p += """
 
+        \(noFiles)
         Otherwise reply with the spec only, as Markdown, about one screen long, with exactly these sections:
         ## Goal (2-3 sentences)
         ## Approach (one short paragraph)
@@ -54,12 +58,12 @@ public enum FlowPrompts {
                 ?? "use your best guess: \(q.guess)"
             p += "\(i + 1). \(q.text) — \(a)\n"
         }
-        p += "\nNow reply with the spec only."
+        p += "\nNow reply with the spec only. \(noFiles)"
         return p
     }
 
     public static func revise(feedback: String) -> String {
-        "Revise the spec with this feedback, keeping it short and in the same sections. Reply with the full updated spec only.\n\nFeedback:\n\(feedback)"
+        "Revise the spec with this feedback, keeping it short and in the same sections. Reply with the full updated spec only. \(noFiles)\n\nFeedback:\n\(feedback)"
     }
 
     public static func code(task: String, spec: String) -> String {
@@ -93,15 +97,14 @@ public enum FlowPrompts {
     public static func parsePlanner(_ reply: String) -> PlannerReply {
         let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         let lines = trimmed.components(separatedBy: .newlines)
-        guard let h = lines.firstIndex(where: {
-            $0.trimmingCharacters(in: .whitespaces).lowercased() == "## questions"
-        }) else { return .spec(trimmed) }
+        guard let h = lines.firstIndex(where: { heading($0) == "questions" }) else { return .spec(trimmed) }
 
         var qs: [FlowQuestion] = []
         for line in lines[(h + 1)...] {
+            if heading(line) != nil { break } // the next section
             let t = line.trimmingCharacters(in: .whitespaces)
             guard let r = t.range(of: #"^\d+[.)]\s*"#, options: .regularExpression) else { continue }
-            let body = String(t[r.upperBound...])
+            let body = String(t[r.upperBound...]).replacingOccurrences(of: "**", with: "")
             var text = body, guess = ""
             if let g = body.range(of: #"\s*(—|–|-|\()?\s*guess\s*:\s*"#, options: [.regularExpression, .caseInsensitive]) {
                 text = String(body[..<g.lowerBound])
@@ -113,5 +116,43 @@ public enum FlowPrompts {
             if qs.count == maxQuestions { break }
         }
         return qs.isEmpty ? .spec(trimmed) : .questions(qs)
+    }
+
+    /// A Markdown heading's text, lowercased and without decoration: `## **Questions:**` → "questions". Also a line
+    /// that is bold only (`**Questions**`), which models use as a heading. nil for any other line.
+    static func heading(_ line: String) -> String? {
+        var t = line.trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("#") {
+            t = String(t.drop { $0 == "#" })
+        } else if t.hasPrefix("**"), t.hasSuffix("**") || t.hasSuffix("**:"), t.count > 4 {
+            // bold-only line
+        } else {
+            return nil
+        }
+        t = t.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
+        t = t.trimmingCharacters(in: .whitespaces)
+        while t.hasSuffix(":") { t.removeLast() }
+        return t.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    /// The spec's section headings that mark a reply as a spec.
+    static let specHeadings = ["goal", "approach", "changes"]
+
+    /// Whether `text` has at least one of the spec's Goal / Approach / Changes headings.
+    public static func looksLikeSpec(_ text: String) -> Bool {
+        text.components(separatedBy: .newlines).contains { line in
+            guard let h = heading(line) else { return false }
+            return specHeadings.contains { h.hasPrefix($0) }
+        }
+    }
+
+    /// The planner's answer from all agent messages of its turn: the last message when it is questions or a spec;
+    /// otherwise the longest earlier message that is a spec (the planner wrote the spec, then e.g. "I couldn't write
+    /// the file; the spec is above"); otherwise the last message as it is.
+    public static func plannerReply(_ messages: [String]) -> String {
+        guard let last = messages.last else { return "" }
+        if case .questions = parsePlanner(last) { return last }
+        if looksLikeSpec(last) { return last }
+        return messages.dropLast().filter(looksLikeSpec).max { $0.count < $1.count } ?? last
     }
 }

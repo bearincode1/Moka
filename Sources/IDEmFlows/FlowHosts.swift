@@ -20,6 +20,14 @@ public protocol FlowSessionHost: AnyObject {
     func send(_ id: UUID, prompt: String) async
     func status(_ id: UUID) -> SessionStatus?
     func lastReply(_ id: UUID) -> String?
+    /// Every agent message of the session's last turn (since the last user prompt), oldest first.
+    func agentReplies(_ id: UUID) -> [String]
+    /// The session's last error as its transcript reports it (agent exit, refused prompt …); nil when none.
+    func lastError(_ id: UUID) -> String?
+    /// The session currently answering for a logical session id: a Xal fix round runs in a new session.
+    func currentSession(_ id: UUID) -> UUID
+    /// The model the session's agent reports it is using (nil until connected or when it reports none).
+    func currentModel(_ id: UUID) -> String?
     func worktreePath(_ id: UUID) -> String?
     func cancel(_ id: UUID)
     /// Stops the session's agent process (its record and transcript stay).
@@ -31,8 +39,24 @@ public protocol FlowSessionHost: AnyObject {
 /// Runs one AI review of a local worktree against a base commit.
 @MainActor
 public protocol FlowReviewer: AnyObject {
-    func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice) async throws
-        -> StoredReview
+    /// `onProgress` receives the engine's progress text ("Analyzing batch 2 of 4") while the review runs.
+    func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice,
+                onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview
+    /// Drops the stored reviews of a deleted flow (keys `flow|<id>|*`).
+    func removeReviews(flowID: UUID)
+}
+
+/// A file the coder changed, against the flow's base commit.
+public struct FlowChangedFile: Equatable, Sendable {
+    /// "A" added (or untracked), "M" modified, "D" deleted.
+    public var status: String
+    /// Relative to the worktree.
+    public var path: String
+    public var additions: Int
+    public var deletions: Int
+    public init(status: String, path: String, additions: Int, deletions: Int) {
+        self.status = status; self.path = path; self.additions = additions; self.deletions = deletions
+    }
 }
 
 /// Git operations on the project checkout.
@@ -41,6 +65,10 @@ public protocol FlowWorkspace: AnyObject {
     func makePlannerWorktree(base: String) async throws -> String
     func removePlannerWorktree(_ path: String) async
     func diffStat(base: String, worktree: String) async -> String
+    /// The files changed in `worktree` against `base` (committed, uncommitted and untracked).
+    func changedFiles(base: String, worktree: String) async -> [FlowChangedFile]
+    /// A changed file's text at `base` and in the worktree ("" where it does not exist).
+    func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String)
     func headCommit() async throws -> String
     func isDirty() async -> Bool
 }

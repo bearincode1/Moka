@@ -2,6 +2,7 @@ import Foundation
 import IDEmCore
 import IDEmGit
 import IDEmReview
+import IDEmAgents
 
 public struct ReviewProgress: Sendable, Equatable {
     public enum Stage: String, Sendable {
@@ -146,15 +147,21 @@ public struct ReviewEngine: Sendable {
 
     /// Reviews a local checkout (committed, uncommitted and untracked changes) against `base`. The agent runs in
     /// `worktree` itself: no extra worktree is made and nothing in the checkout, index included, is modified.
+    /// `excluding`: credential files IDEm copied into the worktree (.env, auth.json …). They are not the agent's work
+    /// and their contents never reach the review model or the stored review, committed or not.
     public func runLocal(key: String, title: String, base: String, worktree: String,
+                         excluding: CopiedFileSet = .none,
                          onProgress: @escaping @Sendable (ReviewProgress) -> Void) async throws -> StoredReview {
         let startedAt = Date()
         onProgress(ReviewProgress(stage: .preparing, message: "Collecting changes"))
-        var raw = try await Self.git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=3", base],
+        let changed = try await Self.git(["diff", "--name-only", "--no-renames", "-z", base], cwd: worktree) { .diffFailed($0) }
+        let hidden = changed.split(separator: "\0").map(String.init).filter(excluding.contains)
+        let pathspec = hidden.isEmpty ? [] : ["--", "."] + hidden.map { ":(exclude,literal)\($0)" }
+        var raw = try await Self.git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=3", base] + pathspec,
                                      cwd: worktree) { .diffFailed($0) }
         // Untracked files are diffed against /dev/null (exit code 1 just means "differs"), so the index stays untouched.
         let untracked = try await Self.git(["ls-files", "--others", "--exclude-standard", "-z"], cwd: worktree) { .diffFailed($0) }
-        for path in untracked.split(separator: "\0").map(String.init) {
+        for path in untracked.split(separator: "\0").map(String.init) where !excluding.contains(path) {
             try Task.checkCancellation()
             let result = try await Shell.run("git", ["diff", "--no-index", "--no-ext-diff", "--no-textconv",
                                                      "--unified=3", "--", "/dev/null", path], cwd: worktree)

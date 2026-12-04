@@ -56,6 +56,8 @@ public final class FlowOrchestrator {
     var lastCoderPrompt: [UUID: String] = [:]
     /// Blocking findings of the last review that hit the round limit, for `sendBackAgain`. In memory only.
     var lastFindings: [UUID: [ReviewFinding]] = [:]
+    /// The running review's progress text per flow. In memory only.
+    var reviewProgress: [UUID: String] = [:]
 
     public init(store: FlowStore, sessions: FlowSessionHost, reviewer: FlowReviewer, workspace: FlowWorkspace) {
         self.store = store
@@ -131,6 +133,19 @@ public final class FlowOrchestrator {
         begin(id, .plan, event: "Changes requested on spec v\(flow.specVersions)")
         let launch = newLaunch(id)
         Task { await sendTurn(id, session: sid, stage: .plan, prompt: FlowPrompts.revise(feedback: feedback), launch: launch) }
+    }
+
+    /// After a review found nothing to review: sends `message` to the coder and returns to coding; the review runs
+    /// again when the coder's turn ends.
+    public func askCoder(_ id: UUID, message: String) {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let flow = flow(id), flow.status == .needsUser(.nothingToReview),
+              let sid = flow.stage(.code)?.sessionID else { return }
+        update(id) { f in f.update(.review) { $0.state = .pending } }
+        begin(id, .code, event: "Asked the coder: \(text.count > 80 ? String(text.prefix(80)) + "…" : text)")
+        lastCoderPrompt[id] = text
+        let launch = newLaunch(id)
+        Task { await sendTurn(id, session: sid, stage: .code, prompt: text, launch: launch) }
     }
 
     /// Leaves `paused`: starts Code, or the first review if Code is done.
@@ -210,6 +225,8 @@ public final class FlowOrchestrator {
         if let planner = flow.stage(.plan)?.sessionID { sessions.close(planner) }
         lastCoderPrompt[id] = nil
         lastFindings[id] = nil
+        reviewProgress[id] = nil
+        reviewer.removeReviews(flowID: id)
         flows.removeAll { $0.id == id }
         do { try store.delete(id) } catch { log.error("Could not delete flow: \(error.localizedDescription)") }
         if let path = flow.plannerWorktree { await workspace.removePlannerWorktree(path) }
@@ -243,6 +260,15 @@ public final class FlowOrchestrator {
         observers = [:]
         onChange = nil
     }
+
+    /// The session answering for a flow's session id now (a Xal coder's fix rounds run in new sessions).
+    public func currentSession(_ sid: UUID) -> UUID { sessions.currentSession(sid) }
+
+    /// The model a flow session's agent reports it uses; nil when unknown.
+    public func currentModel(_ sid: UUID) -> String? { sessions.currentModel(sessions.currentSession(sid)) }
+
+    /// The running review's progress ("Analyzing batch 2 of 4"); nil when no review runs.
+    public func reviewProgress(_ id: UUID) -> String? { reviewProgress[id] }
 
     /// The latest spec version as saved on disk.
     public func spec(_ id: UUID) -> String? {
@@ -280,6 +306,7 @@ public final class FlowOrchestrator {
 
     func fail(_ id: UUID, _ kind: FlowStageKind, _ message: String) {
         awaiting[id] = nil
+        reviewProgress[id] = nil
         launches[id] = nil
         reviewTasks.removeValue(forKey: id)?.cancel()
         update(id, event: ("\(kind.title) failed · \(message)", "error")) { f in
@@ -291,6 +318,7 @@ public final class FlowOrchestrator {
     /// Cancels the session turn and review task a flow is running, if any.
     func cancelWork(_ id: UUID) {
         launches[id] = nil
+        reviewProgress[id] = nil
         reviewTasks.removeValue(forKey: id)?.cancel()
         if let a = awaiting.removeValue(forKey: id) { sessions.cancel(a.session) }
     }

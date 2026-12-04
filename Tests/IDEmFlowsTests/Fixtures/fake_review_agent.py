@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Minimal ACP agent for code-review tests. Usage: fake_review_agent.py <scenario>
-Scenarios: review (returns a review object), write (tries to write a file first)."""
+Scenarios: review (returns a review object), write (tries to write a file first),
+findings-once <state file> (a blocking finding on feature.txt the first time, clean afterwards)."""
 import json
 import os
 import sys
@@ -71,9 +72,18 @@ while True:
             resp = call_client("fs/write_text_file", {"sessionId": "s1",
                                                       "path": os.path.join(cwd, "written.txt"), "content": "x"})
             chunk("write " + ("refused" if "error" in resp else "accepted"))
-        else:
+        elif scenario == "review":
             chunk("caps " + json.dumps(caps.get("fs") or {}))
-        chunk(json.dumps(REVIEW))
+        reply = REVIEW
+        if scenario == "findings-once":
+            state = sys.argv[2]
+            if not os.path.exists(state):
+                open(state, "w").close()
+                reply = dict(REVIEW, findings=[{
+                    "file": "feature.txt", "line": 1, "title": "Unclear content", "comment": "Say what it is.",
+                    "rationale": "r", "next_action": "describe the feature", "severity": "high",
+                    "category": "correctness", "confidence": 0.9, "excerpt": "feature"}])
+        chunk(json.dumps(reply))
         respond(rid, {"stopReason": "end_turn"})
     elif method == "session/cancel":
         pass

@@ -92,6 +92,11 @@ public struct CopiedFileSet: Sendable {
     var paths: [String]?
     var patterns: [String]
     public static let none = CopiedFileSet(paths: [], patterns: [])
+    /// `paths`: the exact files copied (nil on records from before they were stored); `patterns` apply only then.
+    public init(paths: [String]?, patterns: [String]) {
+        self.paths = paths
+        self.patterns = patterns
+    }
     public func contains(_ path: String) -> Bool {
         var p = path
         while p.hasPrefix("./") { p.removeFirst(2) }

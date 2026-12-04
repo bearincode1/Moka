@@ -15,8 +15,11 @@ extension FlowOrchestrator {
                 path = p
             } else {
                 let p = try await workspace.makePlannerWorktree(base: flow.baseCommit)
-                // Deleted, or the window closed, meanwhile.
-                guard self.flow(id) != nil, !isSuspended else { await workspace.removePlannerWorktree(p); return }
+                // Deleted, stopped or resumed (a newer launch makes or already made its own), or the window closed.
+                guard self.flow(id) != nil, isCurrent(id, launch), self.flow(id)?.plannerWorktree == nil else {
+                    await workspace.removePlannerWorktree(p)
+                    return
+                }
                 update(id) { $0.plannerWorktree = p }
                 path = p
             }
@@ -70,20 +73,27 @@ extension FlowOrchestrator {
         guard !isSuspended, isCurrent(id, launch), isRunning(id, stage) else { return }
         awaiting[id] = Awaited(session: session, stage: stage, begun: false)
         await sessions.send(session, prompt: prompt)
+        // A send overtaken by a stop or resume must not mark the newer launch's turn as begun.
+        guard isCurrent(id, launch), awaiting[id]?.session == session else { return }
+        notify(id) // a Xal fix round answers from a new session: the Code tab follows it
         // `send` may set .starting without a change callback; that still counts as the turn having begun.
-        guard awaiting[id]?.session == session, awaiting[id]?.begun == false else { return }
+        guard awaiting[id]?.begun == false else { return }
         if sessions.status(session)?.isActive == true {
             awaiting[id]?.begun = true
-        } else if isCurrent(id, launch), isRunning(id, stage) {
+        } else if isRunning(id, stage) {
             // An accepted prompt leaves the session starting or working; anything else means the send was refused
             // (e.g. a Xal follow-up session that could not start), and no turn end would ever arrive.
-            fail(id, stage, "The \(stage.agentName) did not accept the prompt")
+            fail(id, stage, withError("The \(stage.agentName) did not accept the prompt", session))
         }
     }
 
     func sessionChanged(_ sid: UUID) {
         guard !isSuspended, let (id, a) = awaiting.first(where: { $0.value.session == sid }).map({ ($0.key, $0.value) }),
-              let flow = flow(id), let status = sessions.status(sid) else { return }
+              let flow = flow(id) else { return }
+        guard let status = sessions.status(sid) else {
+            // Deleted in Agents: no turn end will ever arrive.
+            return fail(id, a.stage, "The \(a.stage.agentName) session was deleted")
+        }
         switch status {
         case .starting, .working:
             awaiting[id]?.begun = true
@@ -101,16 +111,24 @@ extension FlowOrchestrator {
             }
         case .failed:
             guard a.begun else { return } // the previous turn's failure, still showing while the prompt is queued
-            fail(id, a.stage, "The \(a.stage.agentName) session failed")
+            fail(id, a.stage, withError("The \(a.stage.agentName) session failed", sid))
         case .idle, .doneUnreviewed, .done:
             guard a.begun else { return } // the previous turn's end, still showing while the prompt is queued
             awaiting[id] = nil
             switch a.stage {
-            case .plan: planTurnEnded(id, reply: sessions.lastReply(sid) ?? "")
+            case .plan: planTurnEnded(id, reply: FlowPrompts.plannerReply(sessions.agentReplies(sid)))
             case .code: codeTurnEnded(id)
             case .review: break
             }
         }
+    }
+
+    /// `message`, followed by the session's own error when it reported one.
+    private func withError(_ message: String, _ sid: UUID) -> String {
+        guard let error = sessions.lastError(sid)?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty else {
+            return message
+        }
+        return "\(message): \(error)"
     }
 
     // MARK: Turn ends
@@ -161,11 +179,16 @@ extension FlowOrchestrator {
         }
         let key = "flow|\(id.uuidString)|\(round)"
         reviewTasks.removeValue(forKey: id)?.cancel()
+        reviewProgress[id] = nil
         reviewTasks[id] = Task { [weak self] in
             guard let self else { return }
             do {
                 let result = try await self.reviewer.review(key: key, title: flow.title, base: flow.baseCommit,
-                                                            worktree: worktree, choice: review.choice)
+                                                            worktree: worktree, choice: review.choice) { [weak self] text in
+                    guard let self, !self.isSuspended, self.isRunning(id, .review), self.reviewTasks[id] != nil else { return }
+                    self.reviewProgress[id] = text
+                    self.notify(id)
+                }
                 guard !Task.isCancelled else { return }
                 self.reviewFinished(id, round: round, key: key, findings: result.findings)
             } catch {
@@ -178,6 +201,7 @@ extension FlowOrchestrator {
     private func reviewFinished(_ id: UUID, round: Int, key: String, findings: [ReviewFinding]) {
         guard !isSuspended else { return }
         reviewTasks[id] = nil
+        reviewProgress[id] = nil
         guard let flow = flow(id), isRunning(id, .review) else { return }
         let blocking = findings.filter(FlowPrompts.isBlocking)
         let advisory = findings.count - blocking.count
@@ -206,6 +230,7 @@ extension FlowOrchestrator {
     private func reviewFailed(_ id: UUID, round: Int, _ error: Error) {
         guard !isSuspended else { return }
         reviewTasks[id] = nil
+        reviewProgress[id] = nil
         guard isRunning(id, .review) else { return }
         if case ReviewEngineError.noReviewableFiles = error {
             update(id, event: ("Review round \(round) · nothing to review", "warn")) { f in

@@ -2,6 +2,7 @@ import XCTest
 import IDEmCore
 import IDEmGit
 import IDEmReview
+import IDEmAgents
 @testable import IDEmCodeReview
 
 /// Answers prompts from a canned list; one reply is reused for every prompt.
@@ -185,6 +186,34 @@ final class EngineTests: XCTestCase {
         let indexAfter = try await git(["status", "--porcelain"])
         XCTAssertEqual(indexBefore, indexAfter)
         XCTAssertTrue(indexAfter.contains("?? new.php"))
+    }
+
+    func testLocalReviewLeavesOutCopiedCredentialFiles() async throws {
+        // Not gitignored: `--exclude-standard` alone would send them to the review model.
+        try "SECRET=hunter2\n".write(toFile: repo + "/.env", atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: repo + "/conf", withIntermediateDirectories: true)
+        try "{\"token\":\"t0p\"}\n".write(toFile: repo + "/conf/auth.json", atomically: true, encoding: .utf8)
+        try "<?php\n$n = 1;\n".write(toFile: repo + "/new.php", atomically: true, encoding: .utf8)
+        let runner = StubRunner(replies: [cleanReply])
+        let stored = try await engine(runner: runner).runLocal(
+            key: "flow|abc", title: "T", base: head, worktree: repo,
+            excluding: CopiedFileSet(paths: [".env", "conf/auth.json"], patterns: [])) { _ in }
+        XCTAssertTrue(runner.prompts[0].contains("FILE: new.php"))
+        XCTAssertFalse(runner.prompts.joined().contains("hunter2"))
+        XCTAssertFalse(runner.prompts.joined().contains("t0p"))
+        XCTAssertFalse(runner.prompts.joined().contains(".env"))
+        XCTAssertEqual(stored.stats.files, 1)
+
+        // Committed by the agent: still left out.
+        try await git(["add", "-A"])
+        try await git(["commit", "-m", "with secrets"])
+        let runner2 = StubRunner(replies: [cleanReply])
+        let stored2 = try await engine(runner: runner2).runLocal(
+            key: "flow|abc", title: "T", base: head, worktree: repo,
+            excluding: CopiedFileSet(paths: nil, patterns: [".env", "conf/*.json"])) { _ in }
+        XCTAssertFalse(runner2.prompts.joined().contains("hunter2"))
+        XCTAssertFalse(runner2.prompts.joined().contains("t0p"))
+        XCTAssertEqual(stored2.stats.files, 1)
     }
 
     func testLocalReviewOfAnUnchangedWorktreeThrows() async throws {

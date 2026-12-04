@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fake ACP agent for tests. Usage: fake_acp_agent.py <scenario>
-Scenarios: basic, permission, escape, crash, silent, flood, load."""
+Scenarios: basic, permission, escape, crash, silent, flood, load, flow."""
 import json
 import os
 import sys
@@ -110,6 +110,37 @@ def prompt_readonly_permission(rid):
     respond(rid, {"stopReason": "end_turn"})
 
 
+FLOW_SPEC = """## Goal
+Add a feature file.
+
+## Approach
+Write feature.txt at the root.
+
+## Changes
+- feature.txt: new file
+
+## Tests
+- none"""
+
+
+def prompt_flow(rid, text):
+    """Planner prompts: several messages, the spec in the middle (like a planner whose file write was refused).
+    Coder prompts: writes feature.txt and replies."""
+    if "Plan this task" in text:
+        chunk("Let me look at the code.")
+        update({"sessionUpdate": "tool_call", "toolCallId": "r1", "title": "Read README.md", "kind": "read",
+                "status": "completed"})
+        chunk(FLOW_SPEC)
+        update({"sessionUpdate": "tool_call", "toolCallId": "r2", "title": "Write SPEC.md", "kind": "edit",
+                "status": "failed"})
+        chunk("I couldn't write SPEC.md; the spec is above.")
+    else:
+        with open(os.path.join(cwd, "feature.txt"), "w") as f:
+            f.write("feature\n")
+        chunk("Implemented feature.txt.")
+    respond(rid, {"stopReason": "end_turn"})
+
+
 def prompt_flood(rid):
     for i in range(5000):
         chunk("chunk %d" % i)
@@ -156,6 +187,9 @@ def main():
         elif method == "session/prompt" and scenario == "load" and (
                 not established or (msg.get("params") or {}).get("sessionId") != "s1"):
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "no established session"}})
+        elif method == "session/prompt" and scenario == "flow":
+            blocks = (msg.get("params") or {}).get("prompt") or []
+            prompt_flow(rid, "".join(b.get("text", "") for b in blocks if isinstance(b, dict)))
         elif method == "session/prompt":
             {"permission": prompt_permission, "escape": prompt_escape, "flood": prompt_flood,
              "readonly-write": prompt_readonly_write, "readonly-permission": prompt_readonly_permission}.get(
