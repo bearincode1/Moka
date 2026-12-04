@@ -116,6 +116,16 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(b?.provider, .gitlab)
     }
 
+    func testConfiguredGitLabHostMatchesSiblingSSHHost() async {
+        let r = FakeRunner()
+        r.on(["remote", "get-url"], stdout: "ssh://git@git-ssh.cps.acme.org:4022/g/p.git\n")
+        let b = await ReviewBackendFactory.detect(worktree: "/wt", runner: r, gitlabHost: "git.cps.acme.org")
+        XCTAssertEqual(b?.provider, .gitlab)
+        r.on(["auth", "status"], stdout: "", code: 1)
+        let other = await ReviewBackendFactory.detect(worktree: "/wt", runner: r, gitlabHost: "git.other.org")
+        XCTAssertNil(other)
+    }
+
     func testGitHubListParsing() throws {
         let l = try GitHubBackend.parseList(ghListJSON)
         XCTAssertEqual(l.count, 3)

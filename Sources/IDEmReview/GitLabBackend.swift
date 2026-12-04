@@ -175,6 +175,13 @@ public struct GitLabBackend: ReviewBackend {
 }
 
 public enum ReviewBackendFactory {
+    /// True when both hosts are the same name or siblings under one parent domain (a.example.org, b.example.org).
+    static func sameInstance(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        let pa = a.split(separator: ".").dropFirst(), pb = b.split(separator: ".").dropFirst()
+        return pa.count >= 2 && pa == pb
+    }
+
     /// Detects the hosting provider from `origin` and returns the matching backend (nil when unknown).
     public static func detect(worktree: String) async -> ReviewBackend? {
         await detect(worktree: worktree, runner: ShellCLIRunner())
@@ -193,6 +200,11 @@ public enum ReviewBackendFactory {
         let url = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         var provider = ReviewProvider.detect(remoteURL: url)
         if !configured.isEmpty, provider == .gitlab || (provider == nil && ReviewProvider.host(ofRemote: url) == configured) {
+            return GitLabBackend(worktree: worktree, runner: runner, host: configured)
+        }
+        // Many instances serve git over ssh from a sibling name (git-ssh.example.org for git.example.org).
+        if !configured.isEmpty, provider == nil, let remoteHost = ReviewProvider.host(ofRemote: url),
+           Self.sameInstance(remoteHost, configured) {
             return GitLabBackend(worktree: worktree, runner: runner, host: configured)
         }
         // The remote may use an ssh config alias (git@work-gitlab:group/repo.git): resolve it to the real hostname.
