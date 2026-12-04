@@ -442,12 +442,14 @@ import IDEmTasks
         worktreeButton.isEnabled = !rec.worktreeRemoved
         stopButton.isEnabled = rec.status.isActive
         let isXal = manager.profile(rec.profileID)?.runner == .xalHeadless
-        composer.isEditable = !rec.worktreeRemoved && !isXal
-        sendButton.isEnabled = !rec.worktreeRemoved && !isXal
+        let xalHasTask = isXal && rec.firstMessageTitle == nil
+        let preparing = rec.firstMessageTitle != nil && rec.status == .starting
+        composer.isEditable = !rec.worktreeRemoved && !xalHasTask && !preparing
+        sendButton.isEnabled = composer.isEditable
         modeButton.isEnabled = !rec.worktreeRemoved && !isXal
         if rec.worktreeRemoved {
             composer.placeholder = "The worktree was removed; start a new session to continue."
-        } else if isXal {
+        } else if xalHasTask {
             composer.placeholder = "Xal runs one task per session. Start a new Xal session for another task."
         } else {
             composer.placeholder = Self.composerPlaceholder
@@ -621,7 +623,7 @@ import IDEmTasks
     }
 
     func send() {
-        guard let id = sessionID else { return }
+        guard composer.isEditable, let id = sessionID else { return }
         let text = composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         composer.string = ""

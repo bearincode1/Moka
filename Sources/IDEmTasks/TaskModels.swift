@@ -36,6 +36,12 @@ public struct TaskOrigin: Codable, Hashable, Sendable {
     }
 }
 
+public enum TaskPriority: String, Codable, CaseIterable, Sendable {
+    case low = "Low"
+    case medium = "Medium"
+    case high = "High"
+}
+
 public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
     public var key: String
@@ -49,6 +55,9 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public var statusMappingMissing: Bool
     public var createdAt: Date
     public var updatedAt: Date
+    public var assignee: String?
+    public var sprint: String?
+    public var priority: TaskPriority?
     public var linkedSessionID: UUID?
 
     public init(id: UUID = UUID(), key: String? = nil, title: String, description: String = "",

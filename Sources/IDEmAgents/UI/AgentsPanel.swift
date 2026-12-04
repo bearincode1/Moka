@@ -264,7 +264,7 @@ import IDEmGit
 
     // MARK: Selection
 
-    public func select(_ id: UUID) {
+    public func select(_ id: UUID, focusComposer: Bool = false) {
         guard let record = manager.sessions.first(where: { $0.id == id }) else { return }
         if filter == .active, manager.sessions.first(where: { $0.id == id })?.status == .done { filter = .all }
         if filter == .done, manager.sessions.first(where: { $0.id == id })?.status != .done { filter = .all }
@@ -273,6 +273,7 @@ import IDEmGit
         manager.markRead(id)
         detail.show(id)
         onActivate?(record)
+        if focusComposer { detail.window?.makeFirstResponder(detail.composerView) }
         refreshRows(force: true)
     }
 

@@ -141,18 +141,14 @@ final class TaskManagerController {
 
     private func editTask(_ task: TaskRecord?) {
         guard let window = panel.window else { return }
-        let sheet = TaskEditorSheet(task: task) { [weak self] title, description, status in
+        let sheet = TaskEditorSheet(task: task) { [weak self] edited in
             guard let self else { return }
             Task { @MainActor in
                 do {
-                    if var task {
-                        task.title = title
-                        task.description = description
-                        task.status = status
-                        _ = try await self.localStore.update(task)
+                    if task == nil {
+                        _ = try self.localStore.insert(edited)
                     } else {
-                        let created = try await self.localStore.create(title: title, description: description)
-                        if status != .todo { _ = try await self.localStore.move(created, to: status) }
+                        _ = try await self.localStore.update(edited)
                     }
                     await self.refresh()
                 } catch { self.showError(error) }
@@ -224,7 +220,7 @@ extension ProjectWindowController {
 
     func taskManagerSettingsChanged() {
         leftStripe.setHidden(.taskManager, !taskManagerEnabled)
-        if !taskManagerEnabled && leftTool == .taskManager { showTool(.project) }
+        if !taskManagerEnabled && visibleTool(at: .left) == .taskManager { showTool(.project) }
 
         var provider: JiraTaskProvider?
         let jiraEnabled = settings.isEnabled(.jiraIntegration) && !projectSettings.disabledPlugins.contains(.jiraIntegration)
@@ -235,6 +231,6 @@ extension ProjectWindowController {
         jiraTaskProvider = provider
         taskManagerController?.configureJira(provider: provider,
                                              enabled: jiraEnabled)
-        if leftTool == .taskManager { Task { await taskManagerController?.refresh() } }
+        if visibleTool(at: .left) == .taskManager { Task { await taskManagerController?.refresh() } }
     }
 }

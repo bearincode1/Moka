@@ -24,6 +24,9 @@ public struct DiffStat: Codable, Hashable, Sendable {
 public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
     public var title: String
+    enum FirstMessageTitle: String, Codable { case useMessage, keepName }
+    /// A pending first message, including how to title the session when it arrives.
+    var firstMessageTitle: FirstMessageTitle?
     public var profileID: String
     public var worktreePath: String
     public var branch: String

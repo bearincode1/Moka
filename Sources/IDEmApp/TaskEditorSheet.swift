@@ -1,77 +1,91 @@
 import AppKit
+import SwiftUI
 import IDEmTasks
 
 @MainActor
-final class TaskEditorSheet: NSObject, NSTextViewDelegate {
-    var onSave: ((String, String, TaskStatus) -> Void)?
-    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-    private let titleField = NSTextField()
-    private let descriptionView = NSTextView()
-    private let statusPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let saveButton = NSButton(title: "Save", target: nil, action: nil)
-    private static var retained: [TaskEditorSheet] = []
+final class TaskEditorSheet {
+    private let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    private let onSave: (TaskRecord) -> Void
+    private let initial: TaskRecord?
 
-    init(task: TaskRecord? = nil, onSave: @escaping (String, String, TaskStatus) -> Void) {
+    init(task: TaskRecord? = nil, onSave: @escaping (TaskRecord) -> Void) {
+        initial = task
         self.onSave = onSave
-        super.init()
-        Self.retained.append(self)
-        panel.isReleasedWhenClosed = false
-        panel.title = task == nil ? "New Task" : "Edit Task"
-        titleField.placeholderString = "Task title"
-        titleField.stringValue = task?.title ?? ""
-        descriptionView.string = task?.description ?? ""
-        statusPopup.addItems(withTitles: TaskStatus.allCases.map(\.title))
-        statusPopup.selectItem(at: TaskStatus.allCases.firstIndex(of: task?.status ?? .todo) ?? 0)
-        descriptionView.font = .systemFont(ofSize: 13)
-        descriptionView.isRichText = false
-        descriptionView.textContainerInset = NSSize(width: 6, height: 6)
-        let scroll = NSScrollView()
-        scroll.documentView = descriptionView
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .lineBorder
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        saveButton.target = self
-        saveButton.action = #selector(save)
-        saveButton.keyEquivalent = "\r"
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(close))
-        let buttons = NSStackView(views: [cancel, saveButton])
-        buttons.orientation = .horizontal
-        buttons.alignment = .centerY
-        buttons.distribution = .equalSpacing
-        let root = NSStackView(views: [titleField, scroll, statusPopup, buttons])
-        root.orientation = .vertical
-        root.alignment = .leading
-        root.spacing = 12
-        root.translatesAutoresizingMaskIntoConstraints = false
-        panel.contentView = NSView()
-        panel.contentView?.addSubview(root)
-        NSLayoutConstraint.activate([
-            root.leadingAnchor.constraint(equalTo: panel.contentView!.leadingAnchor, constant: 18),
-            root.trailingAnchor.constraint(equalTo: panel.contentView!.trailingAnchor, constant: -18),
-            root.topAnchor.constraint(equalTo: panel.contentView!.topAnchor, constant: 18),
-            root.bottomAnchor.constraint(equalTo: panel.contentView!.bottomAnchor, constant: -18),
-            titleField.widthAnchor.constraint(equalTo: root.widthAnchor),
-            scroll.widthAnchor.constraint(equalTo: root.widthAnchor),
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 170),
-            statusPopup.widthAnchor.constraint(equalTo: root.widthAnchor),
-            buttons.widthAnchor.constraint(equalTo: root.widthAnchor),
-        ])
     }
 
-    func present(in window: NSWindow) { window.beginSheet(panel) }
-
-    @objc private func save() {
-        guard let status = TaskStatus.allCases[safe: statusPopup.indexOfSelectedItem] else { return }
-        onSave?(titleField.stringValue, descriptionView.string, status)
-        close()
-    }
-
-    @objc private func close() {
-        panel.sheetParent?.endSheet(panel)
-        Self.retained.removeAll { $0 === self }
+    func present(in window: NSWindow) {
+        panel.title = initial == nil ? "New Task" : "Edit Task"
+        let view = TaskForm(record: initial ?? TaskRecord(title: ""), isNew: initial == nil) { [weak self] result in
+            guard let self else { return }
+            panel.sheetParent?.endSheet(panel)
+            if let result { onSave(result) }
+        }
+        let host = NSHostingView(rootView: view)
+        panel.contentView = host
+        panel.setContentSize(host.fittingSize)
+        window.beginSheet(panel) { [self] _ in panel.orderOut(nil) }
     }
 }
 
-private extension Collection {
-    subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil }
+private struct TaskForm: View {
+    @State var record: TaskRecord
+    let isNew: Bool
+    let finish: (TaskRecord?) -> Void
+    @FocusState private var titleFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 16) {
+                TextField("Task title", text: $record.title)
+                    .font(.title2.weight(.semibold)).textFieldStyle(.plain).focused($titleFocused)
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Description").font(.headline)
+                    TextEditor(text: $record.description).font(.body)
+                        .scrollContentBackground(.hidden).padding(6).frame(height: 102)
+                        .background(.background, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.12)) }
+                }
+                Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 12) {
+                    GridRow {
+                        Label("Status", systemImage: "circle.dotted")
+                        Picker("Status", selection: $record.status) {
+                            ForEach(TaskStatus.allCases) { Text($0.title).tag($0) }
+                        }.labelsHidden()
+                    }
+                    GridRow {
+                        Label("Priority", systemImage: "flag")
+                        Menu {
+                            Button("None") { record.priority = nil }
+                            ForEach(TaskPriority.allCases, id: \.self) { priority in
+                                Button(priority.rawValue) { record.priority = priority }
+                            }
+                        } label: {
+                            if let priority = record.priority { PriorityBadge(priority: priority) }
+                            else { Text("None") }
+                        }.fixedSize().accessibilityLabel("Priority, " + (record.priority?.rawValue ?? "None"))
+                    }
+                    GridRow {
+                        Label("Assignee", systemImage: "person")
+                        TextField("Unassigned", text: optionalText(\TaskRecord.assignee))
+                    }
+                    GridRow {
+                        Label("Sprint", systemImage: "calendar")
+                        TextField("No sprint", text: optionalText(\TaskRecord.sprint))
+                    }
+                }.padding(14).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+            }.padding(22)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Cancel") { finish(nil) }.keyboardShortcut(.cancelAction)
+                Button(isNew ? "Create Task" : "Save Changes") { finish(record) }
+                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    .disabled(record.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.padding(14)
+        }.frame(width: 470).onAppear { titleFocused = true }
+    }
+
+    private func optionalText(_ key: WritableKeyPath<TaskRecord, String?>) -> Binding<String> {
+        Binding(get: { record[keyPath: key] ?? "" }, set: { record[keyPath: key] = $0.isEmpty ? nil : $0 })
+    }
 }
