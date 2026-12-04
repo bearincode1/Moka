@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import IDEmAgents
 import IDEmCore
 import IDEmReview
 @testable import IDEmCodeReview
@@ -253,6 +254,25 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(ReviewEffort.estimate(additions: 10, deletions: 2, files: 1).level, 1)
         XCTAssertEqual(ReviewEffort.estimate(additions: 300, deletions: 50, files: 12).level, 3)
         XCTAssertEqual(ReviewEffort.estimate(additions: 5597, deletions: 656, files: 57).level, 5)
+    }
+
+    func testModelPickerOffersTheAgentDefaultAndTheAdvertisedModels() {
+        let id = "review-panel-\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: "IDEm.advertisedModels.\(id)") }
+        XCTAssertEqual(CodeReviewPanel.modelChoices(profileID: id), ["Agent default"])
+        AgentModelCatalog.cache(profileID: id, options: [
+            AgentConfigOption(id: "model", category: "model", name: "Model", currentValue: "model-b",
+                              options: [AgentConfigChoice(value: "model-a", name: "Model A"),
+                                        AgentConfigChoice(value: "model-b", name: "Model B")]),
+        ])
+        XCTAssertEqual(CodeReviewPanel.modelChoices(profileID: id), ["Agent default", "model-a", "model-b"])
+    }
+
+    func testPickedModelResolvesToTheAgentDefaultWhenNoneIsChosen() {
+        XCTAssertNil(CodeReviewPanel.resolvedModel(""))
+        XCTAssertNil(CodeReviewPanel.resolvedModel("   "))
+        XCTAssertNil(CodeReviewPanel.resolvedModel("Agent default"))
+        XCTAssertEqual(CodeReviewPanel.resolvedModel(" model-a "), "model-a")
     }
 
     func testFixPromptNamesTheLocationAndTheChange() {

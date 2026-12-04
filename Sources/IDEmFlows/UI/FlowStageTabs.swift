@@ -162,16 +162,18 @@ import IDEmCore
 /// The Review tab: the review brief of the chosen round, a round picker, and "Send back again" at the round limit.
 @MainActor final class FlowReviewView: NSView {
     var onSendBack: (() -> Void)?
+    var onFixFindings: ((String) -> Void)?
     var onOpenFinding: ((ReviewFinding) -> Void)?
     /// A finding's status changed: review key, finding id, status.
     var onStatus: ((String, String, FindingStatus) -> Void)?
     let overview = ReviewOverviewView(frame: .zero)
     private let picker = FlatPopUpButton()
     private let caption = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let fixFindings = FlatButton(title: "Fix review findings", style: .primary, size: .small, target: nil, action: nil)
     private let sendBack = FlatButton(title: "Send back again", style: .primary, size: .small, target: nil, action: nil)
     private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
     private var flowID: UUID?
-    private var roundCount = -1
+    private var displayedRounds: [FlowReviewRound] = []
     private var round = 0
     private var review: (String) -> StoredReview? = { _ in nil }
     private var flow: Flow?
@@ -188,7 +190,9 @@ import IDEmCore
         picker.target = self; picker.action = #selector(roundChosen)
         sendBack.target = self; sendBack.action = #selector(sendBackTapped)
         sendBack.toolTip = "Send the blocking findings to the coder for one more round"
-        let bar = tabBar([picker, caption], [sendBack])
+        fixFindings.target = self
+        fixFindings.action = #selector(fixFindingsTapped)
+        let bar = tabBar([picker, caption], [sendBack, fixFindings])
         let body = NSView()
         pinBelow(bar, body, in: self)
         for v in [overview, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; body.addSubview(v) }
@@ -205,16 +209,22 @@ import IDEmCore
     var roundTitles: [String] { picker.itemTitles }
     var captionText: String { caption.stringValue }
     var sendBackVisible: Bool { !sendBack.isHidden }
+    var fixFindingsVisible: Bool { !fixFindings.isHidden }
+
+    func selectRound(_ number: Int) {
+        picker.selectItem(withTag: number)
+        roundChosen()
+    }
 
     /// `progress` is the running review's progress line ("Analyzing batch 2 of 4"), when it reports one.
     func update(flow: Flow?, review: @escaping (String) -> StoredReview?, progress: String? = nil) {
         self.review = review
         self.flow = flow
         let rounds = flow?.stage(.review)?.rounds ?? []
-        if flow?.id != flowID || rounds.count != roundCount {
+        if flow?.id != flowID || rounds != displayedRounds {
+            if flow?.id != flowID || rounds.count != displayedRounds.count { round = rounds.count }
             flowID = flow?.id
-            roundCount = rounds.count
-            round = rounds.count // the latest round on a new result
+            displayedRounds = rounds
             picker.removeAllItems()
             for (i, r) in rounds.enumerated().reversed() {
                 var title = "Round \(i + 1) · "
@@ -246,6 +256,8 @@ import IDEmCore
         let rounds = flow?.stage(.review)?.rounds ?? []
         shownKey = (round >= 1 && round <= rounds.count) ? rounds[round - 1].key : nil
         let stored = shownKey.flatMap(review)
+        fixFindings.isHidden = flow?.status != .passed || round != rounds.count
+            || rounds.last?.sentBack != false || stored?.findings.contains(where: { $0.status != .rejected }) != true
         overview.isHidden = stored == nil
         placeholder.isHidden = stored != nil
         if let stored {
@@ -260,6 +272,11 @@ import IDEmCore
     }
 
     func reloadRound() { show() }
+
+    @objc private func fixFindingsTapped() {
+        guard !fixFindings.isHidden, let shownKey else { return }
+        onFixFindings?(shownKey)
+    }
 
     @objc private func roundChosen() { round = picker.selectedTag(); show() }
     /// Sends the round back to the coder (the button; also a test hook).

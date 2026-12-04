@@ -119,9 +119,9 @@ extension ProjectWindowController {
         flowHost = nil
         flowReviews = nil
         flowSessionIDs = [:]
+        if visibleTool(at: .left) == .flows { hideDock(.left) }
         flowsPanel?.removeFromSuperview()
         flowsPanel = nil
-        if leftTool == .flows { showTool(.project) }
         taskManagerController?.flowsAvailable = false
         updateFlowsStripe()
     }
@@ -197,6 +197,9 @@ extension ProjectWindowController {
                                advertisedModels: { [weak manager] profileID in
                                    manager?.advertisedModels(profileID: profileID).map(\.value) ?? []
                                },
+                               discoverModels: { [weak manager] profileID in
+                                   await manager?.discoverModels(profileID: profileID).map(\.value) ?? []
+                               },
                                reviews: flowReviews,
                                isDirty: { await workspace.isDirty() })
         panel.onOpenSession = { [weak self] id in self?.focusAgentSession(id) }
@@ -215,6 +218,7 @@ extension ProjectWindowController {
             return SessionTranscriptPane(manager: manager, sessionID: id)
         }
         flowsPanel = panel
+        applyIslands()   // the panel is styled as it is created, not on the next theme change
         return panel
     }
 

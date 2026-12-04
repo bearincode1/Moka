@@ -142,6 +142,8 @@ public struct ShellCLIRunner: CLIRunner {
 public protocol ReviewBackend: Sendable {
     var provider: ReviewProvider { get }
     func list(state: ReviewListFilter) async throws -> [PullRequestSummary]
+    /// A single request by number, whatever its state.
+    func summary(number: Int) async throws -> PullRequestSummary
     func details(number: Int) async throws -> PullRequestDetails
     func diff(number: Int) async throws -> String
     /// The forge's base and head revisions for a request; `base` is nil when the forge does not report one.
@@ -173,10 +175,18 @@ struct CLIExec {
     let provider: ReviewProvider
     let worktree: String
     let runner: CLIRunner
+    /// Self-hosted GitLab host, exported to `glab` as GITLAB_HOST.
+    var host: String? = nil
 
     func run(_ args: [String]) async throws -> String {
         let r: ShellResult
-        do { r = try await runner.run(provider.cliName, args, cwd: worktree) }
+        do {
+            if let host, !host.isEmpty {
+                r = try await runner.run("env", ["GITLAB_HOST=\(host)", provider.cliName] + args, cwd: worktree)
+            } else {
+                r = try await runner.run(provider.cliName, args, cwd: worktree)
+            }
+        }
         catch let e as ShellError {
             if case .launchFailed = e { throw ReviewError.cliMissing(provider) }
             throw ReviewError.failed(e.localizedDescription)
@@ -186,6 +196,8 @@ struct CLIExec {
             let low = err.lowercased()
             if low.contains("auth login") || low.contains("not logged in") || low.contains("401")
                 || low.contains("authentication required") || low.contains("no token found") {
+                // A 401 on one action (e.g. approving your own MR) does not mean the CLI is signed out.
+                if await isSignedIn() { throw ReviewError.failed(err) }
                 throw ReviewError.notAuthenticated(provider)
             }
             if Self.looksUnresolvable(err) {
@@ -195,6 +207,13 @@ struct CLIExec {
             throw ReviewError.failed(err.isEmpty ? "\(provider.cliName) exited with code \(r.exitCode)" : err)
         }
         return r.stdout
+    }
+
+    private func isSignedIn() async -> Bool {
+        var args = ["auth", "status"]
+        if let host, !host.isEmpty { args += ["--hostname", host] }
+        guard let r = try? await runner.run(provider.cliName, args, cwd: worktree) else { return false }
+        return r.succeeded
     }
 
     /// The CLI could not find the repository: usually the signed-in account cannot see it, or the remote points at a

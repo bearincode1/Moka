@@ -20,12 +20,15 @@ public struct NewFlowRequest: Equatable {
 
     private let profiles: [AgentProfile]
     private let advertisedModels: (String) -> [String]
+    private let discoverModels: (String) async -> [String]
+    private var modelRefreshes: [FlowStageKind: Task<Void, Never>] = [:]
+    private static let agentDefault = "Agent default"
     private let taskOrigin: TaskOrigin?
     private let panel: NSPanel
     private let titleField = NSTextField()
     private let taskView = PlaceholderTextView()
-    private var popups: [FlowStageKind: FlatPopUpButton] = [:]
-    private var models: [FlowStageKind: NSComboBox] = [:]
+    private(set) var popups: [FlowStageKind: FlatPopUpButton] = [:]
+    private(set) var models: [FlowStageKind: NSComboBox] = [:]
     private let stepper = NSStepper()
     private let roundsLabel = lineLabel(font: RV.mono(12, bold: true), color: RV.text)
     private let pauseToggle = FlatToggleButton(title: "Pause between stages", target: nil, action: nil)
@@ -36,9 +39,11 @@ public struct NewFlowRequest: Equatable {
     static let stages: [FlowStageKind] = [.plan, .code, .review]
 
     init(profiles: [AgentProfile], defaults: [String: FlowStageChoice], maxRounds: Int,
-         advertisedModels: @escaping (String) -> [String], task: TaskRecord?, isDirty: @escaping () async -> Bool) {
+         advertisedModels: @escaping (String) -> [String],
+         discoverModels: @escaping (String) async -> [String] = { _ in [] }, task: TaskRecord?, isDirty: @escaping () async -> Bool) {
         self.profiles = profiles
         self.advertisedModels = advertisedModels
+        self.discoverModels = discoverModels
         self.taskOrigin = task.map { TaskOrigin(source: $0.source, key: $0.key, url: $0.sourceURL, title: $0.title) }
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
         super.init()
@@ -70,8 +75,8 @@ public struct NewFlowRequest: Equatable {
 
     private func selectedProfileID(_ kind: FlowStageKind) -> String? { popups[kind]?.selectedItem?.representedObject as? String }
 
-    func modelChoices(for kind: FlowStageKind) -> [String] { models[kind]?.objectValues.compactMap { $0 as? String } ?? [] }
-    func modelText(for kind: FlowStageKind) -> String { models[kind]?.stringValue ?? "" }
+    func modelChoices(for kind: FlowStageKind) -> [String] { models[kind]?.objectValues.dropFirst().compactMap { $0 as? String } ?? [] }
+    func modelText(for kind: FlowStageKind) -> String { (models[kind]?.currentEditor()?.string ?? models[kind]?.stringValue) ?? "" }
 
     var titleText: String { get { titleField.stringValue } set { titleField.stringValue = newValue; updateStart() } }
     var taskText: String { get { taskView.string } set { taskView.string = newValue; updateStart() } }
@@ -86,7 +91,7 @@ public struct NewFlowRequest: Equatable {
         for kind in Self.stages {
             guard let id = selectedProfileID(kind) else { return nil }
             let model = modelText(for: kind).trimmingCharacters(in: .whitespacesAndNewlines)
-            choices[kind] = FlowStageChoice(profileID: id, model: model.isEmpty ? nil : model)
+            choices[kind] = FlowStageChoice(profileID: id, model: model.isEmpty || model == Self.agentDefault ? nil : model)
         }
         var title = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if title.isEmpty {
@@ -150,12 +155,12 @@ public struct NewFlowRequest: Equatable {
             let combo = NSComboBox()
             combo.completes = true
             combo.font = RV.sans(UI.Font.body)
-            combo.placeholderString = "Agent default"
+            combo.placeholderString = Self.agentDefault
             combo.translatesAutoresizingMaskIntoConstraints = false
             combo.widthAnchor.constraint(equalToConstant: 220).isActive = true
             models[kind] = combo
-            reloadModels(kind)
             if choice?.profileID == selectedProfileID(kind) { combo.stringValue = choice?.model ?? "" }
+            reloadModels(kind)
             let name = lineLabel(kind.title, font: RV.sans(UI.Font.base, .medium), color: RV.text)
             grid.addRow(with: [name, popup, combo])
         }
@@ -214,12 +219,25 @@ public struct NewFlowRequest: Equatable {
     private func caption(_ s: String) -> NSTextField { lineLabel(s, font: RV.sans(UI.Font.caption, .semibold), color: RV.secondary) }
 
     private func reloadModels(_ kind: FlowStageKind) {
+        modelRefreshes[kind]?.cancel()
+        let id = selectedProfileID(kind)
+        let cached = id.map(advertisedModels) ?? []
+        applyModelChoices(cached, for: kind)
+        guard cached.isEmpty, let id else { return }
+        modelRefreshes[kind] = Task { [weak self, discoverModels] in
+            let choices = await discoverModels(id)
+            guard !Task.isCancelled, let self, self.selectedProfileID(kind) == id else { return }
+            self.applyModelChoices(choices, for: kind)
+        }
+    }
+
+    private func applyModelChoices(_ ids: [String], for kind: FlowStageKind) {
         guard let combo = models[kind] else { return }
+        let text = modelText(for: kind)
         combo.removeAllItems()
-        let ids = selectedProfileID(kind).map(advertisedModels) ?? []
-        combo.addItems(withObjectValues: ids)
-        combo.numberOfVisibleItems = max(1, min(10, ids.count))
-        combo.stringValue = ""
+        combo.addItems(withObjectValues: [Self.agentDefault] + ids)
+        combo.numberOfVisibleItems = min(10, ids.count + 1)
+        if modelText(for: kind) != text { combo.stringValue = text }
     }
 
     private func updateStart() {

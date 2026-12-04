@@ -13,6 +13,8 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
     private var _cwds: [String] = []
     var openError: Error?
     var askError: Error?
+    /// What the opened session reports as the model it runs with.
+    var model: String?
 
     init(replies: [String]) { self.replies = replies }
 
@@ -22,7 +24,7 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
     func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
         lock.lock(); _cwds.append(cwd); lock.unlock()
         if let openError { throw openError }
-        return StubSession(runner: self)
+        return StubSession(runner: self, model: model)
     }
 
     func next(for prompt: String) throws -> String {
@@ -38,8 +40,10 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
 
 final class StubSession: ReviewAgentSession, @unchecked Sendable {
     private let runner: StubRunner
-    init(runner: StubRunner) { self.runner = runner }
+    private let reportedModel: String?
+    init(runner: StubRunner, model: String? = nil) { self.runner = runner; self.reportedModel = model }
     func ask(_ prompt: String) async throws -> String { try runner.next(for: prompt) }
+    var model: String? { get async { reportedModel } }
     func close() {}
 }
 
@@ -111,6 +115,21 @@ final class EngineTests: XCTestCase {
       "rationale":"r","next_action":"read the config","severity":"medium","category":"maintainability",
       "confidence":0.8,"excerpt":"$a = 1;"}]}
     """
+
+    func testEnginePassesTheChosenModelToItsAgent() {
+        let engine = ReviewEngine(backend: nil, projectRoot: repo, projectID: "project",
+                                  profile: AgentProfile(id: "stub", name: "Stub agent", icon: "x", command: "true"),
+                                  model: "model-a",
+                                  store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")))
+        XCTAssertEqual((engine.runner as? ACPReviewAgent)?.model, "model-a")
+    }
+
+    func testStoredReviewRecordsTheModelTheAgentReports() async throws {
+        let runner = StubRunner(replies: [cleanReply])
+        runner.model = "model-a"
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.run.model, "model-a")
+    }
 
     func testRunAnchorsFindingsScoresAndCleansUp() async throws {
         let runner = StubRunner(replies: [findingReply])

@@ -148,16 +148,30 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var agentsPluginMigrated: Bool = true
     /// Code review: the agent profile that runs AI reviews (nil = the default agent profile).
     public var reviewAgentProfileID: String? = nil
+    /// Code review: the model AI reviews run with unless one is chosen when the review starts (nil = the agent's own).
+    public var reviewModel: String? = nil
+    /// Self-hosted GitLab host used by the Review tab (e.g. gitlab.example.com); empty infers it from the remote.
+    public var gitlabHost: String = ""
     /// Set once the Code Review plugin has been switched on by default for a settings file that predates it.
     public var codeReviewPluginMigrated: Bool = true
     /// Same, for the Swift Intelligence plugin.
     public var swiftPluginMigrated: Bool = true
     public var taskManagerPluginMigrated: Bool = true
+    /// Set once OpenCode and Xal have been added to a profile list edited before they existed.
+    public var opencodeXalProfilesMigrated: Bool = true
 
     /// Profiles in effect: the edited list, or the built-ins.
     public var effectiveAgentProfiles: [AgentProfile] {
         if let p = agentProfiles, !p.isEmpty { return p }
         return AgentProfile.builtIns
+    }
+
+    /// The profile that runs AI reviews: the chosen one, else the default agent profile, else the first.
+    public var reviewAgentProfile: AgentProfile? {
+        let profiles = effectiveAgentProfiles
+        if let id = reviewAgentProfileID, let p = profiles.first(where: { $0.id == id }) { return p }
+        if let p = profiles.first(where: { $0.id == defaultAgentProfileID }) { return p }
+        return profiles.first
     }
 
     public init() {}
@@ -204,9 +218,19 @@ public struct AppSettings: Codable, Equatable, Sendable {
         agentNotifications = (try? c.decode(Bool.self, forKey: .agentNotifications)) ?? d.agentNotifications
         defaultFinishAction = (try? c.decode(String.self, forKey: .defaultFinishAction)) ?? d.defaultFinishAction
         agentProfiles = try? c.decode([AgentProfile].self, forKey: .agentProfiles)
+        opencodeXalProfilesMigrated = (try? c.decode(Bool.self, forKey: .opencodeXalProfilesMigrated)) ?? false
+        if !opencodeXalProfilesMigrated {
+            if var list = agentProfiles, !list.isEmpty {
+                for b in AgentProfile.builtIns where ["opencode", "xal"].contains(b.id) && !list.contains(where: { $0.id == b.id }) { list.append(b) }
+                agentProfiles = list
+            }
+            opencodeXalProfilesMigrated = true
+        }
         agentsPluginMigrated = (try? c.decode(Bool.self, forKey: .agentsPluginMigrated)) ?? false
         if !agentsPluginMigrated { enabledPlugins.insert(.agents); agentsPluginMigrated = true }   // new default-on plugin
         reviewAgentProfileID = try? c.decode(String.self, forKey: .reviewAgentProfileID)
+        reviewModel = try? c.decode(String.self, forKey: .reviewModel)
+        gitlabHost = (try? c.decode(String.self, forKey: .gitlabHost)) ?? d.gitlabHost
         codeReviewPluginMigrated = (try? c.decode(Bool.self, forKey: .codeReviewPluginMigrated)) ?? false
         if !codeReviewPluginMigrated { enabledPlugins.insert(.codeReview); codeReviewPluginMigrated = true }
         swiftPluginMigrated = (try? c.decode(Bool.self, forKey: .swiftPluginMigrated)) ?? false

@@ -138,7 +138,8 @@ import IDEmCore
             effortLabel.toolTip = "Estimated review effort from the size of the change (1 trivial – 5 very complex)"
             lines.append(effortLabel)
             let when = RelativeDateTimeFormatter().localizedString(for: review.run.completedAt, relativeTo: Date())
-            lines.append(lineLabel("\(review.run.profileName) · \(when)", font: RV.mono(11), color: RV.dim))
+            let model = review.run.model.map { "\($0) · " } ?? ""
+            lines.append(lineLabel("\(review.run.profileName) · \(model)\(when)", font: RV.mono(11), color: RV.dim))
             ring.toolTip = "Advisory score from the six signals below; not calibrated against real outcomes."
         } else {
             lines.append(WrapLabel(busy ? "Reviewing…" : "Run an AI review to get a score, the findings that need your attention and a walkthrough of the change.",
@@ -342,7 +343,7 @@ import IDEmCore
         let df = DateFormatter(); df.dateStyle = .medium; df.timeStyle = .short
         let seconds = Int(review.run.completedAt.timeIntervalSince(review.run.startedAt))
         var out = [
-            "\(review.run.profileName) · \(df.string(from: review.run.startedAt)) · \(seconds / 60)m \(seconds % 60)s",
+            "\(review.run.profileName)\(review.run.model.map { " · \($0)" } ?? "") · \(df.string(from: review.run.startedAt)) · \(seconds / 60)m \(seconds % 60)s",
             "\(review.run.batchCount) batch\(review.run.batchCount == 1 ? "" : "es") · \(review.run.inputCharacters / 1000)k characters sent · \(review.run.contextMode.replacingOccurrences(of: "_", with: " "))",
             "\(review.coverage.reviewedFiles) of \(review.coverage.totalFiles) files reviewed · head \(String(review.headSHA.prefix(8))) · base \(String(review.baseSHA.prefix(8)))",
         ]

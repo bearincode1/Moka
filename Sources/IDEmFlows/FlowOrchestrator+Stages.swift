@@ -244,22 +244,22 @@ extension FlowOrchestrator {
 
     /// Sends the blocking findings back to the coder. With none known (e.g. after a relaunch) it asks the coder to
     /// re-check its work against the spec instead — never a fix prompt with zero findings.
-    func sendFix(_ id: UUID, _ blocking: [ReviewFinding]) {
+    func sendFix(_ id: UUID, _ findings: [ReviewFinding], explicit: Bool = false) {
         guard !isSuspended, let flow = flow(id), let code = flow.stage(.code) else { return }
         guard let sid = code.sessionID else { return fail(id, .code, "The coder session is missing") }
-        begin(id, .code, event: "Coder fixing review findings")
+        begin(id, .code, event: "Coder fixing review findings", sendingBackReview: explicit)
         let launch = newLaunch(id)
         Task { [weak self] in
             guard let self, self.isCurrent(id, launch) else { return }
             let prompt: String
-            if blocking.isEmpty {
+            if findings.isEmpty {
                 prompt = self.resumePrompt(flow)
             } else if self.sessions.isXal(code.choice.profileID) {
                 let diff = await self.workspace.diffStat(base: flow.baseCommit,
                                                          worktree: self.sessions.worktreePath(sid) ?? "")
-                prompt = FlowPrompts.fixFindings(blocking, fullContext: (flow.task, self.spec(id) ?? "", diff))
+                prompt = FlowPrompts.fixFindings(findings, fullContext: (flow.task, self.spec(id) ?? "", diff), includeAdvisory: explicit)
             } else {
-                prompt = FlowPrompts.fixFindings(blocking, fullContext: nil)
+                prompt = FlowPrompts.fixFindings(findings, fullContext: nil, includeAdvisory: explicit)
             }
             guard self.isCurrent(id, launch) else { return } // stopped or resumed while the diff ran
             self.lastCoderPrompt[id] = prompt

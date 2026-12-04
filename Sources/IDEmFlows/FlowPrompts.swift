@@ -81,13 +81,14 @@ public enum FlowPrompts {
     }
 
     public static func fixFindings(_ findings: [ReviewFinding],
-                                   fullContext: (task: String, spec: String, diffStat: String)?) -> String {
+                                   fullContext: (task: String, spec: String, diffStat: String)?,
+                                   includeAdvisory: Bool = false) -> String {
         var p = ""
         if let c = fullContext {
             p += "Task:\n\(c.task)\n\nApproved spec:\n\(c.spec)\n\nChanges so far:\n\(c.diffStat)\n\n"
         }
         p += "Address these review findings:\n"
-        for f in findings where isBlocking(f) {
+        for f in findings where includeAdvisory ? f.status != .rejected : isBlocking(f) {
             p += "\n- \(f.file):\(f.line) \(f.title)\n  \(f.comment)\n  Suggested change: \(f.nextAction)\n"
         }
         p += "\nRun the project's tests if there are any. Reply with a short summary of what changed."

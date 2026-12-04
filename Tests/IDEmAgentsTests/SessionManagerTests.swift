@@ -82,6 +82,30 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: (m.sessions.first?.worktreePath ?? "") + "/approved.txt"))
     }
 
+    func testDiscoverModelsBeforeStartingAnySession() async throws {
+        var config = try profile("config")
+        config.id = UUID().uuidString
+        var basic = try profile("basic")
+        basic.id = UUID().uuidString
+        let key = "IDEm.advertisedModels.\(config.id)"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
+                               settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [config, basic])
+        managers.append(m)
+
+        XCTAssertTrue(m.advertisedModels(profileID: config.id).isEmpty)
+        let profileID = config.id
+        async let plan = m.discoverModels(profileID: profileID)
+        async let code = m.discoverModels(profileID: profileID)
+        async let review = m.discoverModels(profileID: profileID)
+        let choices = await [plan, code, review]
+        XCTAssertEqual(choices.map { $0.map(\.value) }, Array(repeating: ["model-a", "model-b"], count: 3))
+        XCTAssertEqual(m.advertisedModels(profileID: profileID).map(\.value), ["model-a", "model-b"])
+        let withoutModels = await m.discoverModels(profileID: basic.id)
+        XCTAssertTrue(withoutModels.isEmpty)
+        XCTAssertTrue(m.sessions.isEmpty)
+    }
+
     func testModelIsAppliedBeforeTheFirstPrompt() async throws {
         let m = try manager("config")
         let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake", acpModel: "model-a")
@@ -186,7 +210,7 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(status(restored, id), .doneUnreviewed)
     }
 
-    func testXalHeadlessSessionCompletesOnceAndRejectsResumeAndFurtherPrompts() async throws {
+    func testXalHeadlessSessionRejectsResumeButRunsFollowUpPrompts() async throws {
         let script = try XCTUnwrap(Bundle.module.path(forResource: "fake_xal", ofType: "py", inDirectory: "Fixtures"))
         let xal = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "/usr/bin/env",
                                args: ["python3", script, "success"], runner: .xalHeadless)
@@ -208,8 +232,9 @@ final class SessionManagerTests: XCTestCase {
 
         let userCount = texts(m.transcript(id)).user
         await m.send(id, prompt: "another task", attachments: [])
-        XCTAssertEqual(texts(m.transcript(id)).user, userCount)
-        XCTAssertTrue(texts(m.transcript(id)).errors.contains { $0.contains("Start a new Xal session") })
+        XCTAssertEqual(texts(m.transcript(id)).user, userCount + 1)
+        try await waitFor("Xal follow-up") { self.status(m, id) == .idle && texts(m.transcript(id)).agentText.contains("hello from Xal") && m.transcript(id).items.filter { if case .agent = $0 { return true } else { return false } }.count == 2 }
+        XCTAssertTrue(texts(m.transcript(id)).errors.isEmpty)
     }
 
     func testLaterTurnGroupsPreviouslyPendingFilesAndKeepsGitUntouched() async throws {

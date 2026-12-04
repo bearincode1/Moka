@@ -442,15 +442,12 @@ import IDEmTasks
         worktreeButton.isEnabled = !rec.worktreeRemoved
         stopButton.isEnabled = rec.status.isActive
         let isXal = manager.profile(rec.profileID)?.runner == .xalHeadless
-        let xalHasTask = isXal && rec.firstMessageTitle == nil
         let preparing = rec.firstMessageTitle != nil && rec.status == .starting
-        composer.isEditable = !rec.worktreeRemoved && !xalHasTask && !preparing
+        composer.isEditable = !rec.worktreeRemoved && !preparing
         sendButton.isEnabled = composer.isEditable
         modeButton.isEnabled = !rec.worktreeRemoved && !isXal
         if rec.worktreeRemoved {
             composer.placeholder = "The worktree was removed; start a new session to continue."
-        } else if xalHasTask {
-            composer.placeholder = "Xal runs one task per session. Start a new Xal session for another task."
         } else {
             composer.placeholder = Self.composerPlaceholder
         }
