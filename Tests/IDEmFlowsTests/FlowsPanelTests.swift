@@ -171,6 +171,81 @@ final class FlowsPanelTests: XCTestCase {
         XCTAssertEqual(p.reviewView.roundTitles, ["Round 2 · 1 blocking", "Round 1 · 1 blocking · sent back"])
         XCTAssertTrue(p.reviewView.sendBackVisible)
         XCTAssertFalse(p.reviewView.overview.isHidden, "the stored review of the latest round is shown")
+        func titles(_ v: NSView) -> [String] {
+            guard !v.isHidden else { return [] }
+            return ((v as? FlatButton).map { [$0.title] } ?? []) + v.subviews.flatMap(titles)
+        }
+        let shown = titles(p.reviewView.overview)
+        XCTAssertTrue(shown.contains("Dismiss"), "\(shown)")
+        XCTAssertFalse(shown.contains("Edit…"), "flows have no finding editing: \(shown)")
+        XCTAssertFalse(shown.contains("Re-run"), "\(shown)")
+    }
+
+    func testRejectedFindingIsLeftOutWhenSentBackAgain() async throws {
+        // A real round limit through the orchestrator, then the user dismisses one finding in the Review tab.
+        let reviewer = FakeReviewer()
+        func f(_ t: String) -> ReviewFinding {
+            ReviewFinding(id: t, file: "A.swift", line: 1, title: t, comment: "c", rationale: "r", nextAction: "n",
+                          severity: .high, category: .correctness, anchored: true)
+        }
+        reviewer.fallback = [f("Keep me"), f("Drop me")]
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reviews-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let reviews = ReviewStore(directory: dir)
+        let recording = RecordingReviewer(inner: reviewer, store: reviews)
+        let o = FlowOrchestrator(store: store, sessions: host, reviewer: recording, workspace: FakeWorkspace())
+        let id = try await o.create(title: "T", task: "t", taskOrigin: nil, choices: [.plan: plan, .code: code, .review: review],
+                                    maxRounds: 1, pause: false)
+        host.complete(host.planner, "## Goal\nx")
+        try await waitFor { o.flows.first?.status == .needsUser(.specApproval) }
+        o.approveSpec(id)
+        try await waitFor { self.host.starts.count == 2 }
+        host.complete(host.coder, "done")
+        try await waitFor { o.flows.first?.status == .needsUser(.roundLimit) }
+
+        let p = FlowsPanel(orchestrator: o, profiles: Self.profiles, defaults: [:], maxRounds: 3, reviews: reviews)
+        p.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
+        p.select(id)
+        p.reviewView.onStatus?("flow|\(id.uuidString)|1", "Drop me", .rejected)
+        p.reviewView.sendBackAgain()
+        try await waitFor { !self.host.sends.isEmpty }
+        XCTAssertTrue(host.sends[0].prompt.contains("Keep me"))
+        XCTAssertFalse(host.sends[0].prompt.contains("Drop me"))
+    }
+
+    func testPanelDoesNotTakeTheOrchestratorsOnChange() {
+        let f = flow("x", .stopped, plan: .interrupted)
+        let o = seed([f])
+        var calls = 0
+        o.onChange = { _ in calls += 1 }
+        let p = panel(o)
+        o.markFinished(f.id, outcome: "discarded")
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(p.statusLines, ["Finished · discarded"])
+    }
+
+    private func waitFor(_ cond: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(2)
+        while !cond(), Date() < deadline { try await Task.sleep(nanoseconds: 2_000_000) }
+        XCTAssertTrue(cond())
+    }
+
+    func testRailTimerRunsOnlyWhileAStageRunsInAWindow() {
+        let f = flow("Busy", .stopped, code: .interrupted)
+        let o = seed([f])
+        let p = panel(o)
+        let window = NSWindow(contentRect: p.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = p
+        p.select(f.id)
+        XCTAssertFalse(p.railTimerRunning)
+        o.update(f.id) { fl in fl.status = .coding; fl.update(.code) { $0.state = .running; $0.startedAt = Date() } }
+        XCTAssertTrue(p.railTimerRunning)
+        o.stop(f.id)
+        XCTAssertFalse(p.railTimerRunning)
+        o.update(f.id) { fl in fl.status = .coding; fl.update(.code) { $0.state = .running } }
+        XCTAssertTrue(p.railTimerRunning)
+        window.contentView = NSView()
+        XCTAssertFalse(p.railTimerRunning, "invalidated when the panel leaves the window")
     }
 
     func testDeleteRemovesTheFlow() async {
@@ -180,5 +255,18 @@ final class FlowsPanelTests: XCTestCase {
         await p.deleteFlow(f.id)
         XCTAssertTrue(o.flows.isEmpty)
         XCTAssertTrue(p.listedFlowIDs.isEmpty)
+    }
+}
+
+/// Saves each review to a `ReviewStore`, like the real adapter.
+@MainActor
+final class RecordingReviewer: FlowReviewer {
+    let inner: FakeReviewer
+    let store: ReviewStore
+    init(inner: FakeReviewer, store: ReviewStore) { self.inner = inner; self.store = store }
+    func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice) async throws -> StoredReview {
+        let r = try await inner.review(key: key, title: title, base: base, worktree: worktree, choice: choice)
+        try store.save(r)
+        return r
     }
 }

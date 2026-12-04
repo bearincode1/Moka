@@ -183,5 +183,13 @@ import IDEmCore
     func reloadRound() { show() }
 
     @objc private func roundChosen() { round = picker.selectedTag(); show() }
-    @objc private func sendBackTapped() { onSendBack?() }
+    /// Sends the round back to the coder (the button; also a test hook).
+    func sendBackAgain() { onSendBack?() }
+    @objc private func sendBackTapped() { sendBackAgain() }
+
+    /// A one-line note in the caption (e.g. why nothing was sent back).
+    func showNote(_ text: String) {
+        caption.stringValue = text
+        caption.textColor = RV.orange
+    }
 }

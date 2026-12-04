@@ -51,6 +51,9 @@ import IDEmTasks
     private let deleteButton: ToolbarIconButton
     private var tab = 0
     private var noticeSession: UUID?
+    private var observerToken: UUID?
+    /// Ticks the rail's durations while a stage runs.
+    private var railTimer: Timer?
 
     public init(orchestrator: FlowOrchestrator, profiles: [AgentProfile], defaults: [String: FlowStageChoice], maxRounds: Int,
                 advertisedModels: @escaping (String) -> [String] = { _ in [] },
@@ -66,13 +69,21 @@ import IDEmTasks
         deleteButton = ToolbarIconButton(symbol: "trash", tip: "Delete Flow…", target: nil, action: nil)
         super.init(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
         build()
-        orchestrator.onChange = { [weak self] _ in self?.flowsChanged() }
+        observerToken = orchestrator.addObserver { [weak self] _ in self?.flowsChanged() }
         selectedID = sortedFlows.first?.id
         tab = selectedID.flatMap(flow).map(Self.naturalTab) ?? 0
         tabs.select(tab, notify: false)
         reload()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        railTimer?.invalidate()
+        if let token = observerToken {
+            let orchestrator = orchestrator
+            Task { @MainActor in orchestrator.removeObserver(token) }
+        }
+    }
 
     // MARK: Public API
 
@@ -223,7 +234,7 @@ import IDEmTasks
             self.onEditSpec?(self.orchestrator.store.specURL(flow: id, version: version))
         }
         codeView.onOpenSession = { [weak self] id in self?.onOpenSession?(id) }
-        reviewView.onSendBack = { [weak self] in self?.act { self?.orchestrator.sendBackAgain($0) } }
+        reviewView.onSendBack = { [weak self] in self?.sendBackAgain() }
         reviewView.onOpenFinding = { [weak self] f in self?.onOpenFinding?(f) }
         reviewView.onStatus = { [weak self] key, id, status in
             guard let self else { return }
@@ -309,6 +320,42 @@ import IDEmTasks
         }
         refreshNotice(f)
         showTabContent()
+        updateRailTimer()
+    }
+
+    /// Runs the rail timer only while the selected flow has a running stage and the panel is in a window.
+    private func updateRailTimer() {
+        let needed = window != nil && selected.map(FlowFormat.isRunning) == true
+        if needed, railTimer == nil {
+            railTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let f = self.selected, FlowFormat.isRunning(f) else { self?.updateRailTimer(); return }
+                    self.rail.update(flow: f, profiles: self.profiles)
+                }
+            }
+        } else if !needed, let t = railTimer {
+            t.invalidate()
+            railTimer = nil
+        }
+    }
+
+    var railTimerRunning: Bool { railTimer != nil }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateRailTimer()
+    }
+
+    /// Sends the last round back with the findings as triaged in the Review tab (dismissed ones drop out).
+    private func sendBackAgain() {
+        guard let f = selected else { return }
+        let key = f.stage(.review)?.rounds.last?.key
+        let findings = key.flatMap { reviews?.review(key: $0) }?.findings
+        if let findings, !findings.contains(where: FlowPrompts.isBlocking) {
+            reviewView.showNote("Every blocking finding is dismissed; nothing to send back. Finish instead.")
+            return
+        }
+        orchestrator.sendBackAgain(f.id, findings: findings)
     }
 
     private func refreshNotice(_ f: Flow) {

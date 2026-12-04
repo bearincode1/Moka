@@ -18,14 +18,17 @@ import IDEmCore
     private let showsLocation: Bool
     private let wrapWidth: CGFloat?
     private let canOpen: Bool
+    private let canEdit: Bool
     private let stack = NSStackView()
     private var body: NSView?
     private var hovering = false { didSet { needsDisplay = true } }
 
     /// `wrapWidth`: a fixed width for hosts that size the card from its fitting size (the editor).
     init(finding: ReviewFinding, snippet: [CodeSnippetView.Line] = [], expanded: Bool, collapsible: Bool = true,
-                readOnly: Bool = false, showsLocation: Bool = true, wrapWidth: CGFloat? = nil, canOpen: Bool = true) {
+                readOnly: Bool = false, showsLocation: Bool = true, wrapWidth: CGFloat? = nil, canOpen: Bool = true,
+                canEdit: Bool = true) {
         self.canOpen = canOpen
+        self.canEdit = canEdit
         self.finding = finding; self.snippet = snippet; self.isExpanded = expanded || !collapsible
         self.collapsible = collapsible; self.readOnly = readOnly; self.showsLocation = showsLocation
         self.wrapWidth = wrapWidth
@@ -167,6 +170,7 @@ import IDEmCore
         let accept = button(finding.status == .rejected ? "Restore" : "Accept", pending ? .primary : .secondary, #selector(acceptTapped),
                             enabled: finding.status != .accepted && finding.status != .edited)
         let edit = button("Edit…", .secondary, #selector(editTapped), enabled: true)
+        edit.isHidden = !canEdit
         let reject = button("Dismiss", .secondary, #selector(rejectTapped), enabled: finding.status != .rejected)
         var right: [NSView] = []
         if canOpen {

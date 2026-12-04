@@ -364,6 +364,56 @@ final class OrchestratorTests: XCTestCase {
         XCTAssertEqual(reviewer.calls.last?.key, "flow|\(id.uuidString)|3")
     }
 
+    /// Reaches the round limit (max 1 round) with two blocking findings.
+    private func reachRoundLimit() async throws -> UUID {
+        reviewer.fallback = [high("Null deref"), high("Leak")]
+        let id = try await create(maxRounds: 1)
+        await reachCoding(id)
+        finishCoderTurn(id)
+        await waitUntil("round limit") { flow(id).status == .needsUser(.roundLimit) }
+        XCTAssertTrue(host.sends.isEmpty)
+        return id
+    }
+
+    func testSendBackAgainLeavesOutRejectedFindings() async throws {
+        let id = try await reachRoundLimit()
+        var leak = high("Leak")
+        leak.status = .rejected
+        orch.sendBackAgain(id, findings: [high("Null deref"), leak, low("Style")])
+        await waitUntil("sent back") { host.sends.count == 1 }
+        let prompt = host.sends[0].prompt
+        XCTAssertTrue(prompt.contains("Null deref"), prompt)
+        XCTAssertFalse(prompt.contains("Leak"), prompt)
+        XCTAssertFalse(prompt.contains("Style"), prompt)
+        XCTAssertEqual(flow(id).status, .coding)
+    }
+
+    func testSendBackAgainWithEveryFindingRejectedSendsNothing() async throws {
+        let id = try await reachRoundLimit()
+        var a = high("Null deref"), b = high("Leak")
+        a.status = .rejected; b.status = .rejected
+        orch.sendBackAgain(id, findings: [a, b])
+        await settle()
+        XCTAssertTrue(host.sends.isEmpty)
+        XCTAssertEqual(flow(id).status, .needsUser(.roundLimit))
+        XCTAssertEqual(flow(id).stage(.review)?.rounds.map(\.sentBack), [false])
+    }
+
+    func testObserversAreAllNotified() async throws {
+        var a: [UUID] = [], b: [UUID] = []
+        let tokenA = orch.addObserver { a.append($0) }
+        orch.addObserver { b.append($0) }
+        let id = try await create()
+        XCTAssertTrue(a.contains(id))
+        XCTAssertTrue(b.contains(id))
+        XCTAssertFalse(history[id, default: []].isEmpty, "onChange still works")
+        orch.removeObserver(tokenA)
+        let before = a.count
+        orch.stop(id)
+        XCTAssertEqual(a.count, before)
+        XCTAssertEqual(b.last, id)
+    }
+
     func testPauseStopsBeforeCodeAndFirstReviewOnly() async throws {
         reviewer.results = [.success([high()]), .success([])]
         let id = try await create(pause: true)

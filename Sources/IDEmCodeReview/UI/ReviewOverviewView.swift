@@ -278,8 +278,9 @@ import IDEmCore
         for finding in items {
             let open = expanded[finding.id] ?? (group == .blockers)
             let lines = open ? snippet(for: finding) : []
+            // Edit… only where someone handles it (flows have no editing).
             let card = FindingBlockView(finding: finding, snippet: lines, expanded: open, readOnly: stale,
-                                        canOpen: finding.anchored)
+                                        canOpen: finding.anchored, canEdit: onEditFinding != nil)
             card.onToggle = { [weak self] now in self?.expanded[finding.id] = now; self?.rebuild() }
             card.onStatus = { [weak self] status in self?.onStatus?(finding.id, status, nil) }
             card.onEdit = { [weak self] in self?.onEditFinding?(finding) }

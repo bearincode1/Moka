@@ -20,6 +20,22 @@ public enum FlowOrchestratorError: Error, LocalizedError {
 public final class FlowOrchestrator {
     public private(set) var flows: [Flow]
     public var onChange: ((UUID) -> Void)?
+    private var observers: [UUID: (UUID) -> Void] = [:]
+
+    /// Adds a change observer, called with the flow id on every change, alongside `onChange`.
+    @discardableResult
+    public func addObserver(_ f: @escaping (UUID) -> Void) -> UUID {
+        let token = UUID()
+        observers[token] = f
+        return token
+    }
+
+    public func removeObserver(_ token: UUID) { observers[token] = nil }
+
+    func notify(_ id: UUID) {
+        onChange?(id)
+        for f in Array(observers.values) { f(id) }
+    }
 
     let store: FlowStore
     let sessions: FlowSessionHost
@@ -75,7 +91,7 @@ public final class FlowOrchestrator {
         Self.addEvent(&flow, "Flow created at \(base.prefix(8))", "info")
         flows.append(flow)
         persist(flow)
-        onChange?(flow.id)
+        notify(flow.id)
         begin(flow.id, .plan, event: "Plan started · \(Self.label(stages[0].choice))")
         await launchPlanner(flow.id, launch: newLaunch(flow.id))
         return flow.id
@@ -123,9 +139,16 @@ public final class FlowOrchestrator {
         if flow.stage(.code)?.state != .done { startCode(id) } else { startReview(id) }
     }
 
-    /// One more review round after the round limit.
-    public func sendBackAgain(_ id: UUID) {
+    /// One more review round after the round limit. `findings` (the last round's, as the user triaged them) replace
+    /// the ones kept in memory; only blocking, non-rejected ones are sent, and nothing happens when none remain.
+    public func sendBackAgain(_ id: UUID, findings: [ReviewFinding]? = nil) {
         guard let flow = flow(id), flow.status == .needsUser(.roundLimit) else { return }
+        var blocking: [ReviewFinding]?
+        if let findings {
+            let kept = findings.filter(FlowPrompts.isBlocking)
+            guard !kept.isEmpty else { return }
+            blocking = kept
+        }
         let rounds = flow.stage(.review)?.rounds.count ?? 0
         update(id, event: ("Sent back to the coder for round \(rounds + 1)", "info")) { f in
             f.update(.review) { s in
@@ -133,7 +156,8 @@ public final class FlowOrchestrator {
                 s.state = .pending
             }
         }
-        sendFix(id, lastFindings.removeValue(forKey: id) ?? [])
+        let remembered = lastFindings.removeValue(forKey: id)
+        sendFix(id, blocking ?? remembered ?? [])
     }
 
     public func stop(_ id: UUID) {
@@ -189,7 +213,7 @@ public final class FlowOrchestrator {
         flows.removeAll { $0.id == id }
         do { try store.delete(id) } catch { log.error("Could not delete flow: \(error.localizedDescription)") }
         if let path = flow.plannerWorktree { await workspace.removePlannerWorktree(path) }
-        onChange?(id)
+        notify(id)
     }
 
     public func markFinished(_ id: UUID, outcome: String) {
@@ -222,7 +246,7 @@ public final class FlowOrchestrator {
         if let event { Self.addEvent(&flows[i], event.text, event.level) }
         flows[i].updatedAt = Date()
         persist(flows[i])
-        onChange?(id)
+        notify(id)
     }
 
     /// Marks `kind` running and the flow in that stage's running status.
