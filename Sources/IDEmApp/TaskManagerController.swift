@@ -87,6 +87,21 @@ final class TaskManagerController {
         }
     }
 
+    /// Links a flow's coder session to the task the flow started from, which the flow knows only by its origin.
+    func linkSession(_ sessionID: UUID, origin: TaskOrigin) {
+        if origin.source == .local {
+            Task {
+                guard let rec = try? await localStore.refresh().first(where: { $0.key == origin.key }) else { return }
+                linkSession(sessionID, to: rec)
+            }
+        } else {
+            var links = loadJiraLinks()
+            links[origin.key] = sessionID.uuidString
+            saveJiraLinks(links)
+            Task { await refresh() }
+        }
+    }
+
     private func wirePanel() {
         panel.onRefresh = { [weak self] in
             guard let self else { return }

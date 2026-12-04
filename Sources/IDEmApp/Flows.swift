@@ -54,17 +54,20 @@ extension ProjectWindowController {
     /// Plugin toggled in Settings, and called when the window is set up and again once the repository is known.
     /// `enabled` overrides the settings (tests).
     func flowsSettingsChanged(enabled: Bool? = nil) {
+        guard !didShutdown else { return }
         if enabled ?? flowsEnabled {
             if flowOrchestrator == nil, let manager = ensureAgentManager() {
                 let host = SessionManagerFlowHost(manager: manager)
                 let reviews = ReviewStore(directory: flowStoreDirectory)
                 let root = project.rootPath
+                let excluding = Self.flowCopiedFiles(host: host, manager: manager)
                 let reviewer = EngineFlowReviewer(projectRoot: root, projectID: project.id.uuidString, store: reviews,
-                                                  profiles: { AppEnvironment.shared.settings.effectiveAgentProfiles })
+                                                  profiles: { AppEnvironment.shared.settings.effectiveAgentProfiles },
+                                                  excluding: excluding)
                 let orchestrator = FlowOrchestrator(store: FlowStore(directory: flowStoreDirectory), sessions: host,
                                                     reviewer: reviewer,
-                                                    workspace: GitFlowWorkspace(projectRoot: root,
-                                                                                worktreeRoot: flowWorktreeRoot))
+                                                    workspace: GitFlowWorkspace(projectRoot: root, worktreeRoot: flowWorktreeRoot,
+                                                                                excluding: excluding))
                 installFlows(orchestrator, host: host, reviews: reviews)
             }
             flowsPanel?.profiles = settings.effectiveAgentProfiles
@@ -72,6 +75,13 @@ extension ProjectWindowController {
             removeFlows(stopRunning: true)
         }
         updateFlowsStripe()
+    }
+
+    /// The credential files IDEm copied into a worktree, kept out of flow reviews and the Code tab's changes.
+    static func flowCopiedFiles(host: SessionManagerFlowHost, manager: SessionManager) -> (String) -> CopiedFileSet {
+        { [weak host, weak manager] worktree in
+            host?.copiedFiles(worktree: worktree) ?? CopiedFileSet(paths: nil, patterns: manager?.worktreeCopyFiles ?? [])
+        }
     }
 
     /// Makes `orchestrator` the project's flows and starts observing it (badge, deleted flows) and the agent sessions
@@ -134,7 +144,12 @@ extension ProjectWindowController {
     private func flowChanged(_ id: UUID) {
         guard let orchestrator = flowOrchestrator else { return }
         if let flow = orchestrator.flows.first(where: { $0.id == id }) {
+            let before = flowSessionIDs[id]
             flowSessionIDs[id] = Self.sessionIDs(of: flow)
+            // The coder's session just started: link it to the task the flow came from.
+            if before != nil, let origin = flow.taskOrigin, let coder = flow.stage(.code)?.sessionID, before?.contains(coder) == false {
+                taskManagerController?.linkSession(coder, origin: origin)
+            }
         } else if let gone = flowSessionIDs.removeValue(forKey: id) {
             flowHost?.forget(sessionIDs: gone)
         }
@@ -160,7 +175,9 @@ extension ProjectWindowController {
     /// Finishes the flows whose coder is `session` once that session is finished (merged, merge request, discarded).
     static func mirrorFinish(of session: UUID, finish: FinishState, into orchestrator: FlowOrchestrator) {
         guard let outcome = flowOutcome(finish) else { return }
-        for flow in orchestrator.flows where flow.stage(.code)?.sessionID == session {
+        for flow in orchestrator.flows {
+            guard let coder = flow.stage(.code)?.sessionID,
+                  coder == session || orchestrator.currentSession(coder) == session else { continue }
             if case .finished = flow.status { continue }
             orchestrator.markFinished(flow.id, outcome: outcome)
         }
@@ -172,7 +189,9 @@ extension ProjectWindowController {
         if let panel = flowsPanel { return panel }
         guard let orchestrator = flowOrchestrator else { return nil }
         let manager = agentManager
-        let workspace = GitFlowWorkspace(projectRoot: project.rootPath, worktreeRoot: flowWorktreeRoot)
+        let workspace = GitFlowWorkspace(projectRoot: project.rootPath, worktreeRoot: flowWorktreeRoot,
+                                         excluding: flowHost.flatMap { h in manager.map { Self.flowCopiedFiles(host: h, manager: $0) } }
+                                             ?? { _ in .none })
         let panel = FlowsPanel(orchestrator: orchestrator, profiles: settings.effectiveAgentProfiles,
                                defaults: projectSettings.flowDefaults, maxRounds: projectSettings.flowMaxRounds,
                                advertisedModels: { [weak manager] profileID in
@@ -184,6 +203,12 @@ extension ProjectWindowController {
         panel.onEditSpec = { [weak self] url in self?.openFile(url.path) }
         panel.onFinish = { [weak self] coder in self?.finishFlow(coderSession: coder) }
         panel.onDefaultsChange = { [weak self] defaults in self?.saveFlowDefaults(defaults) }
+        panel.onMaxRoundsChange = { [weak self] rounds in self?.saveFlowMaxRounds(rounds) }
+        panel.onOpenChangedFile = { [weak self] session, path, line in
+            guard let worktree = self?.flowHost?.worktreePath(session)
+                    ?? self?.agentManager?.sessions.first(where: { $0.id == session })?.worktreePath else { return }
+            self?.openAgentFile((worktree as NSString).appendingPathComponent(path), line: max(1, line))
+        }
         panel.onOpenFinding = { [weak self] finding in self?.openFlowFinding(finding) }
         panel.makeSessionView = { [weak self] id in
             guard let manager = self?.agentManager else { return nil }
@@ -212,10 +237,17 @@ extension ProjectWindowController {
         try? AppEnvironment.shared.store.saveProjectSettings(projectSettings, root: project.rootPath)
     }
 
+    private func saveFlowMaxRounds(_ rounds: Int) {
+        guard projectSettings.flowMaxRounds != rounds else { return }
+        projectSettings.flowMaxRounds = rounds
+        try? AppEnvironment.shared.store.saveProjectSettings(projectSettings, root: project.rootPath)
+    }
+
     /// A finding's path is relative to the coder's worktree of the selected flow.
     private func openFlowFinding(_ finding: ReviewFinding) {
         guard let flowID = flowsPanel?.selectedFlowID,
-              let coder = flowOrchestrator?.flows.first(where: { $0.id == flowID })?.stage(.code)?.sessionID,
+              let first = flowOrchestrator?.flows.first(where: { $0.id == flowID })?.stage(.code)?.sessionID,
+              let coder = flowOrchestrator?.currentSession(first),
               let worktree = flowHost?.worktreePath(coder) ?? agentManager?.sessions.first(where: { $0.id == coder })?.worktreePath
         else { return }
         openAgentFile((worktree as NSString).appendingPathComponent(finding.file), line: max(1, finding.line))

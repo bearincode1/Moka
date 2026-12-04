@@ -4,6 +4,7 @@ import AppKit
 import IDEmCore
 import IDEmAgents
 import IDEmCodeReview
+import IDEmGit
 import IDEmTasks
 @testable import IDEmFlows
 
@@ -202,6 +203,51 @@ final class FlowsIntegrationTests: XCTestCase {
         ProjectWindowController.mirrorFinish(of: UUID(), finish: .discarded, into: o)
         ProjectWindowController.mirrorFinish(of: coder, finish: .discarded, into: o)
         XCTAssertEqual(o.flows.first?.status, .finished("Merged"))
+    }
+
+    func testFinishingAXalFixRoundSessionFinishesTheFlow() throws {
+        let coder = UUID(), round2 = UUID()
+        let o = try orchestrator([passedFlow(coder: coder)])
+        (o.sessions as? FakeSessions)?.aliases[coder] = round2
+        ProjectWindowController.mirrorFinish(of: round2, finish: .merged, into: o)
+        XCTAssertEqual(o.flows.first?.status, .finished("Merged"))
+    }
+
+    func testAClosedWindowStartsNoFlows() {
+        let c = controller()
+        c.shutdown()
+        c.flowsSettingsChanged(enabled: true)
+        XCTAssertNil(c.flowOrchestrator)
+        XCTAssertNil(c.ensureAgentManager())
+    }
+
+    func testPlannerWorktreesAreLeftOutOfTheWorktreeSwitcher() async throws {
+        func git(_ args: String...) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            p.arguments = ["git", "-C", root] + args
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try p.run(); p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus, 0, args.joined(separator: " "))
+        }
+        try git("init", "-q")
+        try git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
+        let c = controller()
+        let planner = c.flowWorktreeRoot.appendingPathComponent("flows/p1").path
+        let other = root + "-wt"
+        addTeardownBlock {
+            try? FileManager.default.removeItem(atPath: other)
+            try? FileManager.default.removeItem(atPath: planner)
+        }
+        try git("worktree", "add", "-q", "--detach", planner)
+        try git("worktree", "add", "-q", "--detach", other)
+        let found = await GitRepository.discover(path: root)
+        let repo = try XCTUnwrap(found)
+        let listed = await c.loadWorktrees(repo)
+        let paths = try XCTUnwrap(listed).map(\.path)
+        XCTAssertTrue(paths.contains(canonicalPath(other)), "\(paths)")
+        XCTAssertFalse(paths.contains { $0.hasPrefix(canonicalPath(c.flowWorktreeRoot.path)) }, "\(paths)")
     }
 
     func testDeletingAFlowForgetsItsSessionAliases() async throws {

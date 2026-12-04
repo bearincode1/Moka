@@ -178,6 +178,7 @@ extension ProjectWindowController {
     func ensureAgentManager() -> SessionManager? {
         guard agentsEnabled else { return nil }
         if let m = agentManager { return m }
+        guard !didShutdown else { return nil }
         let m = SessionManager(projectRoot: project.rootPath, store: SessionStore(directory: agentStoreDirectory), settings: settings,
                                projectSettings: projectSettings, profiles: settings.effectiveAgentProfiles)
         m.fileProvider = { [weak self] path in self?.unsavedText(forAgentPath: path) }

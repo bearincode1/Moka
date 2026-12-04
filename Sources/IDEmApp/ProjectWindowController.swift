@@ -26,6 +26,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var projectSettings: ProjectSettings
     var repository: GitRepository?
     var worktrees: [Worktree] = []
+    /// Set by `shutdown`; the async bootstrap checks it so a closed window never starts flows or agents.
+    private(set) var didShutdown = false
     var contexts: [String: WorktreeContext] = [:]
     var current: WorktreeContext!
     var settings: AppSettings { AppEnvironment.shared.settings }
@@ -440,6 +442,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             repository = repo
             worktrees = await loadWorktrees(repo) ?? []
         }
+        guard !didShutdown else { return }
         var target = state.activeWorktreePath ?? root
         if !FileManager.default.fileExists(atPath: target) { target = root }
         if repository != nil, !worktrees.contains(where: { $0.path == target }), target != root { target = root }
@@ -457,7 +460,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Worktrees with canonical paths (git reports /private/tmp, we use /tmp etc.).
     func loadWorktrees(_ repo: GitRepository) async -> [Worktree]? {
         guard let list = try? await repo.worktrees() else { return nil }
-        return list.map { var w = $0; w.path = canonicalPath(w.path); return w }
+        // Flow planner worktrees are the flows' own scratch checkouts, not worktrees to switch to.
+        let flowRoot = canonicalPath(flowWorktreeRoot.path) + "/"
+        return list.compactMap {
+            var w = $0
+            w.path = canonicalPath(w.path)
+            return w.path.hasPrefix(flowRoot) ? nil : w
+        }
     }
 
     func knowsWorktree(path: String) -> Bool { worktrees.contains { $0.path == path } }
@@ -1200,6 +1209,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func windowDidMove(_ notification: Notification) { scheduleStateSave() }
 
     func shutdown() {
+        didShutdown = true
         saveState()
         watcher?.stop()
         terminalPanel.terminateAll()
