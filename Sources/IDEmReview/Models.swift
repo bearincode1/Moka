@@ -196,6 +196,8 @@ struct CLIExec {
             let low = err.lowercased()
             if low.contains("auth login") || low.contains("not logged in") || low.contains("401")
                 || low.contains("authentication required") || low.contains("no token found") {
+                // A 401 on one action (e.g. approving your own MR) does not mean the CLI is signed out.
+                if await isSignedIn() { throw ReviewError.failed(err) }
                 throw ReviewError.notAuthenticated(provider)
             }
             if Self.looksUnresolvable(err) {
@@ -205,6 +207,13 @@ struct CLIExec {
             throw ReviewError.failed(err.isEmpty ? "\(provider.cliName) exited with code \(r.exitCode)" : err)
         }
         return r.stdout
+    }
+
+    private func isSignedIn() async -> Bool {
+        var args = ["auth", "status"]
+        if let host, !host.isEmpty { args += ["--hostname", host] }
+        guard let r = try? await runner.run(provider.cliName, args, cwd: worktree) else { return false }
+        return r.succeeded
     }
 
     /// The CLI could not find the repository: usually the signed-in account cannot see it, or the remote points at a

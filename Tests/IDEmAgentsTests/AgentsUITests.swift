@@ -228,7 +228,7 @@ final class AgentsUITests: XCTestCase {
         try await waitFor("model change") { m.configOptions(id).first { $0.id == "model" }?.currentValue == "model-a" }
     }
 
-    func testXalSessionExplainsOneShotComposer() throws {
+    func testXalSessionComposerAcceptsFollowUps() throws {
         let xal = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "xal", runner: .xalHeadless)
         let rec = record("One shot", .idle, profile: "xal")
         let m = try makeManager(seed: [rec], profiles: [xal])
@@ -240,8 +240,8 @@ final class AgentsUITests: XCTestCase {
         detail.show(rec.id)
         settle(detail)
 
-        XCTAssertFalse(detail.composerEnabledForTesting)
-        XCTAssertTrue(detail.composerPlaceholderForTesting.contains("one task per session"))
+        XCTAssertTrue(detail.composerEnabledForTesting)
+        XCTAssertFalse(detail.composerPlaceholderForTesting.contains("one task per session"))
     }
 
     func testFileChangeStyleColoursByKind() {
@@ -268,6 +268,9 @@ final class AgentsUITests: XCTestCase {
         panel.filter = .done
         settle(panel)
         XCTAssertEqual(panel.sectionTitles, ["Done"])
+        panel.filter = .running
+        settle(panel)
+        XCTAssertEqual(panel.sectionTitles, [], "nothing in the seed set is running")
         panel.filter = .active
         settle(panel)
 

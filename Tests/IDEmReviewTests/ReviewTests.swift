@@ -301,9 +301,17 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(d.files.count, 4)
     }
 
+    func testUnauthorizedActionWhileSignedInKeepsRealError() async {
+        let r = FakeRunner()
+        r.on(["mr", "approve"], stdout: "", code: 1, stderr: "POST .../approve: 401 Unauthorized")
+        do { try await GitLabBackend(worktree: "/wt", runner: r).approve(number: 3); XCTFail() }
+        catch { XCTAssertEqual(error as? ReviewError, .failed("POST .../approve: 401 Unauthorized")) }
+    }
+
     func testFriendlyErrors() async {
         let r = FakeRunner()
         r.on(["pr", "list"], stdout: "", code: 4, stderr: "To get started with GitHub CLI, please run:  gh auth login")
+        r.on(["auth", "status"], stdout: "", code: 1)
         do { _ = try await GitHubBackend(worktree: "/wt", runner: r).list(state: .open); XCTFail() }
         catch { XCTAssertEqual(error as? ReviewError, .notAuthenticated(.github))
                 XCTAssertTrue(error.localizedDescription.contains("gh auth login")) }
