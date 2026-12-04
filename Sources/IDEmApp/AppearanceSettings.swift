@@ -247,7 +247,7 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         Form {
-            Section {
+            Section("Theme assignments") {
                 Picker("Appearance", selection: Binding(get: { model.appearance }, set: { model.setAppearance($0) })) {
                     Text("Sync with macOS").tag("system")
                     Text("Light").tag("light")
@@ -255,6 +255,14 @@ struct AppearanceSettingsView: View {
                 }
                 themePicker("Light theme", dark: false, themes: model.lightThemes)
                 themePicker("Dark theme", dark: true, themes: model.darkThemes)
+            }
+            Section("Theme library") {
+                List(model.themes, selection: $model.selectedID) { t in row(t).tag(t.id) }
+                    .frame(minHeight: 200)
+                buttons
+                if let message {
+                    Text(message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
             }
             Section("Islands layout") {
                 Picker("Islands", selection: Binding(get: { model.islandsMode }, set: { model.islandsMode = $0 })) {
@@ -304,14 +312,7 @@ struct AppearanceSettingsView: View {
                     Button("Use the theme's transparency") { model.useThemeVibrancy() }
                 }
             }
-            Section("Themes") {
-                List(model.themes, selection: $model.selectedID) { t in row(t).tag(t.id) }
-                    .frame(minHeight: 200)
-                buttons
-                if let message {
-                    Text(message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-            }
+
         }
         .formStyle(.grouped)
         .sheet(item: $editing) { target in
@@ -353,6 +354,9 @@ struct AppearanceSettingsView: View {
             .clipShape(RoundedRectangle(cornerRadius: 3))
             .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.4), lineWidth: 0.5))
             Text(t.name)
+            if model.selectedID == t.id {
+                Image(systemName: "checkmark").accessibilityHidden(true)
+            }
             Spacer()
             Text(t.isDark ? "dark" : "light").font(.caption).foregroundStyle(.secondary)
             Text(model.kind(of: t).label)

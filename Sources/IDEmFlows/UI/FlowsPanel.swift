@@ -5,7 +5,7 @@ import IDEmTasks
 
 /// The Flows tool window: the flows on the left; for the selected flow a header with its actions and stage rail,
 /// and Spec · Code · Review · Activity.
-@MainActor public final class FlowsPanel: NSView, NSSplitViewDelegate {
+@MainActor public final class FlowsPanel: ThemedView, NSSplitViewDelegate {
     /// Open a session in the Agents tab.
     public var onOpenSession: ((UUID) -> Void)?
     /// Open a spec file in the editor.
@@ -31,6 +31,7 @@ import IDEmTasks
 
     private let orchestrator: FlowOrchestrator
     private let advertisedModels: (String) -> [String]
+    private let discoverModels: (String) async -> [String]
     private let reviews: ReviewStore?
     private let isDirty: () async -> Bool
     private(set) var selectedID: UUID?
@@ -64,6 +65,7 @@ import IDEmTasks
 
     public init(orchestrator: FlowOrchestrator, profiles: [AgentProfile], defaults: [String: FlowStageChoice], maxRounds: Int,
                 advertisedModels: @escaping (String) -> [String] = { _ in [] },
+                discoverModels: @escaping (String) async -> [String] = { _ in [] },
                 reviews: ReviewStore? = nil,
                 isDirty: @escaping () async -> Bool = { false }) {
         self.orchestrator = orchestrator
@@ -71,6 +73,7 @@ import IDEmTasks
         self.defaults = defaults
         self.maxRounds = maxRounds
         self.advertisedModels = advertisedModels
+        self.discoverModels = discoverModels
         self.reviews = reviews
         self.isDirty = isDirty
         deleteButton = ToolbarIconButton(symbol: "trash", tip: "Delete Flow…", target: nil, action: nil)
@@ -111,7 +114,7 @@ import IDEmTasks
     /// Opens the New Flow sheet, prefilled from `task` when given.
     public func showNewFlow(task: TaskRecord?) {
         let sheet = NewFlowSheet(profiles: profiles, defaults: defaults, maxRounds: maxRounds,
-                                 advertisedModels: advertisedModels, task: task, isDirty: isDirty)
+                                 advertisedModels: advertisedModels, discoverModels: discoverModels, task: task, isDirty: isDirty)
         sheet.onStart = { [weak self] r in self?.start(r) }
         newFlowSheet = sheet
         if let window { sheet.present(in: window) }
@@ -256,6 +259,11 @@ import IDEmTasks
             self.onOpenChangedFile?(self.orchestrator.currentSession(coder), path, line)
         }
         promptForCoderMessage = { [weak self] done in self?.askCoderAlert(done) }
+        reviewView.onFixFindings = { [weak self] key in
+            guard let self, let flow = self.selected,
+                  let stored = self.reviews?.review(key: key) else { return }
+            self.orchestrator.fixReviewFindings(flow.id, roundKey: key, findings: stored.findings)
+        }
         reviewView.onSendBack = { [weak self] in self?.sendBackAgain() }
         reviewView.onOpenFinding = { [weak self] f in self?.onOpenFinding?(f) }
         reviewView.onStatus = { [weak self] key, id, status in

@@ -40,6 +40,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Shown above the editor while a review worktree is the active one.
     let reviewBanner = ReviewBannerView()
     var reviewBannerHeight: NSLayoutConstraint!
+    /// Islands: the space between the banner and the editor, so the banner is a surface of its own (0 otherwise).
+    var reviewBannerGap: NSLayoutConstraint!
     /// The worktree to return to when leaving a review worktree.
     var reviewReturnPath: String?
     /// The review view shown inside the editor area; it is the default view of a review file.
@@ -71,6 +73,15 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var agentReview: ReviewChangesView?
     var agentsPanel: AgentsPanel?
     private var boardVisible: Bool { mainSplit.isHidden && taskManagerController?.panel.superview != nil }
+    private let flowSplit = ThemedSplitView()
+    private let flowEditor = EditorArea()
+    private let flowEditorPane = NSView()
+    private var flowFiles: Set<String> = []
+    private var previousFlowContext: (worktree: String, document: String?)?
+    private var workspaceTool: StatusBar.Tool? {
+        if flowSplit.superview != nil { return .flows }
+        return boardVisible ? .taskManager : nil
+    }
     var taskManagerController: TaskManagerController?
     var jiraTaskProvider: (any TaskProvider)?
     var agentObserver: SessionManager.ObserverToken?
@@ -195,12 +206,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
         workspace.addSubview(reviewBanner)
         reviewBannerHeight = reviewBanner.heightAnchor.constraint(equalToConstant: 0)
+        reviewBannerGap = editorSplit.topAnchor.constraint(equalTo: reviewBanner.bottomAnchor)
         NSLayoutConstraint.activate([
             reviewBanner.topAnchor.constraint(equalTo: workspace.topAnchor),
             reviewBanner.leadingAnchor.constraint(equalTo: workspace.leadingAnchor),
             reviewBanner.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
             reviewBannerHeight,
-            editorSplit.topAnchor.constraint(equalTo: reviewBanner.bottomAnchor),
+            reviewBannerGap,
             editorSplit.leadingAnchor.constraint(equalTo: workspace.leadingAnchor),
             editorSplit.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
             editorSplit.bottomAnchor.constraint(equalTo: workspace.bottomAnchor),
@@ -246,8 +258,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         ])
 
         islandLayout = IslandLayout(backdrop: content, chrome: [leftStripe, rightStripe, statusBar],
-                                    splits: [mainSplit, rightSplit, editorSplit, conversationReviewSplit],
-                                    toolIslands: [leftDock, rightDock, bottomDock], editorIslands: [editorArea, editorArea2],
+                                    splits: [mainSplit, rightSplit, editorSplit, conversationReviewSplit, flowSplit],
+                                    toolIslands: [leftDock, rightDock, bottomDock],
+                                    editorIslands: [editorArea, editorArea2, flowEditor],
                                     edges: [(splitTop, 1), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1)])
         vibrancy = WindowVibrancy(window: window, content: content,
                                   translucent: [content, leftStripe, rightStripe, statusBar, leftDock, rightDock, bottomDock])
@@ -256,6 +269,22 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             MainActor.assumeIsolated { self?.applyIslands() }
         }
 
+        flowSplit.isVertical = true
+        flowSplit.dividerStyle = .thin
+        let close = NSButton(title: "Close Editor", target: self, action: #selector(closeFlowEditor))
+        for view in [close, flowEditor] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            flowEditorPane.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            close.topAnchor.constraint(equalTo: flowEditorPane.topAnchor),
+            close.trailingAnchor.constraint(equalTo: flowEditorPane.trailingAnchor),
+            flowEditor.topAnchor.constraint(equalTo: close.bottomAnchor),
+            flowEditor.leadingAnchor.constraint(equalTo: flowEditorPane.leadingAnchor),
+            flowEditor.trailingAnchor.constraint(equalTo: flowEditorPane.trailingAnchor),
+            flowEditor.bottomAnchor.constraint(equalTo: flowEditorPane.bottomAnchor),
+        ])
+        wireEditorArea(flowEditor, pane: nil)
         wireEditorArea(editorArea, pane: 0)
         wireEditorArea(editorArea2, pane: 1)
 
@@ -292,13 +321,25 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let style = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
         let theme = registry.resolvedTheme(dark: dark)
         islandLayout.apply(style, theme: theme)
+        let radius = style.islands ? CGFloat(style.cornerRadius) : 0
         if let inspector = sessionInspector {
             // The details sidebar is added on demand, so it is styled here rather than registered as a fixed island.
             let tool = IslandLayout.toolColor(editor: theme.chromeTheme.editor, dark: theme.isDark, distinct: style.distinctToolWindowBackground)
             inspector.fill = style.islands ? { _ in tool } : { $0.panel }
-            inspector.cornerRadius = style.islands ? CGFloat(style.cornerRadius) : 0
+            inspector.cornerRadius = radius
             inspector.leftBorder = !style.islands
         }
+        // The conversation and the session review stand in for the editor and are created on demand like the details
+        // sidebar, so they take the island radius here too.
+        (agentsPanel?.detailPane as? ThemedView)?.cornerRadius = radius
+        agentReview?.cornerRadius = radius
+        // The task board and the flows tool take the place of the whole split, and the review banner is a surface of
+        // its own above the editor.
+        taskManagerController?.panel.cornerRadius = radius
+        flowsPanel?.cornerRadius = radius
+        reviewBanner.cornerRadius = radius
+        reviewBanner.bottomBorder = !style.islands
+        updateReviewBannerGap()
         let opaque = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
         vibrancy?.apply(style, opaqueBackground: opaque)
     }
@@ -571,6 +612,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         doc.editor.delegate = self
         doc.onDirtyChange = { [weak self] in
             guard let self else { return }
+            self.flowEditor.updateDirty(documents: self.flowDocuments)
             self.editorArea.updateDirty(documents: self.current.documents(inPane: 0))
             self.editorArea2.updateDirty(documents: self.current.documents(inPane: 1))
             self.window?.isDocumentEdited = self.contexts.values.contains { $0.documents.contains { $0.isDirty } }
@@ -586,7 +628,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     /// Opens (or focuses) a file in the current worktree, optionally jumping to a position.
     func openFile(_ rawPath: String, line: Int? = nil, column: Int = 0, length: Int = 0, recordHistory: Bool = true) {
-        displayConversation(false)
+        if workspaceTool != .flows { displayConversation(false) }
         let path = canonicalPath(rawPath)
         // A file from another worktree of this repo → switch worktree first.
         if !path.hasPrefix(current.path + "/"), let wt = worktrees.first(where: { path.hasPrefix($0.path + "/") }), wt.path != current.path {
@@ -594,6 +636,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
         if recordHistory { pushHistory() }
         guard let doc = openDocument(path, in: current) else { return }
+        if workspaceTool == .flows { flowFiles.insert(doc.path) }
         refreshEditorArea()
         if let line {
             let start = TextPosition(line: line, character: column)
@@ -608,6 +651,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             current.touchRecent(d.path)
             current.focusedPane = current.pane[d.path] ?? 0
             current.paneActive[current.focusedPane] = d.path
+        }
+        if workspaceTool == .flows {
+            refreshFlowEditor()
+            updateWindowTitle()
+            updateStatusBar()
+            return
         }
         for (p, area) in [(0, editorArea), (1, editorArea2)] {
             let docs = current.documents(inPane: p)
@@ -670,6 +719,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         guard current.documents.indices.contains(i) else { return }
         let doc = current.documents[i]
         guard confirmClose([doc]) else { return }
+        flowFiles.remove(doc.path)
         current.documents.remove(at: i)
         current.closedTabs.append(doc.path)
         current.cursorOffsets[doc.path] = doc.editor.selectedRange.location
@@ -738,7 +788,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func visibleTool(at anchor: ToolAnchor) -> StatusBar.Tool? {
-        if boardVisible { return anchor == .left ? .taskManager : nil }
+        if let workspaceTool { return anchor == .left ? workspaceTool : nil }
         switch anchor { case .left: return leftTool; case .right: return rightTool; case .bottom: return activeTool }
     }
 
@@ -827,6 +877,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 controller.onStartFlow = { [weak self] task in self?.startFlow(from: task) }
                 controller.flowsAvailable = flowOrchestrator != nil
                 self.taskManagerController = controller
+                applyIslands()   // the board is created with the controller, so it is styled now, not on the next theme change
             }
             _ = ensureAgentManager()
             taskManagerController?.updateActivity()
@@ -868,9 +919,17 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if tool == .review && !codeReviewEnabled { return }
         if tool == .taskManager && !taskManagerEnabled { return }
         if tool == .flows && flowOrchestrator == nil { return }
-        if tool == .taskManager, let container = mainSplit.superview {
-            if !boardVisible {
-                let board = view(for: tool)
+        if (tool == .taskManager || tool == .flows), let container = mainSplit.superview {
+            if workspaceTool != tool {
+                dismissWorkspaceTool()
+                let board: NSView
+                if tool == .flows {
+                    previousFlowContext = current.map { ($0.path, $0.activeDocument?.path) }
+                    flowSplit.addArrangedSubview(view(for: tool))
+                    board = flowSplit
+                } else {
+                    board = view(for: tool)
+                }
                 board.translatesAutoresizingMaskIntoConstraints = false
                 container.addSubview(board)
                 NSLayoutConstraint.activate([
@@ -883,10 +942,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 window?.makeFirstResponder(board)
             }
             updateStripes()
-            Task { await taskManagerController?.refresh() }
+            if tool == .taskManager { Task { await taskManagerController?.refresh() } }
             return
         }
-        dismissTaskBoard()
+        dismissWorkspaceTool()
         let anchor = tool.anchor
         let d = dock(for: anchor)
         d.show(tool, view: view(for: tool))
@@ -915,16 +974,62 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if tool == .project { fileTree.focus() }
     }
 
-    private func dismissTaskBoard() {
-        guard boardVisible else { return }
-        taskManagerController?.panel.removeFromSuperview()
+    var flowDocuments: [Document] {
+        current.documents.filter { flowFiles.contains($0.path) }
+    }
+
+    private func refreshFlowEditor() {
+        let docs = flowDocuments
+        guard !docs.isEmpty else { closeFlowEditor(); return }
+        let active = docs.firstIndex { $0 === current.activeDocument } ?? 0
+        let doc = docs[active]
+        current.activeIndex = current.documents.firstIndex { $0 === doc }!
+        current.focusedPane = current.pane[doc.path] ?? 0
+        // Release the project editors' view references before mounting the same document here.
+        editorArea.show(documents: [], active: -1)
+        editorArea2.show(documents: [], active: -1)
+        let opening = flowEditorPane.superview == nil
+        if opening { flowSplit.addArrangedSubview(flowEditorPane) }
+        flowEditor.show(documents: docs, active: active) { [weak self] doc in
+            doc.markdownContainer(onOpen: { path in self?.openFile(path) }) ?? doc.editor
+        }
+        if opening {
+            flowSplit.superview?.layoutSubtreeIfNeeded()
+            flowSplit.setPosition(flowSplit.bounds.width / 2, ofDividerAt: 0)
+        }
+    }
+
+    @objc private func closeFlowEditor() {
+        flowFiles.removeAll()
+        flowEditor.show(documents: [], active: -1)
+        flowEditorPane.removeFromSuperview()
+        flowSplit.adjustSubviews()
+    }
+
+    private func dismissWorkspaceTool() {
+        guard let tool = workspaceTool else { return }
+        if tool == .flows {
+            closeFlowEditor()
+            flowsPanel?.removeFromSuperview()
+            flowSplit.removeFromSuperview()
+            if let previous = previousFlowContext {
+                if previous.worktree != current?.path { switchToWorktree(path: previous.worktree) }
+                if let index = current.documents.firstIndex(where: { $0.path == previous.document }) {
+                    current.activeIndex = index
+                }
+            }
+            previousFlowContext = nil
+            if current != nil { refreshEditorArea() }
+        } else {
+            taskManagerController?.panel.removeFromSuperview()
+        }
         mainSplit.isHidden = false
         updateStripes()
     }
 
     func hideDock(_ anchor: ToolAnchor) {
-        if boardVisible && anchor == .left {
-            dismissTaskBoard()
+        if workspaceTool != nil && anchor == .left {
+            dismissWorkspaceTool()
             return
         }
         let d = dock(for: anchor)
@@ -964,7 +1069,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func updateStripes() {
-        let active: Set<StatusBar.Tool> = boardVisible ? [.taskManager] : Set([leftTool, rightTool, activeTool].compactMap { $0 })
+        let active: Set<StatusBar.Tool> = workspaceTool.map { [$0] } ?? Set([leftTool, rightTool, activeTool].compactMap { $0 })
         leftStripe.setActive(active)
         rightStripe.setActive(active)
     }
@@ -1333,6 +1438,7 @@ extension ProjectWindowController: ProjectActions {
     @objc func saveDocument(_ sender: Any?) { if let d = current.activeDocument { save(d) } }
     @objc func saveAllDocuments(_ sender: Any?) { for c in contexts.values { for d in c.documents where d.isDirty { save(d) } } }
     @objc func closeTab(_ sender: Any?) {
+        if workspaceTool == .flows && flowEditorPane.superview == nil { return }
         if !editorHasFocus, activeTool == .terminal, let fr = window?.firstResponder as? NSView, fr.isDescendant(of: terminalPanel) {
             terminalPanel.closeActiveSession(); return
         }

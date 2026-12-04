@@ -142,6 +142,12 @@ public struct GitHubBackend: ReviewBackend {
         return state == .closed ? all.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) } : all
     }
 
+    public func summary(number: Int) async throws -> PullRequestSummary {
+        let out = try await cli.run(["pr", "view", String(number), "--json", Self.listFields])
+        guard let o = try jsonObject(out) as? [String: Any], let s = Self.parseSummary(o) else { throw ReviewError.parse("pr view") }
+        return s
+    }
+
     public func details(number: Int) async throws -> PullRequestDetails {
         var d = try Self.parseDetails(try await cli.run(Self.viewArguments(number)))
         if let extra = try? await cli.run(Self.reviewCommentsArguments(number)) {

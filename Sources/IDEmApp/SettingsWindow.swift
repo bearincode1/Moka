@@ -36,9 +36,7 @@ final class SettingsModel: ObservableObject {
 
     /// Launches the agent and runs ACP `initialize` (15 s timeout), then stops it. Returns nil on success, else the error.
     nonisolated static func checkProfile(_ p: AgentProfile) async -> String? {
-        // A scratch directory: the agent under test must not get the user's home as its working directory.
-        let scratch = NSTemporaryDirectory() + "idem-agent-check-\(UUID().uuidString)"
-        try? FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
+        let scratch = makeScratchDirectory()
         defer { try? FileManager.default.removeItem(atPath: scratch) }
         let client = ACPClient(profile: p, cwd: scratch)
         do {
@@ -51,6 +49,13 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    /// A scratch directory for a throwaway agent session: the agent must not get the user's home as its working directory.
+    nonisolated static func makeScratchDirectory() -> String {
+        let path = NSTemporaryDirectory() + "idem-agent-check-\(UUID().uuidString)"
+        try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        return path
+    }
+
     func binding(_ p: PluginID) -> Binding<Bool> {
         Binding(get: { self.settings.enabledPlugins.contains(p) },
                 set: { on in
@@ -59,102 +64,121 @@ final class SettingsModel: ObservableObject {
     }
 }
 
-/// Theme tokens for SwiftUI (follows light/dark through `colorScheme`).
-enum SettingsStyle {
-    static func chrome(_ scheme: ColorScheme) -> ChromeTheme { ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
-    static func color(_ pick: (ChromeTheme) -> NSColor, _ scheme: ColorScheme) -> Color { Color(nsColor: pick(chrome(scheme))) }
-}
+private enum SettingsDestination: String, CaseIterable {
+    case appearance = "Appearance"
+    case editor = "Editor"
+    case plugins = "Plugins"
+    case servers = "Language Servers"
+    case agents = "Agents"
+    case review = "Review"
+    case tasks = "Tasks & Jira"
 
-/// Flat text tabs with an accent underline, matching `FlatTabBar` in the IDE chrome.
-struct SettingsTabBar: View {
-    let titles: [String]
-    @Binding var selection: Int
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        HStack(spacing: UI.Space.xs) {
-            ForEach(titles.indices, id: \.self) { i in
-                Button { selection = i } label: {
-                    Text(titles[i])
-                        .font(.system(size: UI.Font.base, weight: i == selection ? .semibold : .regular))
-                        .foregroundColor(SettingsStyle.color(i == selection ? \.text : \.secondaryText, scheme))
-                        .padding(.horizontal, UI.Space.m)
-                        .frame(height: UI.Control.header)
-                        .overlay(alignment: .bottom) {
-                            if i == selection { SettingsStyle.color(\.accent, scheme).frame(height: 2).padding(.horizontal, UI.Space.xs) }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            Spacer()
+    var symbol: String {
+        switch self {
+        case .appearance: "paintpalette"
+        case .editor: "text.cursor"
+        case .plugins: "puzzlepiece.extension"
+        case .servers: "server.rack"
+        case .agents: "person.2"
+        case .review: "text.bubble"
+        case .tasks: "checklist"
         }
-        .padding(.horizontal, UI.Space.s)
-        .background(SettingsStyle.color(\.panel, scheme))
-        .overlay(alignment: .bottom) { SettingsStyle.color(\.border, scheme).frame(height: 1) }
     }
 }
 
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var appearance: AppearanceModel
-    @State private var tab = 0
+    @State private var destination = SettingsDestination.appearance
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(spacing: 0) {
-            SettingsTabBar(titles: ["Appearance", "Editor", "Plugins", "Language Servers", "Agents", "Review", "Tasks & Jira"], selection: $tab)
-            Group {
-                switch tab {
-                case 0: AppearanceSettingsView(model: appearance)
-                case 1: editorTab
-                case 2: pluginsTab.padding(UI.Space.l)
-                case 3: serversTab
-                case 4: AgentsSettingsView(model: model)
-                case 5: ReviewSettingsView(model: model)
-                default: TaskManagerSettingsView(model: model)
-                }
+        let chrome = ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark)
+        HStack(spacing: 0) {
+            List(SettingsDestination.allCases, id: \.self, selection: Binding<SettingsDestination?>(
+                get: { destination },
+                set: { if let item = $0 { destination = item } }
+            )) { item in
+                Label(item.rawValue, systemImage: item.symbol)
+                    .font(.system(size: UI.Font.base, weight: destination == item ? .semibold : .regular))
+                    .padding(.vertical, UI.Space.xs)
+                    .tag(item)
             }
-            .font(.system(size: UI.Font.base))
+            .listStyle(.sidebar)
+            .accessibilityLabel("Settings categories")
+            .frame(width: 188)
             .scrollContentBackground(.hidden)
-            .background(SettingsStyle.color(\.editor, scheme))
+            .background(Color(nsColor: chrome.panel))
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(destination.rawValue)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(Color(nsColor: chrome.text))
+                    .padding(.horizontal, UI.Space.xl)
+                    .padding(.top, UI.Space.l)
+                    .accessibilityAddTraits(.isHeader)
+                Group {
+                    switch destination {
+                    case .appearance: AppearanceSettingsView(model: appearance)
+                    case .editor: editorTab
+                    case .plugins: pluginsTab
+                    case .servers: serversTab
+                    case .agents: AgentsSettingsView(model: model)
+                    case .review: ReviewSettingsView(model: model)
+                    case .tasks: TaskManagerSettingsView(model: model)
+                    }
+                }
+                .font(.system(size: UI.Font.base))
+                .scrollContentBackground(.hidden)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(nsColor: chrome.editor))
         }
-        .frame(width: 620, height: 520)
+        .tint(Color(nsColor: chrome.accent))
         .onAppear { model.refreshInstalled() }
     }
 
     private var editorTab: some View {
         Form {
-            TextField("Font (PostScript name)", text: $model.settings.fontName)
-            Stepper("Font size: \(Int(model.settings.fontSize))", value: $model.settings.fontSize, in: 8...32)
-            Stepper("Tab width: \(model.settings.tabWidth)", value: $model.settings.tabWidth, in: 1...8)
-            Toggle("Indent with spaces", isOn: $model.settings.insertSpaces)
-            Toggle("Save files automatically (when switching tabs, windows or apps)", isOn: $model.settings.autoSave)
-            Toggle("Show git blame for the current line in the status bar", isOn: $model.settings.inlineBlame)
-            TextField("Terminal shell", text: $model.settings.terminalShell)
-            TextField("Excluded folders (comma separated)", text: Binding(
-                get: { model.settings.excludedFolders.joined(separator: ", ") },
-                set: { model.settings.excludedFolders = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }))
+            Section("Typography") {
+                TextField("Font (PostScript name)", text: $model.settings.fontName)
+                Stepper("Font size: \(Int(model.settings.fontSize))", value: $model.settings.fontSize, in: 8...32)
+            }
+            Section("Indentation") {
+                Stepper("Tab width: \(model.settings.tabWidth)", value: $model.settings.tabWidth, in: 1...8)
+                Toggle("Indent with spaces", isOn: $model.settings.insertSpaces)
+            }
+            Section("Editing") {
+                Toggle("Save files automatically (when switching tabs, windows or apps)", isOn: $model.settings.autoSave)
+                Toggle("Show git blame for the current line in the status bar", isOn: $model.settings.inlineBlame)
+            }
+            Section("Environment") {
+                TextField("Terminal shell", text: $model.settings.terminalShell)
+                TextField("Excluded folders (comma separated)", text: Binding(
+                    get: { model.settings.excludedFolders.joined(separator: ", ") },
+                    set: { model.settings.excludedFolders = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }))
+            }
         }
         .formStyle(.grouped)
     }
 
     private var pluginsTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Built-in plugins. Turn off what you don't need to keep IDEm as light as possible.")
-                .font(.callout).foregroundStyle(.secondary)
-            List(PluginID.allCases) { p in
-                Toggle(isOn: model.binding(p)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(p.title).font(.system(size: UI.Font.base, weight: .medium))
-                        Text(p.summary).font(.caption).foregroundStyle(.secondary)
-                        Text("Cost: \(p.cost)").font(.caption2).foregroundStyle(.tertiary)
+        Form {
+            Section("Built-in plugins") {
+                ForEach(PluginID.allCases) { p in
+                    Toggle(isOn: model.binding(p)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.title).font(.system(size: UI.Font.base, weight: .medium))
+                            Text(p.summary).font(.caption).foregroundStyle(.secondary)
+                            Text("Cost: \(p.cost)").font(.caption2).foregroundStyle(.tertiary)
+                        }
                     }
+                    .toggleStyle(.switch)
+                    .padding(.vertical, UI.Space.xs)
                 }
-                .toggleStyle(.switch)
-                .padding(.vertical, UI.Space.xs)
             }
         }
+        .formStyle(.grouped)
     }
 
     private var serversTab: some View {
@@ -198,8 +222,9 @@ struct SettingsView: View {
             Image(systemName: model.installed[exe] == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(model.installed[exe] == true ? .green : .orange)
             Text(exe).font(.system(.body, design: .monospaced))
-            Spacer()
+                .fixedSize(horizontal: false, vertical: true)
             if model.installed[exe] != true {
+                Spacer(minLength: UI.Space.s)
                 Text(install).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
@@ -283,7 +308,7 @@ struct AgentsSettingsView: View {
 
     @ViewBuilder
     private func profileEditor(_ p: AgentProfile) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: UI.Space.s) {
             TextField("Name", text: Binding(get: { p.name }, set: { v in model.updateProfile(p.id) { $0.name = v } }))
                 .font(.system(size: UI.Font.base, weight: .semibold))
             TextField("Command", text: Binding(get: { p.command }, set: { v in model.updateProfile(p.id) { $0.command = v } }))
@@ -302,11 +327,11 @@ struct AgentsSettingsView: View {
                 if let r = results[p.id] {
                     Image(systemName: r == "OK" ? "checkmark.circle.fill" : "xmark.octagon.fill")
                         .foregroundStyle(r == "OK" ? .green : .red)
-                    Text(r).font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
+                    Text(r).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, UI.Space.xs)
     }
 
     private func check(_ p: AgentProfile) {
@@ -320,9 +345,26 @@ struct AgentsSettingsView: View {
     }
 }
 
-/// Settings › Review: which agent runs AI reviews, and the guidelines sent with every review.
+/// Settings › Review: which agent and model run AI reviews, and the guidelines sent with every review.
 struct ReviewSettingsView: View {
     @ObservedObject var model: SettingsModel
+    @State private var models: [String] = []
+    @State private var loadingModels = false
+
+    private var reviewModel: Binding<String> {
+        Binding(get: { model.settings.reviewModel ?? "" },
+                set: { model.settings.reviewModel = $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
+    }
+
+    /// What the model picker offers: the advertised models, plus the configured one when the agent no longer advertises it.
+    private var offered: [String] {
+        let current = model.settings.reviewModel ?? ""
+        return models.contains(current) || current.isEmpty ? models : models + [current]
+    }
+
+    private var advertised: [String] {
+        model.settings.reviewAgentProfile.map { AgentModelCatalog.advertised(profileID: $0.id).map(\.value) } ?? []
+    }
 
     var body: some View {
         Form {
@@ -333,14 +375,35 @@ struct ReviewSettingsView: View {
                     Text("Default agent").tag("")
                     ForEach(model.settings.effectiveAgentProfiles) { Text($0.name).tag($0.id) }
                 }
-                Text("A review runs the agent once, read-only, in a temporary worktree of the request's head revision. Nothing is posted unless you post it.")
+                TextField("Default model", text: reviewModel, prompt: Text("Agent default"))
+                    .autocorrectionDisabled()
+                HStack(spacing: UI.Space.s) {
+                    Button(loadingModels ? "Loading Models…" : "Load Models from Agent") { loadModels() }
+                        .disabled(loadingModels)
+                    Text("Asks the review agent which models it offers.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if !offered.isEmpty {
+                    Picker("Model", selection: reviewModel) {
+                        Text("Agent default").tag("")
+                        ForEach(offered, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Text("A review runs the agent once, read-only, in a temporary worktree of the request's head revision. Nothing is posted unless you post it. The default model is preselected when a review starts; pick another one there to use it for that review only. A model the agent does not advertise is ignored.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Self-hosted GitLab") {
+                TextField("GitLab host", text: $model.settings.gitlabHost, prompt: Text("gitlab.example.com"))
+                    .autocorrectionDisabled()
+                Text("Set this when the repository's origin is a self-hosted GitLab. It is passed to glab as GITLAB_HOST; sign in first with: glab auth login --hostname <host>. Leave empty to detect it from the remote.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Review guidelines") {
                 Text(ReviewGuidelines.fileURL.path)
+                    .fixedSize(horizontal: false, vertical: true)
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
-                HStack {
+                HStack(spacing: UI.Space.s) {
                     Button("Open in Editor") { NSWorkspace.shared.open(ReviewGuidelines.fileURL) }
                     Button("Reset to Default") {
                         try? ReviewGuidelines.resetToDefault()
@@ -352,7 +415,19 @@ struct ReviewSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { _ = ReviewGuidelines.load() }
+        .onAppear { _ = ReviewGuidelines.load(); models = advertised }
+        .onChange(of: model.settings.reviewAgentProfileID) { _, _ in models = advertised }
+    }
+
+    private func loadModels() {
+        guard let profile = model.settings.reviewAgentProfile else { return }
+        loadingModels = true
+        Task {
+            let scratch = SettingsModel.makeScratchDirectory()
+            defer { try? FileManager.default.removeItem(atPath: scratch) }
+            models = await AgentModelCatalog.discover(profile: profile, cwd: scratch).map(\.value)
+            loadingModels = false
+        }
     }
 }
 
@@ -361,12 +436,14 @@ final class SettingsWindowController: NSWindowController {
     private let model = SettingsModel()
     private lazy var appearance = AppearanceModel.live(settings: model)
     init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 520),
-                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 560),
+                         styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.title = "IDEm Settings"
         w.isReleasedWhenClosed = false
         super.init(window: w)
         w.contentViewController = NSHostingController(rootView: SettingsView(model: model, appearance: appearance))
+        w.contentMinSize = NSSize(width: 720, height: 480)
+        w.setContentSize(NSSize(width: 800, height: 560))
         w.center()
     }
     required init?(coder: NSCoder) { fatalError() }

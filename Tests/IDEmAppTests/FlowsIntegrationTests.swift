@@ -145,7 +145,7 @@ final class FlowsIntegrationTests: XCTestCase {
         XCTAssertFalse(c.leftStripe.isToolHidden(.flows))
         XCTAssertEqual(c.leftStripe.badge(.flows), 1)
         c.showTool(.flows)
-        XCTAssertEqual(c.leftTool, .flows)
+        XCTAssertEqual(c.visibleTool(at: .left), .flows)
         XCTAssertNotNil(c.flowsPanel)
 
         // Plugin off: the tool goes away and cannot be shown.
@@ -153,9 +153,86 @@ final class FlowsIntegrationTests: XCTestCase {
         XCTAssertNil(c.flowOrchestrator)
         XCTAssertNil(c.flowsPanel)
         XCTAssertTrue(c.leftStripe.isToolHidden(.flows))
-        XCTAssertNotEqual(c.leftTool, .flows)
+        XCTAssertNotEqual(c.visibleTool(at: .left), .flows)
         c.showTool(.flows)
-        XCTAssertNotEqual(c.leftTool, .flows)
+        XCTAssertNotEqual(c.visibleTool(at: .left), .flows)
+    }
+
+    func testFlowsWorkspaceResizesClosesAndRestoresProject() throws {
+        let c = controller()
+        c.switchToWorktree(path: root)
+        c.showTool(.project)
+        let projectFile = URL(fileURLWithPath: root).appendingPathComponent("source.txt")
+        let spec = URL(fileURLWithPath: root).appendingPathComponent("spec.md")
+        for file in [projectFile, spec] { try "content".write(to: file, atomically: true, encoding: .utf8) }
+        c.openFile(projectFile.path)
+        let original = c.current.activeDocument
+        let flow = passedFlow(coder: UUID())
+        c.installFlows(try orchestrator([passedFlow(coder: UUID()), flow]), host: nil)
+        c.showTool(.flows)
+        let panel = try XCTUnwrap(c.flowsPanel)
+        panel.select(flow.id)
+        let split = try XCTUnwrap(panel.superview as? NSSplitView)
+        func layout() { c.window?.contentView?.layoutSubtreeIfNeeded() }
+        func checkFullWidth() {
+            layout()
+            XCTAssertTrue(c.mainSplit.isHidden)
+            XCTAssertTrue(panel.superview === split)
+            XCTAssertEqual(split.arrangedSubviews.count, 1)
+            XCTAssertEqual(panel.frame.width, c.mainSplit.frame.width, accuracy: 1)
+            XCTAssertEqual(panel.selectedFlowID, flow.id)
+        }
+        checkFullWidth()
+        panel.onEditSpec?(spec)
+        layout()
+        XCTAssertEqual(split.arrangedSubviews.count, 2)
+        let right = try XCTUnwrap(split.arrangedSubviews.last)
+        XCTAssertTrue(c.current.activeDocument?.editor.isDescendant(of: right) == true)
+        let width = right.frame.width
+        split.setPosition(panel.frame.width + 40, ofDividerAt: 0)
+        layout()
+        XCTAssertLessThan(right.frame.width, width)
+        try XCTUnwrap(buttons(in: right).first { $0.title == "Close Editor" }).performClick(nil)
+        checkFullWidth()
+        panel.onEditSpec?(spec)
+        c.closeTab(nil)
+        checkFullWidth()
+        panel.onEditSpec?(spec)
+        XCTAssertEqual(split.arrangedSubviews.count, 2)
+        c.hideDock(.left)
+        XCTAssertFalse(c.mainSplit.isHidden)
+        XCTAssertEqual(c.visibleTool(at: .left), .project)
+        XCTAssertTrue(c.current.activeDocument === original)
+    }
+
+    func testFlowsWorkspacePanelsGetTheIslandRadius() throws {
+        let c = controller()
+        let registry = ThemeRegistry.shared
+        let savedThemes = registry.userThemes
+        defer { registry.userThemes = savedThemes }
+        // Islands on: shadow the active theme of this window's appearance with one that has rounded surfaces.
+        let dark = try XCTUnwrap(c.window).effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        var style = ThemeStyle()
+        style.islands = true
+        style.cornerRadius = 8
+        registry.userThemes = [Theme(id: registry.resolvedTheme(dark: dark).id, name: "Islands", isDark: dark, style: style)]
+        let resolved = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
+        try XCTSkipUnless(resolved.islands, "islands are switched off in Settings")
+        let radius = CGFloat(resolved.cornerRadius)
+
+        c.switchToWorktree(path: root)
+        c.installFlows(try orchestrator([passedFlow(coder: UUID())]), host: nil)
+        c.showTool(.flows)
+        let panel = try XCTUnwrap(c.flowsPanel)
+        XCTAssertEqual(panel.cornerRadius, radius, "the panel is styled as it is created, not on the next theme change")
+        let split = try XCTUnwrap(panel.superview as? NSSplitView)
+        XCTAssertEqual(split.dividerThickness, CGFloat(resolved.gap), "the flow editor is an island of its own")
+
+        let spec = URL(fileURLWithPath: root).appendingPathComponent("spec.md")
+        try "content".write(to: spec, atomically: true, encoding: .utf8)
+        panel.onEditSpec?(spec)
+        let editor = try XCTUnwrap(split.arrangedSubviews.last?.subviews.compactMap { $0 as? EditorArea }.first)
+        XCTAssertEqual(editor.cornerRadius, radius)
     }
 
     func testStartFlowFromTaskPrefillsTheSheet() throws {
@@ -175,7 +252,7 @@ final class FlowsIntegrationTests: XCTestCase {
         let c = controller()
         c.installFlows(try orchestrator([]), host: nil)
         c.startFlow(from: task)
-        XCTAssertEqual(c.leftTool, .flows)
+        XCTAssertEqual(c.visibleTool(at: .left), .flows)
         let sheet = try XCTUnwrap(c.flowsPanel?.newFlowSheet)
         XCTAssertEqual(sheet.titleText, "Fix the cart")
         XCTAssertEqual(sheet.taskText, "The cart total ignores discounts.")

@@ -108,6 +108,24 @@ final class ReviewTests: XCTestCase {
         XCTAssertNil(b3)
     }
 
+    func testConfiguredGitLabHostMatchesSSHAlias() async {
+        let r = FakeRunner()
+        r.on(["remote", "get-url"], stdout: "git@work-gitlab:g/p.git\n")
+        r.on(["-G"], stdout: "user git\nhostname git.acme.org\nport 22\n")
+        let b = await ReviewBackendFactory.detect(worktree: "/wt", runner: r, gitlabHost: "https://git.acme.org/")
+        XCTAssertEqual(b?.provider, .gitlab)
+    }
+
+    func testConfiguredGitLabHostMatchesSiblingSSHHost() async {
+        let r = FakeRunner()
+        r.on(["remote", "get-url"], stdout: "ssh://git@git-ssh.cps.acme.org:4022/g/p.git\n")
+        let b = await ReviewBackendFactory.detect(worktree: "/wt", runner: r, gitlabHost: "git.cps.acme.org")
+        XCTAssertEqual(b?.provider, .gitlab)
+        r.on(["auth", "status"], stdout: "", code: 1)
+        let other = await ReviewBackendFactory.detect(worktree: "/wt", runner: r, gitlabHost: "git.other.org")
+        XCTAssertNil(other)
+    }
+
     func testGitHubListParsing() throws {
         let l = try GitHubBackend.parseList(ghListJSON)
         XCTAssertEqual(l.count, 3)
@@ -283,9 +301,17 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(d.files.count, 4)
     }
 
+    func testUnauthorizedActionWhileSignedInKeepsRealError() async {
+        let r = FakeRunner()
+        r.on(["mr", "approve"], stdout: "", code: 1, stderr: "POST .../approve: 401 Unauthorized")
+        do { try await GitLabBackend(worktree: "/wt", runner: r).approve(number: 3); XCTFail() }
+        catch { XCTAssertEqual(error as? ReviewError, .failed("POST .../approve: 401 Unauthorized")) }
+    }
+
     func testFriendlyErrors() async {
         let r = FakeRunner()
         r.on(["pr", "list"], stdout: "", code: 4, stderr: "To get started with GitHub CLI, please run:  gh auth login")
+        r.on(["auth", "status"], stdout: "", code: 1)
         do { _ = try await GitHubBackend(worktree: "/wt", runner: r).list(state: .open); XCTFail() }
         catch { XCTAssertEqual(error as? ReviewError, .notAuthenticated(.github))
                 XCTAssertTrue(error.localizedDescription.contains("gh auth login")) }

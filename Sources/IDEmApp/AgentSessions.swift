@@ -281,6 +281,7 @@ extension ProjectWindowController {
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         p.detailView.onToggleInspector = { [weak self] in self?.toggleSessionDetails(nil) }
         agentsPanel = p
+        applyIslands()   // the conversation pane is created with the panel, so it is styled now, not on the next theme change
         return p
     }
 
@@ -321,6 +322,7 @@ extension ProjectWindowController {
             split.adjustSubviews()
             split.setPosition((split.isVertical ? split.bounds.width : split.bounds.height) * (split.isVertical ? 0.40 : 0.48), ofDividerAt: 0)
             agentReview = review
+            applyIslands()
         }
         if let file { Task { await review.open(file) } }
 

@@ -191,10 +191,17 @@ extension ProjectWindowController {
                                                     projectID: project.id)
         reviewBanner.isHidden = !reviewing
         reviewBannerHeight.constant = reviewing ? 30 : 0
+        updateReviewBannerGap()
         guard reviewing else { return }
         reviewBanner.update(title: reviewPanel?.reviewContextTitle ?? "Reviewing a request",
                             subtitle: reviewPanel?.reviewContextSubtitle ?? "",
                             mode: reviewViewMode)
+    }
+
+    /// Islands: the banner is a surface of its own, so the editor starts one gap below it (nothing while it is hidden).
+    func updateReviewBannerGap() {
+        guard reviewBannerGap != nil else { return }
+        reviewBannerGap.constant = reviewBanner.isHidden ? 0 : (islandLayout?.gap ?? 0)
     }
 }
 

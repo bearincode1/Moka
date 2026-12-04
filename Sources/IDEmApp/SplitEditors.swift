@@ -4,9 +4,10 @@ import IDEmEditor
 
 /// Two editor panes side by side (PhpStorm "Split and Move Right").
 extension ProjectWindowController {
-    func wireEditorArea(_ area: EditorArea, pane: Int) {
+    func wireEditorArea(_ area: EditorArea, pane: Int?) {
+        func documents() -> [Document] { pane.map { current.documents(inPane: $0) } ?? flowDocuments }
         func global(_ i: Int) -> Int? {
-            let docs = current.documents(inPane: pane)
+            let docs = documents()
             guard docs.indices.contains(i) else { return nil }
             return current.documents.firstIndex { $0 === docs[i] }
         }
@@ -19,7 +20,7 @@ extension ProjectWindowController {
         area.onClose = { [weak self] i in
             guard let self, let g = global(i) else { return }
             let d = self.current.documents[g]
-            if self.current.mirrored.contains(d.path) {
+            if let pane, self.current.mirrored.contains(d.path) {
                 self.removeMirror(d, keepPane: 1 - pane)
                 self.refreshEditorArea()
             } else {
@@ -29,7 +30,7 @@ extension ProjectWindowController {
         area.onCloseOthers = { [weak self] i in
             guard let self, let g = global(i) else { return }
             let keep = self.current.documents[g]
-            let others = self.current.documents(inPane: pane).filter { $0 !== keep }
+            let others = documents().filter { $0 !== keep }
             guard self.confirmClose(others) else { return }
             for d in others { if let idx = self.current.documents.firstIndex(where: { $0 === d }) { self.current.documents.remove(at: idx); self.documentClosed(d, in: self.current) } }
             self.current.activeIndex = self.current.documents.firstIndex { $0 === keep } ?? 0
@@ -37,7 +38,7 @@ extension ProjectWindowController {
         }
         area.onCloseAll = { [weak self] in
             guard let self else { return }
-            let docs = self.current.documents(inPane: pane)
+            let docs = documents()
             guard self.confirmClose(docs) else { return }
             for d in docs { if let idx = self.current.documents.firstIndex(where: { $0 === d }) { self.current.documents.remove(at: idx); self.documentClosed(d, in: self.current) } }
             self.current.activeIndex = self.current.documents.isEmpty ? -1 : 0

@@ -24,7 +24,7 @@ import IDEmGit
     /// An outside session was brought into IDEm (the host may want to refresh worktrees).
     public var onContinuedExternal: ((UUID) -> Void)?
 
-    public enum Filter: Int { case active, done, all }
+    public enum Filter: Int { case active, running, done, all }
     var filter: Filter = .active { didSet { if filter != oldValue { filterBar.select(filter.rawValue, notify: false); refreshRows(force: true) } } }
 
     private enum Row: Equatable {
@@ -54,7 +54,7 @@ import IDEmGit
     private let countsLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
     private var countsAfterTitle: NSLayoutConstraint!
     private var countsAtEdge: NSLayoutConstraint!
-    private let filterBar = FlatTabBar(titles: ["Active", "Done", "All"])
+    private let filterBar = FlatTabBar(titles: ["Active", "Running", "Done", "All"])
     private let table = NSTableView()
     private let tableScroll = NSScrollView()
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")
@@ -267,6 +267,7 @@ import IDEmGit
     public func select(_ id: UUID, focusComposer: Bool = false) {
         guard let record = manager.sessions.first(where: { $0.id == id }) else { return }
         if filter == .active, manager.sessions.first(where: { $0.id == id })?.status == .done { filter = .all }
+        if filter == .running, manager.sessions.first(where: { $0.id == id })?.status.isActive != true { filter = .all }
         if filter == .done, manager.sessions.first(where: { $0.id == id })?.status != .done { filter = .all }
         selectedID = id
         selectedExternalID = nil
@@ -329,6 +330,7 @@ import IDEmGit
         for (title, statuses) in groups {
             switch filter {
             case .active: if title == "Done" { continue }
+            case .running: if !statuses.contains(where: \.isActive) { continue }
             case .done: if title != "Done" { continue }
             case .all: break
             }

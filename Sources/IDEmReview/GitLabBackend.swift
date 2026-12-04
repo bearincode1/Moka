@@ -3,9 +3,15 @@ import Foundation
 public struct GitLabBackend: ReviewBackend {
     public let worktree: String
     public let runner: CLIRunner
+    /// Self-hosted GitLab host (e.g. gitlab.example.com); nil lets `glab` infer it from the remote.
+    public let host: String?
     public var provider: ReviewProvider { .gitlab }
-    public init(worktree: String, runner: CLIRunner = ShellCLIRunner()) { self.worktree = worktree; self.runner = runner }
-    private var cli: CLIExec { CLIExec(provider: .gitlab, worktree: worktree, runner: runner) }
+    public init(worktree: String, runner: CLIRunner = ShellCLIRunner(), host: String? = nil) {
+        self.worktree = worktree; self.runner = runner
+        let h = host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.host = h.isEmpty ? nil : h
+    }
+    private var cli: CLIExec { CLIExec(provider: .gitlab, worktree: worktree, runner: runner, host: host) }
 
     // MARK: Argument construction
     static func listArguments(_ filter: ReviewListFilter, username: String?) -> [[String]] {
@@ -112,12 +118,21 @@ public struct GitLabBackend: ReviewBackend {
     public func list(state: ReviewListFilter) async throws -> [PullRequestSummary] {
         var username: String? = nil
         if state == .mine || state == .reviewRequested {
-            if let u = try? await cli.run(Self.userArguments),
-               let o = (try? jsonObject(u)) as? [String: Any] { username = o["username"] as? String }
+            let u = try await cli.run(Self.userArguments)
+            guard let o = (try? jsonObject(u)) as? [String: Any], let name = o["username"] as? String, !name.isEmpty else {
+                throw ReviewError.failed("Could not determine your GitLab username. Check `glab auth status`\(host.map { " --hostname \($0)" } ?? "").")
+            }
+            username = name
         }
         var all: [PullRequestSummary] = []
         for args in Self.listArguments(state, username: username) { all += try Self.parseList(try await cli.run(args)) }
         return state == .closed ? all.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) } : all
+    }
+
+    public func summary(number: Int) async throws -> PullRequestSummary {
+        let out = try await cli.run(Self.viewArguments(number))
+        guard let o = try jsonObject(out) as? [String: Any], let s = Self.parseSummary(o) else { throw ReviewError.parse("mr view") }
+        return s
     }
 
     public func details(number: Int) async throws -> PullRequestDetails {
@@ -160,15 +175,46 @@ public struct GitLabBackend: ReviewBackend {
 }
 
 public enum ReviewBackendFactory {
+    /// True when both hosts are the same name or siblings under one parent domain (a.example.org, b.example.org).
+    static func sameInstance(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        let pa = a.split(separator: ".").dropFirst(), pb = b.split(separator: ".").dropFirst()
+        return pa.count >= 2 && pa == pb
+    }
+
     /// Detects the hosting provider from `origin` and returns the matching backend (nil when unknown).
     public static func detect(worktree: String) async -> ReviewBackend? {
         await detect(worktree: worktree, runner: ShellCLIRunner())
     }
 
-    public static func detect(worktree: String, runner: CLIRunner) async -> ReviewBackend? {
+    public static func detect(worktree: String, gitlabHost: String) async -> ReviewBackend? {
+        await detect(worktree: worktree, runner: ShellCLIRunner(), gitlabHost: gitlabHost)
+    }
+
+    /// `gitlabHost` is the user-configured self-hosted GitLab host; it wins over detection and is passed to `glab`.
+    public static func detect(worktree: String, runner: CLIRunner, gitlabHost: String = "") async -> ReviewBackend? {
+        let configured = gitlabHost.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
         guard let r = try? await runner.run("git", ["remote", "get-url", "origin"], cwd: worktree), r.succeeded else { return nil }
         let url = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         var provider = ReviewProvider.detect(remoteURL: url)
+        if !configured.isEmpty, provider == .gitlab || (provider == nil && ReviewProvider.host(ofRemote: url) == configured) {
+            return GitLabBackend(worktree: worktree, runner: runner, host: configured)
+        }
+        // Many instances serve git over ssh from a sibling name (git-ssh.example.org for git.example.org).
+        if !configured.isEmpty, provider == nil, let remoteHost = ReviewProvider.host(ofRemote: url),
+           Self.sameInstance(remoteHost, configured) {
+            return GitLabBackend(worktree: worktree, runner: runner, host: configured)
+        }
+        // The remote may use an ssh config alias (git@work-gitlab:group/repo.git): resolve it to the real hostname.
+        if !configured.isEmpty, provider == nil, let alias = ReviewProvider.host(ofRemote: url),
+           let g = try? await runner.run("ssh", ["-G", alias], cwd: worktree), g.succeeded,
+           g.stdout.split(separator: "\n").contains(where: {
+               $0.lowercased().split(separator: " ").map(String.init) == ["hostname", configured]
+           }) {
+            return GitLabBackend(worktree: worktree, runner: runner, host: configured)
+        }
         if provider == nil, let host = ReviewProvider.host(ofRemote: url) {
             // Self-hosted: ask the CLIs which one is configured for this host.
             if let g = try? await runner.run("glab", ["auth", "status", "--hostname", host], cwd: worktree), g.succeeded {
@@ -177,9 +223,10 @@ public enum ReviewBackendFactory {
                 provider = .github
             }
         }
+        let host = ReviewProvider.host(ofRemote: url)
         switch provider {
         case .github: return GitHubBackend(worktree: worktree, runner: runner)
-        case .gitlab: return GitLabBackend(worktree: worktree, runner: runner)
+        case .gitlab: return GitLabBackend(worktree: worktree, runner: runner, host: host)
         case nil: return nil
         }
     }
