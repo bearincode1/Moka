@@ -53,7 +53,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .codeReview: return "Review GitHub pull requests and GitLab merge requests in a tool window, with an AI review that scores the change and drafts inline comments."
         case .taskManager: return "Track local tasks and start agent sessions directly from a task."
         case .jiraIntegration: return "Connect a Jira Cloud project as a task board and start agent sessions from issues."
-        case .flows: return "Take a task from a spec to reviewed code: a planner writes the spec you approve, a coder implements it, a reviewer checks it and sends findings back. Requires the Agents plugin."
+        case .flows: return "Take a task from a spec to reviewed code: a planner writes the spec you approve, a coder implements it, a reviewer checks it and sends findings back. The planner is read-only only as far as its agent asks for permission: an agent's own allow-list can bypass that. Requires the Agents plugin."
         }
     }
 

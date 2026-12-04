@@ -562,8 +562,14 @@ import IDEmTasks
         for (i, n) in modeNames.enumerated() {
             let item = NSMenuItem(title: n, action: #selector(modePicked(_:)), keyEquivalent: "")
             item.target = self; item.tag = i; item.state = i == modeIndex ? .on : .off
+            if let id = sessionID, modeIDs.indices.contains(i), !manager.isModeAllowed(id, modeID: modeIDs[i], name: n) {
+                item.action = nil
+                item.isEnabled = false
+                item.toolTip = "Not available in a read-only session"
+            }
             menu.addItem(item)
         }
+        menu.autoenablesItems = false
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: modeButton.bounds.height + 2), in: modeButton)
     }
 

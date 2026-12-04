@@ -164,6 +164,18 @@ public final class SessionManager {
 
     /// Modes the connected agent offers; empty while not connected.
     public func modes(_ id: UUID) -> [(id: String, name: String)] { runtimes[id]?.client?.modes ?? [] }
+
+    /// A read-only session (a flow's planner) cannot switch to a mode that lets the agent act without asking
+    /// (bypass permissions, accept edits, full access, auto …): read-only relies on the agent asking first.
+    public func isModeAllowed(_ id: UUID, modeID: String, name: String) -> Bool {
+        guard sessions.first(where: { $0.id == id })?.readOnly == true else { return true }
+        return !Self.isPermissiveMode(modeID) && !Self.isPermissiveMode(name)
+    }
+
+    nonisolated static func isPermissiveMode(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return ["bypass", "accept", "full", "yolo", "danger", "auto", "never ask", "dontask"].contains { t.contains($0) }
+    }
     /// The model / mode the connected agent reports (nil until connected or when it does not report them).
     public func currentModel(_ id: UUID) -> String? { runtimes[id]?.client?.currentModel }
     public func currentMode(_ id: UUID) -> String? { runtimes[id]?.client?.currentMode }
@@ -234,6 +246,7 @@ public final class SessionManager {
     /// Switches the agent's mode; a no-op when not connected.
     public func setMode(_ id: UUID, _ modeId: String) async {
         guard let c = runtimes[id]?.client else { return }
+        if let name = c.modes.first(where: { $0.id == modeId })?.name, !isModeAllowed(id, modeID: modeId, name: name) { return }
         try? await c.setMode(modeId)
     }
 

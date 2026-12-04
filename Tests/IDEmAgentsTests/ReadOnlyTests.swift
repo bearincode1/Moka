@@ -104,3 +104,14 @@ final class ReadOnlyTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir + "/a.php"))
     }
 }
+
+final class ReadOnlyModeTests: XCTestCase {
+    func testPermissiveModesAreRecognised() {
+        for m in ["bypassPermissions", "acceptEdits", "Full Access", "auto", "Don't ask (dontAsk)"] {
+            XCTAssertTrue(SessionManager.isPermissiveMode(m), m)
+        }
+        for m in ["default", "plan", "Ask before edits", "read-only"] {
+            XCTAssertFalse(SessionManager.isPermissiveMode(m), m)
+        }
+    }
+}
