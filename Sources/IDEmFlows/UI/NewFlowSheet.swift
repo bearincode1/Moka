@@ -14,7 +14,7 @@ public struct NewFlowRequest: Equatable {
 }
 
 /// "New Flow": the task, an agent and model per stage, the review round limit and "Pause between stages".
-/// Plan and Review offer ACP profiles only; Code offers every profile (Xal included).
+/// Every stage offers every profile; Xal runs Plan and Review in its read-only plan mode.
 @MainActor public final class NewFlowSheet: NSObject {
     public var onStart: ((NewFlowRequest) -> Void)?
 
@@ -68,7 +68,7 @@ public struct NewFlowRequest: Equatable {
     // MARK: Pure logic
 
     func offeredProfiles(for kind: FlowStageKind) -> [AgentProfile] {
-        kind == .code ? profiles : profiles.filter { $0.runner != .xalHeadless }
+        profiles
     }
 
     func profileIDs(for kind: FlowStageKind) -> [String] { offeredProfiles(for: kind).map(\.id) }

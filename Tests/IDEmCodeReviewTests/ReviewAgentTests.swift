@@ -35,6 +35,18 @@ final class ReviewAgentTests: XCTestCase {
         XCTAssertEqual(reply.risk, 0)
     }
 
+    func testXalReviewRunsInPlanModeAndReturnsTheFinalMessage() async throws {
+        let script = #"printf '%s\n' '{"type":"tool_started","callId":"1","tool":"read","title":"Read a.php","readOnly":true}' '{"type":"assistant_message","text":"thinking"}' "{\"type\":\"assistant_message\",\"text\":\"final: $*\"}""#
+        let profile = AgentProfile(id: "xal", name: "Xal", icon: "x", command: "/bin/sh", args: ["-c", script, "sh"],
+                                   runner: .xalHeadless)
+        let progress = TextBuffer()
+        let session = try await XalReviewAgent(profile: profile, model: "m1").open(cwd: dir) { progress.append($0) }
+        defer { session.close() }
+        let text = try await session.ask("review this")
+        XCTAssertTrue(text.hasPrefix("final: run --format jsonl --mode plan --model m1"), text)
+        XCTAssertEqual(progress.text, "Read a.php")
+    }
+
     func testWritesAreRefused() async throws {
         let session = try await agent("write").open(cwd: dir) { _ in }
         defer { session.close() }

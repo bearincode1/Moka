@@ -47,10 +47,6 @@ public final class SessionManagerFlowHost: FlowSessionHost {
                              taskOrigin: TaskOrigin?) async throws -> UUID {
         guard let profile = manager.profile(choice.profileID) else { throw SessionManagerError.unknownProfile(choice.profileID) }
         let xal = profile.runner == .xalHeadless
-        // Xal has no read-only mode: never run it where read-only was asked for.
-        if xal && readOnly {
-            throw SessionManagerError.failed("\(profile.name) cannot run read-only; choose an ACP agent for this stage.")
-        }
         let model = Self.nonEmpty(choice.model)
         let id: UUID
         switch worktree {
@@ -200,7 +196,7 @@ public final class SessionManagerFlowHost: FlowSessionHost {
         do {
             let next = try await manager.start(title: "\(baseTitle) · fix \(fixes + 1)", prompt: prompt, attachments: [],
                                                profileID: rec.profileID, isolate: false, inPlaceRoot: rec.worktreePath,
-                                               taskOrigin: rec.taskOrigin, model: models[id])
+                                               taskOrigin: rec.taskOrigin, model: models[id], readOnly: rec.readOnly ?? false)
             aliases[id] = next
             saveAliases()
             if manager.sessions.first(where: { $0.id == next })?.status.isActive != true { failures.insert(id) }
@@ -263,13 +259,13 @@ public final class EngineFlowReviewer: FlowReviewer {
         guard let profile = profiles().first(where: { $0.id == choice.profileID }) else {
             throw SessionManagerError.unknownProfile(choice.profileID)
         }
-        guard profile.runner != .xalHeadless else {
-            throw SessionManagerError.failed("\(profile.name) cannot run reviews; choose an ACP agent for the Review stage.")
-        }
         let model = choice.model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chosenModel = model?.isEmpty == false ? model : nil
+        let agent: any ReviewAgentRunner = profile.runner == .xalHeadless
+            ? XalReviewAgent(profile: profile, model: chosenModel)
+            : ACPReviewAgent(profile: profile, model: chosenModel)
         let engine = ReviewEngine(backend: nil, projectRoot: projectRoot, projectID: projectID, profile: profile,
-                                  runner: ACPReviewAgent(profile: profile, model: model?.isEmpty == false ? model : nil),
-                                  store: store)
+                                  runner: agent, store: store)
         return try await engine.runLocal(key: key, title: title, base: base, worktree: worktree,
                                          excluding: excluding(worktree)) { progress in
             let text = progress.displayMessage

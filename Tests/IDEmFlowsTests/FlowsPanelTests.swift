@@ -117,13 +117,13 @@ final class FlowsPanelTests: XCTestCase {
         XCTAssertEqual(orch.flows.first?.status, .planning)
     }
 
-    func testNewFlowSheetHidesXalOutsideCode() {
+    func testNewFlowSheetOffersXalForEveryStage() {
         let p = panel(seed([]))
         let task = TaskRecord(key: "T-1", title: "Add CSV export", description: "Reports need CSV.")
         p.showNewFlow(task: task)
         guard let sheet = p.newFlowSheet else { return XCTFail("no sheet") }
-        XCTAssertFalse(sheet.profileIDs(for: .plan).contains("xal"))
-        XCTAssertFalse(sheet.profileIDs(for: .review).contains("xal"))
+        XCTAssertTrue(sheet.profileIDs(for: .plan).contains("xal"))
+        XCTAssertTrue(sheet.profileIDs(for: .review).contains("xal"))
         XCTAssertTrue(sheet.profileIDs(for: .code).contains("xal"))
         XCTAssertEqual(sheet.titleText, "Add CSV export")
         XCTAssertEqual(sheet.taskText, "Reports need CSV.")

@@ -586,7 +586,8 @@ public final class SessionManager {
             return
         }
         guard !rt.stopRequested, !isShutDown else { await finishTurn(id, rt, .cancelled); return }
-        var args = profile.args + ["run", "--format", "jsonl", "--mode", "normal"]
+        // A read-only session (a flow's planner) runs in Xal's plan mode, which withholds every file-modifying tool.
+        var args = profile.args + ["run", "--format", "jsonl", "--mode", rec.readOnly == true ? "plan" : "normal"]
         if let provider = rt.xalProvider?.trimmingCharacters(in: .whitespacesAndNewlines), !provider.isEmpty {
             args += ["--provider", provider]
         }

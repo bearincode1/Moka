@@ -142,8 +142,9 @@ calls and diffs natively instead of a terminal.
 Settings › Agents has a **Check** button per profile that tells you whether the command is found. You can edit profiles or add
 your own (any ACP agent: command, arguments, environment).
 
-ACP agents that advertise model and effort settings expose them in the session composer. Xal support is experimental and runs one
-headless task per session; start a new session for another task. Provider and model are optional overrides, while thinking effort
+ACP agents that advertise model and effort settings expose them in the session composer. Xal support is experimental: each message runs
+one headless `xal run`, and IDEm replays the recent conversation into it so follow-ups continue the work. Xal can be chosen for every
+Flow stage; Plan and Review run it in Xal's read-only plan mode. Provider and model are optional overrides, while thinking effort
 comes from Xal's own settings. A live response needs network access to the selected provider.
 
 **Workflow.**

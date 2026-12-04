@@ -1,0 +1,77 @@
+import Foundation
+import IDEmAgents
+import IDEmCore
+
+/// Runs the review through Xal's headless mode in plan mode, which withholds every file-modifying tool.
+/// Each `ask` is one `xal run`; the answer is Xal's final assistant message.
+public struct XalReviewAgent: ReviewAgentRunner {
+    public let profile: AgentProfile
+    public let timeout: TimeInterval
+    public let model: String?
+
+    public init(profile: AgentProfile, timeout: TimeInterval = 600, model: String? = nil) {
+        self.profile = profile
+        self.timeout = timeout
+        self.model = model
+    }
+
+    public func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
+        XalReviewSession(profile: profile, cwd: cwd, model: model, timeout: timeout, onProgress: onProgress)
+    }
+}
+
+final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
+    private let profile: AgentProfile
+    private let cwd: String
+    private let model: String?
+    private let timeout: TimeInterval
+    private let onProgress: @Sendable (String) -> Void
+    private let lock = NSLock()
+    private var current: XalRunner?
+
+    init(profile: AgentProfile, cwd: String, model: String?, timeout: TimeInterval,
+         onProgress: @escaping @Sendable (String) -> Void) {
+        self.profile = profile
+        self.cwd = cwd
+        self.model = model
+        self.timeout = timeout
+        self.onProgress = onProgress
+    }
+
+    func ask(_ prompt: String) async throws -> String {
+        var args = profile.args + ["run", "--format", "jsonl", "--mode", "plan"]
+        if let model, !model.isEmpty { args += ["--model", model] }
+        args.append(prompt)
+        let runner = XalRunner(command: profile.command, arguments: args, cwd: cwd)
+        lock.lock(); current = runner; lock.unlock()
+        let replies = TextBuffer(), failure = TextBuffer(), streamed = TextBuffer()
+        let progress = onProgress
+        let status = try await withThrowingTimeout(timeout, onTimeout: { runner.cancel() }) {
+            try await withTaskCancellationHandler {
+                try await runner.run { line in
+                    switch try? XalJSONLParser.parseLine(line) {
+                    case .assistantMessage(let text): replies.reset(); replies.append(text)
+                    case .textDelta(let text): streamed.append(text)
+                    case .toolStarted(_, _, let title, _) where !title.isEmpty: progress(title)
+                    case .turnFailed(let message), .error(let message): failure.append(message)
+                    default: break
+                    }
+                }
+            } onCancel: { runner.cancel() }
+        }
+        lock.lock(); current = nil; lock.unlock()
+        if !failure.text.isEmpty { throw ReviewAgentError.emptyResponse(failure.text) }
+        var text = replies.text
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = streamed.text }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            let stderr = runner.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw ReviewAgentError.emptyResponse(status == 0 ? stderr : "Xal exited with code \(status). \(stderr)")
+        }
+        return text
+    }
+
+    func close() {
+        lock.lock(); let runner = current; lock.unlock()
+        runner?.cancel()
+    }
+}
