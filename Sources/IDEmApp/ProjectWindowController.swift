@@ -40,6 +40,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Shown above the editor while a review worktree is the active one.
     let reviewBanner = ReviewBannerView()
     var reviewBannerHeight: NSLayoutConstraint!
+    /// Islands: the space between the banner and the editor, so the banner is a surface of its own (0 otherwise).
+    var reviewBannerGap: NSLayoutConstraint!
     /// The worktree to return to when leaving a review worktree.
     var reviewReturnPath: String?
     /// The review view shown inside the editor area; it is the default view of a review file.
@@ -204,12 +206,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
         workspace.addSubview(reviewBanner)
         reviewBannerHeight = reviewBanner.heightAnchor.constraint(equalToConstant: 0)
+        reviewBannerGap = editorSplit.topAnchor.constraint(equalTo: reviewBanner.bottomAnchor)
         NSLayoutConstraint.activate([
             reviewBanner.topAnchor.constraint(equalTo: workspace.topAnchor),
             reviewBanner.leadingAnchor.constraint(equalTo: workspace.leadingAnchor),
             reviewBanner.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
             reviewBannerHeight,
-            editorSplit.topAnchor.constraint(equalTo: reviewBanner.bottomAnchor),
+            reviewBannerGap,
             editorSplit.leadingAnchor.constraint(equalTo: workspace.leadingAnchor),
             editorSplit.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
             editorSplit.bottomAnchor.constraint(equalTo: workspace.bottomAnchor),
@@ -255,8 +258,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         ])
 
         islandLayout = IslandLayout(backdrop: content, chrome: [leftStripe, rightStripe, statusBar],
-                                    splits: [mainSplit, rightSplit, editorSplit, conversationReviewSplit],
-                                    toolIslands: [leftDock, rightDock, bottomDock], editorIslands: [editorArea, editorArea2],
+                                    splits: [mainSplit, rightSplit, editorSplit, conversationReviewSplit, flowSplit],
+                                    toolIslands: [leftDock, rightDock, bottomDock],
+                                    editorIslands: [editorArea, editorArea2, flowEditor],
                                     edges: [(splitTop, 1), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1)])
         vibrancy = WindowVibrancy(window: window, content: content,
                                   translucent: [content, leftStripe, rightStripe, statusBar, leftDock, rightDock, bottomDock])
@@ -317,13 +321,25 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let style = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
         let theme = registry.resolvedTheme(dark: dark)
         islandLayout.apply(style, theme: theme)
+        let radius = style.islands ? CGFloat(style.cornerRadius) : 0
         if let inspector = sessionInspector {
             // The details sidebar is added on demand, so it is styled here rather than registered as a fixed island.
             let tool = IslandLayout.toolColor(editor: theme.chromeTheme.editor, dark: theme.isDark, distinct: style.distinctToolWindowBackground)
             inspector.fill = style.islands ? { _ in tool } : { $0.panel }
-            inspector.cornerRadius = style.islands ? CGFloat(style.cornerRadius) : 0
+            inspector.cornerRadius = radius
             inspector.leftBorder = !style.islands
         }
+        // The conversation and the session review stand in for the editor and are created on demand like the details
+        // sidebar, so they take the island radius here too.
+        (agentsPanel?.detailPane as? ThemedView)?.cornerRadius = radius
+        agentReview?.cornerRadius = radius
+        // The task board and the flows tool take the place of the whole split, and the review banner is a surface of
+        // its own above the editor.
+        taskManagerController?.panel.cornerRadius = radius
+        flowsPanel?.cornerRadius = radius
+        reviewBanner.cornerRadius = radius
+        reviewBanner.bottomBorder = !style.islands
+        updateReviewBannerGap()
         let opaque = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
         vibrancy?.apply(style, opaqueBackground: opaque)
     }
@@ -853,6 +869,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 controller.onStartFlow = { [weak self] task in self?.startFlow(from: task) }
                 controller.flowsAvailable = flowOrchestrator != nil
                 self.taskManagerController = controller
+                applyIslands()   // the board is created with the controller, so it is styled now, not on the next theme change
             }
             taskManagerController?.configureJira(provider: jiraTaskProvider,
                                                   enabled: settings.isEnabled(.jiraIntegration) && !projectSettings.disabledPlugins.contains(.jiraIntegration))
