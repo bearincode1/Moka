@@ -195,6 +195,14 @@ public enum ReviewBackendFactory {
         if !configured.isEmpty, provider == .gitlab || (provider == nil && ReviewProvider.host(ofRemote: url) == configured) {
             return GitLabBackend(worktree: worktree, runner: runner, host: configured)
         }
+        // The remote may use an ssh config alias (git@work-gitlab:group/repo.git): resolve it to the real hostname.
+        if !configured.isEmpty, provider == nil, let alias = ReviewProvider.host(ofRemote: url),
+           let g = try? await runner.run("ssh", ["-G", alias], cwd: worktree), g.succeeded,
+           g.stdout.split(separator: "\n").contains(where: {
+               $0.lowercased().split(separator: " ").map(String.init) == ["hostname", configured]
+           }) {
+            return GitLabBackend(worktree: worktree, runner: runner, host: configured)
+        }
         if provider == nil, let host = ReviewProvider.host(ofRemote: url) {
             // Self-hosted: ask the CLIs which one is configured for this host.
             if let g = try? await runner.run("glab", ["auth", "status", "--hostname", host], cwd: worktree), g.succeeded {

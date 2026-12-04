@@ -113,7 +113,11 @@ import IDEmReview
         refresh()
     }
 
-    public func apply(settings: AppSettings) { self.settings = settings }
+    public func apply(settings: AppSettings) {
+        // A changed GitLab host can turn an earlier "no remote detected" into a match.
+        if settings.gitlabHost != self.settings.gitlabHost { backend = nil; backendLoaded = false }
+        self.settings = settings
+    }
 
     /// Uses `backend` instead of detecting one from the worktree's remote (tests).
     func useBackend(_ backend: ReviewBackend) {
