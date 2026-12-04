@@ -50,6 +50,8 @@ import IDEmReview
     private var tab = 0
 
     private let filterControl = FlatPopUpButton(pullsDown: false)
+    private let searchField = NSSearchField()
+    private var searchText = ""
     private let split = ThemedSplitView()
     private var listPane: NSView!
     private var didPositionSplit = false
@@ -151,13 +153,14 @@ import IDEmReview
         if worktreeIsGone() { return }
         loadToken += 1
         let token = loadToken
-        let wt = worktree, f = filter
+        let wt = worktree, f = filter, query = searchText
+        let gitlabHost = settings.gitlabHost
         setStatus("Loading…")
         begin()
         Task { [weak self] in
             var be = self?.backend
             if be == nil, let s = self, !s.backendLoaded {
-                be = await ReviewBackendFactory.detect(worktree: wt)
+                be = await ReviewBackendFactory.detect(worktree: wt, gitlabHost: gitlabHost)
             }
             guard let self else { return }
             guard token == self.loadToken else { self.end(); return }
@@ -169,7 +172,12 @@ import IDEmReview
                 return
             }
             do {
-                let list = try await be.list(state: f)
+                let list: [PullRequestSummary]
+                if let n = Self.requestNumber(query) {
+                    list = [try await be.summary(number: n)]
+                } else {
+                    list = Self.matching(try await be.list(state: f), query: query)
+                }
                 guard token == self.loadToken else { self.end(); return }
                 self.requests = list
                 self.reloadListUI()
@@ -195,6 +203,11 @@ import IDEmReview
         filterControl.action = #selector(filterChanged)
         filterControl.setContentHuggingPriority(.required, for: .horizontal)
 
+        searchField.placeholderString = "Search or #number"
+        searchField.target = self
+        searchField.action = #selector(searchChanged)
+        searchField.controlSize = .small
+
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
@@ -212,13 +225,13 @@ import IDEmReview
         refreshBtn = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
         let filterRow = NSStackView(views: [filterControl, spinner, filterSpacer, refreshBtn])
         filterRow.orientation = .horizontal
-        let left = NSStackView(views: [filterRow, listRows, statusLabel])
+        let left = NSStackView(views: [filterRow, searchField, listRows, statusLabel])
         left.orientation = .vertical
         left.alignment = .leading
         left.distribution = .fill
         left.spacing = 6
         left.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-        for v in [filterRow, listRows, statusLabel] as [NSView] {
+        for v in [filterRow, searchField, listRows, statusLabel] as [NSView] {
             v.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
         }
         listRows.setContentHuggingPriority(.init(1), for: .vertical)
@@ -508,6 +521,24 @@ import IDEmReview
     @objc private func filterChanged() {
         filter = ReviewListFilter.allCases[max(0, filterControl.indexOfSelectedItem)]
         refresh()
+    }
+
+    @objc private func searchChanged() {
+        let text = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text != searchText else { return }
+        searchText = text
+        refresh()
+    }
+
+    /// "42", "#42" or "!42" look a request up by number, whatever the selected filter.
+    static func requestNumber(_ query: String) -> Int? {
+        Int(query.trimmingCharacters(in: CharacterSet(charactersIn: "#!").union(.whitespaces)))
+    }
+
+    static func matching(_ list: [PullRequestSummary], query: String) -> [PullRequestSummary] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return list }
+        return list.filter { [$0.title, $0.author, $0.sourceBranch, $0.targetBranch].contains { $0.lowercased().contains(q) } }
     }
 
     @objc private func refreshPressed() {

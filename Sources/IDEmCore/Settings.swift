@@ -148,6 +148,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var agentsPluginMigrated: Bool = true
     /// Code review: the agent profile that runs AI reviews (nil = the default agent profile).
     public var reviewAgentProfileID: String? = nil
+    /// Self-hosted GitLab host used by the Review tab (e.g. gitlab.example.com); empty infers it from the remote.
+    public var gitlabHost: String = ""
     /// Set once the Code Review plugin has been switched on by default for a settings file that predates it.
     public var codeReviewPluginMigrated: Bool = true
     /// Same, for the Swift Intelligence plugin.
@@ -207,6 +209,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         agentsPluginMigrated = (try? c.decode(Bool.self, forKey: .agentsPluginMigrated)) ?? false
         if !agentsPluginMigrated { enabledPlugins.insert(.agents); agentsPluginMigrated = true }   // new default-on plugin
         reviewAgentProfileID = try? c.decode(String.self, forKey: .reviewAgentProfileID)
+        gitlabHost = (try? c.decode(String.self, forKey: .gitlabHost)) ?? d.gitlabHost
         codeReviewPluginMigrated = (try? c.decode(Bool.self, forKey: .codeReviewPluginMigrated)) ?? false
         if !codeReviewPluginMigrated { enabledPlugins.insert(.codeReview); codeReviewPluginMigrated = true }
         swiftPluginMigrated = (try? c.decode(Bool.self, forKey: .swiftPluginMigrated)) ?? false
