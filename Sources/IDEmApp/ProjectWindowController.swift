@@ -816,10 +816,20 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                                            taskOrigin: task.origin, onCreated: created)
                 }
                 controller.onOpenSession = { [weak self] in self?.focusAgentSession($0) }
+                controller.onOpenFlow = { [weak self] in self?.focusFlow($0) }
+                controller.activityForTask = { [weak self] task in
+                    guard let self else { return [] }
+                    let orchestrator = self.flowOrchestrator
+                    return TaskActivity.summary(for: task, flows: orchestrator?.flows ?? [],
+                                                sessions: self.agentManager?.sessions ?? [],
+                                                currentSession: { orchestrator?.currentSession($0) ?? $0 })
+                }
                 controller.onStartFlow = { [weak self] task in self?.startFlow(from: task) }
                 controller.flowsAvailable = flowOrchestrator != nil
                 self.taskManagerController = controller
             }
+            _ = ensureAgentManager()
+            taskManagerController?.updateActivity()
             taskManagerController?.configureJira(provider: jiraTaskProvider,
                                                   enabled: settings.isEnabled(.jiraIntegration) && !projectSettings.disabledPlugins.contains(.jiraIntegration))
             return taskManagerController?.panel ?? NSView()

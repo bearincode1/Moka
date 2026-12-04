@@ -185,6 +185,7 @@ extension ProjectWindowController {
         m.fileWritten = { [weak self] path in self?.agentWrote(path) }
         agentObserver = m.addObserver { [weak self] id in self?.agentSessionChanged(id) }
         agentManager = m
+        taskManagerController?.updateActivity()
         AgentCenter.shared.register(self)
         for r in m.sessions { agentStatuses[r.id] = r.status }
         if settings.resumeAgentsOnOpen {
@@ -339,6 +340,7 @@ extension ProjectWindowController {
             agentsPanel?.detailPane.removeFromSuperview()
             shutdownAgents()
             agentManager = nil
+            taskManagerController?.updateActivity()
             agentsPanel = nil
             agentStatuses = [:]
         } else if agentsEnabled {
@@ -404,6 +406,7 @@ extension ProjectWindowController {
     // MARK: Status changes (badge, notifications)
 
     func agentSessionChanged(_ id: UUID) {
+        taskManagerController?.updateActivity()
         guard let m = agentManager else { return }
         updateAgentsStripe()
         guard let rec = m.sessions.first(where: { $0.id == id }) else { agentStatuses[id] = nil; return }
