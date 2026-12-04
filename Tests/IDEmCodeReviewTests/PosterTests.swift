@@ -23,6 +23,7 @@ final class StubBackend: ReviewBackend, @unchecked Sendable {
     }
 
     func list(state: ReviewListFilter) async throws -> [PullRequestSummary] { [] }
+    func summary(number: Int) async throws -> PullRequestSummary { throw ReviewError.failed("unused") }
     func details(number: Int) async throws -> PullRequestDetails { throw ReviewError.failed("unused") }
     func diff(number: Int) async throws -> String { "" }
     func revisions(number: Int) async throws -> (base: String?, head: String) {

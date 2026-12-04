@@ -142,6 +142,8 @@ public struct ShellCLIRunner: CLIRunner {
 public protocol ReviewBackend: Sendable {
     var provider: ReviewProvider { get }
     func list(state: ReviewListFilter) async throws -> [PullRequestSummary]
+    /// A single request by number, whatever its state.
+    func summary(number: Int) async throws -> PullRequestSummary
     func details(number: Int) async throws -> PullRequestDetails
     func diff(number: Int) async throws -> String
     /// The forge's base and head revisions for a request; `base` is nil when the forge does not report one.
@@ -173,10 +175,18 @@ struct CLIExec {
     let provider: ReviewProvider
     let worktree: String
     let runner: CLIRunner
+    /// Self-hosted GitLab host, exported to `glab` as GITLAB_HOST.
+    var host: String? = nil
 
     func run(_ args: [String]) async throws -> String {
         let r: ShellResult
-        do { r = try await runner.run(provider.cliName, args, cwd: worktree) }
+        do {
+            if let host, !host.isEmpty {
+                r = try await runner.run("env", ["GITLAB_HOST=\(host)", provider.cliName] + args, cwd: worktree)
+            } else {
+                r = try await runner.run(provider.cliName, args, cwd: worktree)
+            }
+        }
         catch let e as ShellError {
             if case .launchFailed = e { throw ReviewError.cliMissing(provider) }
             throw ReviewError.failed(e.localizedDescription)

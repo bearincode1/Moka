@@ -356,6 +356,12 @@ struct ReviewSettingsView: View {
                 Text("A review runs the agent once, read-only, in a temporary worktree of the request's head revision. Nothing is posted unless you post it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Self-hosted GitLab") {
+                TextField("GitLab host", text: $model.settings.gitlabHost, prompt: Text("gitlab.example.com"))
+                    .autocorrectionDisabled()
+                Text("Set this when the repository's origin is a self-hosted GitLab. It is passed to glab as GITLAB_HOST; sign in first with: glab auth login --hostname <host>. Leave empty to detect it from the remote.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Review guidelines") {
                 Text(ReviewGuidelines.fileURL.path)
                     .fixedSize(horizontal: false, vertical: true)
