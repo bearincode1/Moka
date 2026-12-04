@@ -103,6 +103,17 @@ public final class SessionManagerFlowHost: FlowSessionHost {
 
     public func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }
 
+    /// Drops the persisted alias and model of these logical session ids (their flow was deleted).
+    public func forget(sessionIDs: [UUID]) {
+        let ids = Set(sessionIDs)
+        let aliasCount = aliases.count, modelCount = models.count
+        aliases = aliases.filter { !ids.contains($0.key) }
+        models = models.filter { !ids.contains($0.key) }
+        failures.subtract(ids)
+        if aliases.count != aliasCount { saveAliases() }
+        if models.count != modelCount { saveModels() }
+    }
+
     // MARK: Internals
 
     private func resolve(_ id: UUID) -> UUID { aliases[id] ?? id }

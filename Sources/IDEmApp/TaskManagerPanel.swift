@@ -10,6 +10,9 @@ final class TaskManagerPanel: ThemedView {
     var onMove: ((TaskRecord, TaskStatus) -> Void)?
     var onRequestMoves: ((TaskRecord) -> Void)?
     var onStartSession: ((TaskRecord) -> Void)?
+    var onStartFlow: ((TaskRecord) -> Void)?
+    /// Offers "Start Flow…" next to "Start Agent Session…" (the Flows plugin is on).
+    var flowsAvailable = false { didSet { if flowsAvailable != oldValue { render() } } }
     var onOpenSession: ((UUID) -> Void)?
     var onRefresh: (() -> Void)?
     var onSourceChange: ((TaskSource) -> Void)?
@@ -156,6 +159,9 @@ final class TaskManagerPanel: ThemedView {
             menu.addItem(withTitle: "Edit…", action: #selector(editMenu(_:)), keyEquivalent: "").target = self
         }
         menu.addItem(withTitle: "Start Agent Session…", action: #selector(startMenu(_:)), keyEquivalent: "").target = self
+        if flowsAvailable {
+            menu.addItem(withTitle: "Start Flow…", action: #selector(startFlowMenu(_:)), keyEquivalent: "").target = self
+        }
         menu.addItem(withTitle: "Change Status…", action: #selector(moveMenu(_:)), keyEquivalent: "").target = self
         if task.source == .local {
             menu.addItem(.separator())
@@ -192,6 +198,7 @@ final class TaskManagerPanel: ThemedView {
         alert.addButton(withTitle: task.linkedSessionID == nil ? "Start Agent Session…" : "Open Agent Session")
         alert.addButton(withTitle: "Change Status…")
         alert.addButton(withTitle: task.source == .local ? "Edit…" : "Open in Jira")
+        if flowsAvailable { alert.addButton(withTitle: "Start Flow…") }
         alert.addButton(withTitle: "Close")
         guard let window = mainWindow else { return }
         alert.beginSheetModal(for: window) { [weak self] response in
@@ -203,11 +210,15 @@ final class TaskManagerPanel: ThemedView {
             } else if response.rawValue == NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + 2 {
                 if task.source == .local { self.onEdit?(task) }
                 else if let url = task.sourceURL { NSWorkspace.shared.open(url) }
+            } else if self.flowsAvailable,
+                      response.rawValue == NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + 3 {
+                self.onStartFlow?(task)
             }
         }
     }
     @objc private func editMenu(_ sender: NSMenuItem) { if let task = task(for: sender) { onEdit?(task) } }
     @objc private func startMenu(_ sender: NSMenuItem) { if let task = task(for: sender) { onStartSession?(task) } }
+    @objc private func startFlowMenu(_ sender: NSMenuItem) { if let task = task(for: sender) { onStartFlow?(task) } }
     @objc private func deleteMenu(_ sender: NSMenuItem) { if let task = task(for: sender) { onDelete?(task) } }
     @objc private func moveMenu(_ sender: NSMenuItem) {
         if let task = task(for: sender) { onRequestMoves?(task) }

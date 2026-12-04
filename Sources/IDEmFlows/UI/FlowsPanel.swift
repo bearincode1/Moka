@@ -90,6 +90,9 @@ import IDEmTasks
     /// Flows that wait on the user (questions, spec approval, round limit, an agent asking).
     public var needsUserCount: Int { orchestrator.flows.filter(FlowFormat.needsUser).count }
 
+    /// The flow shown in the detail pane.
+    public var selectedFlowID: UUID? { selectedID }
+
     public func select(_ flowID: UUID) {
         guard flow(flowID) != nil else { return }
         let changed = flowID != selectedID

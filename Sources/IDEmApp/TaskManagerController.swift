@@ -14,6 +14,12 @@ final class TaskManagerController {
     private var isLoading = false
     var onStartSession: ((TaskRecord, @escaping (UUID) -> Void) -> Void)?
     var onOpenSession: ((UUID) -> Void)?
+    var onStartFlow: ((TaskRecord) -> Void)?
+    /// Whether the board offers "Start Flow…".
+    var flowsAvailable: Bool {
+        get { panel.flowsAvailable }
+        set { panel.flowsAvailable = newValue }
+    }
 
     init(projectID: UUID, baseURL: URL, jiraEnabled: Bool) {
         let directory = baseURL.appendingPathComponent("projects", isDirectory: true)
@@ -110,6 +116,7 @@ final class TaskManagerController {
             self.onStartSession?(task, { id in self.linkSession(id, to: task) })
         }
         panel.onOpenSession = { [weak self] id in self?.onOpenSession?(id) }
+        panel.onStartFlow = { [weak self] task in self?.onStartFlow?(task) }
     }
 
     private func render() {

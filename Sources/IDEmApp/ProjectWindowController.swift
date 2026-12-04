@@ -12,6 +12,7 @@ import IDEmReview
 import IDEmAgents
 import IDEmCodeReview
 import IDEmTasks
+import IDEmFlows
 
 /// One window per project. A project is a folder; if it is a git repository, all of its worktrees
 /// are views inside this same window (switch with ⌃⌘T or the title bar button).
@@ -54,7 +55,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let rightDock = ToolDock(anchor: .right)
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
-    let leftStripe = ToolStripe(top: [.agents, .taskManager, .project, .git, .review, .structure], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
+    let leftStripe = ToolStripe(top: [.agents, .flows, .taskManager, .project, .git, .review, .structure], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
     let rightStripe = ToolStripe(top: [.database], bottom: [], edge: .maxX)
     let structurePanel = StructurePanel()
     var terminalPanel: TerminalPanel!
@@ -102,6 +103,18 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var httpWindows: [NSWindow] = []
     var testResultsPanel: TestResultsPanel?
     var reviewPanel: CodeReviewPanel?
+    /// Flows plugin: created at window setup while the plugin is on (so the stripe badge works before the tool is
+    /// opened), dropped when it is turned off.
+    var flowOrchestrator: FlowOrchestrator?
+    var flowHost: SessionManagerFlowHost?
+    var flowReviews: ReviewStore?
+    var flowsPanel: FlowsPanel?
+    var flowObserver: UUID?
+    var flowSessionObserver: SessionManager.ObserverToken?
+    /// The session ids of each flow, kept to forget their aliases once the flow is deleted.
+    var flowSessionIDs: [UUID: [UUID]] = [:]
+    /// Replaces the finish sheet (tests).
+    var flowFinishPresenter: ((UUID) -> Void)?
     var testProcess: Process?
     var lastTestRun: (file: String?, filter: String?, python: Bool)?
     var autoSaveObserver: Any?
@@ -124,6 +137,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         buildLayout()
         updateAgentsStripe()
         codeReviewSettingsChanged()
+        flowsSettingsChanged()
         if let frame = state.windowFrame { window.setFrame(NSRectFromString(frame), display: false) } else { window.center() }
         window.setFrameAutosaveName("")
         installMonitors()
@@ -297,11 +311,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     /// The left tool to show on open: the saved one, else the Project tree (never the agent conversation by default). nil = hidden.
-    static func initialLeftTool(saved: String?, agentsAvailable: Bool, taskManagerAvailable: Bool = true) -> StatusBar.Tool? {
+    static func initialLeftTool(saved: String?, agentsAvailable: Bool, taskManagerAvailable: Bool = true,
+                                flowsAvailable: Bool = true) -> StatusBar.Tool? {
         if saved == "" { return nil }
         let tool = saved.flatMap(StatusBar.Tool.init(rawValue:)) ?? .project
         if tool == .agents && !agentsAvailable { return .project }
         if tool == .taskManager && !taskManagerAvailable { return .project }
+        if tool == .flows && !flowsAvailable { return .project }
         return tool
     }
 
@@ -432,7 +448,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
         let restored = saved == "Pull Requests" ? StatusBar.Tool.review.rawValue : saved   // the tool was renamed
         if let tool = Self.initialLeftTool(saved: restored, agentsAvailable: agentsEnabled && repository != nil,
-                                           taskManagerAvailable: taskManagerEnabled) { showTool(tool) }
+                                           taskManagerAvailable: taskManagerEnabled,
+                                           flowsAvailable: flowOrchestrator != nil) { showTool(tool) }
         refreshGitStatus()
     }
 
@@ -787,6 +804,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                                            taskOrigin: task.origin, onCreated: created)
                 }
                 controller.onOpenSession = { [weak self] in self?.focusAgentSession($0) }
+                controller.onStartFlow = { [weak self] task in self?.startFlow(from: task) }
+                controller.flowsAvailable = flowOrchestrator != nil
                 self.taskManagerController = controller
             }
             taskManagerController?.configureJira(provider: jiraTaskProvider,
@@ -817,6 +836,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 reviewPanel = r
             }
             return reviewPanel ?? NSView()
+        case .flows:
+            return makeFlowsPanel() ?? NSView()
         }
     }
 
@@ -824,6 +845,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if tool == .agents && !agentsEnabled { return }
         if tool == .review && !codeReviewEnabled { return }
         if tool == .taskManager && !taskManagerEnabled { return }
+        if tool == .flows && flowOrchestrator == nil { return }
         let anchor = tool.anchor
         let d = dock(for: anchor)
         d.show(tool, view: view(for: tool))
@@ -1127,6 +1149,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         gitPanel?.apply(settings: s)
         databasePanel?.apply(settings: s)
         reviewPanel?.apply(settings: s)
+        flowsSettingsChanged()   // before the agents: turning Agents off must first release the flows' session manager
         agentSettingsChanged()
         codeReviewSettingsChanged()
         taskManagerSettingsChanged()
@@ -1187,6 +1210,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let ctxs = Array(contexts.values)
         let db = databasePanel
         debugSession?.stopListening()
+        shutdownFlows()
         shutdownAgents()
         Task {
             for c in ctxs { await c.shutdown() }
@@ -1216,6 +1240,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if let a = item.action, editorActions.contains(a) { return current?.activeDocument != nil }
         if let enabled = agentMenuEnabled(item.action) { return enabled }
         if let enabled = reviewMenuEnabled(item.action) { return enabled }
+        if let enabled = flowsMenuEnabled(item.action) { return enabled }
         if item.action == #selector(newWorktree(_:)) || item.action == #selector(showWorktreeSwitcher(_:)) { return repository != nil }
         if item.action == #selector(navigateBack(_:)) { return !(current?.backStack.isEmpty ?? true) }
         if item.action == #selector(navigateForward(_:)) { return !(current?.forwardStack.isEmpty ?? true) }

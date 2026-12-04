@@ -1,0 +1,207 @@
+import XCTest
+import AppKit
+@testable import IDEmApp
+import IDEmCore
+import IDEmAgents
+import IDEmCodeReview
+import IDEmTasks
+@testable import IDEmFlows
+
+// MARK: - Fakes
+
+@MainActor private final class FakeSessions: FlowSessionHost {
+    func startSession(title: String, prompt: String, choice: FlowStageChoice, worktree: FlowWorktree, readOnly: Bool,
+                      taskOrigin: TaskOrigin?) async throws -> UUID { UUID() }
+    func send(_ id: UUID, prompt: String) async {}
+    func status(_ id: UUID) -> SessionStatus? { nil }
+    func lastReply(_ id: UUID) -> String? { nil }
+    func worktreePath(_ id: UUID) -> String? { nil }
+    func cancel(_ id: UUID) {}
+    func close(_ id: UUID) {}
+    func isXal(_ profileID: String) -> Bool { false }
+    func onSessionChange(_ f: @escaping (UUID) -> Void) {}
+}
+
+@MainActor private final class FakeReviewer: FlowReviewer {
+    struct Unused: Error {}
+    func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice) async throws
+        -> StoredReview { throw Unused() }
+}
+
+@MainActor private final class FakeWorkspace: FlowWorkspace {
+    func makePlannerWorktree(base: String) async throws -> String { "" }
+    func removePlannerWorktree(_ path: String) async {}
+    func diffStat(base: String, worktree: String) async -> String { "" }
+    func headCommit() async throws -> String { "abc" }
+    func isDirty() async -> Bool { false }
+}
+
+// MARK: - Tests
+
+@MainActor
+final class FlowsIntegrationTests: XCTestCase {
+    private var root = ""
+    private var storeDir: URL!
+    private var record: ProjectRecord!
+    private var controllers: [ProjectWindowController] = []
+
+    override func setUp() async throws {
+        root = NSTemporaryDirectory() + "idem-flows-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        storeDir = URL(fileURLWithPath: root + "-store", isDirectory: true)
+        record = ProjectRecord(name: "flows", rootPath: root)
+    }
+
+    override func tearDown() async throws {
+        for c in controllers {
+            if let sheet = c.window?.attachedSheet { c.window?.endSheet(sheet) }
+            c.close()
+        }
+        controllers = []
+        try? FileManager.default.removeItem(atPath: root)
+        try? FileManager.default.removeItem(at: storeDir)
+        let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
+        for suffix in [".json", "-flows", "-agents"] {
+            try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
+        }
+    }
+
+    private func controller() -> ProjectWindowController {
+        let c = ProjectWindowController(project: record)
+        controllers.append(c)
+        return c
+    }
+
+    private func orchestrator(_ flows: [Flow]) throws -> FlowOrchestrator {
+        let store = FlowStore(directory: storeDir)
+        for f in flows { try store.save(f) }
+        return FlowOrchestrator(store: store, sessions: FakeSessions(), reviewer: FakeReviewer(), workspace: FakeWorkspace())
+    }
+
+    private func passedFlow(coder: UUID) -> Flow {
+        let choice = FlowStageChoice(profileID: "claude")
+        return Flow(title: "Add login", task: "Add a login form", baseCommit: "abc", status: .passed, maxRounds: 3,
+                    pauseBetweenStages: false,
+                    stages: [FlowStage(kind: .plan, choice: choice, sessionID: UUID(), state: .done),
+                             FlowStage(kind: .code, choice: choice, sessionID: coder, state: .done),
+                             FlowStage(kind: .review, choice: choice, state: .done)])
+    }
+
+    private func buttons(in view: NSView) -> [NSButton] {
+        ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap { buttons(in: $0) }
+    }
+
+    func testFlowsToolHiddenWhenPluginOff() throws {
+        var app = AppSettings()
+        var project = ProjectSettings()
+        XCTAssertFalse(ProjectWindowController.flowsEnabled(settings: app, projectSettings: project), "off by default")
+        app.enabledPlugins.insert(.flows)
+        XCTAssertTrue(ProjectWindowController.flowsEnabled(settings: app, projectSettings: project))
+        project.disabledPlugins = [.flows]
+        XCTAssertFalse(ProjectWindowController.flowsEnabled(settings: app, projectSettings: project))
+        project.disabledPlugins = [.agents]
+        XCTAssertFalse(ProjectWindowController.flowsEnabled(settings: app, projectSettings: project),
+                       "flows run agent sessions, so they need the Agents plugin")
+        XCTAssertEqual(StatusBar.Tool.flows.rawValue, "Flows")
+        XCTAssertEqual(StatusBar.Tool.flows.anchor, .left)
+
+        // Plugin on: the tool is on the stripe and its badge counts the flows waiting on the user.
+        let c = controller()
+        var waiting = passedFlow(coder: UUID())
+        waiting.status = .needsUser(.specApproval)
+        c.installFlows(try orchestrator([waiting, passedFlow(coder: UUID())]), host: nil)
+        XCTAssertFalse(c.leftStripe.isToolHidden(.flows))
+        XCTAssertEqual(c.leftStripe.badge(.flows), 1)
+        c.showTool(.flows)
+        XCTAssertEqual(c.leftTool, .flows)
+        XCTAssertNotNil(c.flowsPanel)
+
+        // Plugin off: the tool goes away and cannot be shown.
+        c.flowsSettingsChanged(enabled: false)
+        XCTAssertNil(c.flowOrchestrator)
+        XCTAssertNil(c.flowsPanel)
+        XCTAssertTrue(c.leftStripe.isToolHidden(.flows))
+        XCTAssertNotEqual(c.leftTool, .flows)
+        c.showTool(.flows)
+        XCTAssertNotEqual(c.leftTool, .flows)
+    }
+
+    func testStartFlowFromTaskPrefillsTheSheet() throws {
+        // The Task Manager offers Start Flow only while flows are available.
+        let board = TaskManagerPanel(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        let task = TaskRecord(title: "Fix the cart", description: "The cart total ignores discounts.")
+        board.configure(tasks: [task], source: .local, jiraEnabled: false)
+        func menuTitles() -> [String] { buttons(in: board).compactMap(\.menu).flatMap { $0.items.map(\.title) } }
+        XCTAssertFalse(menuTitles().contains("Start Flow…"))
+        board.flowsAvailable = true
+        XCTAssertTrue(menuTitles().contains("Start Flow…"))
+        var started: TaskRecord?
+        board.onStartFlow = { started = $0 }
+        let item = try XCTUnwrap(buttons(in: board).compactMap(\.menu).flatMap(\.items).first { $0.title == "Start Flow…" })
+        _ = item.target?.perform(item.action, with: item)
+        XCTAssertEqual(started?.id, task.id)
+
+        // Starting it opens the Flows tool with the New Flow sheet prefilled from the task.
+        let c = controller()
+        c.installFlows(try orchestrator([]), host: nil)
+        c.startFlow(from: task)
+        XCTAssertEqual(c.leftTool, .flows)
+        let sheet = try XCTUnwrap(c.flowsPanel?.newFlowSheet)
+        XCTAssertEqual(sheet.titleText, "Fix the cart")
+        XCTAssertEqual(sheet.taskText, "The cart total ignores discounts.")
+    }
+
+    func testFinishOpensTheCoderSessionFinishSheet() throws {
+        let coder = UUID()
+        let c = controller()
+        var opened: UUID?
+        c.flowFinishPresenter = { opened = $0 }
+        c.installFlows(try orchestrator([passedFlow(coder: coder)]), host: nil)
+        c.showTool(.flows)
+        let panel = try XCTUnwrap(c.flowsPanel)
+        let finish = try XCTUnwrap(buttons(in: panel).first { $0.title == "Finish…" && !$0.isHidden })
+        finish.performClick(nil)
+        XCTAssertEqual(opened, coder)
+    }
+
+    func testFinishingTheCoderSessionFinishesTheFlow() throws {
+        let coder = UUID()
+        let flow = passedFlow(coder: coder)
+        XCTAssertNil(ProjectWindowController.flowOutcome(.none))
+        XCTAssertEqual(ProjectWindowController.flowOutcome(.merged), "Merged")
+        XCTAssertEqual(ProjectWindowController.flowOutcome(.discarded), "Discarded")
+        XCTAssertEqual(ProjectWindowController.flowOutcome(.mrOpened("https://x/mr/1")), "Merge request opened")
+
+        let o = try orchestrator([flow])
+        ProjectWindowController.mirrorFinish(of: coder, finish: .merged, into: o)
+        XCTAssertEqual(o.flows.first?.status, .finished("Merged"))
+        // Another session's finish, or a second notification, changes nothing.
+        ProjectWindowController.mirrorFinish(of: UUID(), finish: .discarded, into: o)
+        ProjectWindowController.mirrorFinish(of: coder, finish: .discarded, into: o)
+        XCTAssertEqual(o.flows.first?.status, .finished("Merged"))
+    }
+
+    func testDeletingAFlowForgetsItsSessionAliases() async throws {
+        let coder = UUID(), fix = UUID(), other = UUID()
+        let suite = "flows-integration-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set([coder.uuidString: fix.uuidString, other.uuidString: UUID().uuidString],
+                     forKey: SessionManagerFlowHost.aliasesKey)
+        defaults.set([coder.uuidString: "m1", other.uuidString: "m2"], forKey: SessionManagerFlowHost.modelsKey)
+        let manager = SessionManager(projectRoot: root, store: SessionStore(directory: storeDir.appendingPathComponent("s")),
+                                     settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [])
+        defer { manager.shutdown() }
+        let host = SessionManagerFlowHost(manager: manager, defaults: defaults)
+
+        let c = controller()
+        let flow = passedFlow(coder: coder)
+        let o = try orchestrator([flow])
+        c.installFlows(o, host: host)
+        await o.delete(flow.id)
+        let aliases = defaults.dictionary(forKey: SessionManagerFlowHost.aliasesKey) as? [String: String]
+        let models = defaults.dictionary(forKey: SessionManagerFlowHost.modelsKey) as? [String: String]
+        XCTAssertEqual(aliases.map { Set($0.keys) }, [other.uuidString])
+        XCTAssertEqual(models.map { Set($0.keys) }, [other.uuidString])
+    }
+}

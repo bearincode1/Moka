@@ -8,7 +8,7 @@ enum ToolAnchor { case left, bottom, right }
 extension StatusBar.Tool {
     var anchor: ToolAnchor {
         switch self {
-        case .agents, .project, .git, .review, .structure, .taskManager: return .left
+        case .agents, .project, .git, .review, .structure, .taskManager, .flows: return .left
         case .database: return .right
         default: return .bottom
         }
@@ -28,6 +28,7 @@ extension StatusBar.Tool {
         case .database: return "cylinder"
         case .agents: return "sparkles"
         case .taskManager: return "checklist"
+        case .flows: return "flowchart"
         }
     }
 
@@ -45,6 +46,7 @@ extension StatusBar.Tool {
         case .database: return "⌘8"
         case .agents: return "⌘9"
         case .taskManager: return "⌃⌥T"
+        case .flows: return "⌃⌥F"
         }
     }
 }
@@ -145,6 +147,7 @@ final class ToolStripe: ThemedView {
     func setHidden(_ tool: StatusBar.Tool, _ hidden: Bool) { buttons[tool]?.isHidden = hidden }
     func isToolHidden(_ tool: StatusBar.Tool) -> Bool { buttons[tool]?.isHidden ?? true }
     func setBadge(_ tool: StatusBar.Tool, _ n: Int) { buttons[tool]?.badge = n }
+    func badge(_ tool: StatusBar.Tool) -> Int { buttons[tool]?.badge ?? 0 }
 }
 
 // MARK: - Dock (tool window frame with header)
