@@ -15,7 +15,8 @@ extension FlowOrchestrator {
                 path = p
             } else {
                 let p = try await workspace.makePlannerWorktree(base: flow.baseCommit)
-                guard self.flow(id) != nil else { await workspace.removePlannerWorktree(p); return } // deleted
+                // Deleted, or the window closed, meanwhile.
+                guard self.flow(id) != nil, !isSuspended else { await workspace.removePlannerWorktree(p); return }
                 update(id) { $0.plannerWorktree = p }
                 path = p
             }
@@ -66,7 +67,7 @@ extension FlowOrchestrator {
 
     /// Sends `prompt` and awaits the turn, unless the launch is stale (stopped/resumed meanwhile).
     func sendTurn(_ id: UUID, session: UUID, stage: FlowStageKind, prompt: String, launch: UUID) async {
-        guard isCurrent(id, launch), isRunning(id, stage) else { return }
+        guard !isSuspended, isCurrent(id, launch), isRunning(id, stage) else { return }
         awaiting[id] = Awaited(session: session, stage: stage, begun: false)
         await sessions.send(session, prompt: prompt)
         // `send` may set .starting without a change callback; that still counts as the turn having begun.
@@ -81,7 +82,7 @@ extension FlowOrchestrator {
     }
 
     func sessionChanged(_ sid: UUID) {
-        guard let (id, a) = awaiting.first(where: { $0.value.session == sid }).map({ ($0.key, $0.value) }),
+        guard !isSuspended, let (id, a) = awaiting.first(where: { $0.value.session == sid }).map({ ($0.key, $0.value) }),
               let flow = flow(id), let status = sessions.status(sid) else { return }
         switch status {
         case .starting, .working:
@@ -175,6 +176,7 @@ extension FlowOrchestrator {
     }
 
     private func reviewFinished(_ id: UUID, round: Int, key: String, findings: [ReviewFinding]) {
+        guard !isSuspended else { return }
         reviewTasks[id] = nil
         guard let flow = flow(id), isRunning(id, .review) else { return }
         let blocking = findings.filter(FlowPrompts.isBlocking)
@@ -202,6 +204,7 @@ extension FlowOrchestrator {
     }
 
     private func reviewFailed(_ id: UUID, round: Int, _ error: Error) {
+        guard !isSuspended else { return }
         reviewTasks[id] = nil
         guard isRunning(id, .review) else { return }
         if case ReviewEngineError.noReviewableFiles = error {
@@ -217,7 +220,7 @@ extension FlowOrchestrator {
     /// Sends the blocking findings back to the coder. With none known (e.g. after a relaunch) it asks the coder to
     /// re-check its work against the spec instead — never a fix prompt with zero findings.
     func sendFix(_ id: UUID, _ blocking: [ReviewFinding]) {
-        guard let flow = flow(id), let code = flow.stage(.code) else { return }
+        guard !isSuspended, let flow = flow(id), let code = flow.stage(.code) else { return }
         guard let sid = code.sessionID else { return fail(id, .code, "The coder session is missing") }
         begin(id, .code, event: "Coder fixing review findings")
         let launch = newLaunch(id)

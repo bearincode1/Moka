@@ -102,6 +102,11 @@ final class FlowsIntegrationTests: XCTestCase {
         project.disabledPlugins = [.agents]
         XCTAssertFalse(ProjectWindowController.flowsEnabled(settings: app, projectSettings: project),
                        "flows run agent sessions, so they need the Agents plugin")
+        XCTAssertFalse(ProjectWindowController.flowsEnabled(settings: app, projectSettings: ProjectSettings(),
+                                                            isRepository: false), "flows need a git repository")
+        XCTAssertTrue(ProjectWindowController.flowsEnabled(settings: app, projectSettings: ProjectSettings(),
+                                                           isRepository: true))
+        XCTAssertTrue(PluginID.flows.summary.hasSuffix(" Requires the Agents plugin."))
         XCTAssertEqual(StatusBar.Tool.flows.rawValue, "Flows")
         XCTAssertEqual(StatusBar.Tool.flows.anchor, .left)
 
@@ -162,6 +167,16 @@ final class FlowsIntegrationTests: XCTestCase {
         let finish = try XCTUnwrap(buttons(in: panel).first { $0.title == "Finish…" && !$0.isHidden })
         finish.performClick(nil)
         XCTAssertEqual(opened, coder)
+    }
+
+    func testClosingTheWindowSuspendsTheFlows() throws {
+        let c = controller()
+        let o = try orchestrator([passedFlow(coder: UUID())])
+        c.installFlows(o, host: nil)
+        c.shutdownFlows()
+        XCTAssertTrue(o.isSuspended, "a review still running must not write to the store after the window closed")
+        XCTAssertNil(c.flowOrchestrator)
+        XCTAssertEqual(o.flows.first?.status, .passed, "closing does not change the flows")
     }
 
     func testFinishingTheCoderSessionFinishesTheFlow() throws {

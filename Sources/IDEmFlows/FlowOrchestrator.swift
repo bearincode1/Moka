@@ -227,6 +227,23 @@ public final class FlowOrchestrator {
         if let path = flow.plannerWorktree { Task { await workspace.removePlannerWorktree(path) } }
     }
 
+    /// Set by `suspend()`: the orchestrator is finished and never writes or acts again.
+    public private(set) var isSuspended = false
+
+    /// Lets go of all in-flight work (review tasks, pending launches, awaited turns) without changing or saving any
+    /// flow, for when the window closes: the agent sessions are left alone, and running stages are marked interrupted
+    /// on the next launch. Anything that completes later (a review, a session turn) is ignored, so a closed
+    /// window's orchestrator can never overwrite what a reopened one saved.
+    public func suspend() {
+        isSuspended = true
+        for task in reviewTasks.values { task.cancel() }
+        reviewTasks = [:]
+        launches = [:]
+        awaiting = [:]
+        observers = [:]
+        onChange = nil
+    }
+
     /// The latest spec version as saved on disk.
     public func spec(_ id: UUID) -> String? {
         guard let flow = flow(id), flow.specVersions > 0 else { return nil }
@@ -241,7 +258,7 @@ public final class FlowOrchestrator {
 
     /// Applies `change`, appends `event`, saves and notifies.
     func update(_ id: UUID, event: (text: String, level: String)? = nil, _ change: (inout Flow) -> Void) {
-        guard let i = flows.firstIndex(where: { $0.id == id }) else { return }
+        guard !isSuspended, let i = flows.firstIndex(where: { $0.id == id }) else { return }
         change(&flows[i])
         if let event { Self.addEvent(&flows[i], event.text, event.level) }
         flows[i].updatedAt = Date()
@@ -284,9 +301,10 @@ public final class FlowOrchestrator {
         return token
     }
 
-    func isCurrent(_ id: UUID, _ launch: UUID) -> Bool { launches[id] == launch }
+    func isCurrent(_ id: UUID, _ launch: UUID) -> Bool { !isSuspended && launches[id] == launch }
 
     private func persist(_ flow: Flow) {
+        guard !isSuspended else { return }
         do { try store.save(flow) } catch { log.error("Could not save flow: \(error.localizedDescription)") }
     }
 

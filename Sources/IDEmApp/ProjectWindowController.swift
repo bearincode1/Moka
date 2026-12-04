@@ -445,6 +445,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if repository != nil, !worktrees.contains(where: { $0.path == target }), target != root { target = root }
         switchToWorktree(path: target, restoring: true)
         taskManagerSettingsChanged()
+        flowsSettingsChanged()   // flows need the repository found above
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
         let restored = saved == "Pull Requests" ? StatusBar.Tool.review.rawValue : saved   // the tool was renamed
         if let tool = Self.initialLeftTool(saved: restored, agentsAvailable: agentsEnabled && repository != nil,

@@ -83,10 +83,15 @@ final class FakeReviewer: FlowReviewer {
     var fallback: [ReviewFinding] = []
     var hang = false
     var cancellations = 0
+    /// Holds each review until `releaseReview()`, ignoring cancellation (like an agent process that keeps running).
+    var holdReviews = false
+    var pendingReviews: [CheckedContinuation<Void, Never>] = []
+    func releaseReview() { pendingReviews.removeFirst().resume() }
 
     func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice) async throws
         -> StoredReview {
         calls.append(Call(key: key, title: title, base: base, worktree: worktree, choice: choice))
+        if holdReviews { await withCheckedContinuation { pendingReviews.append($0) } }
         if hang {
             do { while true { try await Task.sleep(nanoseconds: 2_000_000) } } catch { cancellations += 1; throw error }
         }
@@ -203,6 +208,47 @@ final class OrchestratorTests: XCTestCase {
 
     private func finishCoderTurn(_ id: UUID) {
         host.complete(host.coder, "Implemented.")
+    }
+
+    /// The raw `flows.json` (the store's directory is the spec folders' parent).
+    private func storeFile() -> Data? {
+        let dir = store.specURL(flow: UUID(), version: 1).deletingLastPathComponent().deletingLastPathComponent()
+        return try? Data(contentsOf: dir.appendingPathComponent("flows.json"))
+    }
+
+    func testSuspendDropsAReviewThatFinishesLater() async throws {
+        let id = try await create()
+        await reachCoding(id)
+        reviewer.holdReviews = true
+        reviewer.fallback = [high()]
+        finishCoderTurn(id)
+        await waitUntil("review running") { reviewer.pendingReviews.count == 1 }
+        let saved = try XCTUnwrap(storeFile())
+        let sends = host.sends.count
+
+        orch.suspend()
+        reviewer.releaseReview()
+        await settle()
+
+        XCTAssertEqual(storeFile(), saved, "nothing is written after suspend")
+        XCTAssertEqual(host.sends.count, sends, "no findings are sent to the coder")
+        XCTAssertEqual(store.load().first?.status, .reviewing)
+    }
+
+    func testSuspendIgnoresLateSessionChanges() async throws {
+        let id = try await create()
+        await reachCoding(id)
+        let saved = try XCTUnwrap(storeFile())
+        let cancelled = host.cancelled
+
+        orch.suspend()
+        finishCoderTurn(id)
+        await settle()
+
+        XCTAssertEqual(storeFile(), saved)
+        XCTAssertTrue(reviewer.calls.isEmpty)
+        XCTAssertEqual(host.cancelled, cancelled, "suspending leaves the agent sessions alone")
+        XCTAssertEqual(store.load().first?.status, .coding)
     }
 
     func testHappyPathPlanApproveCodeReviewPasses() async throws {

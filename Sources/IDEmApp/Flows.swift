@@ -14,7 +14,15 @@ extension ProjectWindowController {
             && agentsEnabled(settings: settings, projectSettings: projectSettings)
     }
 
-    var flowsEnabled: Bool { Self.flowsEnabled(settings: settings, projectSettings: projectSettings) }
+    /// Flows also need a git repository (base commit, planner and coder worktrees).
+    static func flowsEnabled(settings: AppSettings, projectSettings: ProjectSettings, isRepository: Bool) -> Bool {
+        isRepository && flowsEnabled(settings: settings, projectSettings: projectSettings)
+    }
+
+    /// False until `bootstrap` has found the repository.
+    var flowsEnabled: Bool {
+        Self.flowsEnabled(settings: settings, projectSettings: projectSettings, isRepository: repository != nil)
+    }
 
     /// `<AppSupport>/IDEm/projects/<project-id>-flows/`, next to the review store: `flows.json`, the spec folders, and
     /// `reviews.json` for the flows' review rounds.
@@ -43,7 +51,8 @@ extension ProjectWindowController {
 
     // MARK: Lifecycle
 
-    /// Plugin toggled in Settings, and called once when the window is set up. `enabled` overrides the settings (tests).
+    /// Plugin toggled in Settings, and called when the window is set up and again once the repository is known.
+    /// `enabled` overrides the settings (tests).
     func flowsSettingsChanged(enabled: Bool? = nil) {
         if enabled ?? flowsEnabled {
             if flowOrchestrator == nil, let manager = ensureAgentManager() {
@@ -86,10 +95,12 @@ extension ProjectWindowController {
     }
 
     /// Drops the flows. Turning the plugin off stops running stages; closing the window leaves them to be marked
-    /// interrupted on the next launch.
+    /// interrupted on the next launch. Either way the orchestrator is suspended, so work still in flight (a review,
+    /// a session turn) can never write to the store after this window let go of it.
     func removeFlows(stopRunning: Bool) {
         guard let orchestrator = flowOrchestrator else { return }
         if stopRunning { for flow in orchestrator.flows { orchestrator.stop(flow.id) } }
+        orchestrator.suspend()
         if let token = flowObserver { orchestrator.removeObserver(token) }
         if let token = flowSessionObserver { agentManager?.removeObserver(token) }
         flowObserver = nil
