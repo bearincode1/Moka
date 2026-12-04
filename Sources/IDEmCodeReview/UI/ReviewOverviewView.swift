@@ -124,7 +124,7 @@ import IDEmCore
                 let n = groups[g]?.count ?? 0
                 if i > 0 { counts.append(RV.attributed("  ·  ", RV.mono(12), RV.dim)) }
                 counts.append(RV.attributed("\(n) ", RV.mono(12, bold: true), n == 0 ? RV.dim : g.color))
-                counts.append(RV.attributed(g.title.lowercased(), RV.mono(12), RV.secondary))
+                counts.append(RV.attributed(g == .blockers && n == 1 ? "blocker" : g.title.lowercased(), RV.mono(12), RV.secondary))
             }
             let countLabel = lineLabel(); countLabel.attributedStringValue = counts
             lines.append(countLabel)
@@ -260,9 +260,10 @@ import IDEmCore
         let tag = TagView(review.summary.verdict.displayName.uppercased(), color: verdictColor)
         let text = WrapLabel(review.summary.headline.isEmpty ? "The agent gave no headline." : review.summary.headline,
                              font: RV.sans(UI.Font.title, .medium), color: RV.text)
+        // Top-aligned: the tag has no text baseline, so .firstBaseline centres it against a wrapped headline.
         let row = NSStackView(views: [tag, text])
         row.orientation = .horizontal
-        row.alignment = .firstBaseline
+        row.alignment = .top
         row.spacing = 10
         return row
     }

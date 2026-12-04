@@ -66,7 +66,7 @@ import IDEmCore
     }
 
     static func stageDuration(_ s: FlowStage, now: Date = Date()) -> String? {
-        guard let start = s.startedAt else { return nil }
+        guard s.state != .pending, let start = s.startedAt else { return nil }
         return duration((s.endedAt ?? now).timeIntervalSince(start))
     }
 }

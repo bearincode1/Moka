@@ -96,7 +96,7 @@ final class FlowsPanelTests: XCTestCase {
         let p = panel(seed([f]))
         p.select(f.id)
         XCTAssertEqual(p.specView.questionFields.count, 3)
-        XCTAssertEqual(p.specView.questionFields.map(\.placeholderString), ["CSV only", "Reports page", "None"])
+        XCTAssertEqual(p.specView.questionFields.map { $0.placeholderAttributedString?.string }, ["CSV only", "Reports page", "None"])
         XCTAssertTrue(p.specView.buttonTitles.contains("Use best guesses"))
         XCTAssertTrue(p.specView.buttonTitles.contains("Send answers"))
     }

@@ -120,7 +120,10 @@ import IDEmCore
             island.add(label)
             island.stack.setCustomSpacing(4, after: label)
             let field = NSTextField()
-            field.placeholderString = q.guess
+            field.placeholderAttributedString = NSAttributedString(string: q.guess, attributes: [
+                .font: NSFontManager.shared.convert(RV.sans(UI.Font.base), toHaveTrait: .italicFontMask),
+                .foregroundColor: RV.dim,
+            ])
             field.stringValue = q.answer ?? ""
             field.font = RV.sans(UI.Font.base)
             field.bezelStyle = .roundedBezel
