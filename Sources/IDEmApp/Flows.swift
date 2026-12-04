@@ -119,9 +119,9 @@ extension ProjectWindowController {
         flowHost = nil
         flowReviews = nil
         flowSessionIDs = [:]
+        if visibleTool(at: .left) == .flows { hideDock(.left) }
         flowsPanel?.removeFromSuperview()
         flowsPanel = nil
-        if leftTool == .flows { showTool(.project) }
         taskManagerController?.flowsAvailable = false
         updateFlowsStripe()
     }
