@@ -153,6 +153,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Same, for the Swift Intelligence plugin.
     public var swiftPluginMigrated: Bool = true
     public var taskManagerPluginMigrated: Bool = true
+    /// Set once OpenCode and Xal have been added to a profile list edited before they existed.
+    public var opencodeXalProfilesMigrated: Bool = true
 
     /// Profiles in effect: the edited list, or the built-ins.
     public var effectiveAgentProfiles: [AgentProfile] {
@@ -204,6 +206,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
         agentNotifications = (try? c.decode(Bool.self, forKey: .agentNotifications)) ?? d.agentNotifications
         defaultFinishAction = (try? c.decode(String.self, forKey: .defaultFinishAction)) ?? d.defaultFinishAction
         agentProfiles = try? c.decode([AgentProfile].self, forKey: .agentProfiles)
+        opencodeXalProfilesMigrated = (try? c.decode(Bool.self, forKey: .opencodeXalProfilesMigrated)) ?? false
+        if !opencodeXalProfilesMigrated {
+            if var list = agentProfiles, !list.isEmpty {
+                for b in AgentProfile.builtIns where ["opencode", "xal"].contains(b.id) && !list.contains(where: { $0.id == b.id }) { list.append(b) }
+                agentProfiles = list
+            }
+            opencodeXalProfilesMigrated = true
+        }
         agentsPluginMigrated = (try? c.decode(Bool.self, forKey: .agentsPluginMigrated)) ?? false
         if !agentsPluginMigrated { enabledPlugins.insert(.agents); agentsPluginMigrated = true }   // new default-on plugin
         reviewAgentProfileID = try? c.decode(String.self, forKey: .reviewAgentProfileID)

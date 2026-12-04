@@ -81,6 +81,9 @@ public final class SessionManager {
         var forceAcpModel = false
         var xalFailedMessage: String?
         var xalFailureRecorded = false
+        /// Earlier exchanges, replayed into each new headless run because `xal run` keeps no session between invocations.
+        var xalHistory: [(user: String, reply: String)] = []
+        var xalReply = ""
         var connecting: Task<ACPClient, Error>?
         var connectingClient: ACPClient?
         var pendingPermissions: [UUID: CheckedContinuation<String?, Never>] = [:]
@@ -451,10 +454,6 @@ public final class SessionManager {
 
     public func send(_ id: UUID, prompt: String, attachments: [ContentBlock]) async {
         guard let rec = sessions.first(where: { $0.id == id }), !isShutDown else { return }
-        if profile(rec.profileID)?.runner == .xalHeadless && rec.firstMessageTitle == nil {
-            record(id, .error(text: "Xal runs once per session. Start a new Xal session to send another task."))
-            return
-        }
         if rec.worktreeRemoved {
             record(id, .error(text: "This session's worktree was removed; start a new session to continue."))
             return
@@ -594,7 +593,8 @@ public final class SessionManager {
         if let model = rt.xalModel?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
             args += ["--model", model]
         }
-        args.append(Self.xalPrompt(turn.text, attachments: turn.attachments))
+        args.append(Self.xalPrompt(Self.xalContext(rt.xalHistory) + turn.text, attachments: turn.attachments))
+        rt.xalReply = ""
         let runner = XalRunner(command: profile.command, arguments: args, cwd: rec.worktreePath)
         rt.xalRunner = runner
         rt.xalFailedMessage = nil
@@ -615,6 +615,7 @@ public final class SessionManager {
                 let stderr = runner.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
                 throw SessionManagerError.failed("Xal exited with code \(status)" + (stderr.isEmpty ? "" : ": \(stderr)"))
             }
+            rt.xalHistory.append((turn.text, rt.xalReply))
             await finishTurn(id, rt, .end_turn)
         } catch {
             rt.xalRunner = nil
@@ -631,6 +632,7 @@ public final class SessionManager {
         do {
             switch try XalJSONLParser.parseLine(line) {
             case .assistantMessage(let text), .textDelta(let text):
+                rt.xalReply += text
                 record(id, .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": text]]))
             case .reasoning(let text):
                 record(id, .update(["sessionUpdate": "agent_thought_chunk", "content": ["type": "text", "text": text]]))
@@ -650,6 +652,14 @@ public final class SessionManager {
         } catch {
             record(id, .error(text: error.localizedDescription))
         }
+    }
+
+    /// The conversation so far as a preface, so a follow-up continues the same work (files are already in the worktree).
+    private static func xalContext(_ history: [(user: String, reply: String)]) -> String {
+        guard !history.isEmpty else { return "" }
+        let body = history.suffix(6).map { "User: \($0.user.prefix(4000))\nAssistant: \($0.reply.prefix(4000))" }
+            .joined(separator: "\n\n")
+        return "Earlier in this conversation (the work is already in the working directory):\n\n\(body)\n\nNew message from the user:\n"
     }
 
     private static func xalToolKind(_ name: String) -> String {

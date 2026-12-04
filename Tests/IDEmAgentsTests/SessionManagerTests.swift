@@ -210,7 +210,7 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(status(restored, id), .doneUnreviewed)
     }
 
-    func testXalHeadlessSessionCompletesOnceAndRejectsResumeAndFurtherPrompts() async throws {
+    func testXalHeadlessSessionRejectsResumeButRunsFollowUpPrompts() async throws {
         let script = try XCTUnwrap(Bundle.module.path(forResource: "fake_xal", ofType: "py", inDirectory: "Fixtures"))
         let xal = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "/usr/bin/env",
                                args: ["python3", script, "success"], runner: .xalHeadless)
@@ -232,8 +232,9 @@ final class SessionManagerTests: XCTestCase {
 
         let userCount = texts(m.transcript(id)).user
         await m.send(id, prompt: "another task", attachments: [])
-        XCTAssertEqual(texts(m.transcript(id)).user, userCount)
-        XCTAssertTrue(texts(m.transcript(id)).errors.contains { $0.contains("Start a new Xal session") })
+        XCTAssertEqual(texts(m.transcript(id)).user, userCount + 1)
+        try await waitFor("Xal follow-up") { self.status(m, id) == .idle && texts(m.transcript(id)).agentText.contains("hello from Xal") && m.transcript(id).items.filter { if case .agent = $0 { return true } else { return false } }.count == 2 }
+        XCTAssertTrue(texts(m.transcript(id)).errors.isEmpty)
     }
 
     func testLaterTurnGroupsPreviouslyPendingFilesAndKeepsGitUntouched() async throws {
