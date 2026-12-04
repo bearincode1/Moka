@@ -8,7 +8,7 @@ import IDEmSyntax
 
 /// Colours and fonts of the review surfaces. Every colour is dynamic, so views follow the theme and appearance
 /// without refreshing.
-enum RV {
+public enum RV {
     private static func chrome(_ f: @escaping (ChromeTheme) -> NSColor) -> NSColor {
         NSColor(name: nil) { ap in
             f(ThemeRegistry.shared.resolvedChrome(dark: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua))
@@ -18,20 +18,20 @@ enum RV {
         NSColor(name: nil) { ap in ChromeTheme.hex(ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light) }
     }
 
-    static let text = chrome { $0.text }
-    static let secondary = chrome { $0.secondaryText }
-    static let dim = chrome { $0.secondaryText.withAlphaComponent(0.7) }
-    static let accent = chrome { $0.accent }
-    static let panel = chrome { $0.panel }
-    static let editor = chrome { $0.editor }
-    static let hover = chrome { $0.hover }
-    static let line = chrome { $0.selected }
+    public static let text = chrome { $0.text }
+    public static let secondary = chrome { $0.secondaryText }
+    public static let dim = chrome { $0.secondaryText.withAlphaComponent(0.7) }
+    public static let accent = chrome { $0.accent }
+    public static let panel = chrome { $0.panel }
+    public static let editor = chrome { $0.editor }
+    public static let hover = chrome { $0.hover }
+    public static let line = chrome { $0.selected }
 
-    static let red = UI.Status.danger
-    static let orange = UI.Status.warning
-    static let yellow = pair(0xD9B44A, 0x9A7300)
-    static let green = UI.Status.success
-    static let blue = UI.Status.info
+    public static let red = UI.Status.danger
+    public static let orange = UI.Status.warning
+    public static let yellow = pair(0xD9B44A, 0x9A7300)
+    public static let green = UI.Status.success
+    public static let blue = UI.Status.info
 
     static func severity(_ s: FindingSeverity) -> NSColor {
         switch s {
@@ -63,15 +63,15 @@ enum RV {
         }
     }
 
-    static func mono(_ size: CGFloat = UI.Font.body, bold: Bool = false) -> NSFont {
+    public static func mono(_ size: CGFloat = UI.Font.body, bold: Bool = false) -> NSFont {
         NSFont(name: bold ? "JetBrainsMono-Bold" : "JetBrainsMono-Regular", size: size)
             ?? .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
     }
-    static func sans(_ size: CGFloat = UI.Font.base, _ weight: NSFont.Weight = .regular) -> NSFont {
+    public static func sans(_ size: CGFloat = UI.Font.base, _ weight: NSFont.Weight = .regular) -> NSFont {
         .systemFont(ofSize: size, weight: weight)
     }
 
-    static func attributed(_ s: String, _ font: NSFont, _ color: NSColor) -> NSAttributedString {
+    public static func attributed(_ s: String, _ font: NSFont, _ color: NSColor) -> NSAttributedString {
         NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color])
     }
 }
@@ -140,8 +140,8 @@ struct ReviewEffort: Equatable {
 // MARK: - Small building blocks
 
 /// A label that wraps to its own width (a plain wrapping NSTextField keeps the width it was first laid out at).
-final class WrapLabel: NSTextField {
-    convenience init(_ text: String = "", font: NSFont = RV.sans(), color: NSColor = RV.text) {
+public final class WrapLabel: NSTextField {
+    public convenience init(_ text: String = "", font: NSFont = RV.sans(), color: NSColor = RV.text) {
         self.init(wrappingLabelWithString: text)
         self.font = font; textColor = color
         isSelectable = false
@@ -151,10 +151,10 @@ final class WrapLabel: NSTextField {
     }
     /// No width of its own: the label takes the width it is given and reports only the height that needs, so it can
     /// grow again after being laid out narrow.
-    override var intrinsicContentSize: NSSize {
+    public override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: super.intrinsicContentSize.height)
     }
-    override func layout() {
+    public override func layout() {
         super.layout()
         if abs(preferredMaxLayoutWidth - bounds.width) > 0.5 {
             preferredMaxLayoutWidth = bounds.width
@@ -164,7 +164,7 @@ final class WrapLabel: NSTextField {
 }
 
 /// One line of text that truncates.
-@MainActor func lineLabel(_ text: String = "", font: NSFont = RV.sans(), color: NSColor = RV.text) -> NSTextField {
+@MainActor public func lineLabel(_ text: String = "", font: NSFont = RV.sans(), color: NSColor = RV.text) -> NSTextField {
     let l = NSTextField(labelWithString: text)
     l.font = font; l.textColor = color
     l.lineBreakMode = .byTruncatingTail
@@ -176,13 +176,13 @@ final class WrapLabel: NSTextField {
 }
 
 /// A small rounded tag: tinted fill, coloured text ("HIGH", "security", "accepted").
-final class TagView: NSView {
-    var text: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
-    var color: NSColor { didSet { needsDisplay = true } }
-    var filled: Bool
+public final class TagView: NSView {
+    public var text: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    public var color: NSColor { didSet { needsDisplay = true } }
+    public var filled: Bool
     private let font: NSFont
 
-    init(_ text: String, color: NSColor, filled: Bool = true, font: NSFont = RV.mono(10, bold: true)) {
+    public init(_ text: String, color: NSColor, filled: Bool = true, font: NSFont = RV.mono(10, bold: true)) {
         self.text = text; self.color = color; self.filled = filled; self.font = font
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -191,12 +191,12 @@ final class TagView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override var intrinsicContentSize: NSSize {
+    public override var intrinsicContentSize: NSSize {
         let size = (text as NSString).size(withAttributes: [.font: font])
         return NSSize(width: ceil(size.width) + 12, height: 18)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         // Resolve the dynamic colour for this view's appearance first: a translucent copy of an unresolved dynamic
         // colour can come out opaque, which hides the text.
         var resolved = color
@@ -209,14 +209,14 @@ final class TagView: NSView {
         (text as NSString).draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
                                 withAttributes: attrs)
     }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
 
 /// A rounded panel ("island") holding a vertical stack.
-@MainActor final class ReviewIsland: ThemedView {
-    let stack = NSStackView()
+@MainActor public final class ReviewIsland: ThemedView {
+    public let stack = NSStackView()
 
-    init(_ views: [NSView] = [], fill: @escaping (ChromeTheme) -> NSColor = { $0.panel },
+    public init(_ views: [NSView] = [], fill: @escaping (ChromeTheme) -> NSColor = { $0.panel },
          insets: NSEdgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16), spacing: CGFloat = 10) {
         super.init(frame: .zero)
         self.fill = fill
@@ -236,7 +236,7 @@ final class TagView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func add(_ v: NSView) {
+    public func add(_ v: NSView) {
         v.translatesAutoresizingMaskIntoConstraints = false
         stack.addArrangedSubview(v)
         v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -(stack.edgeInsets.left + stack.edgeInsets.right)).isActive = true
@@ -244,12 +244,12 @@ final class TagView: NSView {
 }
 
 /// A horizontal row of views that wraps onto further lines when it runs out of width.
-final class FlowRow: NSView {
-    var spacing: CGFloat = 6, lineSpacing: CGFloat = 6
-    private(set) var items: [NSView] = []
+public final class FlowRow: NSView {
+    public var spacing: CGFloat = 6, lineSpacing: CGFloat = 6
+    public private(set) var items: [NSView] = []
     private var heightConstraint: NSLayoutConstraint!
 
-    init(_ items: [NSView] = []) {
+    public init(_ items: [NSView] = []) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         heightConstraint = heightAnchor.constraint(equalToConstant: 20)
@@ -257,16 +257,16 @@ final class FlowRow: NSView {
         set(items)
     }
     required init?(coder: NSCoder) { fatalError() }
-    override var isFlipped: Bool { true }
+    public override var isFlipped: Bool { true }
 
-    func set(_ views: [NSView]) {
+    public func set(_ views: [NSView]) {
         items.forEach { $0.removeFromSuperview() }
         items = views
         for v in views { v.translatesAutoresizingMaskIntoConstraints = true; addSubview(v) }
         needsLayout = true
     }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
         for v in items {
@@ -388,16 +388,16 @@ func effortDots(_ level: Int, color: NSColor) -> NSAttributedString {
 }
 
 /// "▾ RISKS  6": a caption that folds the content under it.
-@MainActor final class FoldSection: NSView {
+@MainActor public final class FoldSection: NSView {
     private let header = NSButton(title: "", target: nil, action: nil)
-    let content = NSStackView()
+    public let content = NSStackView()
     private let title: String
     private let count: String
     private let color: NSColor
-    var isExpanded: Bool { didSet { refresh() } }
-    var onToggle: ((Bool) -> Void)?
+    public var isExpanded: Bool { didSet { refresh() } }
+    public var onToggle: ((Bool) -> Void)?
 
-    init(title: String, count: String = "", color: NSColor = RV.secondary, expanded: Bool, views: [NSView] = []) {
+    public init(title: String, count: String = "", color: NSColor = RV.secondary, expanded: Bool, views: [NSView] = []) {
         self.title = title; self.count = count; self.color = color; self.isExpanded = expanded
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -422,7 +422,7 @@ func effortDots(_ level: Int, color: NSColor) -> NSAttributedString {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func add(_ v: NSView) {
+    public func add(_ v: NSView) {
         v.translatesAutoresizingMaskIntoConstraints = false
         content.addArrangedSubview(v)
         v.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
@@ -444,7 +444,7 @@ func effortDots(_ level: Int, color: NSColor) -> NSAttributedString {
 }
 
 /// "●  text" lines, like an agent transcript.
-@MainActor func bulletRow(_ text: String, color: NSColor = RV.dim, textColor: NSColor = RV.text,
+@MainActor public func bulletRow(_ text: String, color: NSColor = RV.dim, textColor: NSColor = RV.text,
                           symbol: String = "●") -> NSView {
     let dot = lineLabel(symbol, font: RV.mono(9), color: color)
     dot.setContentHuggingPriority(.required, for: .horizontal)

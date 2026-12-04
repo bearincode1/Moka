@@ -3,14 +3,16 @@ import IDEmCore
 
 /// The Overview tab, a review brief: the score and what drives it, then the findings in the order a reviewer works
 /// through them (blockers first, each showing the code it is about), then the walkthrough, folded.
-@MainActor final class ReviewOverviewView: NSView {
-    var onRun: (() -> Void)?
-    var onCancel: (() -> Void)?
-    var onPost: (() -> Void)?
+@MainActor public final class ReviewOverviewView: NSView {
+    public var onRun: (() -> Void)?
+    public var onCancel: (() -> Void)?
+    public var onPost: (() -> Void)?
     /// Open the finding's line in the editor.
-    var onSelectFinding: ((ReviewFinding) -> Void)?
-    var onStatus: ((String, FindingStatus, String?) -> Void)?
-    var onEditFinding: ((ReviewFinding) -> Void)?
+    public var onSelectFinding: ((ReviewFinding) -> Void)?
+    public var onStatus: ((String, FindingStatus, String?) -> Void)?
+    public var onEditFinding: ((ReviewFinding) -> Void)?
+    /// Shows the Run / Re-run / Post buttons; off where reviews are run by someone else (flows).
+    public var showsActions = true { didSet { rebuild() } }
 
     private let scroll = NSScrollView()
     private let column = NSStackView()
@@ -27,7 +29,7 @@ import IDEmCore
     private var folds: [String: Bool] = [:]
     private weak var progressLabel: NSTextField?
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         column.orientation = .vertical
         column.alignment = .leading
@@ -58,7 +60,7 @@ import IDEmCore
 
     // MARK: State
 
-    func update(review: StoredReview?, scorecard: ReviewScorecard?, stale: Bool, busy: Bool, postable: Int,
+    public func update(review: StoredReview?, scorecard: ReviewScorecard?, stale: Bool, busy: Bool, postable: Int,
                 posting: Bool = false, diff: ReviewDiff? = nil) {
         if review?.key != self.review?.key { expanded = [:]; selectedMonitor = nil }
         self.review = review; self.scorecard = scorecard; self.stale = stale; self.busy = busy
@@ -168,6 +170,7 @@ import IDEmCore
         actions.orientation = .horizontal
         actions.spacing = 6
         actions.setContentHuggingPriority(.required, for: .horizontal)
+        actions.isHidden = !showsActions
 
         // The buttons share the readiness line, so the stats lines under it get the whole width.
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -380,5 +383,5 @@ import IDEmCore
     @objc private func cancelTapped() { onCancel?() }
     @objc private func postTapped() { onPost?() }
 
-    override func cancelOperation(_ sender: Any?) { if busy { onCancel?() } else { super.cancelOperation(sender) } }
+    public override func cancelOperation(_ sender: Any?) { if busy { onCancel?() } else { super.cancelOperation(sender) } }
 }

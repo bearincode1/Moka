@@ -1,0 +1,184 @@
+import XCTest
+import AppKit
+import IDEmAgents
+import IDEmCodeReview
+import IDEmCore
+import IDEmTasks
+@testable import IDEmFlows
+
+@MainActor
+final class FlowsPanelTests: XCTestCase {
+    private var store: FlowStore!
+    private var host: FakeSessionHost!
+    private var orch: FlowOrchestrator!
+
+    static let profiles: [AgentProfile] = AgentProfile.builtIns.filter { ["claude", "codex", "xal"].contains($0.id) }
+    private let plan = FlowStageChoice(profileID: "claude", model: "plan-model")
+    private let code = FlowStageChoice(profileID: "codex", model: "code-model")
+    private let review = FlowStageChoice(profileID: "claude", model: "review-model")
+
+    override func setUp() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("panel-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        store = FlowStore(directory: dir)
+        host = FakeSessionHost()
+    }
+
+    private func flow(_ title: String, _ status: FlowStatus, plan: FlowStageState = .done, code: FlowStageState = .pending,
+                      review: FlowStageState = .pending, rounds: [FlowReviewRound] = [], questions: [FlowQuestion] = [],
+                      specVersions: Int = 0, ago: TimeInterval = 0) -> Flow {
+        let start = Date().addingTimeInterval(-600 - ago)
+        return Flow(title: title, task: "Do \(title)", baseCommit: "base123", createdAt: start, updatedAt: start.addingTimeInterval(300),
+                    status: status, maxRounds: 3, pauseBetweenStages: false,
+                    stages: [FlowStage(kind: .plan, choice: self.plan, sessionID: UUID(), state: plan, startedAt: start, endedAt: start.addingTimeInterval(60)),
+                             FlowStage(kind: .code, choice: self.code, sessionID: code == .pending ? nil : UUID(), state: code,
+                                       startedAt: code == .pending ? nil : start.addingTimeInterval(60)),
+                             FlowStage(kind: .review, choice: self.review, state: review, rounds: rounds)],
+                    questions: questions, specVersions: specVersions)
+    }
+
+    /// Saves the flows, then starts an orchestrator on them.
+    private func seed(_ flows: [Flow], specs: [UUID: String] = [:]) -> FlowOrchestrator {
+        for f in flows { try? store.save(f) }
+        for (id, s) in specs {
+            let n = flows.first { $0.id == id }?.specVersions ?? 1
+            for v in 1...max(1, n) { try? store.writeSpec(v == n ? s : "## Goal\nOlder v\(v)", flow: id, version: v) }
+        }
+        orch = FlowOrchestrator(store: store, sessions: host, reviewer: FakeReviewer(), workspace: FakeWorkspace())
+        return orch
+    }
+
+    private func panel(_ o: FlowOrchestrator) -> FlowsPanel {
+        let p = FlowsPanel(orchestrator: o, profiles: Self.profiles, defaults: ["plan": plan, "code": code, "review": review],
+                           maxRounds: 3, advertisedModels: { id in id == "codex" ? ["gpt-5-codex", "o3"] : ["opus-4.5", "sonnet-4.5"] })
+        p.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
+        p.layoutSubtreeIfNeeded()
+        return p
+    }
+
+    func testRailShowsEachStageState() {
+        let f = flow("CSV export", .stopped, code: .done, review: .pending,
+                     rounds: [FlowReviewRound(key: "k1", blocking: 2, advisory: 1, sentBack: true)], specVersions: 1)
+        let o = seed([f])
+        o.update(f.id) { fl in
+            fl.status = .reviewing
+            fl.update(.review) { $0.state = .running; $0.startedAt = Date() }
+        }
+        let p = panel(o)
+        p.select(f.id)
+        let labels = p.rail.labels
+        XCTAssertEqual(labels.count, 4)
+        XCTAssertTrue(labels[2].contains("Review"), labels[2])
+        XCTAssertTrue(labels[2].contains("2/3"), labels[2])
+        XCTAssertTrue(labels[1].contains("code-model"), labels[1])
+        XCTAssertTrue(labels[0].hasPrefix("●"), labels[0])
+        XCTAssertTrue(labels[2].hasPrefix("◐"), labels[2])
+        XCTAssertTrue(labels[3].hasPrefix("○"), labels[3])
+        XCTAssertTrue(p.headerButtonTitles.contains("Stop"))
+    }
+
+    func testSpecTabShowsApproveForPendingSpec() {
+        let f = flow("Dark mode", .needsUser(.specApproval), plan: .needsUser, specVersions: 2)
+        let p = panel(seed([f], specs: [f.id: "## Goal\nDark mode everywhere"]))
+        p.select(f.id)
+        p.showTab(0)
+        let titles = p.specView.buttonTitles
+        for t in ["Approve", "Edit…", "Ask for changes"] { XCTAssertTrue(titles.contains(t), "\(t) missing from \(titles)") }
+        XCTAssertTrue(p.specView.shownSpec.contains("Dark mode everywhere"))
+        XCTAssertEqual(p.specView.versionTitles.count, 2)
+    }
+
+    func testQuestionsFormHasOneFieldPerQuestion() {
+        let qs = [FlowQuestion(text: "Which formats?", guess: "CSV only"), FlowQuestion(text: "Where?", guess: "Reports page"),
+                  FlowQuestion(text: "Limit?", guess: "None")]
+        let f = flow("Export", .needsUser(.questions), plan: .needsUser, questions: qs)
+        let p = panel(seed([f]))
+        p.select(f.id)
+        XCTAssertEqual(p.specView.questionFields.count, 3)
+        XCTAssertEqual(p.specView.questionFields.map(\.placeholderString), ["CSV only", "Reports page", "None"])
+        XCTAssertTrue(p.specView.buttonTitles.contains("Use best guesses"))
+        XCTAssertTrue(p.specView.buttonTitles.contains("Send answers"))
+    }
+
+    func testAnsweringOpenQuestionsUnderTheSpecRequestsChanges() async {
+        let f = flow("Tenant filter", .needsUser(.specApproval), plan: .needsUser, specVersions: 1)
+        let spec = "## Goal\nFilter by tenant\n\n## Open questions\n- Should admins see all tenants?"
+        let p = panel(seed([f], specs: [f.id: spec]))
+        p.select(f.id)
+        guard let box = p.specView.openAnswersView else { return XCTFail("no answer box under the open questions") }
+        box.string = "Yes, admins see all."
+        p.specView.submitOpenAnswers()
+        let planner = f.stage(.plan)!.sessionID!
+        let deadline = Date().addingTimeInterval(2)
+        while host.sends.isEmpty, Date() < deadline { try? await Task.sleep(nanoseconds: 2_000_000) }
+        XCTAssertEqual(host.sends.first?.id, planner)
+        XCTAssertTrue(host.sends.first?.prompt.contains("Yes, admins see all.") ?? false)
+        XCTAssertEqual(orch.flows.first?.status, .planning)
+    }
+
+    func testNewFlowSheetHidesXalOutsideCode() {
+        let p = panel(seed([]))
+        let task = TaskRecord(key: "T-1", title: "Add CSV export", description: "Reports need CSV.")
+        p.showNewFlow(task: task)
+        guard let sheet = p.newFlowSheet else { return XCTFail("no sheet") }
+        XCTAssertFalse(sheet.profileIDs(for: .plan).contains("xal"))
+        XCTAssertFalse(sheet.profileIDs(for: .review).contains("xal"))
+        XCTAssertTrue(sheet.profileIDs(for: .code).contains("xal"))
+        XCTAssertEqual(sheet.titleText, "Add CSV export")
+        XCTAssertEqual(sheet.taskText, "Reports need CSV.")
+        XCTAssertEqual(sheet.modelChoices(for: .code), ["gpt-5-codex", "o3"])
+        XCTAssertEqual(sheet.modelText(for: .code), "code-model")
+        XCTAssertEqual(sheet.maxRounds, 3)
+    }
+
+    func testNeedsUserCount() {
+        let flows = [flow("a", .needsUser(.questions), plan: .needsUser), flow("b", .needsUser(.specApproval), plan: .needsUser),
+                     flow("c", .passed, code: .done, review: .done), flow("d", .stopped, plan: .interrupted)]
+        let o = seed(flows)
+        let p = panel(o)
+        XCTAssertEqual(p.needsUserCount, 2)
+        o.markFinished(flows[1].id, outcome: "discarded")
+        XCTAssertEqual(p.needsUserCount, 1)
+    }
+
+    func testListIsNewestFirstWithStatusLines() {
+        let older = flow("Older", .passed, code: .done, review: .done, ago: 3600)
+        let newer = flow("Newer", .needsUser(.specApproval), plan: .needsUser)
+        let p = panel(seed([older, newer]))
+        XCTAssertEqual(p.listedFlowIDs, [newer.id, older.id])
+        XCTAssertEqual(p.statusLines.first, "Needs your OK")
+        XCTAssertTrue(p.statusLines[1].hasPrefix("Passed · "), p.statusLines[1])
+    }
+
+    func testReviewTabShowsTheRoundsReviewAndSendBackAtTheLimit() throws {
+        let rounds = [FlowReviewRound(key: "flow|a|1", blocking: 1, advisory: 0, sentBack: true),
+                      FlowReviewRound(key: "flow|a|2", blocking: 1, advisory: 0, sentBack: false)]
+        let f = flow("Limit", .needsUser(.roundLimit), code: .done, review: .needsUser, rounds: rounds, specVersions: 1)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reviews-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let reviews = ReviewStore(directory: dir)
+        let finding = ReviewFinding(id: "x", file: "A.swift", line: 1, title: "Boom", comment: "c", rationale: "r",
+                                    nextAction: "n", severity: .high, category: .correctness, anchored: true)
+        try reviews.save(StoredReview(
+            key: "flow|a|2", provider: "flow", number: 0, headSHA: "h", baseSHA: "b", summary: ReviewSummary(), risk: 1,
+            riskRationale: "", findings: [finding], coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
+            stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
+            run: ReviewRunMetadata(runID: "r", profileID: "claude", profileName: "R", startedAt: Date(), completedAt: Date(),
+                                   batchCount: 1, contextMode: "x", inputCharacters: 1), ciStatus: nil))
+        let p = FlowsPanel(orchestrator: seed([f]), profiles: Self.profiles, defaults: [:], maxRounds: 3, reviews: reviews)
+        p.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
+        p.select(f.id)
+        XCTAssertEqual(p.reviewView.roundTitles, ["Round 2 · 1 blocking", "Round 1 · 1 blocking · sent back"])
+        XCTAssertTrue(p.reviewView.sendBackVisible)
+        XCTAssertFalse(p.reviewView.overview.isHidden, "the stored review of the latest round is shown")
+    }
+
+    func testDeleteRemovesTheFlow() async {
+        let f = flow("Gone", .stopped, plan: .interrupted)
+        let o = seed([f])
+        let p = panel(o)
+        await p.deleteFlow(f.id)
+        XCTAssertTrue(o.flows.isEmpty)
+        XCTAssertTrue(p.listedFlowIDs.isEmpty)
+    }
+}
