@@ -36,9 +36,7 @@ final class SettingsModel: ObservableObject {
 
     /// Launches the agent and runs ACP `initialize` (15 s timeout), then stops it. Returns nil on success, else the error.
     nonisolated static func checkProfile(_ p: AgentProfile) async -> String? {
-        // A scratch directory: the agent under test must not get the user's home as its working directory.
-        let scratch = NSTemporaryDirectory() + "idem-agent-check-\(UUID().uuidString)"
-        try? FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
+        let scratch = makeScratchDirectory()
         defer { try? FileManager.default.removeItem(atPath: scratch) }
         let client = ACPClient(profile: p, cwd: scratch)
         do {
@@ -49,6 +47,13 @@ final class SettingsModel: ObservableObject {
             client.stop()
             return (error as? JSONRPCError)?.message ?? error.localizedDescription
         }
+    }
+
+    /// A scratch directory for a throwaway agent session: the agent must not get the user's home as its working directory.
+    nonisolated static func makeScratchDirectory() -> String {
+        let path = NSTemporaryDirectory() + "idem-agent-check-\(UUID().uuidString)"
+        try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        return path
     }
 
     func binding(_ p: PluginID) -> Binding<Bool> {
@@ -340,9 +345,26 @@ struct AgentsSettingsView: View {
     }
 }
 
-/// Settings › Review: which agent runs AI reviews, and the guidelines sent with every review.
+/// Settings › Review: which agent and model run AI reviews, and the guidelines sent with every review.
 struct ReviewSettingsView: View {
     @ObservedObject var model: SettingsModel
+    @State private var models: [String] = []
+    @State private var loadingModels = false
+
+    private var reviewModel: Binding<String> {
+        Binding(get: { model.settings.reviewModel ?? "" },
+                set: { model.settings.reviewModel = $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
+    }
+
+    /// What the model picker offers: the advertised models, plus the configured one when the agent no longer advertises it.
+    private var offered: [String] {
+        let current = model.settings.reviewModel ?? ""
+        return models.contains(current) || current.isEmpty ? models : models + [current]
+    }
+
+    private var advertised: [String] {
+        model.settings.reviewAgentProfile.map { AgentModelCatalog.advertised(profileID: $0.id).map(\.value) } ?? []
+    }
 
     var body: some View {
         Form {
@@ -353,7 +375,21 @@ struct ReviewSettingsView: View {
                     Text("Default agent").tag("")
                     ForEach(model.settings.effectiveAgentProfiles) { Text($0.name).tag($0.id) }
                 }
-                Text("A review runs the agent once, read-only, in a temporary worktree of the request's head revision. Nothing is posted unless you post it.")
+                TextField("Default model", text: reviewModel, prompt: Text("Agent default"))
+                    .autocorrectionDisabled()
+                HStack(spacing: UI.Space.s) {
+                    Button(loadingModels ? "Loading Models…" : "Load Models from Agent") { loadModels() }
+                        .disabled(loadingModels)
+                    Text("Asks the review agent which models it offers.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if !offered.isEmpty {
+                    Picker("Model", selection: reviewModel) {
+                        Text("Agent default").tag("")
+                        ForEach(offered, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Text("A review runs the agent once, read-only, in a temporary worktree of the request's head revision. Nothing is posted unless you post it. The default model is preselected when a review starts; pick another one there to use it for that review only. A model the agent does not advertise is ignored.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Self-hosted GitLab") {
@@ -379,7 +415,19 @@ struct ReviewSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { _ = ReviewGuidelines.load() }
+        .onAppear { _ = ReviewGuidelines.load(); models = advertised }
+        .onChange(of: model.settings.reviewAgentProfileID) { _, _ in models = advertised }
+    }
+
+    private func loadModels() {
+        guard let profile = model.settings.reviewAgentProfile else { return }
+        loadingModels = true
+        Task {
+            let scratch = SettingsModel.makeScratchDirectory()
+            defer { try? FileManager.default.removeItem(atPath: scratch) }
+            models = await AgentModelCatalog.discover(profile: profile, cwd: scratch).map(\.value)
+            loadingModels = false
+        }
     }
 }
 
