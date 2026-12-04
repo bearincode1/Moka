@@ -1,4 +1,5 @@
 import AppKit
+import IDEmAgents
 import IDEmCore
 import IDEmGit
 import IDEmGitUI
@@ -376,7 +377,7 @@ import IDEmReview
     }
 
     private func wire() {
-        overview.onRun = { [weak self] in self?.runReview() }
+        overview.onRun = { [weak self] in self?.askRunReview() }
         overview.onCancel = { [weak self] in self?.cancelSelectedReview() }
         overview.onPost = { [weak self] in self?.postSelected() }
         overview.onStatus = { [weak self] id, status, comment in self?.setFindingStatus(id, status, comment: comment) }
@@ -922,14 +923,72 @@ import IDEmReview
 
     // MARK: Review
 
-    private var reviewProfile: AgentProfile? {
-        let profiles = settings.effectiveAgentProfiles
-        if let id = settings.reviewAgentProfileID, let p = profiles.first(where: { $0.id == id }) { return p }
-        if let p = profiles.first(where: { $0.id == settings.defaultAgentProfileID }) { return p }
-        return profiles.first
+    /// The first entry of the model picker: whatever model the agent itself uses.
+    static let agentDefaultModel = "Agent default"
+
+    /// What the picker offers for a profile: the agent's own default, then the models it advertised.
+    static func modelChoices(profileID: String) -> [String] {
+        [agentDefaultModel] + AgentModelCatalog.advertised(profileID: profileID).map(\.value)
     }
 
-    private func runReview() {
+    /// The model a picker entry stands for; nil is the agent's own default.
+    static func resolvedModel(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (t.isEmpty || t == agentDefaultModel) ? nil : t
+    }
+
+    private var reviewProfile: AgentProfile? { settings.reviewAgentProfile }
+
+    /// Asks which model the review should run with, then starts it. The configured default is preselected.
+    private func askRunReview() {
+        guard let sel = selected, let key = selectedKey, runningTasks[key] == nil else { return }
+        guard let profile = reviewProfile else {
+            showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
+            return
+        }
+        let combo = NSComboBox()
+        combo.completes = true
+        combo.font = RV.sans(UI.Font.body)
+        combo.placeholderString = Self.agentDefaultModel
+        combo.addItems(withObjectValues: Self.modelChoices(profileID: profile.id))
+        combo.stringValue = settings.reviewModel ?? ""
+        combo.translatesAutoresizingMaskIntoConstraints = false
+        combo.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        let row = NSStackView(views: [lineLabel("Model", font: RV.sans(UI.Font.base), color: RV.text), combo])
+        row.orientation = .horizontal
+        row.spacing = 8
+
+        let alert = NSAlert()
+        alert.messageText = "Run an AI review of #\(sel.number)?"
+        alert.informativeText = "\(profile.name) reviews \(sel.sourceBranch) → \(sel.targetBranch) read-only, in a temporary "
+            + "worktree of its head revision. Nothing is posted unless you post it."
+        alert.accessoryView = row
+        alert.addButton(withTitle: "Run Review")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = combo
+
+        // The agent's models are only known once one of its sessions has connected: ask it while the alert is up.
+        var discovery: Task<Void, Never>?
+        if AgentModelCatalog.advertised(profileID: profile.id).isEmpty {
+            let root = worktree
+            discovery = Task { @MainActor [weak combo] in
+                let choices = await AgentModelCatalog.discover(profile: profile, cwd: root)
+                guard !Task.isCancelled, let combo else { return }
+                let text = combo.stringValue
+                combo.addItems(withObjectValues: choices.map(\.value))
+                combo.stringValue = text
+            }
+        }
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            discovery?.cancel()
+            guard response == .alertFirstButtonReturn else { return }
+            self?.runReview(model: Self.resolvedModel(combo.stringValue))
+        }
+        if let w = window { alert.beginSheetModal(for: w, completionHandler: finish) } else { finish(alert.runModal()) }
+    }
+
+    /// Runs the review with `model`; nil leaves the choice to the agent. Ignored when the agent does not advertise it.
+    private func runReview(model: String?) {
         guard let be = backend, let sel = selected, let key = selectedKey else { return }
         guard let profile = reviewProfile else {
             showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
@@ -937,8 +996,8 @@ import IDEmReview
         }
         guard runningTasks[key] == nil else { return }
         let engine = ReviewEngine(backend: be, projectRoot: worktree, projectID: projectID, profile: profile,
-                                  store: store)
-        runningProgress[key] = "Starting the review…"
+                                  model: model, store: store)
+        runningProgress[key] = model.map { "Starting the review with \($0)…" } ?? "Starting the review…"
         runningTasks[key] = Task { [weak self] in
             guard let self else { return }
             do {
@@ -1143,8 +1202,8 @@ import IDEmReview
 
     // MARK: Automation
 
-    /// Harness: start a review of the selected request.
-    public func runReviewForAutomation() { runReview() }
+    /// Harness: start a review of the selected request with the configured default model.
+    public func runReviewForAutomation() { runReview(model: settings.reviewModel) }
 
     /// Harness: what the panel currently shows.
     public func automationState() -> String {

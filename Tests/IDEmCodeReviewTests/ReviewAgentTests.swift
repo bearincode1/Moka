@@ -17,11 +17,11 @@ final class ReviewAgentTests: XCTestCase {
         super.tearDown()
     }
 
-    private func agent(_ scenario: String, timeout: TimeInterval = 30) throws -> ACPReviewAgent {
+    private func agent(_ scenario: String, timeout: TimeInterval = 30, model: String? = nil) throws -> ACPReviewAgent {
         let path = try XCTUnwrap(Bundle.module.path(forResource: "fake_review_agent", ofType: "py", inDirectory: "Fixtures"))
         return ACPReviewAgent(profile: AgentProfile(id: "fake", name: "Fake", icon: "x", command: "/usr/bin/env",
                                                      args: ["python3", path, scenario]),
-                              timeout: timeout)
+                              timeout: timeout, model: model)
     }
 
     func testAdvertisesNoWritesAndReturnsTheReply() async throws {
@@ -45,6 +45,26 @@ final class ReviewAgentTests: XCTestCase {
         let text = try await session.ask("review this")
         XCTAssertTrue(text.hasPrefix("final: run --format jsonl --mode plan --model m1"), text)
         XCTAssertEqual(progress.text, "Read a.php")
+        let model = await session.model
+        XCTAssertEqual(model, "m1")
+    }
+
+    func testChosenModelIsSelectedWhenTheAgentAdvertisesIt() async throws {
+        let session = try await agent("models", model: "model-a").open(cwd: dir) { _ in }
+        defer { session.close() }
+        let text = try await session.ask("review this change")
+        XCTAssertTrue(text.contains("model model-a"), text)
+        let model = await session.model
+        XCTAssertEqual(model, "model-a")
+    }
+
+    func testUnknownModelKeepsTheAgentDefault() async throws {
+        let session = try await agent("models", model: "nope").open(cwd: dir) { _ in }
+        defer { session.close() }
+        let text = try await session.ask("review this change")
+        XCTAssertTrue(text.contains("model model-b"), text)
+        let model = await session.model
+        XCTAssertEqual(model, "model-b")
     }
 
     func testWritesAreRefused() async throws {

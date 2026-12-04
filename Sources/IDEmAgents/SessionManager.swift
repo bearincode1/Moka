@@ -229,15 +229,9 @@ public final class SessionManager {
         return error
     }
 
-    private static func advertisedModelsKey(_ profileID: String) -> String { "IDEm.advertisedModels.\(profileID)" }
-
     /// Models the profile's agent advertised the last time a session of it connected; empty when never seen.
     public func advertisedModels(profileID: String) -> [AgentConfigChoice] {
-        guard let rows = UserDefaults.standard.array(forKey: Self.advertisedModelsKey(profileID)) as? [[String: String]] else { return [] }
-        return rows.compactMap { r in
-            guard let v = r["value"] else { return nil }
-            return AgentConfigChoice(value: v, name: r["name"] ?? v, description: r["description"])
-        }
+        AgentModelCatalog.advertised(profileID: profileID)
     }
 
     private var modelLookups: [AgentProfile: Task<[AgentConfigChoice], Never>] = [:]
@@ -252,35 +246,13 @@ public final class SessionManager {
 
         let lookup = Task<[AgentConfigChoice], Never> { @MainActor in
             defer { modelLookups[profile] = nil }
-            let client = ACPClient(profile: profile, cwd: projectRoot)
-            client.readOnly = true
-            defer { client.stop() }
-            do {
-                try await client.start()
-                _ = try await raceTimeout(15, onTimeout: {
-                    JSONRPCError(code: -32001, message: "Agent did not respond to session/new within 15 s")
-                }) { try await client.newSession() }
-                guard !isShutDown, self.profile(profileID) == profile else { return [] }
-                cacheAdvertisedModels(profileID, client.configOptions)
-                let choices = advertisedModels(profileID: profileID)
-                if choices.isEmpty { profilesWithoutModels.insert(profile) }
-                return choices
-            } catch {
-                return []
-            }
+            let choices = await AgentModelCatalog.discover(profile: profile, cwd: projectRoot)
+            guard !isShutDown, self.profile(profileID) == profile else { return [] }
+            if choices.isEmpty { profilesWithoutModels.insert(profile) }
+            return choices
         }
         modelLookups[profile] = lookup
         return await lookup.value
-    }
-
-    private func cacheAdvertisedModels(_ profileID: String, _ options: [AgentConfigOption]) {
-        guard let opt = options.first(where: { $0.category.lowercased() == "model" }), !opt.options.isEmpty else { return }
-        let rows: [[String: String]] = opt.options.map {
-            var r = ["value": $0.value, "name": $0.name]
-            if let d = $0.description { r["description"] = d }
-            return r
-        }
-        UserDefaults.standard.set(rows, forKey: Self.advertisedModelsKey(profileID))
     }
 
     /// Switches the agent's mode; a no-op when not connected.
@@ -769,7 +741,7 @@ public final class SessionManager {
                 if rec.agentSessionID != nil { rt.summaryForNextPrompt = summary(id) }
                 mutate(id, save: true) { $0.agentSessionID = newID }
             }
-            cacheAdvertisedModels(profile.id, client.configOptions)
+            AgentModelCatalog.cache(profileID: profile.id, options: client.configOptions)
             if let wanted = rt.acpModel, rt.forceAcpModel || !(rec.agentSessionID != nil && client.supportsLoad),
                let opt = client.configOptions.first(where: { $0.category.lowercased() == "model" }),
                opt.options.contains(where: { $0.value == wanted }), opt.currentValue != wanted {

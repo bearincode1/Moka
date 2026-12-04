@@ -23,24 +23,30 @@ public struct XalReviewAgent: ReviewAgentRunner {
 final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
     private let profile: AgentProfile
     private let cwd: String
-    private let model: String?
+    private let requestedModel: String?
     private let timeout: TimeInterval
     private let onProgress: @Sendable (String) -> Void
     private let lock = NSLock()
     private var current: XalRunner?
+    private var reportedModel: String?
+
+    /// The model asked for, else the one Xal reported when its last run started.
+    var model: String? {
+        get async { lock.lock(); defer { lock.unlock() }; return requestedModel ?? reportedModel }
+    }
 
     init(profile: AgentProfile, cwd: String, model: String?, timeout: TimeInterval,
          onProgress: @escaping @Sendable (String) -> Void) {
         self.profile = profile
         self.cwd = cwd
-        self.model = model
+        self.requestedModel = model
         self.timeout = timeout
         self.onProgress = onProgress
     }
 
     func ask(_ prompt: String) async throws -> String {
         var args = profile.args + ["run", "--format", "jsonl", "--mode", "plan"]
-        if let model, !model.isEmpty { args += ["--model", model] }
+        if let requestedModel, !requestedModel.isEmpty { args += ["--model", requestedModel] }
         args.append(prompt)
         let runner = XalRunner(command: profile.command, arguments: args, cwd: cwd)
         lock.lock(); current = runner; lock.unlock()
@@ -50,6 +56,7 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
             try await withTaskCancellationHandler {
                 try await runner.run { line in
                     switch try? XalJSONLParser.parseLine(line) {
+                    case .sessionStarted(_, let model, _): self.noteModel(model)
                     case .assistantMessage(let text): replies.reset(); replies.append(text)
                     case .textDelta(let text): streamed.append(text)
                     case .toolStarted(_, _, let title, _) where !title.isEmpty: progress(title)
@@ -68,6 +75,10 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
             throw ReviewAgentError.emptyResponse(status == 0 ? stderr : "Xal exited with code \(status). \(stderr)")
         }
         return text
+    }
+
+    private func noteModel(_ model: String?) {
+        lock.lock(); reportedModel = model; lock.unlock()
     }
 
     func close() {

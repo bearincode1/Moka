@@ -6,6 +6,12 @@ import IDEmCore
 public protocol ReviewAgentSession: Sendable {
     func ask(_ prompt: String) async throws -> String
     func close()
+    /// The model the session runs with, when the agent reports one.
+    var model: String? { get async }
+}
+
+public extension ReviewAgentSession {
+    var model: String? { get async { nil } }
 }
 
 public protocol ReviewAgentRunner: Sendable {
@@ -105,6 +111,20 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
             throw ReviewAgentError.emptyResponse(detail)
         }
         return text
+    }
+
+    /// The model the agent ended up with: the model option it advertises, else the model it reports for the session.
+    var model: String? {
+        get async {
+            let client = self.client
+            return await MainActor.run {
+                if let option = client.configOptions.first(where: { $0.category.lowercased() == "model" }),
+                   !option.currentValue.isEmpty {
+                    return option.currentValue
+                }
+                return client.currentModel
+            }
+        }
     }
 
     func close() { client.stop() }

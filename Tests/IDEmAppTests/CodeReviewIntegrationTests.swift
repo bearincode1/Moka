@@ -81,4 +81,15 @@ final class CodeReviewIntegrationTests: XCTestCase {
         XCTAssertEqual(again.reviewAgentProfileID, "codex")
         XCTAssertTrue(again.effectiveAgentProfiles.contains { $0.id == "codex" })
     }
+
+    func testDefaultReviewModelSurvivesEncodingAndIsOptional() throws {
+        var s = AppSettings()
+        XCTAssertNil(s.reviewModel)
+        XCTAssertEqual(s.reviewAgentProfile?.id, s.defaultAgentProfileID)
+        s.reviewModel = "model-a"
+        let again = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(again.reviewModel, "model-a")
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"enabledPlugins": ["phpIntelligence"]}"#.utf8))
+        XCTAssertNil(old.reviewModel)
+    }
 }

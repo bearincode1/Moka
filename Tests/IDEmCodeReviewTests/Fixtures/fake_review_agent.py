@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Minimal ACP agent for code-review tests. Usage: fake_review_agent.py <scenario>
-Scenarios: review (returns a review object), write (tries to write a file first)."""
+Scenarios: review (returns a review object), write (tries to write a file first),
+models (advertises models and reports the one in use), silent (never answers the prompt)."""
 import json
 import os
 import sys
@@ -9,6 +10,7 @@ scenario = sys.argv[1] if len(sys.argv) > 1 else "review"
 cwd = os.getcwd()
 caps = {}
 next_id = 1000
+current_model = "model-b"
 
 REVIEW = {
     "schema_version": 1,
@@ -63,7 +65,16 @@ while True:
         respond(rid, {"protocolVersion": 1, "agentCapabilities": {"loadSession": False}, "authMethods": []})
     elif method == "session/new":
         cwd = (msg.get("params") or {}).get("cwd", cwd)
-        respond(rid, {"sessionId": "s1"})
+        result = {"sessionId": "s1"}
+        if scenario == "models":
+            result["configOptions"] = [
+                {"id": "model", "category": "model", "name": "Model", "currentValue": current_model,
+                 "options": [{"value": "model-a", "name": "Model A"}, {"value": "model-b", "name": "Model B"}]},
+            ]
+        respond(rid, result)
+    elif method == "session/set_config_option" and scenario == "models":
+        current_model = (msg.get("params") or {}).get("value", current_model)
+        respond(rid, {})
     elif method == "session/prompt":
         if scenario == "silent":
             continue
@@ -73,6 +84,8 @@ while True:
             chunk("write " + ("refused" if "error" in resp else "accepted"))
         else:
             chunk("caps " + json.dumps(caps.get("fs") or {}))
+        if scenario == "models":
+            chunk("model " + current_model)
         chunk(json.dumps(REVIEW))
         respond(rid, {"stopReason": "end_turn"})
     elif method == "session/cancel":
