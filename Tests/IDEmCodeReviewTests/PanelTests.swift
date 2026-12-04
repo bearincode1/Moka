@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 import IDEmCore
 import IDEmReview
 @testable import IDEmCodeReview
@@ -69,6 +70,16 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(CodeReviewPanel.commentsText([], worktree: "/repo").string.contains("no comments"))
     }
 
+    func testNumericScoreColorThresholds() {
+        let cases: [(Int?, NSColor)] = [
+            (0, RV.red), (49, RV.red), (50, RV.orange), (79, RV.orange),
+            (80, RV.green), (100, RV.green), (nil, RV.dim),
+        ]
+        for (score, expected) in cases {
+            XCTAssertTrue(RV.score(score) === expected, "Score \(String(describing: score))")
+        }
+    }
+
     func testSummarySectionsAndColours() {
         let review = StoredReview(
             key: "github|1", provider: "github", number: 1, headSHA: "abcdef1234", baseSHA: "base",
@@ -81,6 +92,22 @@ final class PanelTests: XCTestCase {
                                    completedAt: Date(), batchCount: 1, contextMode: "worktree_agent",
                                    inputCharacters: 10),
             ciStatus: "success")
+        let card = ReviewScorecard(monitors: [.init(kind: .risk, level: .high, reasons: ["Cross-tenant access"])],
+                                   readiness: .needsChanges, score: 88)
+        let overview = ReviewOverviewView(frame: .zero)
+        overview.update(review: review, scorecard: card, stale: false, busy: false, postable: 0)
+        func descendants(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(descendants)
+        }
+        let views = descendants(overview)
+        let ring = views.compactMap { $0 as? ScoreRingView }.first
+        XCTAssertEqual(ring?.score, 88)
+        XCTAssertTrue(ring?.color === RV.green)
+        let verdict = views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Needs changes" }
+        XCTAssertTrue(verdict?.textColor === RV.red)
+        let badge = CodeReviewPanel.scoreBadge(scorecard: card, running: false) as? TagView
+        XCTAssertTrue(badge?.color === RV.green)
+
         let sections = ReviewOverviewView.summarySections(review)
         XCTAssertEqual(sections.map(\.title), ["What changed · 1", "Risks · 1", "Test gaps · 1"])
         XCTAssertEqual(sections[1].items, ["cross-tenant"])

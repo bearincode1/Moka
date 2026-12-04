@@ -47,8 +47,9 @@ extension ProjectWindowController {
     func codeReviewSettingsChanged() {
         if !codeReviewEnabled {
             reviewPanel?.cancelReview()
+            if visibleTool(at: .left) == .review { hideDock(.left) }
+            if let current, isReviewWorktree(current.path) { leaveReviewWorktree() }
             reviewPanel?.closeReviewWorkspace()
-            if leftTool == .review, current != nil { showTool(.project) }
             reviewPanel = nil
             reviewReturnPath = nil
         }
@@ -58,19 +59,26 @@ extension ProjectWindowController {
 
     // MARK: Reviewing in the editor
 
+    func openReviewLinkedFile(_ path: String, line: Int) {
+        guard codeReviewEnabled, FileManager.default.fileExists(atPath: path) else { return }
+        dismissWorkspaceTool()
+        openFile(path, line: line)
+    }
+
     /// Opens a file of a request from the review worktree and marks the document so the gutter shows what the request
     /// changed against its merge base.
     func openReviewFile(_ rawPath: String, line: Int, baseSHA: String) {
         let path = canonicalPath(rawPath)
-        guard FileManager.default.fileExists(atPath: path) else { return }
+        guard codeReviewEnabled, FileManager.default.fileExists(atPath: path) else { return }
         let root = canonicalPath(reviewWorktreeRoot)
         if path.hasPrefix(root + "/") {
             let name = String(path.dropFirst(root.count + 1)).split(separator: "/").first.map(String.init)
             if let name, canonicalPath(root + "/" + name) != canonicalPath(current.path) {
-                if !isReviewWorktree(current.path) { reviewReturnPath = canonicalPath(current.path) }
+                if !isReviewWorktree(current.path) { reviewReturnPath = current.path }
                 switchToWorktree(path: root + "/" + name)
             }
         }
+        dismissWorkspaceTool()
         openFile(path, line: max(0, line - 1))
         guard let doc = current.document(for: path) else { return }
         doc.reviewBaseSHA = baseSHA

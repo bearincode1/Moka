@@ -70,7 +70,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var sessionInspector: SessionInspectorView?
     var agentReview: ReviewChangesView?
     var agentsPanel: AgentsPanel?
-    private var boardVisible: Bool { mainSplit.isHidden && taskManagerController?.panel.superview != nil }
+    private var workspaceTool: (tool: StatusBar.Tool, view: NSView)?
+    private var workspaceDockSizes: (left: CGFloat, right: CGFloat, bottom: CGFloat)?
     var taskManagerController: TaskManagerController?
     var jiraTaskProvider: (any TaskProvider)?
     var agentObserver: SessionManager.ObserverToken?
@@ -738,7 +739,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func visibleTool(at anchor: ToolAnchor) -> StatusBar.Tool? {
-        if boardVisible { return anchor == .left ? .taskManager : nil }
+        if let workspaceTool { return anchor == .left ? workspaceTool.tool : nil }
         switch anchor { case .left: return leftTool; case .right: return rightTool; case .bottom: return activeTool }
     }
 
@@ -832,7 +833,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             if reviewPanel == nil, let current, codeReviewEnabled {
                 let r = CodeReviewPanel(worktreePath: current.path, projectID: project.id.uuidString,
                                         settings: settings, storeDirectory: reviewStoreDirectory)
-                r.onOpenFile = { [weak self] p, l in self?.openFile(p, line: l) }
+                r.onOpenFile = { [weak self] p, l in self?.openReviewLinkedFile(p, line: l) }
                 r.onCheckoutInWorktree = { [weak self] branch, remoteRef in self?.checkoutReviewBranch(branch, remoteRef: remoteRef) }
                 r.onOpenReviewFile = { [weak self] path, line, base in self?.openReviewFile(path, line: line, baseSHA: base) }
                 r.onContextChanged = { [weak self] in
@@ -858,25 +859,31 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if tool == .review && !codeReviewEnabled { return }
         if tool == .taskManager && !taskManagerEnabled { return }
         if tool == .flows && flowOrchestrator == nil { return }
-        if tool == .taskManager, let container = mainSplit.superview {
-            if !boardVisible {
-                let board = view(for: tool)
-                board.translatesAutoresizingMaskIntoConstraints = false
-                container.addSubview(board)
+        if tool == .review || tool == .taskManager {
+            guard let container = mainSplit.superview, tool != .review || current != nil else { return }
+            if workspaceTool?.tool != tool {
+                if workspaceTool == nil {
+                    workspaceDockSizes = (leftDock.frame.width, rightDock.frame.width, bottomDock.frame.height)
+                }
+                workspaceTool?.view.removeFromSuperview()
+                let panel = view(for: tool)
+                panel.translatesAutoresizingMaskIntoConstraints = false
+                container.addSubview(panel)
                 NSLayoutConstraint.activate([
-                    board.leadingAnchor.constraint(equalTo: mainSplit.leadingAnchor),
-                    board.trailingAnchor.constraint(equalTo: mainSplit.trailingAnchor),
-                    board.topAnchor.constraint(equalTo: mainSplit.topAnchor),
-                    board.bottomAnchor.constraint(equalTo: mainSplit.bottomAnchor),
+                    panel.leadingAnchor.constraint(equalTo: mainSplit.leadingAnchor),
+                    panel.trailingAnchor.constraint(equalTo: mainSplit.trailingAnchor),
+                    panel.topAnchor.constraint(equalTo: mainSplit.topAnchor),
+                    panel.bottomAnchor.constraint(equalTo: mainSplit.bottomAnchor),
                 ])
+                workspaceTool = (tool, panel)
                 mainSplit.isHidden = true
-                window?.makeFirstResponder(board)
+                window?.makeFirstResponder(panel)
             }
             updateStripes()
-            Task { await taskManagerController?.refresh() }
+            if tool == .taskManager { Task { await taskManagerController?.refresh() } }
             return
         }
-        dismissTaskBoard()
+        dismissWorkspaceTool()
         let anchor = tool.anchor
         let d = dock(for: anchor)
         d.show(tool, view: view(for: tool))
@@ -905,16 +912,33 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if tool == .project { fileTree.focus() }
     }
 
-    private func dismissTaskBoard() {
-        guard boardVisible else { return }
-        taskManagerController?.panel.removeFromSuperview()
+    func dismissWorkspaceTool() {
+        guard let workspaceTool else { return }
+        workspaceTool.view.removeFromSuperview()
+        self.workspaceTool = nil
         mainSplit.isHidden = false
+        if let sizes = workspaceDockSizes {
+            mainSplit.superview?.layoutSubtreeIfNeeded()
+            if !leftDock.isHidden {
+                mainSplit.setPosition(sizes.left, ofDividerAt: 0)
+            }
+            if !rightDock.isHidden {
+                let position = mainSplit.bounds.width - sizes.right - mainSplit.dividerThickness
+                mainSplit.setPosition(position, ofDividerAt: leftDock.isHidden ? 0 : 1)
+            }
+            if !bottomDock.isHidden {
+                let position = rightSplit.bounds.height - sizes.bottom - rightSplit.dividerThickness
+                rightSplit.setPosition(position, ofDividerAt: 0)
+            }
+            workspaceDockSizes = nil
+        }
         updateStripes()
     }
 
     func hideDock(_ anchor: ToolAnchor) {
-        if boardVisible && anchor == .left {
-            dismissTaskBoard()
+        if workspaceTool != nil && anchor == .left {
+            dismissWorkspaceTool()
+            current?.activeDocument?.editor.focus()
             return
         }
         let d = dock(for: anchor)
@@ -954,7 +978,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func updateStripes() {
-        let active: Set<StatusBar.Tool> = boardVisible ? [.taskManager] : Set([leftTool, rightTool, activeTool].compactMap { $0 })
+        let active = Set(workspaceTool.map { [$0.tool] } ?? [leftTool, rightTool, activeTool].compactMap { $0 })
         leftStripe.setActive(active)
         rightStripe.setActive(active)
     }
