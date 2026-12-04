@@ -237,6 +237,39 @@ public final class SessionManager {
         }
     }
 
+    private var modelLookups: [AgentProfile: Task<[AgentConfigChoice], Never>] = [:]
+    private var profilesWithoutModels: Set<AgentProfile> = []
+
+    /// Uses an ACP session with no prompt, transcript or worktree to obtain the profile's advertised model IDs.
+    public func discoverModels(profileID: String) async -> [AgentConfigChoice] {
+        let cached = advertisedModels(profileID: profileID)
+        guard cached.isEmpty, !isShutDown, let profile = profile(profileID),
+              profile.runner != .xalHeadless, !profilesWithoutModels.contains(profile) else { return cached }
+        if let lookup = modelLookups[profile] { return await lookup.value }
+
+        let lookup = Task<[AgentConfigChoice], Never> { @MainActor in
+            defer { modelLookups[profile] = nil }
+            let client = ACPClient(profile: profile, cwd: projectRoot)
+            client.readOnly = true
+            defer { client.stop() }
+            do {
+                try await client.start()
+                _ = try await raceTimeout(15, onTimeout: {
+                    JSONRPCError(code: -32001, message: "Agent did not respond to session/new within 15 s")
+                }) { try await client.newSession() }
+                guard !isShutDown, self.profile(profileID) == profile else { return [] }
+                cacheAdvertisedModels(profileID, client.configOptions)
+                let choices = advertisedModels(profileID: profileID)
+                if choices.isEmpty { profilesWithoutModels.insert(profile) }
+                return choices
+            } catch {
+                return []
+            }
+        }
+        modelLookups[profile] = lookup
+        return await lookup.value
+    }
+
     private func cacheAdvertisedModels(_ profileID: String, _ options: [AgentConfigOption]) {
         guard let opt = options.first(where: { $0.category.lowercased() == "model" }), !opt.options.isEmpty else { return }
         let rows: [[String: String]] = opt.options.map {

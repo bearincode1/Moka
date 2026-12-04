@@ -82,6 +82,30 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: (m.sessions.first?.worktreePath ?? "") + "/approved.txt"))
     }
 
+    func testDiscoverModelsBeforeStartingAnySession() async throws {
+        var config = try profile("config")
+        config.id = UUID().uuidString
+        var basic = try profile("basic")
+        basic.id = UUID().uuidString
+        let key = "IDEm.advertisedModels.\(config.id)"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
+                               settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [config, basic])
+        managers.append(m)
+
+        XCTAssertTrue(m.advertisedModels(profileID: config.id).isEmpty)
+        let profileID = config.id
+        async let plan = m.discoverModels(profileID: profileID)
+        async let code = m.discoverModels(profileID: profileID)
+        async let review = m.discoverModels(profileID: profileID)
+        let choices = await [plan, code, review]
+        XCTAssertEqual(choices.map { $0.map(\.value) }, Array(repeating: ["model-a", "model-b"], count: 3))
+        XCTAssertEqual(m.advertisedModels(profileID: profileID).map(\.value), ["model-a", "model-b"])
+        let withoutModels = await m.discoverModels(profileID: basic.id)
+        XCTAssertTrue(withoutModels.isEmpty)
+        XCTAssertTrue(m.sessions.isEmpty)
+    }
+
     func testModelIsAppliedBeforeTheFirstPrompt() async throws {
         let m = try manager("config")
         let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake", acpModel: "model-a")

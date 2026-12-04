@@ -197,6 +197,9 @@ extension ProjectWindowController {
                                advertisedModels: { [weak manager] profileID in
                                    manager?.advertisedModels(profileID: profileID).map(\.value) ?? []
                                },
+                               discoverModels: { [weak manager] profileID in
+                                   await manager?.discoverModels(profileID: profileID).map(\.value) ?? []
+                               },
                                reviews: flowReviews,
                                isDirty: { await workspace.isDirty() })
         panel.onOpenSession = { [weak self] id in self?.focusAgentSession(id) }

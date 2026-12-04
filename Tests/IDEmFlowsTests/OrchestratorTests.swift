@@ -427,6 +427,34 @@ final class OrchestratorTests: XCTestCase {
                        [FlowReviewRound(key: "flow|\(id2.uuidString)|1", blocking: 0, advisory: 2, sentBack: false)])
     }
 
+    func testFixAdvisoryFindingsAfterRelaunch() async throws {
+        let kept = low("Keep this")
+        var rejected = low("Dismiss this")
+        rejected.status = .rejected
+        reviewer.results = [.success([kept, rejected]), .success([])]
+        let id = try await create(maxRounds: 1)
+        await reachCoding(id)
+        finishCoderTurn(id)
+        await waitUntil("passed") { flow(id).status == .passed }
+        orch.suspend()
+        orch = makeOrchestrator()
+        let key = try XCTUnwrap(flow(id).stage(.review)?.rounds.last?.key)
+        orch.fixReviewFindings(id, roundKey: key, findings: [rejected])
+        orch.fixReviewFindings(id, roundKey: "historical", findings: [kept])
+        XCTAssertEqual(flow(id).status, .passed)
+        orch.fixReviewFindings(id, roundKey: key, findings: [kept, rejected])
+        orch.fixReviewFindings(id, roundKey: key, findings: [kept])
+        await waitUntil("fix prompt") { host.sends.count == 1 }
+        XCTAssertEqual(host.sends.first?.id, host.coder)
+        XCTAssertTrue(host.sends.first?.prompt.contains("Keep this") == true)
+        XCTAssertFalse(host.sends.first?.prompt.contains("Dismiss this") == true)
+        XCTAssertEqual(flow(id).stage(.review)?.rounds.last?.sentBack, true)
+        finishCoderTurn(id)
+        await waitUntil("passed again") { flow(id).status == .passed }
+        XCTAssertEqual(flow(id).stage(.review)?.rounds.count, 2)
+        XCTAssertEqual(host.sends.count, 1)
+    }
+
     func testRoundLimitNeedsUser() async throws {
         reviewer.fallback = [high()]
         let id = try await create(maxRounds: 2)
