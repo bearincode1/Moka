@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 @testable import IDEmApp
+import IDEmAgents
 import IDEmCore
 
 @MainActor
@@ -20,5 +21,64 @@ final class ProjectWindowTests: XCTestCase {
         let controller = ProjectWindowController(project: record)
         XCTAssertNotNil(controller.window)
         controller.close()
+    }
+
+    /// The conversation pane, the session review and the task board are created on demand and the review banner is
+    /// shown on demand, so they must take the island radius like the fixed islands and the details sidebar do.
+    func testOnDemandPanelsGetTheIslandRadius() throws {
+        let root = NSTemporaryDirectory() + "idem-window-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        let record = ProjectRecord(name: "scratch", rootPath: root)
+        let registry = ThemeRegistry.shared
+        let savedThemes = registry.userThemes
+        defer {
+            registry.userThemes = savedThemes
+            try? FileManager.default.removeItem(atPath: root)
+            let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
+            for suffix in [".json", "-agents", "-tasks"] {
+                try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
+            }
+        }
+        let controller = ProjectWindowController(project: record)
+        defer { controller.close() }
+
+        // Islands on: shadow the active theme of this window's appearance with one that has rounded surfaces.
+        let dark = try XCTUnwrap(controller.window).effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        var style = ThemeStyle()
+        style.islands = true
+        style.cornerRadius = 8
+        registry.userThemes = [Theme(id: registry.resolvedTheme(dark: dark).id, name: "Islands", isDark: dark, style: style)]
+        let resolved = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
+        try XCTSkipUnless(resolved.islands, "islands are switched off in Settings")
+        let radius = CGFloat(resolved.cornerRadius)
+        XCTAssertEqual(controller.leftDock.cornerRadius, radius, "the fixed islands are rounded")
+
+        // The banner above the editor is a surface of its own: rounded, and one gap above the editor while it shows.
+        XCTAssertEqual(controller.reviewBanner.cornerRadius, radius)
+        XCTAssertFalse(controller.reviewBanner.bottomBorder)
+        XCTAssertEqual(controller.reviewBannerGap.constant, 0, "no gap while the banner is hidden")
+        controller.reviewBanner.isHidden = false
+        controller.applyIslands()
+        XCTAssertEqual(controller.reviewBannerGap.constant, CGFloat(resolved.gap))
+        controller.reviewBanner.isHidden = true
+        controller.applyIslands()
+
+        // The task board takes the place of the whole split and is styled as it is created.
+        try XCTSkipUnless(controller.taskManagerEnabled, "the task manager plugin is switched off in Settings")
+        controller.showTool(.taskManager)
+        XCTAssertEqual(try XCTUnwrap(controller.taskManagerController?.panel).cornerRadius, radius)
+
+        // The conversation pane is styled as the panel is created, not only on the next theme change.
+        try XCTSkipUnless(controller.agentsEnabled, "the agents plugin is switched off in Settings")
+        let panel = try XCTUnwrap(controller.makeAgentsPanel())
+        let pane = try XCTUnwrap(panel.detailPane as? ThemedView)
+        XCTAssertEqual(pane.cornerRadius, radius)
+
+        // The review opens beside the conversation and is created on demand too.
+        let manager = try XCTUnwrap(controller.agentManager)
+        let review = ReviewChangesView(manager: manager, sessionID: UUID(), settings: controller.settings)
+        controller.agentReview = review
+        controller.applyIslands()
+        XCTAssertEqual(review.cornerRadius, radius)
     }
 }

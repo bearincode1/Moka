@@ -218,6 +218,7 @@ extension ProjectWindowController {
             return SessionTranscriptPane(manager: manager, sessionID: id)
         }
         flowsPanel = panel
+        applyIslands()   // the panel is styled as it is created, not on the next theme change
         return panel
     }
 

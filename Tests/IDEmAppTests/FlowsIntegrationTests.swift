@@ -187,6 +187,36 @@ final class FlowsIntegrationTests: XCTestCase {
         XCTAssertTrue(c.current.activeDocument === original)
     }
 
+    func testFlowsWorkspacePanelsGetTheIslandRadius() throws {
+        let c = controller()
+        let registry = ThemeRegistry.shared
+        let savedThemes = registry.userThemes
+        defer { registry.userThemes = savedThemes }
+        // Islands on: shadow the active theme of this window's appearance with one that has rounded surfaces.
+        let dark = try XCTUnwrap(c.window).effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        var style = ThemeStyle()
+        style.islands = true
+        style.cornerRadius = 8
+        registry.userThemes = [Theme(id: registry.resolvedTheme(dark: dark).id, name: "Islands", isDark: dark, style: style)]
+        let resolved = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
+        try XCTSkipUnless(resolved.islands, "islands are switched off in Settings")
+        let radius = CGFloat(resolved.cornerRadius)
+
+        c.switchToWorktree(path: root)
+        c.installFlows(try orchestrator([passedFlow(coder: UUID())]), host: nil)
+        c.showTool(.flows)
+        let panel = try XCTUnwrap(c.flowsPanel)
+        XCTAssertEqual(panel.cornerRadius, radius, "the panel is styled as it is created, not on the next theme change")
+        let split = try XCTUnwrap(panel.superview as? NSSplitView)
+        XCTAssertEqual(split.dividerThickness, CGFloat(resolved.gap), "the flow editor is an island of its own")
+
+        let spec = URL(fileURLWithPath: root).appendingPathComponent("spec.md")
+        try "content".write(to: spec, atomically: true, encoding: .utf8)
+        panel.onEditSpec?(spec)
+        let editor = try XCTUnwrap(split.arrangedSubviews.last?.subviews.compactMap { $0 as? EditorArea }.first)
+        XCTAssertEqual(editor.cornerRadius, radius)
+    }
+
     func testStartFlowFromTaskPrefillsTheSheet() throws {
         // The Task Manager offers Start Flow only while flows are available.
         let board = TaskManagerPanel(frame: NSRect(x: 0, y: 0, width: 900, height: 500))

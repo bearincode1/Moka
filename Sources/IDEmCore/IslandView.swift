@@ -15,6 +15,8 @@ public final class IslandLayout {
     private var originalConstants: [CGFloat]
     private var originalBorders: [ObjectIdentifier: [Bool]] = [:]
     public private(set) var isOn = false
+    /// The gap between the islands while they are on (0 otherwise).
+    public private(set) var gap: CGFloat = 0
 
     /// - Parameters:
     ///   - backdrop: the window's content view; filled with the backdrop colour when islands are on.
@@ -42,10 +44,11 @@ public final class IslandLayout {
     public func apply(_ style: ThemeStyle, theme: Theme) {
         guard style.islands else { restore(); return }
         isOn = true
+        gap = CGFloat(style.gap)
         let chromeTheme = theme.chromeTheme
         let backdropColor = style.windowBackground.flatMap(ThemeColor.parse) ?? chromeTheme.panel
         let tool = Self.toolColor(editor: chromeTheme.editor, dark: theme.isDark, distinct: style.distinctToolWindowBackground)
-        let gap = CGFloat(style.gap), radius = CGFloat(style.cornerRadius)
+        let radius = CGFloat(style.cornerRadius)
         backdrop.fill = { _ in backdropColor }
         for v in chrome {
             v.fill = { _ in backdropColor }
@@ -59,6 +62,7 @@ public final class IslandLayout {
 
     private func restore() {
         isOn = false
+        gap = 0
         for v in [backdrop] + chrome + toolIslands + editorIslands { v.fill = originalFills[ObjectIdentifier(v)]! }
         for v in toolIslands + editorIslands { v.cornerRadius = 0 }
         for v in chrome {
