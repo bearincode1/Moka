@@ -270,6 +270,18 @@ public final class FlowOrchestrator {
     /// The running review's progress ("Analyzing batch 2 of 4"); nil when no review runs.
     public func reviewProgress(_ id: UUID) -> String? { reviewProgress[id] }
 
+    /// The files the flow's coder changed against the base commit; empty before the coder has a worktree.
+    public func changedFiles(_ id: UUID) async -> [FlowChangedFile] {
+        guard let flow = flow(id), let sid = flow.stage(.code)?.sessionID, let wt = sessions.worktreePath(sid) else { return [] }
+        return await workspace.changedFiles(base: flow.baseCommit, worktree: wt)
+    }
+
+    /// A changed file's text at the base commit and in the coder's worktree.
+    public func fileVersions(_ id: UUID, path: String) async -> (old: String, new: String)? {
+        guard let flow = flow(id), let sid = flow.stage(.code)?.sessionID, let wt = sessions.worktreePath(sid) else { return nil }
+        return await workspace.fileVersions(base: flow.baseCommit, worktree: wt, path: path)
+    }
+
     /// The latest spec version as saved on disk.
     public func spec(_ id: UUID) -> String? {
         guard let flow = flow(id), flow.specVersions > 0 else { return nil }

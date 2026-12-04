@@ -16,6 +16,10 @@ import IDEmTasks
     public var onDefaultsChange: (([String: FlowStageChoice]) -> Void)?
     /// Any flow changed (for the tool stripe badge).
     public var onFlowsChange: (() -> Void)?
+    /// The round limit the user set in New Flow, to keep as the project default.
+    public var onMaxRoundsChange: ((Int) -> Void)?
+    /// Open a file the coder changed (path relative to the coder's worktree) at a line, from the Code tab.
+    public var onOpenChangedFile: ((_ coderSession: UUID, _ path: String, _ line: Int) -> Void)?
     /// Open a review finding's file and line (path relative to the coder's worktree).
     public var onOpenFinding: ((ReviewFinding) -> Void)?
     /// Builds the live transcript of a session for the Code tab (the app supplies `SessionTranscriptPane`).
@@ -40,6 +44,9 @@ import IDEmTasks
     private let notice = NSStackView()
     private let noticeLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.orange)
     private let noticeButton = FlatButton(title: "Open Session", style: .secondary, size: .small, target: nil, action: nil)
+    private let askButton = FlatButton(title: "Ask the Coder…", style: .secondary, size: .small, target: nil, action: nil)
+    /// Asks the user what to tell the coder; nil when cancelled. Tests replace it.
+    var promptForCoderMessage: (@escaping (String?) -> Void) -> Void = { _ in }
     private let tabs = FlatTabBar(titles: ["Spec", "Code", "Review", "Activity"])
     let specView = FlowSpecView()
     let codeView = FlowCodeView()
@@ -115,6 +122,8 @@ import IDEmTasks
     var listedFlowIDs: [UUID] { list.rows.map(\.flowID) }
     var statusLines: [String] { list.rows.map(\.statusText) }
     var headerButtonTitles: [String] { actionButtons.filter { !$0.isHidden }.map(\.title) }
+    var noticeButtonTitles: [String] { notice.isHidden ? [] : [noticeButton, askButton].filter { !$0.isHidden }.map(\.title) }
+    func tapAskCoder() { askCoderTapped() }
 
     func showTab(_ i: Int) {
         tab = i
@@ -156,6 +165,10 @@ import IDEmTasks
         for (k, c) in r.choices { d[k.rawValue] = c }
         defaults = d
         onDefaultsChange?(d)
+        if r.maxRounds != maxRounds {
+            maxRounds = r.maxRounds
+            onMaxRoundsChange?(r.maxRounds)
+        }
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -205,7 +218,8 @@ import IDEmTasks
         titleRow.spacing = 6
         titleRow.setCustomSpacing(10, after: actionButtons.last!)
         noticeButton.target = self; noticeButton.action = #selector(noticeTapped)
-        notice.setViews([noticeLabel, noticeButton], in: .leading)
+        askButton.target = self; askButton.action = #selector(askCoderTapped)
+        notice.setViews([noticeLabel, noticeButton, askButton], in: .leading)
         notice.orientation = .horizontal
         notice.alignment = .centerY
         notice.spacing = 10
@@ -237,6 +251,11 @@ import IDEmTasks
             self.onEditSpec?(self.orchestrator.store.specURL(flow: id, version: version))
         }
         codeView.onOpenSession = { [weak self] id in self?.onOpenSession?(id) }
+        codeView.onOpenFile = { [weak self] path, line in
+            guard let self, let coder = self.selected?.stage(.code)?.sessionID else { return }
+            self.onOpenChangedFile?(self.orchestrator.currentSession(coder), path, line)
+        }
+        promptForCoderMessage = { [weak self] done in self?.askCoderAlert(done) }
         reviewView.onSendBack = { [weak self] in self?.sendBackAgain() }
         reviewView.onOpenFinding = { [weak self] f in self?.onOpenFinding?(f) }
         reviewView.onStatus = { [weak self] key, id, status in
@@ -306,7 +325,7 @@ import IDEmTasks
         if f.pauseBetweenStages { meta += " · pauses between stages" }
         if let origin = f.taskOrigin { meta += " · \(origin.source == .jira ? "Jira" : "Task") \(origin.key)" }
         metaLabel.stringValue = meta
-        rail.update(flow: f, profiles: profiles)
+        rail.update(flow: f, profiles: profiles, reportedModel: reportedModel)
 
         let running = FlowFormat.isRunning(f)
         let coder = f.stage(.code)?.sessionID
@@ -333,7 +352,7 @@ import IDEmTasks
             railTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, let f = self.selected, FlowFormat.isRunning(f) else { self?.updateRailTimer(); return }
-                    self.rail.update(flow: f, profiles: self.profiles)
+                    self.rail.update(flow: f, profiles: self.profiles, reportedModel: self.reportedModel)
                 }
             }
         } else if !needed, let t = railTimer {
@@ -368,12 +387,12 @@ import IDEmTasks
         switch f.status {
         case .needsUser(.agentWaiting):
             let stage = f.stages.first { $0.state == .running && $0.sessionID != nil }
-            noticeSession = stage?.sessionID
+            noticeSession = stage?.sessionID.map(orchestrator.currentSession)
             text = "▲  The \(stage?.kind.agentName ?? "agent") is asking for permission or input."
         case .needsUser(.roundLimit):
             text = "▲  Review still finds blocking problems after \(f.maxRounds) round\(f.maxRounds == 1 ? "" : "s"). Send it back again, fix it by hand, or finish."
         case .needsUser(.nothingToReview):
-            text = "▲  The coder changed no files, so there is nothing to review. Resume reviews again."
+            text = "▲  The coder changed no files, so there is nothing to review. Ask the coder to make the change, or Resume to review again."
         case .failed(let message):
             text = "✗  \(message)"; color = RV.red
         case .stopped:
@@ -384,6 +403,7 @@ import IDEmTasks
         noticeLabel.stringValue = text ?? ""
         noticeLabel.textColor = color
         noticeButton.isHidden = noticeSession == nil
+        askButton.isHidden = f.status != .needsUser(.nothingToReview)
     }
 
     private func showTabContent() {
@@ -392,8 +412,14 @@ import IDEmTasks
         let f = selected
         switch tab {
         case 0: specView.update(flow: f) { [weak self] v in f.flatMap { self?.orchestrator.store.spec(flow: $0.id, version: v) } }
-        case 1: codeView.update(flow: f, profiles: profiles)
-        case 2: reviewView.update(flow: f, review: { [reviews] key in reviews?.review(key: key) })
+        case 1:
+            let o = orchestrator
+            codeView.update(flow: f, profiles: profiles, sources: FlowCodeSources(
+                currentSession: { o.currentSession($0) }, currentModel: { o.currentModel($0) },
+                changedFiles: { await o.changedFiles($0) }, fileVersions: { await o.fileVersions($0, path: $1) }))
+        case 2:
+            reviewView.update(flow: f, review: { [reviews] key in reviews?.review(key: key) },
+                              progress: f.flatMap { orchestrator.reviewProgress($0.id) })
         default: activityView.update(events: f?.events ?? [])
         }
     }
@@ -410,12 +436,42 @@ import IDEmTasks
     @objc private func noticeTapped() { if let sid = noticeSession { onOpenSession?(sid) } }
     @objc private func deleteTapped() { if let id = selectedID { confirmDelete(id) } }
 
+    @objc private func askCoderTapped() {
+        guard let id = selectedID else { return }
+        promptForCoderMessage { [weak self] text in
+            guard let self, let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            self.orchestrator.askCoder(id, message: text)
+        }
+    }
+
+    private func askCoderAlert(_ done: @escaping (String?) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = "Ask the coder"
+        alert.informativeText = "The coder gets your message in its session; the review runs again when it finishes."
+        let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 90))
+        field.font = RV.sans(UI.Font.base)
+        field.isRichText = false
+        let scroll = NSScrollView(frame: field.frame)
+        scroll.documentView = field
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "Send")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        let go: (NSApplication.ModalResponse) -> Void = { r in done(r == .alertFirstButtonReturn ? field.string : nil) }
+        if let window { alert.beginSheetModal(for: window, completionHandler: go) } else { go(alert.runModal()) }
+    }
+
+    /// The model the stage's session reports, once it has one.
+    private func reportedModel(_ s: FlowStage) -> String? { s.sessionID.flatMap(orchestrator.currentModel) }
+
     private func menu(for id: UUID) -> NSMenu? {
         guard let f = flow(id) else { return nil }
         let menu = NSMenu()
         if let coder = f.stage(.code)?.sessionID {
             let open = NSMenuItem(title: "Open Coder Session in Agents", action: #selector(openCoderFromMenu(_:)), keyEquivalent: "")
-            open.target = self; open.representedObject = coder
+            open.target = self; open.representedObject = orchestrator.currentSession(coder)
             menu.addItem(open)
             menu.addItem(.separator())
         }

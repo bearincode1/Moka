@@ -4,13 +4,13 @@ import IDEmGitUI
 
 /// The Changes tab: the request's files on the left (status, +/−, the findings each one has), and the selected file as
 /// a highlighted diff on the right, with that file's findings under it. Double-clicking a file opens it in the editor.
-@MainActor final class ReviewChangesListView: NSView {
-    var onOpenFile: ((_ relativePath: String, _ line: Int) -> Void)?
+@MainActor public final class ReviewChangesListView: NSView {
+    public var onOpenFile: ((_ relativePath: String, _ line: Int) -> Void)?
     var onStatus: ((String, FindingStatus, String?) -> Void)?
     var onEditFinding: ((ReviewFinding) -> Void)?
     /// Loads both versions of a file (merge base, head) for the diff. Nil when they cannot be read.
-    var loadContents: ((ReviewDiffFile) async -> (old: String, new: String)?)?
-    var settings = AppSettings()
+    public var loadContents: ((ReviewDiffFile) async -> (old: String, new: String)?)?
+    public var settings = AppSettings()
 
     private let split = ThemedSplitView()
     private let fileStack = NSStackView()
@@ -34,11 +34,11 @@ import IDEmGitUI
     private var loadToken = 0
     private var expanded: Set<String> = []
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         build()
     }
-    required init?(coder: NSCoder) { fatalError() }
+    public required init?(coder: NSCoder) { fatalError() }
 
     private func build() {
         // Left: the files.
@@ -158,7 +158,7 @@ import IDEmGitUI
 
     // MARK: State
 
-    func update(diff: ReviewDiff?, findings: [ReviewFinding], message: String?) {
+    public func update(diff: ReviewDiff?, findings: [ReviewFinding], message: String?) {
         let previous = selectedIndex.flatMap { $0 < files.count ? files[$0].path : nil }
         let sameFiles = files.map(\.path) == (diff?.files ?? []).map(\.path)
         files = diff?.files ?? []
@@ -189,7 +189,7 @@ import IDEmGitUI
         }
     }
 
-    var fileCount: Int { files.count }
+    public var fileCount: Int { files.count }
     var findingCount: Int { findings.count }
     var fileRowCount: Int { rows.count }
     var shownFindingCount: Int { findingsBox.arrangedSubviews.compactMap { $0 as? FindingBlockView }.count }

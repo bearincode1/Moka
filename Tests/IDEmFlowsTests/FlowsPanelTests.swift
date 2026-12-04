@@ -11,6 +11,7 @@ final class FlowsPanelTests: XCTestCase {
     private var store: FlowStore!
     private var host: FakeSessionHost!
     private var orch: FlowOrchestrator!
+    private var workspace = FakeWorkspace()
 
     static let profiles: [AgentProfile] = AgentProfile.builtIns.filter { ["claude", "codex", "xal"].contains($0.id) }
     private let plan = FlowStageChoice(profileID: "claude", model: "plan-model")
@@ -44,7 +45,7 @@ final class FlowsPanelTests: XCTestCase {
             let n = flows.first { $0.id == id }?.specVersions ?? 1
             for v in 1...max(1, n) { try? store.writeSpec(v == n ? s : "## Goal\nOlder v\(v)", flow: id, version: v) }
         }
-        orch = FlowOrchestrator(store: store, sessions: host, reviewer: FakeReviewer(), workspace: FakeWorkspace())
+        orch = FlowOrchestrator(store: store, sessions: host, reviewer: FakeReviewer(), workspace: workspace)
         return orch
     }
 
@@ -255,6 +256,101 @@ final class FlowsPanelTests: XCTestCase {
         await p.deleteFlow(f.id)
         XCTAssertTrue(o.flows.isEmpty)
         XCTAssertTrue(p.listedFlowIDs.isEmpty)
+    }
+
+    func testCodeTabFollowsTheCurrentSessionAndShowsItsModel() {
+        let f = flow("Xal fix", .coding, code: .running, specVersions: 1)
+        let coder = f.stage(.code)!.sessionID!
+        let round2 = UUID()
+        host.aliases[coder] = round2
+        host.models[round2] = "xal-large"
+        let p = panel(seed([f]))
+        var shown: [UUID] = []
+        p.makeSessionView = { id in shown.append(id); return NSView() }
+        var opened: UUID?
+        p.onOpenSession = { opened = $0 }
+        p.select(f.id)
+        p.showTab(1)
+        XCTAssertEqual(p.codeView.currentSessionID, round2)
+        XCTAssertEqual(shown.last, round2)
+        XCTAssertTrue(p.rail.labels[1].contains("xal-large"), p.rail.labels[1])
+        p.codeView.onOpenSession?(round2)
+        XCTAssertEqual(opened, round2)
+    }
+
+    func testCodeTabListsTheChangedFiles() async throws {
+        workspace.changes = [FlowChangedFile(status: "M", path: "Sources/A.swift", additions: 3, deletions: 1),
+                             FlowChangedFile(status: "A", path: "B.swift", additions: 9, deletions: 0)]
+        let f = flow("Changes", .reviewing, code: .done, review: .running, specVersions: 1)
+        let p = panel(seed([f]))
+        p.select(f.id)
+        p.showTab(1)
+        p.codeView.showMode(.changes)
+        try await waitFor { p.codeView.changedFiles.count == 2 }
+        XCTAssertEqual(p.codeView.changesView.fileCount, 2)
+        XCTAssertFalse(p.codeView.changesView.isHidden)
+    }
+
+    func testReviewTabShowsTheRunningReviewsProgress() {
+        let f = flow("Progress", .reviewing, code: .done, review: .running, specVersions: 1)
+        let o = seed([f])
+        o.update(f.id) { fl in fl.status = .reviewing; fl.update(.review) { $0.state = .running } }
+        o.reviewProgress[f.id] = "Analyzing batch 2 of 4"
+        let p = panel(o)
+        p.select(f.id)
+        p.showTab(2)
+        XCTAssertEqual(p.reviewView.captionText, "◐ round 1 running · Analyzing batch 2 of 4")
+    }
+
+    func testApprovingAReplyThatIsNotASpecAsksFirst() async throws {
+        let f = flow("No spec", .needsUser(.specApproval), plan: .needsUser, specVersions: 1)
+        let p = panel(seed([f], specs: [f.id: "I wrote the spec to docs/spec.md."]))
+        p.select(f.id)
+        p.showTab(0)
+        XCTAssertTrue(p.specView.showsUnlikelySpecWarning)
+        var asked = 0
+        var answer = false
+        p.specView.confirmUnlikelySpec = { done in asked += 1; done(answer) }
+        p.specView.tapApprove()
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(orch.flows.first?.status, .needsUser(.specApproval), "cancelled: not approved")
+        answer = true
+        p.specView.tapApprove()
+        try await waitFor { self.orch.flows.first?.status == .coding }
+    }
+
+    func testARealSpecIsApprovedWithoutAsking() {
+        let f = flow("Spec", .needsUser(.specApproval), plan: .needsUser, specVersions: 1)
+        let p = panel(seed([f], specs: [f.id: "## Goal\nDo it"]))
+        p.select(f.id)
+        XCTAssertFalse(p.specView.showsUnlikelySpecWarning)
+        p.specView.confirmUnlikelySpec = { _ in XCTFail("asked for a real spec") }
+        p.specView.tapApprove()
+    }
+
+    func testAskTheCoderWhenItChangedNothing() async throws {
+        let f = flow("Nothing", .needsUser(.nothingToReview), code: .done, review: .needsUser, specVersions: 1)
+        let p = panel(seed([f]))
+        p.select(f.id)
+        XCTAssertTrue(p.noticeButtonTitles.contains("Ask the Coder…"), "\(p.noticeButtonTitles)")
+        p.promptForCoderMessage = { done in done("Please add the export button.") }
+        p.tapAskCoder()
+        try await waitFor { !self.host.sends.isEmpty }
+        XCTAssertEqual(host.sends.first?.id, f.stage(.code)!.sessionID)
+        XCTAssertTrue(host.sends.first?.prompt.contains("Please add the export button.") ?? false)
+    }
+
+    func testNewRoundLimitIsReported() {
+        let p = panel(seed([]))
+        var saved: [Int] = []
+        p.onMaxRoundsChange = { saved.append($0) }
+        p.showNewFlow(task: nil)
+        let req = NewFlowRequest(title: "T", task: "t", taskOrigin: nil,
+                                 choices: [.plan: plan, .code: code, .review: review], maxRounds: 5, pause: false)
+        p.newFlowSheet?.onStart?(req)
+        p.newFlowSheet?.onStart?(req)
+        XCTAssertEqual(saved, [5])
+        XCTAssertEqual(p.maxRounds, 5)
     }
 }
 

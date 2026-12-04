@@ -11,6 +11,8 @@ import IDEmCore
     /// Open the given spec version in the editor.
     var onEdit: ((Int) -> Void)?
     var onRequestChanges: ((String) -> Void)?
+    /// Asks whether to approve a reply that does not look like a spec; true approves. Tests replace it.
+    var confirmUnlikelySpec: (@escaping (Bool) -> Void) -> Void = { _ in }
 
     private let scroll = NSScrollView()
     private let column = NSStackView()
@@ -24,9 +26,12 @@ import IDEmCore
     private var feedbackView: NSTextView?
     private(set) var shownSpec = ""
     private(set) var versionTitles: [String] = []
+    /// The latest spec awaiting approval has none of a spec's sections.
+    private(set) var showsUnlikelySpecWarning = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        confirmUnlikelySpec = { [weak self] done in self?.unlikelySpecAlert(done) }
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 14
@@ -184,6 +189,14 @@ import IDEmCore
 
         let spec = specText(version) ?? "The spec file is missing."
         shownSpec = spec
+        showsUnlikelySpecWarning = awaiting && latest && !FlowPrompts.looksLikeSpec(spec)
+        if showsUnlikelySpecWarning {
+            put(ReviewIsland([
+                bulletRow("This doesn't look like a spec", color: RV.orange, textColor: RV.text, symbol: "▲"),
+                WrapLabel("The planner's reply has no Goal, Approach or Changes section. It may have written the spec to a file instead. Ask for changes to get the spec here.",
+                          font: RV.sans(UI.Font.body), color: RV.secondary),
+            ], spacing: 6))
+        }
         let body = SpecTextView()
         body.attributedText = MarkdownRenderer.render(spec, font: RV.sans(UI.Font.base), codeFont: RV.mono(UI.Font.body))
         put(ReviewIsland([body], insets: NSEdgeInsets(top: 16, left: 18, bottom: 16, right: 18)))
@@ -256,8 +269,22 @@ import IDEmCore
             return s.isEmpty ? nil : s
         })
     }
-    @objc private func approveTapped() { onApprove?() }
+    @objc private func approveTapped() {
+        guard showsUnlikelySpecWarning else { onApprove?(); return }
+        confirmUnlikelySpec { [weak self] ok in if ok { self?.onApprove?() } }
+    }
+    func tapApprove() { approveTapped() }
     @objc private func editTapped() { onEdit?(version) }
+
+    private func unlikelySpecAlert(_ done: @escaping (Bool) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = "Approve a reply that doesn't look like a spec?"
+        alert.informativeText = "The coder works from this text as written. It has none of a spec's sections."
+        alert.addButton(withTitle: "Approve Anyway")
+        alert.addButton(withTitle: "Cancel")
+        let go: (NSApplication.ModalResponse) -> Void = { done($0 == .alertFirstButtonReturn) }
+        if let window { alert.beginSheetModal(for: window, completionHandler: go) } else { go(alert.runModal()) }
+    }
     @objc private func toggleAsk() { askOpen.toggle(); signature = ""; update(flow: flow, spec: specText) }
     @objc private func versionChosen(_ sender: NSPopUpButton) {
         version = sender.selectedTag()

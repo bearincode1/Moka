@@ -32,14 +32,17 @@ import IDEmCore
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    static func nodes(for flow: Flow, profiles: [AgentProfile], now: Date = Date()) -> [Node] {
+    /// `reportedModel` is the model the stage's session reports it runs, which wins over the chosen one.
+    static func nodes(for flow: Flow, profiles: [AgentProfile], now: Date = Date(),
+                      reportedModel: (FlowStage) -> String? = { _ in nil }) -> [Node] {
         var out: [Node] = flow.stages.map { s in
             var title = s.kind.title
             if s.kind == .review, s.state == .running || !s.rounds.isEmpty {
                 title += " (round \(FlowFormat.reviewRound(flow))/\(flow.maxRounds))"
             }
             let agent = profiles.first { $0.id == s.choice.profileID }?.name ?? s.choice.profileID
-            var parts = [agent, (s.choice.model?.isEmpty == false ? s.choice.model! : "default model")]
+            let chosen = s.choice.model?.isEmpty == false ? s.choice.model : nil
+            var parts = [agent, reportedModel(s) ?? chosen ?? "default model"]
             if let d = FlowFormat.stageDuration(s, now: now) { parts.append(d) }
             return Node(glyph: FlowFormat.stageGlyph(s.state).0, title: title, detail: parts.joined(separator: " · "), state: s.state)
         }
@@ -54,8 +57,8 @@ import IDEmCore
         return out
     }
 
-    func update(flow: Flow?, profiles: [AgentProfile]) {
-        let new = flow.map { Self.nodes(for: $0, profiles: profiles) } ?? []
+    func update(flow: Flow?, profiles: [AgentProfile], reportedModel: (FlowStage) -> String? = { _ in nil }) {
+        let new = flow.map { Self.nodes(for: $0, profiles: profiles, reportedModel: reportedModel) } ?? []
         guard new != nodes else { return }
         nodes = new
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }

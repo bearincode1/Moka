@@ -24,62 +24,139 @@ import IDEmCore
     ])
 }
 
-/// The Code tab: the coder session's live transcript and "Open in Agents".
+/// The Code tab: the coder session's live transcript, or the files it changed against the base commit as a diff, and
+/// "Open in Agents". A Xal coder's fix rounds run in new sessions: the tab follows the session answering now.
 @MainActor final class FlowCodeView: NSView {
+    enum Mode: Int { case transcript, changes }
+
     var onOpenSession: ((UUID) -> Void)?
     var makeSessionView: ((UUID) -> NSView?)?
+    /// Open a changed file (relative to the coder's worktree) at a line.
+    var onOpenFile: ((String, Int) -> Void)?
     private let caption = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let modePicker = FlatPopUpButton()
     private let openButton = FlatButton(title: "Open in Agents", style: .secondary, size: .small, target: nil, action: nil)
     private let body = NSView()
     private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
+    let changesView = ReviewChangesListView(frame: .zero)
     private var sessionID: UUID?
     private var sessionViews: [UUID: NSView] = [:]
     private(set) var shownSessionView: NSView?
+    private(set) var mode = Mode.transcript
+    private var flow: Flow?
+    private var sources: FlowCodeSources?
+    private var changesSignature = ""
+    private var loadToken = 0
+    private(set) var changedFiles: [FlowChangedFile] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         openButton.target = self; openButton.action = #selector(openTapped)
-        let bar = tabBar([caption], [openButton])
+        modePicker.addItems(withTitles: ["Transcript", "Changes"])
+        modePicker.target = self; modePicker.action = #selector(modeChosen)
+        let bar = tabBar([modePicker, caption], [openButton])
         pinBelow(bar, body, in: self)
-        body.addSubview(placeholder)
+        changesView.isHidden = true
+        changesView.onOpenFile = { [weak self] path, line in self?.onOpenFile?(path, line) }
+        for v in [placeholder, changesView] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; body.addSubview(v) }
         NSLayoutConstraint.activate([
             placeholder.topAnchor.constraint(equalTo: body.topAnchor, constant: 14),
             placeholder.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 16),
             placeholder.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -16),
+            changesView.topAnchor.constraint(equalTo: body.topAnchor), changesView.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+            changesView.trailingAnchor.constraint(equalTo: body.trailingAnchor), changesView.bottomAnchor.constraint(equalTo: body.bottomAnchor),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(flow: Flow?, profiles: [AgentProfile]) {
+    /// The session answering for the coder now (`sources.currentSession`), for "Open in Agents".
+    var currentSessionID: UUID? { sessionID }
+
+    func update(flow: Flow?, profiles: [AgentProfile], sources: FlowCodeSources) {
+        self.flow = flow
+        self.sources = sources
         let stage = flow?.stage(.code)
-        let sid = stage?.sessionID
+        let sid = stage?.sessionID.map(sources.currentSession)
         if let stage {
             let agent = profiles.first { $0.id == stage.choice.profileID }?.name ?? stage.choice.profileID
-            caption.stringValue = "Coder · \(agent) · \(stage.choice.model ?? "default model")"
+            let chosen = stage.choice.model?.isEmpty == false ? stage.choice.model : nil
+            caption.stringValue = "Coder · \(agent) · \(sid.flatMap(sources.currentModel) ?? chosen ?? "default model")"
         } else { caption.stringValue = "" }
         openButton.isHidden = sid == nil
-        guard sid != sessionID || (sid != nil && shownSessionView == nil && makeSessionView != nil) else { return }
+        modePicker.isHidden = stage?.sessionID == nil
+        if mode == .changes { refreshChanges() }
+        guard sid != sessionID || (sid != nil && shownSessionView == nil && makeSessionView != nil) else { return applyMode() }
         sessionID = sid
         shownSessionView?.removeFromSuperview()
         shownSessionView = nil
         if let sid, let view = sessionViews[sid] ?? makeSessionView?(sid) {
             sessionViews[sid] = view
             view.translatesAutoresizingMaskIntoConstraints = false
-            body.addSubview(view)
+            body.addSubview(view, positioned: .below, relativeTo: changesView)
             NSLayoutConstraint.activate([
                 view.topAnchor.constraint(equalTo: body.topAnchor), view.leadingAnchor.constraint(equalTo: body.leadingAnchor),
                 view.trailingAnchor.constraint(equalTo: body.trailingAnchor), view.bottomAnchor.constraint(equalTo: body.bottomAnchor),
             ])
             shownSessionView = view
+        }
+        applyMode()
+    }
+
+    func showMode(_ m: Mode) {
+        mode = m
+        modePicker.selectItem(at: m.rawValue)
+        if m == .changes { changesSignature = ""; refreshChanges() }
+        applyMode()
+    }
+
+    private func applyMode() {
+        let changes = mode == .changes && flow?.stage(.code)?.sessionID != nil
+        changesView.isHidden = !changes
+        shownSessionView?.isHidden = changes
+        if changes {
+            placeholder.isHidden = true
+        } else if shownSessionView != nil {
             placeholder.isHidden = true
         } else {
             placeholder.isHidden = false
-            placeholder.stringValue = sid == nil ? "The coder starts once the spec is approved."
+            placeholder.stringValue = flow?.stage(.code)?.sessionID == nil ? "The coder starts once the spec is approved."
                 : "Open the session in Agents to see its transcript."
         }
     }
 
+    /// Reloads the changed files when the flow moved on (a turn or a review ended), not on every refresh.
+    private func refreshChanges() {
+        guard let flow, let sources else { return }
+        let sig = "\(flow.id)|\(flow.status)|\(flow.events.count)"
+        guard sig != changesSignature else { return }
+        changesSignature = sig
+        loadToken += 1
+        let token = loadToken
+        let id = flow.id
+        changesView.loadContents = { file in await sources.fileVersions(id, file.path) }
+        Task { [weak self] in
+            let files = await sources.changedFiles(id)
+            guard let self, token == self.loadToken else { return }
+            self.changedFiles = files
+            let diff = ReviewDiff(files: files.map {
+                ReviewDiffFile(oldPath: $0.path, newPath: $0.path, hunks: [], additions: $0.additions, deletions: $0.deletions,
+                               isNew: $0.status == "A", isDeleted: $0.status == "D", isRenamed: false, isBinary: false, section: "")
+            })
+            self.changesView.update(diff: diff, findings: [], message: files.isEmpty ? "The coder has not changed any files yet." : nil)
+            self.modePicker.item(at: Mode.changes.rawValue)?.title = files.isEmpty ? "Changes" : "Changes · \(files.count)"
+        }
+    }
+
+    @objc private func modeChosen() { showMode(Mode(rawValue: modePicker.indexOfSelectedItem) ?? .transcript) }
     @objc private func openTapped() { if let sessionID { onOpenSession?(sessionID) } }
+}
+
+/// What the Code tab reads from the orchestrator.
+@MainActor struct FlowCodeSources {
+    var currentSession: (UUID) -> UUID
+    var currentModel: (UUID) -> String?
+    var changedFiles: (UUID) async -> [FlowChangedFile]
+    var fileVersions: (UUID, String) async -> (old: String, new: String)?
 }
 
 /// The Review tab: the review brief of the chosen round, a round picker, and "Send back again" at the round limit.
@@ -126,9 +203,11 @@ import IDEmCore
     required init?(coder: NSCoder) { fatalError() }
 
     var roundTitles: [String] { picker.itemTitles }
+    var captionText: String { caption.stringValue }
     var sendBackVisible: Bool { !sendBack.isHidden }
 
-    func update(flow: Flow?, review: @escaping (String) -> StoredReview?) {
+    /// `progress` is the running review's progress line ("Analyzing batch 2 of 4"), when it reports one.
+    func update(flow: Flow?, review: @escaping (String) -> StoredReview?, progress: String? = nil) {
         self.review = review
         self.flow = flow
         let rounds = flow?.stage(.review)?.rounds ?? []
@@ -149,7 +228,7 @@ import IDEmCore
         picker.isHidden = rounds.isEmpty
         sendBack.isHidden = flow?.status != .needsUser(.roundLimit)
         if flow?.stage(.review)?.state == .running {
-            caption.stringValue = "◐ round \(rounds.count + 1) running…"
+            caption.stringValue = "◐ round \(rounds.count + 1) running" + (progress.map { " · \($0)" } ?? "…")
             caption.textColor = RV.accent
         } else if flow?.status == .needsUser(.roundLimit) {
             caption.stringValue = "round limit reached (\(flow?.maxRounds ?? 0))"
