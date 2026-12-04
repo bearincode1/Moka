@@ -175,6 +175,14 @@ public final class FlowOrchestrator {
         sendFix(id, blocking ?? remembered ?? [])
     }
 
+    public func fixReviewFindings(_ id: UUID, roundKey: String, findings: [ReviewFinding]) {
+        guard !isSuspended, let flow = flow(id), flow.status == .passed,
+              let round = flow.stage(.review)?.rounds.last, round.key == roundKey, !round.sentBack else { return }
+        let selected = findings.filter { $0.status != .rejected }
+        guard !selected.isEmpty else { return }
+        sendFix(id, selected, explicit: true)
+    }
+
     public func stop(_ id: UUID) {
         guard let flow = flow(id), flow.stages.contains(where: { $0.state == .running }) else { return }
         cancelWork(id)
@@ -305,9 +313,16 @@ public final class FlowOrchestrator {
     }
 
     /// Marks `kind` running and the flow in that stage's running status.
-    func begin(_ id: UUID, _ kind: FlowStageKind, event: String) {
+    func begin(_ id: UUID, _ kind: FlowStageKind, event: String, sendingBackReview: Bool = false) {
         update(id, event: (event, "info")) { f in
             f.status = Self.runningStatus(kind)
+            if sendingBackReview {
+                f.update(.review) { stage in
+                    stage.rounds[stage.rounds.count - 1].sentBack = true
+                    stage.state = .pending
+                    stage.endedAt = nil
+                }
+            }
             f.update(kind) { s in
                 s.state = .running
                 if s.startedAt == nil { s.startedAt = Date() }
