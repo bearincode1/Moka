@@ -49,6 +49,12 @@ final class TaskManagerPanel: ThemedView {
         model.message = status
     }
 
+    /// The card's and detail's "Start Flow…" action; ignored while the Flows plugin is off.
+    func startFlow(_ task: TaskRecord) {
+        guard flowsAvailable else { return }
+        onStartFlow?(task)
+    }
+
     func showMoveOptions(for task: TaskRecord, statuses: [TaskStatus]) {
         guard let window else { return }
         let alert = NSAlert()
@@ -209,7 +215,7 @@ private struct TaskWorkspace: View {
                 Button("Edit Task…") { model.panel?.onEdit?(task) }
             }
             if model.flowsAvailable {
-                Button("Start Flow…") { model.panel?.onStartFlow?(task) }
+                Button("Start Flow…") { model.panel?.startFlow(task) }
             }
         }
         .popover(isPresented: Binding(get: { selection == task.id }, set: { if !$0 && selection == task.id { selection = nil } })) {
@@ -267,7 +273,7 @@ private struct TaskWorkspace: View {
                 } else if let url = task.sourceURL { Link("Open in Jira", destination: url) }
                 Spacer()
                 if model.flowsAvailable {
-                    Button("Start Flow…", systemImage: "arrow.triangle.branch") { model.panel?.onStartFlow?(task) }
+                    Button("Start Flow…", systemImage: "arrow.triangle.branch") { model.panel?.startFlow(task) }
                 }
                 Button(task.linkedSessionID == nil ? "Start Agent Session…" : "Open Agent Session", systemImage: "terminal") {
                     if let id = task.linkedSessionID { model.panel?.onOpenSession?(id) }

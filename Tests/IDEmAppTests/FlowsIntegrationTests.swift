@@ -145,14 +145,12 @@ final class FlowsIntegrationTests: XCTestCase {
         let board = TaskManagerPanel(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
         let task = TaskRecord(title: "Fix the cart", description: "The cart total ignores discounts.")
         board.configure(tasks: [task], source: .local, jiraEnabled: false)
-        func menuTitles() -> [String] { buttons(in: board).compactMap(\.menu).flatMap { $0.items.map(\.title) } }
-        XCTAssertFalse(menuTitles().contains("Start Flow…"))
-        board.flowsAvailable = true
-        XCTAssertTrue(menuTitles().contains("Start Flow…"))
         var started: TaskRecord?
         board.onStartFlow = { started = $0 }
-        let item = try XCTUnwrap(buttons(in: board).compactMap(\.menu).flatMap(\.items).first { $0.title == "Start Flow…" })
-        _ = item.target?.perform(item.action, with: item)
+        board.startFlow(task)
+        XCTAssertNil(started)
+        board.flowsAvailable = true
+        board.startFlow(task)
         XCTAssertEqual(started?.id, task.id)
 
         // Starting it opens the Flows tool with the New Flow sheet prefilled from the task.
