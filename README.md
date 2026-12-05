@@ -42,6 +42,7 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
 - **Built-in themes:** IDEm Dark / Light (the PhpStorm New UI colours), IDEm Islands Dark / Light, Catppuccin Mocha /
   Latte, Dracula, Monokai (classic), and Cyberpunk Neon. Built-ins are read-only: **Duplicate** or **Edit…** makes your
   own copy.
+- **Roast themes:** Light Roast and Dark Roast, a warm vintage pair with a painted rainbow-arc backdrop and enamel tool icons.
 - **Import…** takes a VS Code theme (`.json`, comments and trailing commas allowed) or an IDEm theme file. VS Code colours
   are mapped to IDEm's; token colours that would be hard to read are adjusted, and the summary says what changed.
 - **Edit…** opens the colour editor: Chrome, Editor and Syntax colour wells with a live preview (PHP highlighted by
