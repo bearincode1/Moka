@@ -57,6 +57,13 @@ final class RecipeModelTests: XCTestCase {
         }
     }
 
+    func testMultipleStopConditionKeysAreRejected() {
+        let json = #"{"verdict":"approved","containsText":"x"}"#.data(using: .utf8)!
+        XCTAssertThrowsError(try JSONDecoder().decode(StopCondition.self, from: json)) {
+            XCTAssertEqual($0 as? RecipeDecodingError, .multipleStopConditions)
+        }
+    }
+
     func testFileCheckStopConditionRoundTrips() throws {
         let c = StopCondition.fileCheck(path: "out/s.json", jsonPath: "$.complete", value: .array([.bool(true), .string("yes")]))
         XCTAssertEqual(try JSONDecoder().decode(StopCondition.self, from: JSONEncoder().encode(c)), c)

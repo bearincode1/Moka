@@ -135,9 +135,9 @@ public enum RecipeValidator {
         for ref in TemplateRenderer.references(in: text) {
             if allowed == .pathOnly {
                 switch ref {
-                case .run, .input: break
+                case .run, .input, .loop: break
                 default:
-                    error(id, "Artifact path of \"\(id)\" may only use run and input references.")
+                    error(id, "Artifact path of \"\(id)\" may only use input, run and loop references.")
                     continue
                 }
             }
@@ -163,7 +163,7 @@ public enum RecipeValidator {
                     error(id, "\"\(id)\" references undeclared artifact \"\(key)\".")
                     continue
                 }
-                if !tree.isVisible(owner, from: e.index) {
+                if !tree.isStrictlyEarlier(owner, than: e.index) {
                     error(id, "\"\(id)\" references artifact \"\(key)\", which is not declared by a node that runs before it.")
                 }
             case .run(let key):
@@ -273,7 +273,8 @@ public enum RecipeValidator {
             let e = entries[i]
             if e.position == 0 { return false }
             if let p = e.parent, case .parallel = entries[p].node { return false }
-            return true
+            guard let prev = entries.first(where: { $0.parent == e.parent && $0.position == e.position - 1 }) else { return false }
+            return prev.node.isRunnable
         }
     }
 }

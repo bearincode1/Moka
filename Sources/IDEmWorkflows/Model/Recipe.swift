@@ -131,6 +131,9 @@ public enum StopCondition: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
+        if [Keys.verdict, .containsText, .fileCheck].filter({ c.contains($0) }).count > 1 {
+            throw RecipeDecodingError.multipleStopConditions
+        }
         if let v = try c.decodeIfPresent(Verdict.self, forKey: .verdict) {
             self = .verdict(v, of: try c.decodeIfPresent(String.self, forKey: .of))
         } else if let t = try c.decodeIfPresent(String.self, forKey: .containsText) {

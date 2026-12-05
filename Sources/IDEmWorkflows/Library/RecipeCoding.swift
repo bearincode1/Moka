@@ -4,6 +4,7 @@ public enum RecipeDecodingError: Error, Equatable {
     case unknownType(String, nodeID: String?)
     case missingField(String, nodeID: String?)
     case unsupportedVersion(Int)
+    case multipleStopConditions
 }
 
 extension RecipeDecodingError: LocalizedError {
@@ -15,6 +16,8 @@ extension RecipeDecodingError: LocalizedError {
             return "Missing \"\(f)\"" + (id.map { " in node \"\($0)\"" } ?? "")
         case .unsupportedVersion(let v):
             return "Unsupported recipe version \(v) (expected 1)"
+        case .multipleStopConditions:
+            return "A repeat stopCondition may have only one of verdict, containsText, fileCheck"
         }
     }
 }

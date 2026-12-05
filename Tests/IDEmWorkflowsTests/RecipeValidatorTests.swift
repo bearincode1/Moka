@@ -124,6 +124,18 @@ final class RecipeValidatorTests: XCTestCase {
     func testPreviousOutputAfterSiblingIsAllowed() {
         XCTAssertTrue(errors(recipe(step("a"), step("b", prompt: "{{previous.output}}"))).isEmpty)
     }
+    func testPreviousOutputAfterContainerOrApprovalIsError() {
+        XCTAssertEqual(errors(recipe(loop("l", max: 2, step("a")), step("b", prompt: "{{previous.output}}"))).first?.nodeID, "b")
+        XCTAssertEqual(errors(recipe(step("a", artifacts: ["x": "x.md"]), approval("g", ["x"], revise: "a"),
+                                     step("b", prompt: "{{previous.output}}"))).first?.nodeID, "b")
+    }
+    func testArtifactReferenceNeedsStrictlyEarlierDeclaration() {
+        XCTAssertEqual(errors(recipe(loop("l", max: 2, step("a", prompt: "{{artifacts.d}}"), step("b", artifacts: ["d": "d.md"])))).first?.nodeID, "a")
+    }
+    func testArtifactPathMayUseLoopReferences() {
+        XCTAssertTrue(errors(recipe(loop("l", max: 2, step("a", artifacts: ["d": "{{run.dir}}/pass-{{loop.iteration}}.md"])))).isEmpty)
+        XCTAssertEqual(errors(recipe(step("a", artifacts: ["d": "pass-{{loop.iteration}}.md"]))).first?.nodeID, "a")
+    }
     func testWriteStepInParallelIsError() {
         XCTAssertEqual(errors(recipe(parallel("p", step("a", role: "coder")))).first?.nodeID, "a")
     }
@@ -191,6 +203,6 @@ final class RecipeValidatorTests: XCTestCase {
         XCTAssertFalse(refs.contains(.output("a"))); XCTAssertFalse(refs.contains(.output("c")))
         XCTAssertTrue(refs.contains(.input("task"))); XCTAssertFalse(refs.contains(.loop("max")))
         let atC = RecipeValidator.visibleReferences(in: r, at: "c", role: builtInRole)
-        XCTAssertTrue(atC.contains(.output("a"))); XCTAssertTrue(atC.contains(.previousOutput))
+        XCTAssertTrue(atC.contains(.output("a"))); XCTAssertFalse(atC.contains(.previousOutput))
     }
 }
