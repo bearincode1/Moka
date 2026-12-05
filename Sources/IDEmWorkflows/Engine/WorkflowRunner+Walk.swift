@@ -3,12 +3,14 @@ import IDEmAgents
 
 /// A step waiting for its session's turn to end. `begun` is true for a session just started (it has no earlier turn, so
 /// any status it reports belongs to this one); for a prompt sent to an existing session it turns true once the session
-/// is seen active, so an idle status left over from the previous turn never ends this one.
+/// is seen active, so an idle status left over from the previous turn never ends this one. `settling` is for a wait on
+/// a queued turn that may never start: it also ends once the session is at rest with no turn queued.
 struct TurnWaiter {
     let ref: ExecutionRef
     let nodeID: String
     let token: UUID
     var begun: Bool
+    var settling = false
     let continuation: CheckedContinuation<String, Error>
 }
 
@@ -358,15 +360,17 @@ extension WorkflowRunner {
 
     // MARK: - Turns
 
-    /// Waits for the session's turn to end and returns its last agent reply. `begun`: see `TurnWaiter`. Cancelling
-    /// the walker ends the wait with `CancellationError`.
-    func awaitTurn(_ sid: UUID, ref: ExecutionRef, token: UUID, nodeID: String, begun: Bool) async throws -> String {
+    /// Waits for the session's turn to end and returns its last agent reply. `begun`, `settling`: see `TurnWaiter`.
+    /// Cancelling the walker ends the wait with `CancellationError`.
+    func awaitTurn(_ sid: UUID, ref: ExecutionRef, token: UUID, nodeID: String, begun: Bool,
+                   settling: Bool = false) async throws -> String {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { c in
                 if Task.isCancelled { return c.resume(throwing: CancellationError()) }
                 // One waiter per session: one left from an earlier launch is let go of, never leaked.
                 waiters.removeValue(forKey: sid)?.continuation.resume(throwing: CancellationError())
-                waiters[sid] = TurnWaiter(ref: ref, nodeID: nodeID, token: token, begun: begun, continuation: c)
+                waiters[sid] = TurnWaiter(ref: ref, nodeID: nodeID, token: token, begun: begun, settling: settling,
+                                           continuation: c)
                 sessionChanged(sid) // the session may have moved on while it started
             }
         } onCancel: {
@@ -421,7 +425,7 @@ extension WorkflowRunner {
             let error = sessions.lastError(sid)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             endTurn(sid, .failure(SessionFailure(message: error.isEmpty ? "The session failed" : error)))
         case .idle, .doneUnreviewed, .done:
-            guard w.begun else { return }
+            guard w.begun || (w.settling && sessions.queuedTurns(sid) == 0) else { return }
             endTurn(sid, .success(sessions.agentReplies(sid).last ?? ""))
         }
     }

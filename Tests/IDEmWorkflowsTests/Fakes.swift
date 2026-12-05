@@ -105,6 +105,12 @@ final class FakeSessionHost: WorkflowSessionHost {
         for c in callbacks { c(id) }
     }
 
+    /// The user cancelled or stopped the idle session: its queued turns are dropped, the status stays as it is.
+    func dropQueue(_ id: UUID) {
+        queued[id] = 0
+        for c in callbacks { c(id) }
+    }
+
     /// The session was deleted in Agents.
     func delete(_ id: UUID) {
         statuses[id] = nil

@@ -888,10 +888,12 @@ public final class SessionManager {
 
     private func dropQueued(_ id: UUID, _ rt: Runtime) {
         let droppedConnect = rt.queued.contains(where: \.connectOnly)
+        let droppedTurns = rt.queued.contains { !$0.connectOnly }
         rt.queued.removeAll()
         if !rt.turnActive || droppedConnect { resolveResumeWaiters(rt, nil) }
         waiting.removeAll { $0 == id }
         if !rt.turnActive, status(id) == .starting { setStatus(id, .idle) }
+        if droppedTurns { changed(id) } // `queuedCount` changed, also when the status did not
     }
 
     public func shutdown() {

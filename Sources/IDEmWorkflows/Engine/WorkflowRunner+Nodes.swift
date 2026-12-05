@@ -423,15 +423,16 @@ extension WorkflowRunner {
     }
 
     /// The revise step's session once it is settled: idle with no user turn queued. A turn in flight is waited on
-    /// until it ends, a queued one until it starts and ends (their replies are not taken), and the state is read again
-    /// after every wake, as the session may start a queued turn as soon as one ends. Nil when there is none, or it is
-    /// gone or failed, also while waiting. Cancelling the walker, or a stop or retry superseding `token`, ends the wait
-    /// with `CancellationError`. The caller sends with no suspension after this returns.
+    /// until it ends, a queued one until it starts and ends or is dropped (their replies are not taken), and the state
+    /// is read again after every wake, as the session may start a queued turn as soon as one ends. Nil when there is
+    /// none, or it is gone or failed, also while waiting. Cancelling the walker, or a stop or retry superseding `token`,
+    /// ends the wait with `CancellationError`. The caller sends with no suspension after this returns.
     private func settledSession(_ sid: UUID?, ref: ExecutionRef, token: UUID, nodeID: String) async throws -> UUID? {
         guard let sid else { return nil }
         while true {
             guard let status = sessions.status(sid) else { return nil }
             let begun: Bool
+            var settling = false
             switch status {
             case .failed:
                 return nil
@@ -439,10 +440,11 @@ extension WorkflowRunner {
                 begun = true // ends when this turn does
             case .idle, .doneUnreviewed, .done:
                 guard sessions.queuedTurns(sid) > 0 else { return sid }
-                begun = false // ends once the queued turn has started and ended
+                begun = false // ends once the queued turn has started and ended,
+                settling = true // or once the user dropped it and nothing is queued
             }
             do {
-                _ = try await awaitTurn(sid, ref: ref, token: token, nodeID: nodeID, begun: begun)
+                _ = try await awaitTurn(sid, ref: ref, token: token, nodeID: nodeID, begun: begun, settling: settling)
             } catch is SessionFailure {
                 return nil
             }

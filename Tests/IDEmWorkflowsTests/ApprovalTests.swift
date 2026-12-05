@@ -385,6 +385,23 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(store.revision(run: id, artifact: "requirements", revision: 2), "# Req v2")
     }
 
+    func testReviseSendsOnceAQueuedTurnOfAnIdleSessionIsDropped() async throws {
+        let (runner, host, _, store, id) = try await atGate()
+        let s0 = host.starts[0].id
+        host.queued[s0] = 1 // idle, its queued turn waiting for an agent slot
+        runner.requestChanges(id, key: gate, feedback: "More detail")
+        await settle()
+        XCTAssertTrue(host.sends.isEmpty, "waits for the queued turn")
+        host.dropQueue(s0); await settle() // the user cancels it: no turn starts, the status does not change
+        XCTAssertEqual(host.sends.count, 1, "nothing is left to wait for")
+        XCTAssertEqual(host.sends.last?.id, s0)
+        XCTAssertTrue(host.sends.last?.prompt.hasPrefix("Revise requirements based on this feedback") ?? false)
+        XCTAssertEqual(runner.run(id)?.revisions["requirements"], 1)
+        host.complete(s0, "# Req v2"); await settle()
+        XCTAssertEqual(store.revision(run: id, artifact: "requirements", revision: 2), "# Req v2")
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+    }
+
     func testSessionGoneWhileSettlingStartsNewSession() async throws {
         let (runner, host, _, _, id) = try await atGate()
         let s0 = host.starts[0]
