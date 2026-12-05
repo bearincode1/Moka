@@ -82,7 +82,9 @@ extension WorkflowRunner {
                 throw error
             }
             updateExecution(id, key: key, nodeID: seq.id) { $0.state = .done; $0.endedAt = now() }
-        case .parallel, .loop, .approval, .command, .review:
+        case .loop(let node):
+            try await executeRepeat(node, key: key, run: id)
+        case .parallel, .approval, .command, .review:
             throw RunnerError.unsupportedNode(node.typeName)
         }
     }

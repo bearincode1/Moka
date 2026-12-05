@@ -7,11 +7,14 @@ public enum RunnerError: Error, LocalizedError, Equatable {
     case unsupportedNode(String)
     /// A node failed; its execution is already marked failed.
     case nodeFailed(nodeID: String, message: String)
+    /// A repeat with `onMaxIterations: abort` reached its cap; the message says which and after how many passes.
+    case capReached(String)
 
     public var errorDescription: String? {
         switch self {
         case .unsupportedNode(let type): return "Unsupported node type: \(type)"
         case .nodeFailed(let id, let message): return "\(id): \(message)"
+        case .capReached(let message): return message
         }
     }
 }
@@ -195,6 +198,39 @@ public final class WorkflowRunner {
         resume(id)
     }
 
+    /// At a repeat's cap: allows one more pass and runs it.
+    public func runAnotherPass(_ id: UUID, key: String) {
+        guard let e = atCap(id, key: key) else { return }
+        update(id, event: ("↻ \(e.nodeID) another pass", "info")) { r in
+            r.executions[key]?.extraPasses += 1
+            r.executions[key]?.pass = (e.pass ?? 0) + 1
+            r.executions[key]?.state = .running
+            r.executions[key]?.needs = nil
+            r.status = .running
+        }
+        cancelWalker(id) // one that has not unwound from the cap yet
+        startWalker(id)
+    }
+
+    /// At a repeat's cap: ends the repeat as it is and goes on with the run.
+    public func continueAnyway(_ id: UUID, key: String) {
+        guard let e = atCap(id, key: key) else { return }
+        let t = now()
+        update(id, event: ("└ \(e.nodeID) continued at cap", "ok")) { r in
+            Self.markRepeatDone(&r, key: key, nodeID: e.nodeID, verdict: e.verdict, at: t)
+            r.executions[key]?.continuedByUser = true
+            r.status = .running
+        }
+        cancelWalker(id)
+        startWalker(id)
+    }
+
+    /// The execution, when it is a repeat waiting at its cap.
+    private func atCap(_ id: UUID, key: String) -> NodeExecution? {
+        guard let e = run(id)?.executions[key], e.state == .needsUser, e.needs == .loopCap else { return nil }
+        return e
+    }
+
     /// Stops the run if it is active, removes its reviews, makes its worktree writable again and deletes its record.
     /// Removing the worktree and branch is up to the app.
     public func delete(_ id: UUID) async {
@@ -275,7 +311,8 @@ public final class WorkflowRunner {
     private static func settleBusyExecutions(_ r: inout WorkflowRun, as state: NodeState, at t: Date) {
         for (key, e) in r.executions where busy.contains(e.state) {
             r.executions[key]?.state = state
-            r.executions[key]?.needs = nil
+            // A repeat at its cap stays there: the next walk returns to the cap instead of running another pass.
+            if e.needs != .loopCap { r.executions[key]?.needs = nil }
             r.executions[key]?.endedAt = t
         }
     }
