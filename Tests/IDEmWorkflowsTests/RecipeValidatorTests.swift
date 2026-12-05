@@ -218,4 +218,50 @@ final class RecipeValidatorTests: XCTestCase {
         let atC = RecipeValidator.visibleReferences(in: r, at: "c", role: builtInRole)
         XCTAssertTrue(atC.contains(.output("a"))); XCTAssertFalse(atC.contains(.previousOutput))
     }
+
+    /// Every reference the Insert reference menu offers at a node validates when used in that node's prompt (or
+    /// command): the menu and the validator follow one rule.
+    func testEveryVisibleReferenceValidatesWhereItIsOffered() throws {
+        let fixture = recipe([
+            step("first", artifacts: ["plan": "{{run.dir}}/plan.md"]),
+            loop("l", max: 3,
+                 step("a", artifacts: ["notes": "{{run.dir}}/notes.md"]),
+                 parallel("p", .review(ReviewNode(id: "r", role: "reviewer")), step("q")),
+                 step("b", artifacts: ["late": "{{run.dir}}/late.md"]),
+                 command("c")),
+            step("after"),
+        ], inputs: ["task": WorkflowInput(kind: .prompt)])
+        var recipes = [fixture]
+        for item in try BuiltInResources.recipes() { recipes.append(try RecipeCoding.decode(Data(item.text.utf8))) }
+        XCTAssertGreaterThan(recipes.count, 1)
+
+        var checked = 0
+        for r in recipes {
+            let baseline = RecipeValidator.validate(r, role: builtInRole)
+            for node in r.allNodes {
+                for ref in RecipeValidator.visibleReferences(in: r, at: node.id, role: builtInRole) {
+                    let token = " " + TemplateRenderer.template(ref)
+                    var edited = r
+                    switch node {
+                    case .step(var s): s.prompt += token; RecipeEditing.replace(.step(s), in: &edited)
+                    case .command(var c): c.run += token; RecipeEditing.replace(.command(c), in: &edited)
+                    default: continue
+                    }
+                    XCTAssertEqual(RecipeValidator.validate(edited, role: builtInRole), baseline,
+                                   "\(r.name): \(token) offered at \(node.id)")
+                    checked += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 50)
+
+        // In a loop body: later nodes' outputs come from the previous pass; artifacts only from strictly earlier steps.
+        let atA = RecipeValidator.visibleReferences(in: fixture, at: "a", role: builtInRole)
+        XCTAssertTrue(atA.contains(.output("b")))
+        XCTAssertTrue(atA.contains(.artifact("plan")))
+        XCTAssertFalse(atA.contains(.artifact("late")), "declared later in the body")
+        XCTAssertFalse(atA.contains(.artifact("notes")), "its own")
+        XCTAssertFalse(RecipeValidator.visibleReferences(in: fixture, at: "q", role: builtInRole).contains(.output("r")),
+                       "another branch of the parallel")
+    }
 }

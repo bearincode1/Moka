@@ -179,8 +179,9 @@ public final class WorkflowLibrary {
     }
 
     /// Renames a project or user recipe: its file moves to `<name>.workflow.json` in the same folder (refused when that
-    /// file exists), with the new name inside. Built-in recipes and files that do not parse are not renamed. The
-    /// recipes are not reloaded.
+    /// file exists), with the new name inside. Built-in recipes and files that do not parse are not renamed. A name
+    /// used in another scope is allowed: precedence applies as for any recipe (a project recipe named like a built-in
+    /// shadows it). The recipes are not reloaded.
     @discardableResult
     public func rename(_ entry: RecipeEntry, to name: String) throws -> RecipeEntry {
         guard entry.scope != .builtIn, let url = entry.url else { throw WorkflowLibraryError.notRenamable(entry.name) }
@@ -200,7 +201,14 @@ public final class WorkflowLibrary {
             return RecipeEntry(name: name, scope: entry.scope, url: target, text: String(decoding: data, as: UTF8.self),
                                recipe: recipe, error: nil)
         } catch {
-            try? FileManager.default.moveItem(at: target, to: url)
+            do {
+                try FileManager.default.moveItem(at: target, to: url)
+            } catch let rollback {
+                Self.log.error("""
+                    Renaming \(url.path, privacy: .public) failed and it stays at \(target.path, privacy: .public): \
+                    \(rollback.localizedDescription, privacy: .public)
+                    """)
+            }
             throw error
         }
     }

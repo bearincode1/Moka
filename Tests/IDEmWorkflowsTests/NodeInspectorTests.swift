@@ -60,13 +60,24 @@ final class NodeInspectorTests: XCTestCase {
 
     private func node(_ id: String, _ editor: RecipeEditorView) -> WorkflowNode? { editor.recipe.node(id) }
 
-    private func stepNode(_ id: String, _ editor: RecipeEditorView) throws -> StepNode {
-        guard case .step(let s)? = editor.recipe.node(id) else { throw XCTSkip("not a step") }
+    private struct WrongNode: Error { let id: String }
+
+    /// The step `id`; a missing node or another type fails the test.
+    private func stepNode(_ id: String, _ editor: RecipeEditorView,
+                          file: StaticString = #filePath, line: UInt = #line) throws -> StepNode {
+        guard case .step(let s)? = editor.recipe.node(id) else {
+            XCTFail("no step \(id)", file: file, line: line)
+            throw WrongNode(id: id)
+        }
         return s
     }
 
-    private func loopNode(_ id: String, _ editor: RecipeEditorView) throws -> RepeatNode {
-        guard case .loop(let l)? = editor.recipe.node(id) else { throw XCTSkip("not a repeat") }
+    private func loopNode(_ id: String, _ editor: RecipeEditorView,
+                          file: StaticString = #filePath, line: UInt = #line) throws -> RepeatNode {
+        guard case .loop(let l)? = editor.recipe.node(id) else {
+            XCTFail("no repeat \(id)", file: file, line: line)
+            throw WrongNode(id: id)
+        }
         return l
     }
 
@@ -568,6 +579,96 @@ final class NodeInspectorTests: XCTestCase {
         window.makeFirstResponder(nil)
         XCTAssertEqual(node("a", editor)?.title, "Typing")
         XCTAssertEqual(try stepNode("a", editor).prompt, "theirs")
+        editor.flushPendingSave()
+
+        // Their title arrives while the user types another: Esc puts back theirs, not the one shown before.
+        XCTAssertTrue(editor.inspector.focus("title"))
+        let again = try XCTUnwrap(window.firstResponder as? NSTextView)
+        again.insertText("Mine", replacementRange: NSRange(location: 0, length: (again.string as NSString).length))
+        try RecipeCoding.encode(WorkflowRecipe(version: 1, name: "mine", description: nil, inputs: [:], steps: [
+            .step(StepNode(id: "a", title: "Theirs", role: "coder", prompt: "theirs")),
+        ])).write(to: url)
+        editor.reloadFromDisk()
+        XCTAssertEqual(editor.inspector.text("title"), "Mine")
+        again.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(editor.inspector.text("title"), "Theirs")
+        XCTAssertEqual(node("a", editor)?.title, "Theirs")
         window.contentView = nil
+    }
+
+    // MARK: Fix round 1
+
+    func testToolbarActionsCommitTypingFirst() throws {
+        try write(step("a"), step("b"))
+        let editor = try editor()
+        let window = window(editor)
+        select("a", in: editor)
+
+        // Typing in a field, then + Step: the text lands in the node it was typed for, then the step is added.
+        XCTAssertTrue(editor.inspector.focus("title"))
+        let fieldEditor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        fieldEditor.insertText("Typed", replacementRange: NSRange(location: 0, length: 0))
+        editor.tap("+ Step")
+        XCTAssertEqual(node("a", editor)?.title, "Typed")
+        XCTAssertEqual(editor.recipe.steps.map(\.id), ["a", "step-1", "b"])
+        XCTAssertNil(node("step-1", editor)?.title, "not given to the new node")
+        XCTAssertEqual(editor.inspector.text("title"), "")
+
+        // A burst in the prompt, then Duplicate and Run…: committed first, so the copy and the launch have it.
+        select("b", in: editor)
+        editor.inspector.typeInPrompt(" carefully")
+        editor.tap("Duplicate")
+        XCTAssertEqual(try stepNode("b", editor).prompt, "do it carefully")
+        XCTAssertEqual(try stepNode("b-copy", editor).prompt, "do it carefully")
+        XCTAssertEqual(editor.outline.selectedNodeID, "b-copy")
+        XCTAssertEqual(editor.inspector.text("prompt"), "do it carefully")
+        select("a", in: editor)
+        editor.inspector.typeInPrompt(" now")
+        var launched: [RecipeEntry] = []
+        editor.onRun = { launched.append($0) }
+        editor.tap("Run…")
+        XCTAssertEqual(launched.count, 1)
+        guard case .step(let s)? = launched.first?.recipe?.node("a") else { return XCTFail("no step a launched") }
+        XCTAssertEqual(s.prompt, "do it now")
+        window.contentView = nil
+    }
+
+    func testUndoInThePromptCommitsThePendingBurstFirst() throws {
+        try write(step("a"))
+        let editor = try editor()
+        let window = window(editor)
+        select("a", in: editor)
+        let prompt = try XCTUnwrap(editor.inspector.promptView)
+        let undoItem = NSMenuItem(title: "Undo", action: #selector(PromptTextView.undo(_:)), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "Redo", action: #selector(PromptTextView.redo(_:)), keyEquivalent: "Z")
+        XCTAssertFalse(prompt.validateMenuItem(undoItem), "nothing to undo")
+
+        editor.inspector.typeInPrompt(" now")
+        XCTAssertTrue(prompt.validateMenuItem(undoItem), "the pending burst can be taken back")
+        XCTAssertFalse(prompt.validateMenuItem(redoItem))
+        prompt.undo(nil)
+        XCTAssertEqual(try stepNode("a", editor).prompt, "do it", "the burst was committed, then undone")
+        XCTAssertEqual(editor.inspector.text("prompt"), "do it")
+        XCTAssertTrue(prompt.validateMenuItem(redoItem))
+        prompt.redo(nil)
+        XCTAssertEqual(try stepNode("a", editor).prompt, "do it now")
+        XCTAssertEqual(editor.inspector.text("prompt"), "do it now")
+        waitUntil(0.1) { false }   // the run loop ends the event's undo grouping as usual
+
+        // Undo with nothing pending undoes the last edit.
+        prompt.undo(nil)
+        XCTAssertEqual(try stepNode("a", editor).prompt, "do it")
+        window.contentView = nil
+    }
+
+    func testRenameToABuiltInNameShadowsIt() throws {
+        try write(step("a"))
+        library.reload()
+        let entry = try XCTUnwrap(library.recipes.first { $0.id == "project/mine" })
+        let renamed = try library.rename(entry, to: "investigate")
+        XCTAssertEqual(renamed.id, "project/investigate")
+        library.reload()
+        XCTAssertEqual(library.effective(named: "investigate")?.scope, .project, "the project recipe wins")
+        XCTAssertEqual(library.recipes.first { $0.id == "builtIn/investigate" }?.isShadowed, true)
     }
 }

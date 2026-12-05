@@ -33,16 +33,11 @@ public enum RecipeValidator {
             error(nil, "The recipe has \(runnable) step/command/review nodes; the limit is \(maxRunnableNodes).")
         }
 
-        // Artifact names must be unique across the recipe.
-        var artifactOwner: [String: Int] = [:]
+        // Artifact names must be unique across the recipe: the first step declaring one owns it.
         for e in tree.entries {
             guard case .step(let s) = e.node else { continue }
-            for key in s.artifacts.keys.sorted() {
-                if artifactOwner[key] != nil {
-                    error(s.id, "Artifact \"\(key)\" declared by step \"\(s.id)\" is already declared by another node.")
-                } else {
-                    artifactOwner[key] = e.index
-                }
+            for key in s.artifacts.keys.sorted() where tree.artifactOwner[key] != e.index {
+                error(s.id, "Artifact \"\(key)\" declared by step \"\(s.id)\" is already declared by another node.")
             }
         }
 
@@ -72,15 +67,15 @@ public enum RecipeValidator {
                         error(id, "Artifact \"\(key)\" of read-only step \"\(id)\" must be under {{run.dir}}.")
                     }
                 }
-                checkText(s.prompt, allowed: .all, at: e, tree, artifactOwner, r, error)
+                checkText(s.prompt, allowed: .all, at: e, tree, r, error)
                 for key in s.artifacts.keys.sorted() {
-                    checkText(s.artifacts[key] ?? "", allowed: .pathOnly, at: e, tree, artifactOwner, r, error)
+                    checkText(s.artifacts[key] ?? "", allowed: .pathOnly, at: e, tree, r, error)
                 }
             case .command(let c):
                 if tree.insideParallel(e.index) {
                     error(id, "Command \"\(id)\" cannot run inside a parallel.")
                 }
-                checkText(c.run, allowed: .all, at: e, tree, artifactOwner, r, error)
+                checkText(c.run, allowed: .all, at: e, tree, r, error)
             case .review(let rv):
                 if role(rv.role) == nil { error(id, "Review \"\(id)\" uses unknown role \"\(rv.role)\".") }
             case .loop(let l):
@@ -114,25 +109,22 @@ public enum RecipeValidator {
         return nil
     }
 
+    /// The references a prompt or command of `nodeID` may use: every reference the recipe could name, kept when
+    /// `referenceProblem` (the validator's own rule) has nothing against it there. Inputs, `previous.output`, each
+    /// node's output and verdict then its artifacts in recipe order, run values, loop values.
     public static func visibleReferences(in r: WorkflowRecipe, at nodeID: String,
                                          role: (String) -> WorkflowRole?) -> [TemplateRef] {
         let tree = Tree(r)
         guard let at = tree.firstIndex[nodeID] else { return [] }
-        var refs: [TemplateRef] = r.inputs.keys.sorted().map { .input($0) }
-        if tree.previousOutputIsMeaningful(at) { refs.append(.previousOutput) }
-        for e in tree.entries where tree.isVisible(e.index, from: at) {
-            switch e.node {
-            case .step(let s):
-                refs.append(.output(s.id)); refs.append(.verdict(s.id))
-                refs.append(contentsOf: s.artifacts.keys.sorted().map { .artifact($0) })
-            case .command(let c): refs.append(.output(c.id)); refs.append(.verdict(c.id))
-            case .review(let v): refs.append(.output(v.id)); refs.append(.verdict(v.id))
-            default: break
+        var candidates: [TemplateRef] = r.inputs.keys.sorted().map { .input($0) } + [.previousOutput]
+        for e in tree.entries where tree.firstIndex[e.node.id] == e.index {
+            if e.node.isRunnable { candidates += [.output(e.node.id), .verdict(e.node.id)] }
+            if case .step(let s) = e.node {
+                candidates += s.artifacts.keys.sorted().filter { tree.artifactOwner[$0] == e.index }.map { .artifact($0) }
             }
         }
-        refs.append(contentsOf: runKeys.sorted().map { .run($0) })
-        if tree.insideLoop(at) { refs.append(contentsOf: loopKeys.sorted().map { .loop($0) }) }
-        return refs
+        candidates += runKeys.sorted().map { .run($0) } + loopKeys.sorted().map { .loop($0) }
+        return candidates.filter { referenceProblem($0, at: tree.entries[at], tree, r) == nil }
     }
 
     /// The steps that run strictly before `nodeID` (not its ancestors, not in another branch of a parallel around it),
@@ -147,8 +139,7 @@ public enum RecipeValidator {
     private enum Allowed { case all, pathOnly }
 
     private static func checkText(_ text: String, allowed: Allowed, at e: Tree.Entry, _ tree: Tree,
-                                  _ artifactOwner: [String: Int], _ r: WorkflowRecipe,
-                                  _ error: (String?, String) -> Void) {
+                                  _ r: WorkflowRecipe, _ error: (String?, String) -> Void) {
         let id = e.node.id
         for ref in TemplateRenderer.references(in: text) {
             if allowed == .pathOnly {
@@ -159,40 +150,38 @@ public enum RecipeValidator {
                     continue
                 }
             }
-            switch ref {
-            case .input(let name):
-                if r.inputs[name] == nil { error(id, "\"\(id)\" references undeclared input \"\(name)\".") }
-            case .previousOutput:
-                if !tree.previousOutputIsMeaningful(e.index) {
-                    error(id, "\"\(id)\" uses {{previous.output}}, but there is no previous node to read from.")
-                }
-            case .output(let target), .verdict(let target):
-                guard let t = tree.firstIndex[target] else {
-                    error(id, "\"\(id)\" references unknown node \"\(target)\".")
-                    continue
-                }
-                if !tree.entries[t].node.isRunnable {
-                    error(id, "\"\(id)\" references \"\(target)\", which produces no output or verdict.")
-                } else if !tree.isVisible(t, from: e.index) {
-                    error(id, "\"\(id)\" references \"\(target)\", which does not run before it.")
-                }
-            case .artifact(let key):
-                guard let owner = artifactOwner[key] else {
-                    error(id, "\"\(id)\" references undeclared artifact \"\(key)\".")
-                    continue
-                }
-                if !tree.isStrictlyEarlier(owner, than: e.index) {
-                    error(id, "\"\(id)\" references artifact \"\(key)\", which is not declared by a node that runs before it.")
-                }
-            case .run(let key):
-                if !runKeys.contains(key) { error(id, "\"\(id)\" references unknown run value \"\(key)\".") }
-            case .loop(let key):
-                if !loopKeys.contains(key) {
-                    error(id, "\"\(id)\" references unknown loop value \"\(key)\".")
-                } else if !tree.insideLoop(e.index) {
-                    error(id, "\"\(id)\" uses loop.\(key) outside a repeat.")
-                }
+            if let problem = referenceProblem(ref, at: e, tree, r) { error(id, problem) }
+        }
+    }
+
+    /// Why the text of the node at `e` cannot use `ref`, nil when it can: the one rule per kind of reference that both
+    /// the validator and `visibleReferences` (the editor's Insert reference menu) follow. Outputs and verdicts of
+    /// nodes later in an enclosing repeat's body are visible (their previous pass); artifacts must be declared by a step
+    /// that runs strictly before.
+    private static func referenceProblem(_ ref: TemplateRef, at e: Tree.Entry, _ tree: Tree,
+                                         _ r: WorkflowRecipe) -> String? {
+        let id = e.node.id
+        switch ref {
+        case .input(let name):
+            return r.inputs[name] == nil ? "\"\(id)\" references undeclared input \"\(name)\"." : nil
+        case .previousOutput:
+            return tree.previousOutputIsMeaningful(e.index)
+                ? nil : "\"\(id)\" uses {{previous.output}}, but there is no previous node to read from."
+        case .output(let target), .verdict(let target):
+            guard let t = tree.firstIndex[target] else { return "\"\(id)\" references unknown node \"\(target)\"." }
+            if !tree.entries[t].node.isRunnable {
+                return "\"\(id)\" references \"\(target)\", which produces no output or verdict."
             }
+            return tree.isVisible(t, from: e.index) ? nil : "\"\(id)\" references \"\(target)\", which does not run before it."
+        case .artifact(let key):
+            guard let owner = tree.artifactOwner[key] else { return "\"\(id)\" references undeclared artifact \"\(key)\"." }
+            return tree.isStrictlyEarlier(owner, than: e.index)
+                ? nil : "\"\(id)\" references artifact \"\(key)\", which is not declared by a node that runs before it."
+        case .run(let key):
+            return runKeys.contains(key) ? nil : "\"\(id)\" references unknown run value \"\(key)\"."
+        case .loop(let key):
+            if !loopKeys.contains(key) { return "\"\(id)\" references unknown loop value \"\(key)\"." }
+            return tree.insideLoop(e.index) ? nil : "\"\(id)\" uses loop.\(key) outside a repeat."
         }
     }
 
@@ -228,6 +217,8 @@ public enum RecipeValidator {
 
         var entries: [Entry] = []
         var firstIndex: [String: Int] = [:]
+        /// Artifact name → the flat index of the first step declaring it.
+        var artifactOwner: [String: Int] = [:]
 
         init(_ r: WorkflowRecipe) {
             func walk(_ nodes: [WorkflowNode], parent: Int?, depth: Int) {
@@ -240,6 +231,10 @@ public enum RecipeValidator {
                 }
             }
             walk(r.steps, parent: nil, depth: 1)
+            for e in entries {
+                guard case .step(let s) = e.node else { continue }
+                for key in s.artifacts.keys where artifactOwner[key] == nil { artifactOwner[key] = e.index }
+            }
         }
 
         func ancestors(_ i: Int) -> [Int] {

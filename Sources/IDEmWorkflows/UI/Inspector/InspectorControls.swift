@@ -44,18 +44,23 @@ public struct InspectorAgents {
     /// What the field holds now, typed text included.
     var text: String { field.currentEditor()?.string ?? field.stringValue }
 
-    /// Shows `value`, unless the user is typing something else or the field keeps refused text; `force` (another node)
-    /// shows it anyway. A value that is what the field holds (its own edit, committed) is taken.
+    /// Shows `value`, unless the user is typing something else or the field keeps refused text: then the typed text
+    /// stays and `value` only becomes what Esc puts back. `force` (another node) shows it anyway. A value that is what
+    /// the field holds (its own edit, committed) is taken.
     func show(_ value: String, force: Bool) {
         let typing = keepsTypedText || (isEditing && text != shown)
-        if !force && typing && text != value { return }
+        if !force && typing && text != value {
+            shown = value
+            return
+        }
         keepsTypedText = false
         shown = value
         setText(value)
     }
 
+    /// Hands the text typed (the field may still be editing) to `onCommit` when it differs from the value shown.
     func commit() {
-        let value = field.stringValue
+        let value = text
         guard value != shown else { keepsTypedText = false; return }
         onCommit?(value)
     }
@@ -95,8 +100,8 @@ public struct InspectorAgents {
 // MARK: - Prompt
 
 /// The prompt: multi-line and monospaced. It commits once the user stops typing for `pause` (so each burst of typing
-/// is one edit, one undo step) and when it loses the focus. The text view keeps no undo of its own: ⌘Z first commits a
-/// burst still pending, then undoes edits of the recipe.
+/// is one edit, one undo step) and when it loses the focus. The text view keeps no undo of its own: Undo first commits
+/// a burst still pending, then undoes edits of the recipe.
 @MainActor final class PromptEditor: NSObject, NSTextViewDelegate {
     static let pause: TimeInterval = 0.5
 
@@ -125,6 +130,7 @@ public struct InspectorAgents {
         textView.delegate = self
         textView.beforeUndo = { [weak self] in self?.commit() }
         textView.onResign = { [weak self] in self?.commit() }
+        textView.hasPendingEdit = { [weak self] in self?.isDirty ?? false }
         view.documentView = textView
         view.hasVerticalScroller = true
         view.autohidesScrollers = true
@@ -135,9 +141,13 @@ public struct InspectorAgents {
     /// Typed text not committed yet.
     var isDirty: Bool { textView.string != shown }
 
-    /// Shows `value` unless a burst of typing with other text is pending (`force`: another node).
+    /// Shows `value` unless a burst of typing with other text is pending (`force`: another node); the burst then commits
+    /// over `value`.
     func show(_ value: String, force: Bool) {
-        if !force && isDirty && textView.string != value { return }
+        if !force && isDirty && textView.string != value {
+            shown = value
+            return
+        }
         pending?.cancel()
         pending = nil
         shown = value
@@ -178,10 +188,12 @@ public struct InspectorAgents {
 
 /// The prompt's text view: a pending burst is committed when the focus leaves it (`onResign`; a text view that is not
 /// the first responder also "ends editing" after every change made to it, so that notification is no focus change)
-/// and before ⌘Z / ⇧⌘Z reach the undo manager.
+/// and before Undo / Redo (keys or menu) reach the undo manager: Undo mid-burst takes the burst back.
 final class PromptTextView: NSTextView {
     var beforeUndo: (() -> Void)?
     var onResign: (() -> Void)?
+    /// Typing not committed yet.
+    var hasPendingEdit: () -> Bool = { false }
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
@@ -189,12 +201,35 @@ final class PromptTextView: NSTextView {
         return resigned
     }
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection([.command, .option, .control])
-        if window?.firstResponder === self, flags == [.command], event.charactersIgnoringModifiers?.lowercased() == "z" {
-            beforeUndo?()
+    /// The window's: the one the recipe's edits are registered with (a text view without undo of its own has none).
+    private var recipeUndo: UndoManager? { window?.undoManager }
+
+    @objc func undo(_ sender: Any?) {
+        beforeUndo?()
+        recipeUndo?.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        beforeUndo?()
+        recipeUndo?.redo()
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        validate(item.action) ?? super.validateUserInterfaceItem(item)
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        validate(item.action) ?? super.validateMenuItem(item)
+    }
+
+    /// Undo while typing is pending, or with something to undo; Redo with something to redo and nothing pending (a
+    /// commit would clear it).
+    private func validate(_ action: Selector?) -> Bool? {
+        switch action {
+        case #selector(undo(_:)): return hasPendingEdit() || recipeUndo?.canUndo == true
+        case #selector(redo(_:)): return !hasPendingEdit() && recipeUndo?.canRedo == true
+        default: return nil
         }
-        return super.performKeyEquivalent(with: event)
     }
 }
 

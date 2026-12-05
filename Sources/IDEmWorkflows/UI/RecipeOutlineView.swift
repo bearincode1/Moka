@@ -79,6 +79,8 @@ struct OutlineRowContent: Equatable {
     var onEditCommand: ((EditCommand) -> Void)?
     /// Return in an editable outline (the editor moves the focus to the inspector).
     var onReturn: (() -> Void)?
+    /// The user is about to change the selection (not called when the view sets it itself).
+    var onSelectionWillChange: (() -> Void)?
     /// A node dropped: its id, its new parent (nil = the root) and its index among that parent's children as they are
     /// before the move (`RecipeEditing.move`).
     var onMove: ((String, String?, Int) -> Void)?
@@ -426,6 +428,11 @@ struct OutlineRowContent: Equatable {
         let nodeID = item.node.id
         cell.onPass = { [weak self] pass in self?.choosePass(pass, forRepeat: nodeID) }
         return cell
+    }
+
+    func selectionShouldChange(in outlineView: NSOutlineView) -> Bool {
+        if !updating { onSelectionWillChange?() }
+        return true
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {

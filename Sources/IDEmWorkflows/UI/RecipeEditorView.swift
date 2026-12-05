@@ -100,7 +100,7 @@ import IDEmCore
     /// in the prompt not committed yet included, and its undo actions go: nothing is left to undo them.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil, window != nil {
-            inspector.commitPending()
+            inspector.endEditing()
             flushPendingSave()
             undoManager?.removeAllActions(withTarget: self)
         }
@@ -266,6 +266,7 @@ import IDEmCore
     }
 
     private func perform(_ command: RecipeOutlineView.EditCommand) {
+        inspector.endEditing()
         guard let id = outline.selectedNodeID, let loc = RecipeEditing.locate(id, in: recipe.steps) else {
             NSSound.beep()
             return
@@ -326,6 +327,7 @@ import IDEmCore
     }
 
     private func move(_ id: String, into parent: String?, at index: Int) {
+        inspector.endEditing()
         edit("Move") { r in
             try RecipeEditing.move(id, toParent: parent, index: index, in: &r)
             return id
@@ -475,8 +477,9 @@ import IDEmCore
         footer.show(rows)
     }
 
-    /// Selects and reveals the issue's node. A field being typed in commits first, as the outline takes the focus.
+    /// Selects and reveals the issue's node, the outline taking the focus. What is being typed commits first.
     private func selectIssue(_ row: IssuesFooter.Row) {
+        inspector.endEditing()
         outline.focus()
         guard let id = row.nodeID, recipe.node(id) != nil else { return }
         outline.reveal(node: id)
@@ -519,7 +522,10 @@ import IDEmCore
         toolTapped(tool)
     }
 
+    /// Toolbar and header buttons take no focus: what is being typed in the inspector is committed (to the node it
+    /// belongs to) before the button acts.
     private func toolTapped(_ tool: Tool) {
+        inspector.endEditing()
         if let kind = tool.newKind { add(kind); return }
         switch tool {
         case .duplicate: perform(.duplicate)
@@ -545,6 +551,8 @@ import IDEmCore
             self?.refreshControls()
             self?.refreshInspector()
         }
+        // The user is about to select another row: what is being typed commits to the node it belongs to.
+        outline.onSelectionWillChange = { [weak self] in self?.inspector.endEditing() }
         outline.onEditCommand = { [weak self] in self?.perform($0) }
         outline.onReturn = { [weak self] in self?.inspector.focusFirstField() }
         inspector.agents = agents

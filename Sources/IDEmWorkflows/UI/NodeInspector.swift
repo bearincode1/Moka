@@ -77,8 +77,12 @@ import IDEmCore
         return window.makeFirstResponder(control)
     }
 
-    /// Commits typing in the prompt that waits for its pause.
-    func commitPending() { form.prompt?.commit() }
+    /// Commits what is being typed: the single-line field being edited (it keeps the focus) and a prompt burst waiting
+    /// for its pause. The editor calls it before any action of its own, so nothing typed is lost or lands elsewhere.
+    func endEditing() {
+        for field in form.fields.values where field.isEditing { field.commit() }
+        form.prompt?.commit()
+    }
 
     /// Esc on a control that is not a text field (popups, checkboxes, buttons): their key presses come up to here.
     override func keyDown(with event: NSEvent) {
@@ -256,6 +260,7 @@ import IDEmCore
         view.insertText(text, replacementRange: view.selectedRange())
     }
     func selectPrompt(_ range: NSRange) { form.prompt?.textView.setSelectedRange(range) }
+    var promptView: PromptTextView? { form.prompt?.textView }
     /// The prompt loses the focus.
     func endPromptEditing() { form.prompt?.commit() }
 }
