@@ -123,6 +123,13 @@ extension WorkflowRunner {
 
     /// Renders and composes the prompt, starts the step's session, awaits its turn, then records output, artifacts
     /// and verdict.
+    ///
+    /// Clarifying questions: a step with `allowQuestions` whose execution has none yet may reply with questions
+    /// (`StepText.questions`). They are stored instead of the output and the run waits for the user, whose answers
+    /// (`answerQuestions`) go to the same session (`sendAnswers`); that turn's reply is captured as usual, a second
+    /// questions reply included: one round per execution. A retry resets the execution, so it may ask again.
+    ///
+    /// Replay: questions not answered yet are waited on again without running the step.
     func runStep(_ step: StepNode, key: String, previousID: String?, run id: UUID, loop: (Int, Int)?) async throws {
         let ref = ExecutionRef(run: id, key: key)
         let token = UUID()
@@ -130,6 +137,16 @@ extension WorkflowRunner {
         let fail = { (message: String) in self.failNode(ref, nodeID: step.id, message) }
 
         guard let run = self.run(id) else { throw CancellationError() }
+        if let e = run.executions[key], e.questions != nil, !e.answered {
+            launches[ref] = nil
+            update(id, event: ("\(step.id) is waiting for answers", "warn")) { r in
+                r.executions[key]?.state = .needsUser
+                r.executions[key]?.needs = .questions
+                r.executions[key]?.endedAt = nil
+                Self.setNeedsUser(&r, .questions)
+            }
+            throw WalkStop.awaitingUser(.questions)
+        }
         guard let role = roles(step.role) else { throw fail("Unknown role \(step.role)") }
         guard let agent = run.agents[LaunchPlanner.stepKey(step.id)] ?? run.agents[step.role] else {
             throw fail("No agent resolved for role \(step.role)")
@@ -155,7 +172,12 @@ extension WorkflowRunner {
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
         let sid: UUID
-        if let adopted = adoptSession(ref, nodeID: step.id, title: title) {
+        var begun = true
+        if let e = self.run(id)?.executions[key], e.questions != nil {
+            (sid, begun) = try await sendAnswers(e, step: step, prompt: prompt, title: title, agent: agent,
+                                                 worktree: worktree, readOnly: role.access == .readOnly, run: run,
+                                                 ref: ref, token: token, fail: fail)
+        } else if let adopted = adoptSession(ref, nodeID: step.id, title: title) {
             sid = adopted
         } else {
             do { try store.writePrompt(prompt, run: id, key: key) } catch {
@@ -193,12 +215,25 @@ extension WorkflowRunner {
 
         let reply: String
         do {
-            reply = try await awaitTurn(sid, ref: ref, token: token, nodeID: step.id, begun: true)
+            reply = try await awaitTurn(sid, ref: ref, token: token, nodeID: step.id, begun: begun)
         } catch let e as SessionFailure {
             throw fail(e.message)
         }
         // The turn may have ended just as the walker was stopped or superseded.
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+
+        if step.allowQuestions, self.run(id)?.executions[key]?.questions == nil,
+           let questions = StepText.questions(in: reply) {
+            launches[ref] = nil
+            let count = questions.count == 1 ? "1 question" : "\(questions.count) questions"
+            update(id, event: ("▲ \(step.id) has \(count)", "warn")) { r in
+                r.executions[key]?.questions = questions
+                r.executions[key]?.state = .needsUser
+                r.executions[key]?.needs = .questions
+                Self.setNeedsUser(&r, .questions)
+            }
+            throw WalkStop.awaitingUser(.questions) // the user's answers start a new walker
+        }
 
         let hasOutput = try await captureTurn(reply, step: step, readOnly: role.access == .readOnly,
                                               saveOutput: step.captureOutput, artifacts: artifacts, key: key, run: run,
@@ -213,6 +248,55 @@ extension WorkflowRunner {
             r.executions[key]?.hasOutput = hasOutput
             r.latest[step.id] = key
         }
+    }
+
+    /// Sends the user's answers to the step's questions (`StepText.answers`). A turn sent before an interruption whose
+    /// session works, waits or ended it with a reply is taken over, as `adoptSession` does. Otherwise the answers go to
+    /// the step's session once it is settled (`settledSession`), marked sent in the same main-actor turn as the send,
+    /// so a turn that was stopped or cancelled is sent again; when that session is gone or failed, a new one starts
+    /// with the step's prompt as sent, a blank line and the answers. Returns the session and whether its turn has begun.
+    private func sendAnswers(_ e: NodeExecution, step: StepNode, prompt: String, title: String, agent: ResolvedAgent,
+                             worktree: String, readOnly: Bool, run: WorkflowRun, ref: ExecutionRef, token: UUID,
+                             fail: (String) -> RunnerError) async throws -> (UUID, Bool) {
+        let (id, key) = (ref.run, ref.key)
+        let text = StepText.answers(e.questions ?? [])
+        let working = { (event: String) in
+            self.updateExecution(id, key: key, nodeID: step.id, event: (event, "info")) { e in
+                e.state = .running
+                e.needs = nil
+                e.endedAt = nil
+                e.error = nil
+            }
+        }
+        if e.answersSent, e.state == .interrupted, let sid = e.sessionID, canAdopt(sid) {
+            working("● \(step.id) reattached to its session")
+            return (sid, true) // sent before the interruption: its turn is under way or over
+        }
+        working("● \(step.id) got its answers")
+        if let existing = try await settledSession(e.sessionID, ref: ref, token: token, nodeID: step.id) {
+            updateExecution(id, key: key, nodeID: step.id) { $0.answersSent = true }
+            await sessions.send(existing, prompt: text)
+            guard claimSession(existing, ref: ref, token: token, record: { _ in }) else { throw CancellationError() }
+            return (existing, false)
+        }
+        updateExecution(id, key: key, nodeID: step.id) { e in
+            e.answersSent = true
+            e.sessionID = nil
+        }
+        let sid: UUID
+        do {
+            sid = try await sessions.startSession(
+                title: title, prompt: (store.prompt(run: id, key: key) ?? prompt) + "\n\n" + text, agent: agent,
+                worktree: worktree, readOnly: readOnly, taskOrigin: run.taskOrigin)
+        } catch {
+            guard launches[ref] == token else { throw CancellationError() }
+            throw fail(error.localizedDescription)
+        }
+        let claimed = claimSession(sid, ref: ref, token: token) { sid in
+            self.updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = self.now() }
+        }
+        guard claimed else { throw CancellationError() }
+        return (sid, true)
     }
 
     /// After a session was started (or sent a prompt) for `ref`: whether the launch still owns the execution, in which

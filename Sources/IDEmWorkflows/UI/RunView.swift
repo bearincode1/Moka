@@ -232,6 +232,13 @@ import IDEmCore
             }
             view.update(sessionID: execution?.sessionID ?? reviseSession)
             show(view)
+        } else if case .step = node, let execution, execution.state == .needsUser, execution.needs == .questions,
+                  let questions = execution.questions {
+            let view = (detailView as? QuestionsDetailView).flatMap { $0.key == key ? $0 : nil }
+                ?? QuestionsDetailView(runner: runner, runID: runID, key: key, title: node.displayTitle,
+                                       questions: questions)
+            show(view)
+            view.update()
         } else if case .approval(let gate) = node {
             let view = (detailView as? ApprovalDetailView).flatMap { $0.key == key ? $0 : nil }
                 ?? ApprovalDetailView(runner: runner, runID: runID, key: key, node: gate)

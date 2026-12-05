@@ -82,6 +82,13 @@ public enum StepText {
         "Revise \(artifacts.joined(separator: ", ")) based on this feedback:\n\n\(feedback)"
     }
 
+    /// What a step that asked questions is sent: each question, numbered from 1, with the user's answer or, when there
+    /// is none, its guess.
+    public static func answers(_ questions: [WorkflowQuestion]) -> String {
+        let lines = questions.enumerated().map { i, q in "\(i + 1). \(q.text) — \(q.answer ?? q.guess)" }
+        return "Answers:\n\(lines.joined(separator: "\n"))\n\nNow do the task."
+    }
+
     /// Lowercase, `[a-z0-9-]`, at most 40 characters; "run" when nothing is left.
     public static func slug(_ title: String) -> String {
         let dash = CharacterSet(charactersIn: "-")

@@ -235,6 +235,9 @@ public final class WorkflowRunner {
             e.endedAt = nil
             e.verdict = nil
             e.hasOutput = false
+            e.questions = nil // a step retried afresh may ask again
+            e.answered = false
+            e.answersSent = false
             r.executions[key] = e
         }
         resume(id)
@@ -329,6 +332,37 @@ public final class WorkflowRunner {
         guard walkers[id] == nil, let run = run(id), let e = run.executions[key], e.state == .needsUser,
               e.needs == .approval, case .approval(let node)? = run.recipe.node(e.nodeID) else { return nil }
         return node
+    }
+
+    /// At a step waiting for answers to its questions (see `canAnswerQuestions`): stores each answer on its question
+    /// (nil, empty or missing: the step is sent the question's guess) and continues the run, whose walker sends the
+    /// answers to the step's session. Returns whether the answers were taken.
+    @discardableResult
+    public func answerQuestions(_ id: UUID, key: String, answers: [String?]) -> Bool {
+        guard let e = waitingQuestions(id, key: key) else { return false }
+        update(id, event: ("✎ \(e.nodeID) questions answered", "info")) { r in
+            for i in r.executions[key]?.questions?.indices ?? 0..<0 {
+                let given = answers.indices.contains(i) ? answers[i] : nil
+                let answer = given?.trimmingCharacters(in: .whitespacesAndNewlines)
+                r.executions[key]?.questions?[i].answer = answer?.isEmpty == false ? answer : nil
+            }
+            r.executions[key]?.answered = true
+            r.executions[key]?.state = .running
+            r.executions[key]?.needs = nil
+            r.status = .running
+        }
+        startWalker(id)
+        return true
+    }
+
+    /// Whether the user can answer the step's questions now: it waits for answers and the run's walker has ended. A
+    /// step in a parallel branch waits for its sibling branches to settle first.
+    public func canAnswerQuestions(_ id: UUID, key: String) -> Bool { waitingQuestions(id, key: key) != nil }
+
+    private func waitingQuestions(_ id: UUID, key: String) -> NodeExecution? {
+        guard walkers[id] == nil, let e = run(id)?.executions[key], e.state == .needsUser, e.needs == .questions,
+              e.questions != nil, !e.answered else { return nil }
+        return e
     }
 
     /// Whether the artifact's file no longer matches its latest approval: its SHA-256 differs, or the file is missing.
@@ -426,8 +460,9 @@ public final class WorkflowRunner {
                                      where filter: (String) -> Bool = { _ in true }) {
         for (key, e) in r.executions where busy.contains(e.state) && filter(key) {
             r.executions[key]?.state = state
-            // A repeat at its cap stays there: the next walk returns to the cap instead of running another pass.
-            if e.needs != .loopCap { r.executions[key]?.needs = nil }
+            // A repeat at its cap stays there, and a step waiting for answers keeps waiting: the next walk returns to
+            // the cap instead of running another pass, to the questions instead of running the step again.
+            if e.needs != .loopCap, e.needs != .questions { r.executions[key]?.needs = nil }
             r.executions[key]?.endedAt = t
         }
     }

@@ -72,7 +72,11 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     /// Repeat executions: the current pass and the passes the user added after the cap.
     public var pass: Int?
     public var extraPasses = 0
+    /// Steps that asked clarifying questions: the questions with the user's answers, whether the user answered them
+    /// (a re-walk sends the answers) and whether they were sent to the step's session (a re-walk reconciles that turn).
     public var questions: [WorkflowQuestion]?
+    public var answered = false
+    public var answersSent = false
     public var continuedByUser = false
     /// Approval gates: whether the revisions the gate asks about are stored (a re-walk asks again without storing
     /// more), and the user's requested changes until the revise turn has made them. While that turn runs, `sessionID`
@@ -84,12 +88,13 @@ public struct NodeExecution: Codable, Equatable, Sendable {
                 sessionID: UUID? = nil, launchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
                 verdict: Verdict? = nil, hasOutput: Bool = false, error: String? = nil, reviewKey: String? = nil,
                 exitCode: Int32? = nil, pass: Int? = nil, extraPasses: Int = 0,
-                questions: [WorkflowQuestion]? = nil, continuedByUser: Bool = false, asked: Bool = false,
-                pendingFeedback: String? = nil) {
+                questions: [WorkflowQuestion]? = nil, answered: Bool = false, answersSent: Bool = false,
+                continuedByUser: Bool = false, asked: Bool = false, pendingFeedback: String? = nil) {
         self.key = key; self.nodeID = nodeID; self.state = state; self.needs = needs; self.sessionID = sessionID
         self.launchedAt = launchedAt; self.startedAt = startedAt; self.endedAt = endedAt; self.verdict = verdict
         self.hasOutput = hasOutput; self.error = error; self.reviewKey = reviewKey; self.exitCode = exitCode
         self.pass = pass; self.extraPasses = extraPasses; self.questions = questions
+        self.answered = answered; self.answersSent = answersSent
         self.continuedByUser = continuedByUser; self.asked = asked; self.pendingFeedback = pendingFeedback
     }
 }

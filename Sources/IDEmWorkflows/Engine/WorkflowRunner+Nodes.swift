@@ -422,12 +422,13 @@ extension WorkflowRunner {
         }
     }
 
-    /// The revise step's session once it is settled: idle with no user turn queued. A turn in flight is waited on
-    /// until it ends, a queued one until it starts and ends or is dropped (their replies are not taken), and the state
-    /// is read again after every wake, as the session may start a queued turn as soon as one ends. Nil when there is
-    /// none, or it is gone or failed, also while waiting. Cancelling the walker, or a stop or retry superseding `token`,
-    /// ends the wait with `CancellationError`. The caller sends with no suspension after this returns.
-    private func settledSession(_ sid: UUID?, ref: ExecutionRef, token: UUID, nodeID: String) async throws -> UUID? {
+    /// A step's session once it is settled, before a revise turn or a step's answers are sent to it: idle with no user
+    /// turn queued. A turn in flight is waited on until it ends, a queued one until it starts and ends or is dropped
+    /// (their replies are not taken), and the state is read again after every wake, as the session may start a queued
+    /// turn as soon as one ends. Nil when there is none, or it is gone or failed, also while waiting. Cancelling the
+    /// walker, or a stop or retry superseding `token`, ends the wait with `CancellationError`. The caller sends with no
+    /// suspension after this returns.
+    func settledSession(_ sid: UUID?, ref: ExecutionRef, token: UUID, nodeID: String) async throws -> UUID? {
         guard let sid else { return nil }
         while true {
             guard let status = sessions.status(sid) else { return nil }
