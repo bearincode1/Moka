@@ -3,9 +3,10 @@ import IDEmAgents
 import IDEmCore
 import IDEmFlows
 import IDEmTasks
+import IDEmWorkflows
 
 struct TaskActivity: Equatable, Identifiable {
-    enum Kind: String { case flow = "Flow", session = "Session" }
+    enum Kind: String { case flow = "Flow", workflow = "Workflow", session = "Session" }
 
     let id: UUID
     let kind: Kind
@@ -15,8 +16,10 @@ struct TaskActivity: Equatable, Identifiable {
 
     var label: String { "\(kind.rawValue) · \(state)" }
 
-    static func summary(for task: TaskRecord, flows: [Flow], sessions: [AgentSessionRecord],
-                        currentSession: (UUID) -> UUID = { $0 }) -> [Self] {
+    /// `runs` are the workflow runs; `isRunSession` tells a run's own sessions (its anchor and its steps' sessions),
+    /// which the run stands for, as a flow does for its stages' sessions.
+    static func summary(for task: TaskRecord, flows: [Flow], runs: [WorkflowRun] = [], sessions: [AgentSessionRecord],
+                        currentSession: (UUID) -> UUID = { $0 }, isRunSession: (UUID) -> Bool = { _ in false }) -> [Self] {
         func matches(_ origin: TaskOrigin) -> Bool {
             origin.source == task.source && origin.key == task.key
         }
@@ -39,8 +42,22 @@ struct TaskActivity: Equatable, Identifiable {
             }
             return Self(id: flow.id, kind: .flow, title: flow.title, state: state, needsUser: needsUser)
         }
+        let runActivity: [Self] = runs.compactMap { run in
+            guard let origin = run.taskOrigin, matches(origin) else { return nil }
+            let state: String
+            let needsUser: Bool
+            switch run.status {
+            case .running: (state, needsUser) = ("Running", false)
+            case .paused: (state, needsUser) = ("Paused", true)
+            case .needsUser(.approval): (state, needsUser) = ("Needs approval", true)
+            case .needsUser(.questions): (state, needsUser) = ("Needs answers", true)
+            case .needsUser: (state, needsUser) = ("Needs attention", true)
+            case .completed, .finished, .stopped, .failed: return nil
+            }
+            return Self(id: run.id, kind: .workflow, title: run.title, state: state, needsUser: needsUser)
+        }
         let sessionActivity: [Self] = sessions.compactMap { session in
-            guard session.finish == .none, !flowSessions.contains(session.id),
+            guard session.finish == .none, !flowSessions.contains(session.id), !isRunSession(session.id),
                   session.taskOrigin.map(matches) ?? (session.id == task.linkedSessionID) else { return nil }
             let state: String
             switch session.status {
@@ -53,7 +70,7 @@ struct TaskActivity: Equatable, Identifiable {
             return Self(id: session.id, kind: .session, title: session.title, state: state,
                         needsUser: session.status.needsUser)
         }
-        return flowActivity + sessionActivity
+        return flowActivity + runActivity + sessionActivity
     }
 }
 
@@ -72,10 +89,17 @@ final class TaskManagerController {
     var activityForTask: ((TaskRecord) -> [TaskActivity])?
     var onOpenFlow: ((UUID) -> Void)?
     var onStartFlow: ((TaskRecord) -> Void)?
+    var onOpenWorkflow: ((UUID) -> Void)?
+    var onStartWorkflow: ((TaskRecord) -> Void)?
     /// Whether the board offers "Start Flow…".
     var flowsAvailable: Bool {
         get { panel.flowsAvailable }
         set { panel.flowsAvailable = newValue }
+    }
+    /// Whether the board offers "Start Workflow…".
+    var workflowsAvailable: Bool {
+        get { panel.workflowsAvailable }
+        set { panel.workflowsAvailable = newValue }
     }
 
     init(projectID: UUID, baseURL: URL, jiraEnabled: Bool) {
@@ -141,7 +165,8 @@ final class TaskManagerController {
         }
     }
 
-    /// Links a flow's coder session to the task the flow started from, which the flow knows only by its origin.
+    /// Links a flow's coder session, or a workflow run's anchor session, to the task it started from, which the flow or
+    /// run knows only by its origin.
     func linkSession(_ sessionID: UUID, origin: TaskOrigin) {
         if origin.source == .local {
             Task {
@@ -206,6 +231,8 @@ final class TaskManagerController {
         panel.onOpenSession = { [weak self] id in self?.onOpenSession?(id) }
         panel.onOpenFlow = { [weak self] id in self?.onOpenFlow?(id) }
         panel.onStartFlow = { [weak self] task in self?.onStartFlow?(task) }
+        panel.onOpenWorkflow = { [weak self] id in self?.onOpenWorkflow?(id) }
+        panel.onStartWorkflow = { [weak self] task in self?.onStartWorkflow?(task) }
     }
 
     private func render() {

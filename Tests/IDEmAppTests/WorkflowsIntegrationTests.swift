@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import UserNotifications
 @testable import IDEmApp
 import IDEmCore
 @testable import IDEmAgents
@@ -11,8 +12,11 @@ import IDEmTasks
 
 @MainActor private final class FakeHost: WorkflowSessionHost {
     struct Unused: Error {}
+    /// The workspace launches get; nil: launching fails.
+    var workspace: WorkflowWorkspaceInfo?
     func createWorkspace(title: String, baseCommit: String, taskOrigin: TaskOrigin?) async throws -> WorkflowWorkspaceInfo {
-        throw Unused()
+        guard let workspace else { throw Unused() }
+        return workspace
     }
     func startSession(title: String, prompt: String, agent: ResolvedAgent, worktree: String, readOnly: Bool,
                       taskOrigin: TaskOrigin?) async throws -> UUID { throw Unused() }
@@ -95,10 +99,10 @@ final class WorkflowsIntegrationTests: XCTestCase {
                            status: status)
     }
 
-    private func runner(_ runs: [WorkflowRun]) throws -> WorkflowRunner {
+    private func runner(_ runs: [WorkflowRun], host: FakeHost? = nil) throws -> WorkflowRunner {
         let store = WorkflowStore(directory: storeDir)
         for r in runs { try store.save(r) }
-        return WorkflowRunner(store: store, sessions: FakeHost(), reviewer: FakeReviewer(), git: FakeGit(),
+        return WorkflowRunner(store: store, sessions: host ?? FakeHost(), reviewer: FakeReviewer(), git: FakeGit(),
                               commands: FakeCommands(), roles: { _ in nil })
     }
 
@@ -417,5 +421,319 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertFalse(s.panel.showsWorkflowSessions)
         XCTAssertEqual(s.panel.originTitles, ["Direct sessions"])
         XCTAssertNil(s.panel.composerLock(s.a), "no runner, no lock")
+    }
+
+    // MARK: Task Manager
+
+    private let task = TaskRecord(title: "Fix the cart", description: "The cart total ignores discounts.")
+
+    /// Starts a workflow from `task` and chooses `recipe` (an entry id) in the chooser; returns the launch sheet.
+    private func launchSheet(from task: TaskRecord, recipe: String, in c: ProjectWindowController) async throws -> LaunchSheet {
+        var presented: LaunchSheet?
+        let shown = expectation(description: "launch sheet")
+        c.workflowLaunchPresenter = { presented = $0; shown.fulfill() }
+        c.startWorkflow(from: task)
+        let chooser = try XCTUnwrap(c.workflowsPanel?.recipeChooser)
+        chooser.choose(recipe)
+        await fulfillment(of: [shown], timeout: 5)
+        return try XCTUnwrap(presented)
+    }
+
+    func testStartWorkflowFromTaskPrefillsTaskInput() async throws {
+        let recipes = URL(fileURLWithPath: root).appendingPathComponent(".idem/workflows")
+        try FileManager.default.createDirectory(at: recipes, withIntermediateDirectories: true)
+        try "{".write(to: recipes.appendingPathComponent("broken.workflow.json"), atomically: true, encoding: .utf8)
+        let c = controller()
+        install(try runner([]), in: c)
+        c.showTool(.project)
+
+        var presented: LaunchSheet?
+        c.workflowLaunchPresenter = { presented = $0 }
+        c.startWorkflow(from: task)
+        XCTAssertEqual(c.visibleTool(at: .left), .workflows, "the Workflows tool shows first")
+        let chooser = try XCTUnwrap(c.workflowsPanel?.recipeChooser)
+        let rows = chooser.rows
+        let pipeline = try XCTUnwrap(rows.first { $0.id == "builtIn/feature-pipeline" })
+        XCTAssertEqual(pipeline.source, "Built-in")
+        XCTAssertTrue(pipeline.enabled)
+        XCTAssertFalse(pipeline.detail.isEmpty, "the recipe's description")
+        let broken = try XCTUnwrap(rows.first { $0.id == "project/broken" })
+        XCTAssertFalse(broken.enabled, "an invalid recipe cannot be chosen")
+        XCTAssertFalse(broken.detail.isEmpty, "it shows its error")
+        chooser.choose("project/broken")
+        await Task.yield()
+        XCTAssertNil(presented)
+
+        let sheet = try await launchSheet(from: task, recipe: "builtIn/feature-pipeline", in: c)
+        XCTAssertEqual(sheet.inputValue("task"), "Fix the cart\n\nThe cart total ignores discounts.")
+        XCTAssertEqual(sheet.titleText, "Fix the cart")
+        XCTAssertEqual(sheet.taskOrigin, task.origin)
+    }
+
+    func testStartWorkflowPrefillFallsBackToFirstPromptInput() async throws {
+        func recipe(_ inputs: [String: WorkflowInput]) -> WorkflowRecipe {
+            WorkflowRecipe(version: 1, name: "r", description: nil, inputs: inputs, steps: [])
+        }
+        XCTAssertEqual(LaunchSheet.taskInputName(recipe(["zeta": .init(kind: .prompt), "alpha": .init(kind: .string),
+                                                         "beta": .init(kind: .prompt)])), "beta")
+        XCTAssertEqual(LaunchSheet.taskInputName(recipe(["task": .init(kind: .string), "a": .init(kind: .prompt)])), "task")
+        XCTAssertNil(LaunchSheet.taskInputName(recipe(["path": .init(kind: .file)])))
+        XCTAssertNil(LaunchSheet.taskInputName(recipe([:])))
+
+        // investigate's only input is the prompt `brief`; a task without a description gives its title alone.
+        let c = controller()
+        install(try runner([]), in: c)
+        let sheet = try await launchSheet(from: TaskRecord(title: "Why is checkout slow?"), recipe: "builtIn/investigate", in: c)
+        XCTAssertEqual(sheet.inputValue("brief"), "Why is checkout slow?")
+    }
+
+    func testStartWorkflowHiddenWhenPluginOff() throws {
+        // The board offers Start Workflow only while workflows are available.
+        let board = TaskManagerPanel(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        board.configure(tasks: [task], source: .local, jiraEnabled: false)
+        var started: TaskRecord?
+        board.onStartWorkflow = { started = $0 }
+        board.startWorkflow(task)
+        XCTAssertNil(started)
+        board.workflowsAvailable = true
+        board.startWorkflow(task)
+        XCTAssertEqual(started?.id, task.id)
+
+        let c = controller()
+        c.showTool(.taskManager)
+        let tasks = try XCTUnwrap(c.taskManagerController)
+        XCTAssertFalse(tasks.workflowsAvailable, "no runner: no Start Workflow…")
+        install(try runner([]), in: c)
+        XCTAssertTrue(tasks.workflowsAvailable)
+        c.workflowsSettingsChanged(enabled: false)
+        XCTAssertFalse(tasks.workflowsAvailable)
+        c.showTool(.taskManager)
+        c.startWorkflow(from: task)
+        XCTAssertNotEqual(c.visibleTool(at: .left), .workflows)
+        XCTAssertNil(c.workflowsPanel)
+    }
+
+    func testTaskOriginPersistedAndAnchorLinkedToTheTask() async throws {
+        let c = controller()
+        c.showTool(.taskManager)
+        let board = try XCTUnwrap(c.taskManagerController)
+        let stored = try board.localStore.insert(TaskRecord(title: "Fix the cart"))
+        await board.refresh()
+        let host = FakeHost()
+        let anchor = UUID()
+        host.workspace = WorkflowWorkspaceInfo(anchorSession: anchor, worktree: root + "/wt", branch: "wf/fix-the-cart")
+        let r = try runner([], host: host)
+        install(r, in: c)
+        let recipe = WorkflowRecipe(version: 1, name: "empty", description: nil, inputs: [:], steps: [])
+        let launched = expectation(description: "launched")
+        c.onWorkflowLaunched = { _ in launched.fulfill() }
+        c.launchWorkflow(LaunchRequest(recipe: recipe, recipeText: "", scope: .project, title: "Fix the cart",
+                                       inputs: [:], agents: [:], taskOrigin: stored.origin))
+        await fulfillment(of: [launched], timeout: 5)
+        let run = try XCTUnwrap(r.runs.first)
+        XCTAssertEqual(run.taskOrigin, stored.origin)
+        XCTAssertEqual(WorkflowStore(directory: storeDir).loadAll().first?.taskOrigin, stored.origin, "saved with the run")
+
+        // As a flow links its coder's session, the run links its anchor session (the one Finish… works on).
+        var linked: UUID?
+        for _ in 0..<100 where linked == nil {
+            linked = try await board.localStore.listTasks().first { $0.id == stored.id }?.linkedSessionID
+            if linked == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        XCTAssertEqual(linked, anchor)
+    }
+
+    func testTaskBoardShowsRunActivityAndOpensTheRun() async throws {
+        let c = controller()
+        c.showTool(.taskManager)
+        let board = try XCTUnwrap(c.taskManagerController)
+        let stored = try board.localStore.insert(TaskRecord(title: "Fix the cart"))
+        var waiting = run("Waiting")
+        waiting.taskOrigin = stored.origin
+        let other = run("Other")
+        let r = try runner([other, waiting])
+        install(r, in: c)
+        r.update(waiting.id) { $0.status = .needsUser(.approval) }
+        await board.refresh()
+
+        let activity = try XCTUnwrap(board.panel.activity(for: stored).first)
+        XCTAssertEqual(activity.label, "Workflow · Needs approval")
+        board.panel.openActivity(activity)
+        XCTAssertEqual(c.visibleTool(at: .left), .workflows)
+        XCTAssertEqual(c.workflowsPanel?.selectedRunID, waiting.id)
+        XCTAssertEqual(c.workflowsPanel?.runView?.headerDetail.hasSuffix(" · Task \(stored.key)"), true,
+                       "the run shows the task it started from, as a flow does")
+
+        r.update(waiting.id) { $0.status = .running }
+        XCTAssertEqual(board.panel.activity(for: stored).first?.label, "Workflow · Running")
+        r.markFinished(waiting.id, outcome: "Merged")
+        XCTAssertTrue(board.panel.activity(for: stored).isEmpty)
+    }
+
+    // MARK: Notifications
+
+    /// The run notifications `c` posts, as (title, body, run id).
+    private func capture(_ c: ProjectWindowController) -> () -> [(String, String, String?)] {
+        final class Box { var delivered: [(String, String, String?)] = [] }
+        let box = Box()
+        let project = record.id.uuidString
+        c.agentCenter = AgentCenter { request in
+            XCTAssertEqual(request.content.userInfo["project"] as? String, project)
+            box.delivered.append((request.content.title, request.content.body,
+                                  request.content.userInfo["workflowRun"] as? String))
+        }
+        return { box.delivered }
+    }
+
+    func testNotificationWhenRunNeedsUser() throws {
+        let c = controller()
+        try XCTSkipUnless(c.settings.agentNotifications, "notifications are switched off in Settings")
+        let delivered = capture(c)
+        let active = run("Fix the cart", status: .running)
+        let r = try runner([active])
+        r.update(active.id) { $0.status = .running }
+        install(r, in: c)
+        let reasons: [(NeedsUserReason, String)] = [
+            (.approval, "Review and approve to continue"),
+            (.questions, "Answer the step’s questions"),
+            (.loopCap, "A loop reached its pass limit. Decide how to proceed."),
+            (.nothingToReview, "No changes to review. Check the coder’s work."),
+            (.sessionWaiting, "The agent is waiting for input or permission"),
+        ]
+        for (reason, _) in reasons {
+            r.update(active.id) { $0.status = .needsUser(reason) }
+            // Updates that leave the status as it is (events, executions, a refresh) post nothing more.
+            r.update(active.id, event: ("still waiting", "info")) { _ in }
+            r.notify(active.id)
+        }
+        XCTAssertEqual(delivered().map(\.1), reasons.map(\.1))
+        XCTAssertTrue(delivered().allSatisfy { $0.0 == "Fix the cart" && $0.2 == active.id.uuidString })
+    }
+
+    func testCompletedAndFailedNotifyButPausedAndStoppedDoNot() throws {
+        let c = controller()
+        try XCTSkipUnless(c.settings.agentNotifications, "notifications are switched off in Settings")
+        let delivered = capture(c)
+        let active = run("Fix the cart", status: .running)
+        let r = try runner([active])
+        r.update(active.id) { $0.status = .running }
+        install(r, in: c)
+        r.update(active.id) { $0.status = .paused(nil) }
+        r.update(active.id) { $0.status = .stopped }
+        XCTAssertTrue(delivered().isEmpty, "the user paused or stopped the run")
+        r.update(active.id) { $0.status = .running }
+        r.update(active.id) { $0.status = .completed }
+        r.update(active.id) { $0.status = .running }
+        r.update(active.id) { $0.status = .failed("The tests failed") }
+        r.update(active.id) { $0.status = .finished("Merged") }
+        XCTAssertEqual(delivered().map(\.1), ["Completed. Ready to finish.", "Failed: The tests failed"])
+    }
+
+    func testNoRenotifyOnRelaunchOfRunNeedingUser() throws {
+        let c = controller()
+        let delivered = capture(c)
+        // Relaunch: the runs come back from the store; one was already waiting when the window starts observing.
+        let restored = run("Restored", status: .needsUser(.approval))
+        let waiting = run("Waiting", status: .running)
+        let r = try runner([restored, waiting])
+        r.update(waiting.id) { $0.status = .needsUser(.questions) }
+        install(r, in: c)
+        r.notify(restored.id)
+        r.notify(waiting.id)
+        r.update(waiting.id) { $0.status = .needsUser(.questions) }
+        XCTAssertTrue(delivered().isEmpty)
+        XCTAssertEqual(c.workflowStatuses[waiting.id], .needsUser(.questions))
+
+        // Plugin off: no notifications.
+        c.workflowsSettingsChanged(enabled: false)
+        XCTAssertTrue(c.workflowStatuses.isEmpty)
+        r.update(waiting.id) { $0.status = .failed("x") }
+        XCTAssertTrue(delivered().isEmpty)
+    }
+
+    func testStepSessionBannersCarryTheRun() throws {
+        let s = try stepSessions(.running)
+        try XCTSkipUnless(s.controller.settings.agentNotifications, "notifications are switched off in Settings")
+        let manager = try XCTUnwrap(s.controller.agentManager)
+        let delivered = capture(s.controller)
+        func set(_ id: UUID, _ status: SessionStatus) {
+            manager.setStatusForTesting(id, status)
+            s.controller.agentSessionChanged(id)
+        }
+        // A step's turn ending, or failing, moves its run on; the run's own banner tells how it ends.
+        set(s.a, .doneUnreviewed)
+        set(s.b, .failed)
+        XCTAssertTrue(delivered().isEmpty)
+        // A session no run has keeps its banners.
+        set(s.direct, .failed)
+        XCTAssertEqual(delivered().count, 1)
+        XCTAssertNil(delivered().last?.2)
+        // A step's session waiting for the user: its banner names the run, and a click shows the run.
+        set(s.b, .needsInput)
+        XCTAssertEqual(delivered().count, 2)
+        XCTAssertEqual(delivered().last?.0, "Run")
+        XCTAssertEqual(delivered().last?.2, s.run.uuidString)
+        // The run's own "waiting" banner is left to the session's.
+        s.runner.update(s.run) { $0.status = .needsUser(.sessionWaiting) }
+        XCTAssertEqual(delivered().count, 2)
+    }
+
+    func testTaskActivityListsRunsInsteadOfTheirSessions() {
+        let task = TaskRecord(title: "Fix the cart")
+        var waiting = run("Waiting", status: .needsUser(.questions))
+        waiting.taskOrigin = task.origin
+        let paused = run("Paused", status: .paused(nil))
+        var step = AgentSessionRecord(title: "Waiting · a", profileID: "none", worktreePath: root, branch: "b",
+                                      baseBranch: "main", status: .working)
+        step.taskOrigin = task.origin
+        var direct = AgentSessionRecord(title: "Direct", profileID: "none", worktreePath: root, branch: "c",
+                                        baseBranch: "main", status: .working)
+        direct.taskOrigin = task.origin
+        let activity = TaskActivity.summary(for: task, flows: [], runs: [waiting, paused], sessions: [step, direct],
+                                            isRunSession: { $0 == step.id })
+        XCTAssertEqual(activity.map(\.id), [waiting.id, direct.id], "a run stands for its sessions; another task's run is not listed")
+        XCTAssertEqual(activity.first?.label, "Workflow · Needs answers")
+        XCTAssertEqual(activity.first?.needsUser, true)
+        for status: RunStatus in [.completed, .failed("x"), .stopped, .finished("Merged")] {
+            waiting.status = status
+            XCTAssertTrue(TaskActivity.summary(for: task, flows: [], runs: [waiting], sessions: []).isEmpty, "\(status)")
+        }
+    }
+
+    func testNotificationSettingAndForegroundRun() {
+        let run = UUID(), other = UUID()
+        let should = ProjectWindowController.shouldNotifyWorkflow
+        XCTAssertFalse(should(false, false, false, nil, run), "Settings › notifications are off")
+        XCTAssertFalse(should(true, true, true, run, run), "the user is looking at the run")
+        XCTAssertTrue(should(true, true, true, other, run))
+        XCTAssertTrue(should(true, true, false, run, run))
+        XCTAssertTrue(should(true, false, true, run, run))
+        XCTAssertNil(ProjectWindowController.workflowNotificationBody(.paused("Interrupted by quit")))
+        XCTAssertNil(ProjectWindowController.workflowNotificationBody(.running))
+        XCTAssertEqual(ProjectWindowController.workflowNotificationBody(.failed("")), "Failed")
+    }
+
+    func testNotificationClickSelectsTheRun() async throws {
+        let c = controller()
+        let delivered = capture(c)
+        let other = run("Other")
+        let waiting = run("Waiting", status: .needsUser(.approval))
+        let r = try runner([other, waiting])
+        install(r, in: c)
+        c.showTool(.workflows)
+        c.workflowsPanel?.select(run: other.id)
+        c.showTool(.project)
+        let info = ["project": record.id.uuidString, "workflowRun": waiting.id.uuidString]
+        c.agentCenter.handle(info: info, action: UNNotificationDefaultActionIdentifier)
+        XCTAssertEqual(c.visibleTool(at: .left), .workflows)
+        XCTAssertEqual(c.workflowsPanel?.selectedRunID, waiting.id)
+
+        // A deleted run: the click does nothing.
+        await r.delete(waiting.id)
+        XCTAssertNil(c.workflowStatuses[waiting.id])
+        c.showTool(.project)
+        c.agentCenter.handle(info: info, action: UNNotificationDefaultActionIdentifier)
+        XCTAssertEqual(c.visibleTool(at: .left), .project)
+        XCTAssertTrue(delivered().isEmpty)
     }
 }

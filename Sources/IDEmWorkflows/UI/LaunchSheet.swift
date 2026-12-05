@@ -1,6 +1,7 @@
 import AppKit
 import IDEmCodeReview
 import IDEmCore
+import IDEmTasks
 
 /// "Run <recipe>": the recipe's inputs, an optional title, the base commit, the agent for every role (overridable for
 /// this run), and the plan's issues. Start is disabled while the plan has errors.
@@ -9,6 +10,8 @@ import IDEmCore
     public typealias Planner = (_ inputs: [String: String], _ roleChoices: [String: FlowStageChoice]) -> LaunchPlan
 
     public var onStart: ((LaunchRequest) -> Void)?
+    /// The task the run starts from (Task Manager › Start Workflow…), kept on the run.
+    public private(set) var taskOrigin: TaskOrigin?
 
     private let entry: RecipeEntry
     private let planner: Planner
@@ -107,7 +110,24 @@ import IDEmCore
         let plan = planner(inputs, roleChoices)
         guard plan.canStart else { return nil }
         return LaunchRequest(recipe: recipe, recipeText: entry.text, scope: entry.scope, title: title(recipe, inputs),
-                             inputs: inputs, agents: plan.agents)
+                             inputs: inputs, agents: plan.agents, taskOrigin: taskOrigin)
+    }
+
+    /// Starting from a task: its title, its text in the input named `task` (else the first prompt input), its origin.
+    public func prefill(from task: TaskRecord) {
+        taskOrigin = task.origin
+        titleField.stringValue = task.title
+        if let name = Self.taskInputName(entry.recipe) {
+            inputFields[name]?.value = task.description.isEmpty ? task.title : task.title + "\n\n" + task.description
+        }
+        updateStart()
+    }
+
+    /// The input a task's text goes in: the one named `task`, else the first `prompt` input in the sheet's (name) order.
+    static func taskInputName(_ recipe: WorkflowRecipe?) -> String? {
+        guard let inputs = recipe?.inputs else { return nil }
+        if inputs["task"] != nil { return "task" }
+        return inputs.keys.sorted().first { inputs[$0]?.kind == .prompt }
     }
 
     /// The title field, else the first line of the first prompt input (at most 60 characters), else the recipe's name.
@@ -137,6 +157,8 @@ import IDEmCore
             return "\(id) · \(access) · \(selectedProfileID(id) ?? "") · \(model.isEmpty ? Self.agentDefault : model)"
         }
     }
+
+    func inputValue(_ name: String) -> String? { inputFields[name]?.value }
 
     func setInput(_ name: String, _ value: String) {
         inputFields[name]?.value = value

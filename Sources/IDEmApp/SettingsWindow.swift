@@ -311,7 +311,7 @@ struct AgentsSettingsView: View {
                     ForEach(model.settings.effectiveAgentProfiles) { Text($0.name).tag($0.id) }
                 }
                 Stepper("Run at most \(model.settings.maxConcurrentAgents) agents at once", value: $model.settings.maxConcurrentAgents, in: 1...32)
-                Toggle("Notify about agent sessions and Flows", isOn: $model.settings.agentNotifications)
+                Toggle("Notify about agent sessions, Flows and Workflows", isOn: $model.settings.agentNotifications)
                 Toggle("Resume interrupted sessions when a project opens", isOn: $model.settings.resumeAgentsOnOpen)
                 Picker("Default finish action", selection: $model.settings.defaultFinishAction) {
                     Text("Open merge request").tag("mr")

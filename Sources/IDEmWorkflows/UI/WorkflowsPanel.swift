@@ -42,6 +42,8 @@ import IDEmCore
                                         color: RV.secondary)
     private var selection: Selection?
     private var observerToken: ObserverToken?
+    /// The open "Start Workflow…" chooser, until a recipe is chosen.
+    private(set) var recipeChooser: RecipeChooser?
 
     public init(runner: WorkflowRunner, library: WorkflowLibrary, git: WorkflowGit) {
         self.runner = runner
@@ -81,6 +83,18 @@ import IDEmCore
         selection = .recipe(id)
         sidebar.select(recipe: id)
         refreshContent()
+    }
+
+    /// Shows the recipe chooser beside the Recipes list; `onChoose` receives the recipe the user picks.
+    public func chooseRecipe(_ onChoose: @escaping (RecipeEntry) -> Void) {
+        recipeChooser?.close()
+        let chooser = RecipeChooser(recipes: library.recipes)
+        chooser.onChoose = { [weak self] entry in
+            self?.recipeChooser = nil
+            onChoose(entry)
+        }
+        recipeChooser = chooser
+        chooser.show(relativeTo: sidebar.recipesSection, edge: .maxX)
     }
 
     /// Re-reads the library's recipes (after it reloaded them); the open editor re-reads its file.

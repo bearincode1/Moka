@@ -1,6 +1,7 @@
 import AppKit
 import IDEmCodeReview
 import IDEmCore
+import IDEmTasks
 
 /// A run: the header (recipe and title, status, base and branch, controls), the spec strip (artifacts and their
 /// approval marks; clicking one opens it), and two tabs: Steps (the outline with live state above the selected node's detail) and Activity
@@ -113,7 +114,10 @@ import IDEmCore
         let steps = run.recipe.allNodes.filter {
             switch $0 { case .step, .command, .review: return true; default: return false }
         }.count
-        detailLabel.stringValue = ["\(steps) \(steps == 1 ? "step" : "steps")", "base \(run.baseCommit.prefix(7))", run.branch]
+        // The task the run started from, as Flows show it.
+        let task = run.taskOrigin.map { "\($0.source == .jira ? "Jira" : "Task") \($0.key)" }
+        detailLabel.stringValue = ["\(steps) \(steps == 1 ? "step" : "steps")", "base \(run.baseCommit.prefix(7))", run.branch,
+                                   task]
             .compactMap { $0 }.joined(separator: " · ")
         let shown = Self.controls(for: run.status)
         for (control, button) in buttons { button.isHidden = !shown.contains(control) }

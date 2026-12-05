@@ -2,6 +2,7 @@ import AppKit
 import IDEmCore
 import IDEmAgents
 import IDEmCodeReview
+import IDEmTasks
 import IDEmWorkflows
 
 // MARK: - Workflows plugin (per-project integration)
@@ -114,24 +115,43 @@ extension ProjectWindowController {
         }
     }
 
-    /// Makes `runner` the project's workflows: observes it for the badge and watches the recipe folders.
+    /// Makes `runner` the project's workflows: observes it (badge, composer locks, notifications, the task board) and
+    /// watches the recipe folders. The runs' statuses as they are now are taken as seen: only later changes notify.
     func installWorkflows(_ runner: WorkflowRunner, library: WorkflowLibrary, git: WorkflowGit) {
         if workflowRunner != nil { removeWorkflows() }
         workflowRunner = runner
         workflowLibrary = library
         workflowGit = git
-        workflowObserver = runner.addObserver { [weak self] _ in
-            self?.updateWorkflowsStripe()
-            self?.refreshWorkflowLocks()   // a run paused or resumed: its step sessions open or lock
-        }
+        workflowStatuses = Dictionary(uniqueKeysWithValues: runner.runs.map { ($0.id, $0.status) })
+        agentCenter.register(self)
+        workflowObserver = runner.addObserver { [weak self] id in self?.workflowChanged(id) }
         if let manager = agentManager {
             workflowSessionObserver = manager.addObserver { [weak self] id in self?.workflowSessionChanged(id) }
             // An anchor session finished while the plugin was off.
             for run in runner.runs { if let anchor = run.anchorSession { workflowSessionChanged(anchor) } }
         }
         library.startWatching { [weak self] in self?.workflowsPanel?.reloadRecipes() }
+        taskManagerController?.workflowsAvailable = true
+        taskManagerController?.updateActivity()
         updateWorkflowsStripe()
         updateWorkflowSessions()
+    }
+
+    private func workflowChanged(_ id: UUID) {
+        updateWorkflowsStripe()
+        refreshWorkflowLocks()   // a run paused or resumed: its step sessions open or lock
+        if let run = workflowRunner?.run(id) {
+            let previous = workflowStatuses.updateValue(run.status, forKey: id)
+            if previous != run.status { notifyWorkflowTransition(run) }
+        } else {
+            workflowStatuses[id] = nil
+        }
+        taskManagerController?.updateActivity()
+    }
+
+    /// Whether `session` is one of a run's own: its anchor, or a step's session (a Xal step's follow-ups included).
+    static func isWorkflowSession(_ session: UUID, runner: WorkflowRunner) -> Bool {
+        runner.runs.contains { $0.anchorSession == session } || runner.runAndKey(forSession: session) != nil
     }
 
     private func workflowSessionChanged(_ id: UUID) {
@@ -184,9 +204,12 @@ extension ProjectWindowController {
         workflowRunner = nil
         workflowLibrary = nil
         workflowGit = nil
+        workflowStatuses = [:]
         if visibleTool(at: .left) == .workflows { hideDock(.left) }
         workflowsPanel?.removeFromSuperview()
         workflowsPanel = nil
+        taskManagerController?.workflowsAvailable = false
+        taskManagerController?.updateActivity()
         updateWorkflowsStripe()
         updateWorkflowSessions()
     }
@@ -299,7 +322,8 @@ extension ProjectWindowController {
     }
 
     /// ▶ on a recipe: the launch sheet, planned with this project's role settings; Start launches the run and selects it.
-    private func presentWorkflowLaunch(_ entry: RecipeEntry) {
+    /// From a task, the sheet is prefilled from it and the run keeps its origin.
+    private func presentWorkflowLaunch(_ entry: RecipeEntry, task: TaskRecord? = nil) {
         guard let recipe = entry.recipe, let library = workflowLibrary, let git = workflowGit else { return }
         let profiles = settings.effectiveAgentProfiles
         let defaultProfile = Self.workflowDefaultProfile(settings)
@@ -318,17 +342,24 @@ extension ProjectWindowController {
                                    profileName: { id in profiles.first { $0.id == id }?.name ?? id })
             }, role: role, profiles: profiles, advertisedModels: advertisedModels, isDirty: { await git.isDirty() },
                baseCommit: base)
+            if let task { sheet.prefill(from: task) }
             sheet.onStart = { [weak self] request in self?.launchWorkflow(request) }
-            sheet.present(in: window)
+            if let present = self.workflowLaunchPresenter { present(sheet) } else { sheet.present(in: window) }
         }
     }
 
-    private func launchWorkflow(_ request: LaunchRequest) {
+    /// Starts the run and selects it. A run started from a task links its anchor session to the task, as a flow links
+    /// its coder's session.
+    func launchWorkflow(_ request: LaunchRequest) {
         guard let runner = workflowRunner else { return }
         Task { @MainActor [weak self] in
             do {
                 let id = try await runner.launch(request)
+                if let origin = request.taskOrigin, let anchor = runner.run(id)?.anchorSession {
+                    self?.taskManagerController?.linkSession(anchor, origin: origin)
+                }
                 self?.focusWorkflowRun(id)
+                self?.onWorkflowLaunched?(id)
             } catch {
                 self?.presentWorkflowAlert(NSAlert(error: error))
             }
@@ -339,5 +370,70 @@ extension ProjectWindowController {
         guard workflowRunner?.run(id) != nil else { return }
         showTool(.workflows)
         workflowsPanel?.select(run: id)
+    }
+
+    /// "Start Workflow…" from a Task Manager task: the Workflows tool with the recipe chooser; the chosen recipe's launch
+    /// sheet is prefilled from the task.
+    func startWorkflow(from task: TaskRecord) {
+        guard workflowRunner != nil else { return }
+        showTool(.workflows)
+        workflowsPanel?.chooseRecipe { [weak self] entry in self?.presentWorkflowLaunch(entry, task: task) }
+    }
+
+    // MARK: Notifications
+
+    /// A run's banner for its status: when it comes to need the user, completes or fails. Nil for the others (running,
+    /// and paused, stopped or finished, which the user did).
+    static func workflowNotificationBody(_ status: RunStatus) -> String? {
+        switch status {
+        case .needsUser(.approval): return "Review and approve to continue"
+        case .needsUser(.questions): return "Answer the step’s questions"
+        case .needsUser(.loopCap): return "A loop reached its pass limit. Decide how to proceed."
+        case .needsUser(.nothingToReview): return "No changes to review. Check the coder’s work."
+        case .needsUser(.sessionWaiting): return "The agent is waiting for input or permission"
+        case .completed: return "Completed. Ready to finish."
+        case .failed(let message): return message.isEmpty ? "Failed" : "Failed: \(message)"
+        case .running, .paused, .stopped, .finished: return nil
+        }
+    }
+
+    /// Flows' rule: notifications on (Settings), unless the user is looking at the run (the app and this window active,
+    /// the Workflows tool showing it).
+    static func shouldNotifyWorkflow(enabled: Bool, appActive: Bool, windowActive: Bool, selected: UUID?, run: UUID) -> Bool {
+        shouldNotifyFlow(enabled: enabled, appActive: appActive, windowActive: windowActive, selected: selected, flow: run)
+    }
+
+    /// The run the Workflows tool shows; nil while the tool is hidden.
+    var displayedWorkflowRunID: UUID? {
+        guard visibleTool(at: .left) == .workflows else { return nil }
+        return workflowsPanel?.selectedRunID
+    }
+
+    private func notifyWorkflowTransition(_ run: WorkflowRun) {
+        guard let body = Self.workflowNotificationBody(run.status),
+              Self.shouldNotifyWorkflow(enabled: settings.agentNotifications, appActive: NSApp.isActive,
+                                        windowActive: window?.isKeyWindow == true, selected: displayedWorkflowRunID,
+                                        run: run.id) else { return }
+        // A step's session waiting for the user has its own banner, with the run and any permission actions (as Flows).
+        if run.status == .needsUser(.sessionWaiting), let runner = workflowRunner,
+           agentManager?.sessions.contains(where: { $0.status.needsUser && runner.runAndKey(forSession: $0.id)?.0 == run.id }) == true {
+            return
+        }
+        agentCenter.notify(project: self, run: run, body: body)
+    }
+
+    /// The run of a step's session, for that session's banners; nil for other sessions.
+    func workflowRun(forSession session: UUID) -> WorkflowRun? {
+        guard let runner = workflowRunner, let (id, _) = runner.runAndKey(forSession: session) else { return nil }
+        return runner.run(id)
+    }
+
+    /// A notification's click: the window in front, the Workflows tool showing the run (the run view selects the node
+    /// that needs the user).
+    func revealWorkflowRun(_ id: UUID) {
+        guard workflowRunner?.run(id) != nil, let window else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        focusWorkflowRun(id)
     }
 }

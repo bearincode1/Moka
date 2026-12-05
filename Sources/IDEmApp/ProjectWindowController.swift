@@ -143,6 +143,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var flowSessionIDs: [UUID: [UUID]] = [:]
     /// Replaces the finish sheet (tests).
     var flowFinishPresenter: ((UUID) -> Void)?
+    /// Each run's status when last seen, to notify on a change only (seeded when the window starts observing the runner,
+    /// so runs restored by a relaunch or a reload do not notify again).
+    var workflowStatuses: [UUID: RunStatus] = [:]
+    /// Replaces presenting the launch sheet (tests).
+    var workflowLaunchPresenter: ((LaunchSheet) -> Void)?
+    /// Called with a run's id once a launch started it (tests).
+    var onWorkflowLaunched: ((UUID) -> Void)?
     /// Workflows plugin: created at window setup while the plugin is on (for the stripe badge), dropped when it is
     /// turned off.
     var workflowRunner: WorkflowRunner?
@@ -563,12 +570,17 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             controller.activityForTask = { [weak self] task in
                 guard let self else { return [] }
                 let orchestrator = self.flowOrchestrator
-                return TaskActivity.summary(for: task, flows: orchestrator?.flows ?? [],
+                let runner = self.workflowRunner
+                return TaskActivity.summary(for: task, flows: orchestrator?.flows ?? [], runs: runner?.runs ?? [],
                                             sessions: self.agentManager?.sessions ?? [],
-                                            currentSession: { orchestrator?.currentSession($0) ?? $0 })
+                                            currentSession: { orchestrator?.currentSession($0) ?? $0 },
+                                            isRunSession: { id in runner.map { Self.isWorkflowSession(id, runner: $0) } ?? false })
             }
             controller.onStartFlow = { [weak self] task in self?.startFlow(from: task) }
             controller.flowsAvailable = flowOrchestrator != nil
+            controller.onOpenWorkflow = { [weak self] in self?.focusWorkflowRun($0) }
+            controller.onStartWorkflow = { [weak self] task in self?.startWorkflow(from: task) }
+            controller.workflowsAvailable = workflowRunner != nil
             self.taskManagerController = controller
             applyIslands()   // the board is created with the controller, so it is styled now, not on the next theme change
         }
