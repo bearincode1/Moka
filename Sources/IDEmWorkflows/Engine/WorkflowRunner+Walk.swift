@@ -1,8 +1,9 @@
 import Foundation
 import IDEmAgents
 
-/// A step waiting for its session's turn to end. `begun` turns true once the session is seen active, so a status left
-/// over from before the prompt never ends the turn.
+/// A step waiting for its session's turn to end. `begun` is true for a session just started (it has no earlier turn, so
+/// any status it reports belongs to this one); for a prompt sent to an existing session it turns true once the session
+/// is seen active, so an idle status left over from the previous turn never ends this one.
 struct TurnWaiter {
     let ref: ExecutionRef
     let nodeID: String
@@ -130,7 +131,7 @@ extension WorkflowRunner {
 
         let reply: String
         do {
-            reply = try await awaitTurn(sid, ref: ref, token: token, nodeID: step.id)
+            reply = try await awaitTurn(sid, ref: ref, token: token, nodeID: step.id, begun: true)
         } catch let e as SessionFailure {
             throw fail(e.message)
         }
@@ -205,10 +206,10 @@ extension WorkflowRunner {
 
     // MARK: - Turns
 
-    /// Waits for the session's turn to end and returns its last agent reply.
-    private func awaitTurn(_ sid: UUID, ref: ExecutionRef, token: UUID, nodeID: String) async throws -> String {
+    /// Waits for the session's turn to end and returns its last agent reply. `begun`: see `TurnWaiter`.
+    private func awaitTurn(_ sid: UUID, ref: ExecutionRef, token: UUID, nodeID: String, begun: Bool) async throws -> String {
         try await withCheckedThrowingContinuation { c in
-            waiters[sid] = TurnWaiter(ref: ref, nodeID: nodeID, token: token, begun: false, continuation: c)
+            waiters[sid] = TurnWaiter(ref: ref, nodeID: nodeID, token: token, begun: begun, continuation: c)
             sessionChanged(sid) // the session may have moved on while it started
         }
     }
@@ -245,7 +246,6 @@ extension WorkflowRunner {
                 r.status = .needsUser(.sessionWaiting)
             }
         case .failed:
-            guard w.begun else { return }
             let error = sessions.lastError(sid)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             endTurn(sid, .failure(SessionFailure(message: error.isEmpty ? "The session failed" : error)))
         case .idle, .doneUnreviewed, .done:

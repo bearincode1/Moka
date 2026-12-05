@@ -29,6 +29,10 @@ final class FakeSessionHost: WorkflowSessionHost {
     var cancelled: [UUID] = []
     var closed: [UUID] = []
     var xalProfiles: Set<String> = []
+    /// What a new session shows when `startSession` returns, as if its first turn had already ended this way.
+    var startStatus: SessionStatus = .working
+    var startReply: String?
+    var startError: String?
     /// Holds `startSession` until `releaseStart()`.
     var holdStarts = false
     var pendingStarts: [CheckedContinuation<Void, Never>] = []
@@ -52,7 +56,9 @@ final class FakeSessionHost: WorkflowSessionHost {
         let id = UUID()
         starts.append(Start(id: id, title: title, prompt: prompt, agent: agent, worktree: worktree, readOnly: readOnly))
         if holdStarts { await withCheckedContinuation { pendingStarts.append($0) } }
-        statuses[id] = .working
+        statuses[id] = startStatus
+        replies[id] = startReply
+        errors[id] = startError
         return id
     }
 

@@ -109,6 +109,25 @@ final class RunnerCoreTests: XCTestCase {
         XCTAssertEqual(host.starts.count, 1)
     }
 
+    func testSessionFailedBeforeSeenActiveFailsRun() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        host.startStatus = .failed
+        host.startError = "spawn failed"
+        let id = try await runner.launch(request(recipe(step("a"))))
+        await settle()
+        XCTAssertEqual(runner.run(id)?.status, .failed("a: spawn failed"))
+    }
+
+    func testSessionIdleBeforeSeenActiveCompletesStep() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        host.startStatus = .idle
+        host.startReply = "quick"
+        let id = try await runner.launch(request(recipe(step("a"))))
+        await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+        XCTAssertEqual(runner.output(id, key: "a"), "quick")
+    }
+
     func testDeletedSessionFailsRun() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(step("a"))))
