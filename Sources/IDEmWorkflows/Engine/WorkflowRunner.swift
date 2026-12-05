@@ -101,9 +101,12 @@ public final class WorkflowRunner {
         sessions.onSessionChange { [weak self] id in
             MainActor.assumeIsolated { self?.sessionChanged(id) }
         }
-        // A run that was not active may have been left with an unwritable worktree. An active one is resumed by the
-        // user, and its walker sets the worktree as its next node needs.
-        let idle = runs.filter { !$0.status.isActive }.compactMap { run in run.worktree.map { (run.id, $0) } }
+        // A run that was not active may have been left with an unwritable worktree. An active one, or one with an
+        // interrupted execution (suspended: its read-only session may still be working), is resumed by the user, and
+        // its walker sets the worktree as its next node needs.
+        let idle = runs
+            .filter { run in !run.status.isActive && !run.executions.values.contains { $0.state == .interrupted } }
+            .compactMap { run in run.worktree.map { (run.id, $0) } }
         // Whatever was running when the app quit is interrupted; the user resumes it.
         for run in runs { interrupt(run.id) }
         for (id, worktree) in idle where FileManager.default.fileExists(atPath: worktree) {
@@ -364,10 +367,12 @@ public final class WorkflowRunner {
     /// Makes the run's worktree writable or unwritable for the node about to run, calling the host only when that
     /// changes the state (or the state is unknown). A step calls it with its role's access; a `review` node calls it
     /// with `false`, a `command` node and an `approval` gate with `true`. A failure leaves the state unknown and is
-    /// thrown for the node to fail with its message.
+    /// thrown for the node to fail with its message. A walker cancelled while it waited for its turn changes nothing
+    /// (a stop's restore may be queued behind it) and gets `CancellationError`.
     func ensureWritable(_ id: UUID, _ writable: Bool) async throws {
         guard let worktree = run(id)?.worktree else { return }
         try await withPermissions(id) {
+            try Task.checkCancellation()
             guard worktreeWritable[id] != writable else { return }
             worktreeWritable[id] = nil
             try await git.setWritable(worktree, writable)

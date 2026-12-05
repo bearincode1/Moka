@@ -122,6 +122,51 @@ final class WriteProtectionTests: XCTestCase {
         XCTAssertEqual(git2.setWritableCalls.map(\.writable), [true, true])
     }
 
+    func testRelaunchLeavesASuspendedRunAsItIs() async throws {
+        let (runner, host, _, _, _, store) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("plan", role: "planner"))))
+        await settle()
+        let wt = try worktree(runner, id)
+        let sid = host.starts[0].id
+        runner.suspend(); await settle()
+
+        // The plugin is turned off and on: a new runner over the same sessions, whose read-only session still works.
+        let git2 = FakeGit()
+        let relaunched = makeRunner(store: store, host: host, git: git2)
+        await settle()
+        XCTAssertTrue(git2.setWritableCalls.isEmpty, "an interrupted run is not made writable at init")
+
+        git2.holdSetWritable = true
+        relaunched.resume(id); await settle()
+        XCTAssertEqual(calls(git2, worktree: wt), ["wt false"])
+        XCTAssertEqual(relaunched.run(id)?.executions["plan"]?.state, .interrupted, "not adopted before the ensure")
+        git2.releaseSetWritable(); await settle()
+        XCTAssertEqual(relaunched.run(id)?.executions["plan"]?.state, .running)
+        XCTAssertEqual(relaunched.run(id)?.executions["plan"]?.sessionID, sid, "the session is adopted")
+        XCTAssertEqual(host.starts.count, 1)
+    }
+
+    func testCancelledWalkerQueuedEnsureMakesNoCall() async throws {
+        let (runner, _, _, _, _, store) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("plan", role: "planner"))))
+        await settle()
+        let wt = try worktree(runner, id)
+        runner.stop(id); await settle()
+
+        let git2 = FakeGit()
+        git2.holdSetWritable = true
+        let relaunched = makeRunner(store: store, host: FakeSessionHost(workspaceRoot: URL(fileURLWithPath: wt)), git: git2)
+        await settle()
+        XCTAssertEqual(calls(git2, worktree: wt), ["wt true"], "the stopped run's restore is under way")
+        relaunched.resume(id); await settle() // its ensure(false) waits behind the restore
+        relaunched.stop(id); await settle()
+        git2.releaseSetWritable(); await settle()
+        XCTAssertEqual(calls(git2, worktree: wt), ["wt true", "wt true"], "the cancelled walker's ensure asks nothing")
+        git2.releaseSetWritable(); await settle()
+        XCTAssertEqual(calls(git2, worktree: wt), ["wt true", "wt true"])
+        XCTAssertEqual(relaunched.run(id)?.status, .stopped)
+    }
+
     func testParallelReadOnlyArtifactWritesDoNotInterleave() async throws {
         let (runner, host, git, _, _, _) = makeRunner()
         git.holdSetWritable = true

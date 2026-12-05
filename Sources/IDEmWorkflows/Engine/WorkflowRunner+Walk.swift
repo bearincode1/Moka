@@ -144,7 +144,7 @@ extension WorkflowRunner {
         let title = "\(run.title) · \(step.title ?? step.id)"
 
         do { try await ensureWritable(id, role.access == .write) } catch {
-            guard launches[ref] == token else { throw CancellationError() }
+            guard launches[ref] == token, !(error is CancellationError) else { throw CancellationError() }
             throw fail(error.localizedDescription)
         }
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }

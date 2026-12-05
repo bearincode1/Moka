@@ -70,6 +70,12 @@ public enum RecipeValidator {
                 if let resolved, resolved.access == .readOnly, s.artifacts.count > 1 {
                     error(id, "Read-only step \"\(id)\" declares \(s.artifacts.count) artifacts; at most one is allowed.")
                 }
+                // The runner writes a read-only step's artifact while only {{run.dir}} is writable.
+                if let resolved, resolved.access == .readOnly {
+                    for key in s.artifacts.keys.sorted() where !(s.artifacts[key] ?? "").hasPrefix("{{run.dir}}/") {
+                        error(id, "Artifact \"\(key)\" of read-only step \"\(id)\" must be under {{run.dir}}.")
+                    }
+                }
                 checkText(s.prompt, allowed: .all, at: e, tree, artifactOwner, r, error)
                 for key in s.artifacts.keys.sorted() {
                     checkText(s.artifacts[key] ?? "", allowed: .pathOnly, at: e, tree, artifactOwner, r, error)

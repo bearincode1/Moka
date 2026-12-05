@@ -130,11 +130,11 @@ final class RecipeValidatorTests: XCTestCase {
     }
     func testPreviousOutputAfterContainerOrApprovalIsError() {
         XCTAssertEqual(errors(recipe(loop("l", max: 2, step("a")), step("b", prompt: "{{previous.output}}"))).first?.nodeID, "b")
-        XCTAssertEqual(errors(recipe(step("a", artifacts: ["x": "x.md"]), approval("g", ["x"], revise: "a"),
+        XCTAssertEqual(errors(recipe(step("a", artifacts: ["x": "{{run.dir}}/x.md"]), approval("g", ["x"], revise: "a"),
                                      step("b", prompt: "{{previous.output}}"))).first?.nodeID, "b")
     }
     func testArtifactReferenceNeedsStrictlyEarlierDeclaration() {
-        XCTAssertEqual(errors(recipe(loop("l", max: 2, step("a", prompt: "{{artifacts.d}}"), step("b", artifacts: ["d": "d.md"])))).first?.nodeID, "a")
+        XCTAssertEqual(errors(recipe(loop("l", max: 2, step("a", prompt: "{{artifacts.d}}"), step("b", artifacts: ["d": "{{run.dir}}/d.md"])))).first?.nodeID, "a")
     }
     func testArtifactPathMayUseLoopReferences() {
         XCTAssertTrue(errors(recipe(loop("l", max: 2, step("a", artifacts: ["d": "{{run.dir}}/pass-{{loop.iteration}}.md"])))).isEmpty)
@@ -147,26 +147,35 @@ final class RecipeValidatorTests: XCTestCase {
         XCTAssertEqual(errors(recipe(parallel("p", command("c")))).first?.nodeID, "c")
     }
     func testReadOnlyStepWithTwoArtifacts() {
-        XCTAssertEqual(errors(recipe(step("a", role: "planner", artifacts: ["x": "x.md", "y": "y.md"]))).first?.nodeID, "a")
+        XCTAssertEqual(errors(recipe(step("a", role: "planner", artifacts: ["x": "{{run.dir}}/x.md", "y": "{{run.dir}}/y.md"]))).first?.nodeID, "a")
         XCTAssertTrue(errors(recipe(step("a", role: "coder", artifacts: ["x": "x.md", "y": "y.md"]))).isEmpty)
     }
+    func testReadOnlyArtifactMustBeUnderRunDir() {
+        let e = RecipeValidator.validate(recipe(step("a", role: "planner", artifacts: ["plan": "docs/plan.md"])), role: builtInRole)
+        XCTAssertEqual(e.map(\.message), ["Artifact \"plan\" of read-only step \"a\" must be under {{run.dir}}."])
+        XCTAssertEqual(e.first?.nodeID, "a")
+        XCTAssertEqual(e.first?.severity, .error)
+        XCTAssertTrue(errors(recipe(step("a", role: "planner", artifacts: ["plan": "{{run.dir}}/plan.md"]))).isEmpty)
+        XCTAssertTrue(errors(recipe(step("a", role: "coder", artifacts: ["code": "src/x.swift"]))).isEmpty,
+                      "a write step writes its own artifacts anywhere")
+    }
     func testArtifactNamesUnique() {
-        let e = errors(recipe(step("a", artifacts: ["x": "x.md"]), step("b", artifacts: ["x": "y.md"])))
+        let e = errors(recipe(step("a", artifacts: ["x": "{{run.dir}}/x.md"]), step("b", artifacts: ["x": "{{run.dir}}/y.md"])))
         XCTAssertEqual(e.first?.nodeID, "b")
     }
     func testApprovalArtifactsMustBeEarlier() {
-        XCTAssertEqual(errors(recipe(approval("g", ["req"], revise: "a"), step("a", artifacts: ["req": "r.md"]))).first?.nodeID, "g")
-        XCTAssertTrue(errors(recipe(step("a", artifacts: ["req": "r.md"]), approval("g", ["req"], revise: "a"))).isEmpty)
+        XCTAssertEqual(errors(recipe(approval("g", ["req"], revise: "a"), step("a", artifacts: ["req": "{{run.dir}}/r.md"]))).first?.nodeID, "g")
+        XCTAssertTrue(errors(recipe(step("a", artifacts: ["req": "{{run.dir}}/r.md"]), approval("g", ["req"], revise: "a"))).isEmpty)
     }
     func testApprovalUnknownArtifact() {
-        XCTAssertEqual(errors(recipe(step("a", artifacts: ["req": "r.md"]), approval("g", ["nope"], revise: "a"))).first?.nodeID, "g")
+        XCTAssertEqual(errors(recipe(step("a", artifacts: ["req": "{{run.dir}}/r.md"]), approval("g", ["nope"], revise: "a"))).first?.nodeID, "g")
     }
     func testReviseStepMustDeclareOneOfTheArtifacts() {
-        let r = recipe(step("a", artifacts: ["req": "r.md"]), step("b"), approval("g", ["req"], revise: "b"))
+        let r = recipe(step("a", artifacts: ["req": "{{run.dir}}/r.md"]), step("b"), approval("g", ["req"], revise: "b"))
         XCTAssertEqual(errors(r).first?.nodeID, "g")
     }
     func testReviseStepMustBeAStep() {
-        let r = recipe(step("a", artifacts: ["req": "r.md"]), approval("g", ["req"], revise: "ghost"))
+        let r = recipe(step("a", artifacts: ["req": "{{run.dir}}/r.md"]), approval("g", ["req"], revise: "ghost"))
         XCTAssertEqual(errors(r).first?.nodeID, "g")
     }
     func testUnknownRole() {
@@ -177,7 +186,7 @@ final class RecipeValidatorTests: XCTestCase {
         XCTAssertEqual(errors(recipe(step("a", prompt: "{{artifacts.nope}}"))).first?.nodeID, "a")
     }
     func testArtifactDeclaredLaterIsError() {
-        XCTAssertEqual(errors(recipe(step("a", prompt: "{{artifacts.x}}"), step("b", artifacts: ["x": "x.md"]))).first?.nodeID, "a")
+        XCTAssertEqual(errors(recipe(step("a", prompt: "{{artifacts.x}}"), step("b", artifacts: ["x": "{{run.dir}}/x.md"]))).first?.nodeID, "a")
     }
     func testArtifactPathMayOnlyUseRunAndInput() {
         XCTAssertEqual(errors(recipe(step("a"), step("b", artifacts: ["x": "{{a.output}}.md"]))).first?.nodeID, "b")
@@ -194,7 +203,7 @@ final class RecipeValidatorTests: XCTestCase {
     }
 
     func testVisibleReferencesAtNode() {
-        let r = recipe(step("a", artifacts: ["req": "r.md"]), loop("l", max: 2, step("b"), step("c")))
+        let r = recipe(step("a", artifacts: ["req": "{{run.dir}}/r.md"]), loop("l", max: 2, step("b"), step("c")))
         let refs = RecipeValidator.visibleReferences(in: r, at: "b", role: builtInRole)
         XCTAssertTrue(refs.contains(.output("a"))); XCTAssertTrue(refs.contains(.output("c")))
         XCTAssertTrue(refs.contains(.artifact("req"))); XCTAssertTrue(refs.contains(.loop("iteration")))
