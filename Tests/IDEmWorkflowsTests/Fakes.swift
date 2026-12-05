@@ -178,19 +178,26 @@ final class FakeReviewer: WorkflowReviewer {
 
     func removeReviews(runID: UUID) { removedRuns.append(runID) }
 
+    /// The reviews returned so far, by key, as the review store keeps them.
+    var stored: [String: StoredReview] = [:]
+
+    func storedReview(key: String) -> StoredReview? { stored[key] }
+
     func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent,
                 excludedPaths: [String], onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
         calls.append(Call(key: key, title: title, base: base, worktree: worktree, agent: agent, excludedPaths: excludedPaths))
         for line in progress { onProgress(line) }
         if holdReviews { await withCheckedContinuation { pendingReviews.append($0) } }
         let findings = try (results.isEmpty ? .success(fallback) : results.removeFirst()).get()
-        return StoredReview(
+        let review = StoredReview(
             key: key, provider: "workflow", number: 0, headSHA: "h", baseSHA: base, summary: ReviewSummary(), risk: 1,
             riskRationale: "", findings: findings, coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
             stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
             run: ReviewRunMetadata(runID: "r", profileID: agent.profileID, profileName: "R", startedAt: Date(),
                                    completedAt: Date(), batchCount: 1, contextMode: "x", inputCharacters: 1),
             ciStatus: nil)
+        stored[key] = review
+        return review
     }
 }
 
@@ -198,16 +205,33 @@ final class FakeCommands: WorkflowCommandRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [(command: String, cwd: String, timeoutSec: Int)] = []
     private var _results: [CommandResult] = []
+    private var _hold = false
+    private var _pending: [CheckedContinuation<Void, Never>] = []
 
     var calls: [(command: String, cwd: String, timeoutSec: Int)] { lock.withLock { _calls } }
 
     /// Queues the results of the next commands; once empty, commands succeed with no output.
     func enqueue(_ r: CommandResult) { lock.withLock { _results.append(r) } }
 
+    /// Holds each command until `release()`, ignoring cancellation, as a command that ends late would.
+    var holdRuns: Bool {
+        get { lock.withLock { _hold } }
+        set { lock.withLock { _hold = newValue } }
+    }
+
+    /// Commands held by `holdRuns`.
+    var pendingRuns: Int { lock.withLock { _pending.count } }
+
+    func release() { lock.withLock { _pending.removeFirst() }.resume() }
+
     func run(_ command: String, cwd: String, timeoutSec: Int) async -> CommandResult {
-        lock.withLock {
+        let hold = lock.withLock {
             _calls.append((command, cwd, timeoutSec))
-            return _results.isEmpty ? CommandResult(exitCode: 0, output: "", timedOut: false) : _results.removeFirst()
+            return _hold
+        }
+        if hold { await withCheckedContinuation { c in lock.withLock { _pending.append(c) } } }
+        return lock.withLock {
+            _results.isEmpty ? CommandResult(exitCode: 0, output: "", timedOut: false) : _results.removeFirst()
         }
     }
 }

@@ -24,6 +24,8 @@ public final class EngineWorkflowReviewer: WorkflowReviewer {
         self.excluding = excluding
     }
 
+    public func storedReview(key: String) -> StoredReview? { store.review(key: key) }
+
     public func removeReviews(runID: UUID) {
         do { try store.remove(keysWithPrefix: "workflow|\(runID.uuidString)|") } catch {
             Logger(subsystem: "IDEm", category: "EngineWorkflowReviewer").error("Could not remove reviews: \(error.localizedDescription)")

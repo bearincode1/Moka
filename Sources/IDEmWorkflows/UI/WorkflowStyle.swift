@@ -48,7 +48,7 @@ import IDEmCodeReview
     }
 
     /// "Running · code-loop pass 2 of 3", "Needs you · Approve spec", "Needs you · plan has questions",
-    /// "Completed · 12 min", …
+    /// "Needs you · Nothing to review", "Completed · 12 min", …
     static func statusText(_ run: WorkflowRun) -> String {
         switch run.status {
         case .running:
@@ -57,6 +57,7 @@ import IDEmCodeReview
             let waiting = run.executions.values.filter { $0.state == .needsUser }.sorted(by: deepestFirst).first
             var title = waiting.flatMap { run.recipe.node($0.nodeID)?.displayTitle }
             if waiting?.needs == .questions { title = title.map { "\($0) has questions" } }
+            if waiting?.needs == .nothingToReview { title = "Nothing to review" }
             return ["Needs you", title].compactMap { $0 }.joined(separator: " · ")
         case .paused(let reason): return ["Paused", reason].compactMap { $0 }.joined(separator: " · ")
         case .completed: return "Completed · \(duration(run.updatedAt.timeIntervalSince(run.createdAt)))"

@@ -165,15 +165,6 @@ final class RunnerCoreTests: XCTestCase {
                                                   ResolvedAgent(profileID: "codex", model: "gpt", warning: nil)])
     }
 
-    func testUnsupportedNodeFailsRun() async throws {
-        let (runner, host, _, _, _, _) = makeRunner()
-        let id = try await runner.launch(request(recipe(.command(CommandNode(id: "c", run: "true")))))
-        await settle()
-        XCTAssertTrue(host.starts.isEmpty)
-        guard case .failed(let message)? = runner.run(id)?.status else { return XCTFail("run should fail") }
-        XCTAssertTrue(message.contains("command"), message)
-    }
-
     func testVerdictIsRecorded() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(step("a"))))

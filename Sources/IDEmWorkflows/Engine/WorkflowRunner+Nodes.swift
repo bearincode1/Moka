@@ -1,6 +1,7 @@
 import Foundation
+import IDEmCodeReview
 
-/// Container and gate nodes beyond `sequence` and `step`.
+/// Container, gate, command and review nodes: everything beyond `sequence` and `step`.
 extension WorkflowRunner {
     // MARK: - Repeat
 
@@ -461,6 +462,173 @@ extension WorkflowRunner {
             r.executions[stepKey]?.sessionID = sid
             r.stepSessions[stepID] = sid
         }
+    }
+}
+
+// MARK: - Command and review
+
+extension WorkflowRunner {
+    /// Runs the rendered command in the run's worktree (writable) and records its output (the last lines, after
+    /// `(timed out after N s)` when it timed out; also as `{{id.output}}`), exit code and verdict: `passed` on exit 0,
+    /// else `failed`. The node is done either way. The rendered command is saved as the execution's prompt.
+    ///
+    /// A stop or a cancelled parallel branch cancels the command; whatever it returns after that changes nothing.
+    /// Replay: a command interrupted (or cancelled) before it ended runs again from scratch.
+    func executeCommand(_ node: CommandNode, key: String, previousID: String?, run id: UUID, loop: (Int, Int)?) async throws {
+        let ref = ExecutionRef(run: id, key: key)
+        let token = UUID()
+        launches[ref] = token
+        let fail = { (message: String) in self.failNode(ref, nodeID: node.id, message) }
+
+        guard let run = run(id) else { throw CancellationError() }
+        guard let worktree = run.worktree else { throw fail("The run has no worktree") }
+        let command: String
+        do { command = try TemplateRenderer.render(node.run, context(run, previousID: previousID, loop: loop)) } catch {
+            throw fail(Self.describe(error))
+        }
+        do { try await ensureWritable(id, true) } catch {
+            guard launches[ref] == token, !(error is CancellationError) else { throw CancellationError() }
+            throw fail(error.localizedDescription)
+        }
+        guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+
+        do { try store.writePrompt(command, run: id, key: key) } catch {
+            log.error("Could not save command: \(error.localizedDescription)")
+        }
+        update(id, event: ("● \(node.id) started · \(command)", "info")) { r in
+            Self.begin(&r, key: key, nodeID: node.id, at: now())
+        }
+        let result = await commands.run(command, cwd: worktree, timeoutSec: node.timeoutSec)
+        guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+
+        let output = result.timedOut ? "(timed out after \(node.timeoutSec) s)\n" + result.output : result.output
+        let hasOutput = save(output, run: id, key: key)
+        let verdict: Verdict = result.exitCode == 0 ? .passed : .failed
+        let outcome = result.timedOut ? "timed out" : "exit \(result.exitCode)"
+        launches[ref] = nil
+        update(id, event: ("└ \(node.id) \(verdict.rawValue) · \(outcome)", verdict == .passed ? "ok" : "warn")) { r in
+            r.executions[key]?.exitCode = result.exitCode
+            Self.finish(&r, key: key, nodeID: node.id, verdict: verdict, hasOutput: hasOutput, at: now())
+        }
+    }
+
+    /// Runs the review engine on the run's worktree (unwritable) against its base commit, with the role's agent and the
+    /// run's folder left out, under review key `workflow|<run id>|<execution key>`. Records the findings as the output
+    /// (`reviewOutput`) and the verdict: `approved` when none is blocking (`isBlocking`), else `changesRequested`.
+    ///
+    /// Nothing to review (the coder changed no files): the run waits for the user, who skips the review (`skip`) or
+    /// asks the coder and reviews again (`reviewAgain`). The marker survives interruption and stop, so a re-walk waits
+    /// again without reviewing. A stop or a cancelled parallel branch ignores the review's late result. Replay: a review
+    /// interrupted (or cancelled) before it ended runs again from scratch.
+    func executeReview(_ node: ReviewNode, key: String, run id: UUID) async throws {
+        let ref = ExecutionRef(run: id, key: key)
+        let token = UUID()
+        launches[ref] = token
+        let fail = { (message: String) in self.failNode(ref, nodeID: node.id, message) }
+
+        guard let run = run(id) else { throw CancellationError() }
+        if run.executions[key]?.needs == .nothingToReview {
+            launches[ref] = nil
+            try awaitNothingToReview(key: key, run: id, event: "\(node.id) has nothing to review")
+        }
+        guard let agent = run.agents[node.role] else { throw fail("No agent resolved for role \(node.role)") }
+        guard let worktree = run.worktree else { throw fail("The run has no worktree") }
+        do { try await ensureWritable(id, false) } catch {
+            guard launches[ref] == token, !(error is CancellationError) else { throw CancellationError() }
+            throw fail(error.localizedDescription)
+        }
+        guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+
+        let reviewKey = "workflow|\(id.uuidString)|\(key)"
+        update(id, event: ("● \(node.id) reviewing", "info")) { r in
+            Self.begin(&r, key: key, nodeID: node.id, at: now())
+            r.executions[key]?.reviewKey = reviewKey
+        }
+        let review: StoredReview
+        do {
+            review = try await reviewer.review(key: reviewKey, title: "\(run.title) · \(node.title ?? node.id)",
+                                               base: run.baseCommit, worktree: worktree, agent: agent,
+                                               excludedPaths: [Self.runDir(run.slug) + "/"], onProgress: { _ in })
+        } catch {
+            guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+            if case ReviewEngineError.noReviewableFiles = error {
+                launches[ref] = nil
+                try awaitNothingToReview(key: key, run: id, event: "▲ \(node.id): nothing to review")
+            }
+            throw fail(error.localizedDescription)
+        }
+        guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+
+        let hasOutput = save(Self.reviewOutput(review.findings), run: id, key: key)
+        let blocking = review.findings.filter { Self.isBlocking($0, node) }.count
+        let verdict: Verdict = blocking == 0 ? .approved : .changesRequested
+        let event = blocking == 0 ? "no blocking findings → approved" : "\(blocking) blocking → changes requested"
+        launches[ref] = nil
+        update(id, event: ("└ \(node.id): \(event)", blocking == 0 ? "ok" : "warn")) { r in
+            Self.finish(&r, key: key, nodeID: node.id, verdict: verdict, hasOutput: hasOutput, at: now())
+        }
+    }
+
+    /// Leaves the review waiting for the user's choice (in a parallel branch the parallel waits once its other
+    /// branches settle).
+    private func awaitNothingToReview(key: String, run id: UUID, event: String) throws -> Never {
+        update(id, event: (event, "warn")) { r in
+            r.executions[key]?.state = .needsUser
+            r.executions[key]?.needs = .nothingToReview
+            r.executions[key]?.endedAt = nil
+            Self.setNeedsUser(&r, .nothingToReview)
+        }
+        throw WalkStop.awaitingUser(.nothingToReview)
+    }
+
+    /// One block per finding: `<file>:<line> [<severity>] <title>`, then the comment and the suggested change,
+    /// indented; blocks separated by a blank line.
+    static func reviewOutput(_ findings: [ReviewFinding]) -> String {
+        findings.map { f in
+            "\(f.file):\(f.line) [\(f.severity.rawValue)] \(f.title)\n  \(f.comment)\n  Suggested change: \(f.nextAction)"
+        }.joined(separator: "\n\n")
+    }
+
+    /// A finding the user has not rejected, of a severity the node counts as blocking.
+    static func isBlocking(_ f: ReviewFinding, _ node: ReviewNode) -> Bool {
+        f.status != .rejected && node.blocking.contains { $0.lowercased() == f.severity.rawValue }
+    }
+
+    /// Saves an execution's output; returns whether it was saved.
+    private func save(_ output: String, run id: UUID, key: String) -> Bool {
+        do {
+            try store.writeOutput(output, run: id, key: key)
+            return true
+        } catch {
+            log.error("Could not save output: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// Starts an execution afresh: running, with nothing left from an earlier one.
+    private static func begin(_ r: inout WorkflowRun, key: String, nodeID: String, at t: Date) {
+        var e = r.executions[key] ?? NodeExecution(key: key, nodeID: nodeID)
+        e.state = .running
+        e.needs = nil
+        e.startedAt = t
+        e.endedAt = nil
+        e.verdict = nil
+        e.hasOutput = false
+        e.error = nil
+        e.exitCode = nil
+        e.reviewKey = nil
+        r.executions[key] = e
+    }
+
+    /// Marks the execution done with its verdict and makes it the latest execution of its node.
+    private static func finish(_ r: inout WorkflowRun, key: String, nodeID: String, verdict: Verdict, hasOutput: Bool,
+                               at t: Date) {
+        r.executions[key]?.state = .done
+        r.executions[key]?.needs = nil
+        r.executions[key]?.verdict = verdict
+        r.executions[key]?.hasOutput = hasOutput
+        r.executions[key]?.endedAt = t
+        r.latest[nodeID] = key
     }
 }
 

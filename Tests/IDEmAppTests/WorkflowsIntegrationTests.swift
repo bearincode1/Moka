@@ -40,6 +40,7 @@ import IDEmTasks
     struct Unused: Error {}
     func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent, excludedPaths: [String],
                 onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview { throw Unused() }
+    func storedReview(key: String) -> StoredReview? { nil }
     func removeReviews(runID: UUID) {}
 }
 

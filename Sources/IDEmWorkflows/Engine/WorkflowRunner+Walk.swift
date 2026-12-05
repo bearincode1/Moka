@@ -113,9 +113,10 @@ extension WorkflowRunner {
             try await executeParallel(node, key: key, run: id, loop: loop)
         case .approval(let node):
             try await executeApproval(node, key: key, run: id)
-        case .command, .review:
-            // Each calls `ensureWritable` before it runs: a review with false, a command with true.
-            throw RunnerError.unsupportedNode(node.typeName)
+        case .command(let node):
+            try await executeCommand(node, key: key, previousID: previousID, run: id, loop: loop)
+        case .review(let node):
+            try await executeReview(node, key: key, run: id)
         }
     }
 
@@ -435,7 +436,7 @@ extension WorkflowRunner {
                                run: values, loop: loop.map { (iteration: $0.0, max: $0.1) }, previousID: previousID)
     }
 
-    private static func describe(_ error: Error) -> String {
+    static func describe(_ error: Error) -> String {
         switch error {
         case TemplateError.unknown(let token): return "Unknown template value {{\(token)}}"
         default: return error.localizedDescription

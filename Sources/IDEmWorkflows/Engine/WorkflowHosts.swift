@@ -60,6 +60,8 @@ public protocol WorkflowGit: AnyObject {
 public protocol WorkflowReviewer: AnyObject {
     func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent, excludedPaths: [String],
                 onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview
+    /// The review stored under `key`, as `review` saved it.
+    func storedReview(key: String) -> StoredReview?
     func removeReviews(runID: UUID)
 }
 

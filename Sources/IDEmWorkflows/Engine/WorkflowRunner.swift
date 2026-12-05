@@ -1,11 +1,10 @@
 import CryptoKit
 import Foundation
 import IDEmAgents
+import IDEmCodeReview
 import os
 
 public enum RunnerError: Error, LocalizedError, Equatable {
-    /// A node type this runner cannot execute.
-    case unsupportedNode(String)
     /// A node failed; its execution is already marked failed.
     case nodeFailed(nodeID: String, message: String)
     /// A repeat with `onMaxIterations: abort` reached its cap; the message says which and after how many passes.
@@ -13,7 +12,6 @@ public enum RunnerError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .unsupportedNode(let type): return "Unsupported node type: \(type)"
         case .nodeFailed(let id, let message): return "\(id): \(message)"
         case .capReached(let message): return message
         }
@@ -365,6 +363,76 @@ public final class WorkflowRunner {
         return e
     }
 
+    /// At a review with nothing to review (see `canResolveReview`): marks it done with no verdict and goes on. Returns
+    /// whether the review was skipped.
+    @discardableResult
+    public func skip(_ id: UUID, key: String) -> Bool {
+        guard let e = waitingReview(id, key: key) else { return false }
+        let t = now()
+        update(id, event: ("└ \(e.nodeID) skipped", "ok")) { r in
+            r.executions[key]?.state = .done
+            r.executions[key]?.needs = nil
+            r.executions[key]?.verdict = nil
+            r.executions[key]?.hasOutput = false
+            r.executions[key]?.endedAt = t
+            r.latest[e.nodeID] = key
+            r.status = .running
+        }
+        startWalker(id)
+        return true
+    }
+
+    /// At a review with nothing to review (see `canResolveReview`), once the user had the coder make the change in its
+    /// session: runs the review again. Returns whether it was taken.
+    @discardableResult
+    public func reviewAgain(_ id: UUID, key: String) -> Bool {
+        guard let e = waitingReview(id, key: key) else { return false }
+        update(id, event: ("↻ \(e.nodeID) reviewing again", "info")) { r in
+            r.executions[key]?.state = .pending
+            r.executions[key]?.needs = nil
+            r.executions[key]?.endedAt = nil
+            r.status = .running
+        }
+        startWalker(id)
+        return true
+    }
+
+    /// Whether the user can skip or repeat the review now: it has nothing to review and the run's walker has ended. A
+    /// review in a parallel branch waits for its sibling branches to settle first.
+    public func canResolveReview(_ id: UUID, key: String) -> Bool { waitingReview(id, key: key) != nil }
+
+    private func waitingReview(_ id: UUID, key: String) -> NodeExecution? {
+        guard walkers[id] == nil, let e = run(id)?.executions[key], e.state == .needsUser, e.needs == .nothingToReview
+        else { return nil }
+        return e
+    }
+
+    /// The review a review node stored under `key` (its execution's `reviewKey`).
+    public func storedReview(_ key: String) -> StoredReview? { reviewer.storedReview(key: key) }
+
+    /// The session of the run's latest execution, in run order, of a step whose role writes: the coder to ask when a
+    /// review has nothing to review. Nil when no such step has a session.
+    public func latestWriteSession(_ id: UUID) -> UUID? {
+        guard let run = run(id) else { return nil }
+        let order = Dictionary(run.recipe.allNodes.enumerated().map { ($1.id, $0) }) { first, _ in first }
+        let writes = run.executions.values.filter { e in
+            guard e.sessionID != nil, case .step(let step)? = run.recipe.node(e.nodeID) else { return false }
+            return roles(step.role)?.access == .write
+        }
+        let latest = writes.max { Self.runOrder($0.key, order).lexicographicallyPrecedes(Self.runOrder($1.key, order)) }
+        return latest?.sessionID
+    }
+
+    /// An execution key's place in the walk: per segment, the node's place in the recipe and the pass (0 outside a
+    /// repeat), compared in order.
+    private static func runOrder(_ key: String, _ order: [String: Int]) -> [Int] {
+        key.split(separator: "/").flatMap { segment -> [Int] in
+            let pass = WorkflowStyle.passes(in: String(segment)).first
+            let id = pass.map(\.repeatKey) ?? String(segment)
+            return [order[id] ?? 0, pass?.pass ?? 0]
+        }
+    }
+
     /// Whether the artifact's file no longer matches its latest approval: its SHA-256 differs, or the file is missing.
     /// False when the artifact was never approved.
     public func artifactChangedSinceApproval(_ id: UUID, artifact: String) -> Bool {
@@ -460,9 +528,10 @@ public final class WorkflowRunner {
                                      where filter: (String) -> Bool = { _ in true }) {
         for (key, e) in r.executions where busy.contains(e.state) && filter(key) {
             r.executions[key]?.state = state
-            // A repeat at its cap stays there, and a step waiting for answers keeps waiting: the next walk returns to
-            // the cap instead of running another pass, to the questions instead of running the step again.
-            if e.needs != .loopCap, e.needs != .questions { r.executions[key]?.needs = nil }
+            // A repeat at its cap stays there, a step waiting for answers and a review with nothing to review keep
+            // waiting: the next walk returns to the cap instead of running another pass, to the questions instead of
+            // running the step again, to the choice instead of reviewing again.
+            if ![.loopCap, .questions, .nothingToReview].contains(e.needs) { r.executions[key]?.needs = nil }
             r.executions[key]?.endedAt = t
         }
     }

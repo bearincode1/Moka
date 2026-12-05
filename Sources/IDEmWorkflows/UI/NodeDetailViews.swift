@@ -665,6 +665,260 @@ import IDEmCore
     @objc private func openTapped() { if let url { onOpenFile?(url.path, 1) } }
 }
 
+// MARK: - Command
+
+/// A command execution: the command line as run, its exit code (and "timed out") and its output, monospaced.
+@MainActor final class CommandDetailView: NSView {
+    let key: String
+    private let runID: UUID
+    private let runner: WorkflowRunner
+    private let node: CommandNode
+    private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let exitLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let timedOutTag = TagView("timed out", color: RV.orange)
+    private let commandLabel = WrapLabel("", font: RV.mono(UI.Font.body), color: RV.text)
+    private let text = StepDetailView.textView()
+    private lazy var scroll = StepDetailView.scroll(text)
+    private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
+    private var execution: NodeExecution?
+    private var shown = false
+
+    init(runner: WorkflowRunner, runID: UUID, key: String, node: CommandNode) {
+        self.runner = runner
+        self.runID = runID
+        self.key = key
+        self.node = node
+        super.init(frame: .zero)
+        captionLabel.stringValue = executionCaption(node.title ?? node.id, key: key)
+        build()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(execution: NodeExecution?) {
+        guard execution != self.execution || !shown else { return }
+        shown = true
+        self.execution = execution
+        commandLabel.stringValue = runner.prompt(runID, key: key) ?? node.run
+        let output = execution?.hasOutput == true ? runner.output(runID, key: key) : nil
+        text.string = output ?? ""
+        let finished = execution?.state == .done && execution?.exitCode != nil
+        exitLabel.stringValue = finished ? "exit \(execution?.exitCode ?? 0)" : ""
+        exitLabel.textColor = execution?.exitCode == 0 ? RV.green : RV.red
+        timedOutTag.isHidden = !(finished && output?.hasPrefix("(timed out after ") == true)
+        let message: String?
+        switch execution?.state {
+        case .running?: message = "The command is running…"
+        case .failed?: message = execution?.error ?? "The command could not run."
+        case .done? where output?.isEmpty != false: message = "The command printed nothing."
+        case .done?: message = nil
+        case nil, .pending?: message = "The command has not run yet."
+        case let state?: message = "\(WorkflowStyle.glyph(for: state)) \(state.rawValue)"
+        }
+        placeholder.stringValue = message ?? ""
+        placeholder.isHidden = message == nil
+        scroll.isHidden = message != nil
+    }
+
+    // MARK: Test hooks
+
+    var commandText: String { commandLabel.stringValue }
+    var exitText: String { exitLabel.stringValue }
+    var timedOutShown: Bool { !timedOutTag.isHidden }
+    var shownOutput: String { text.string }
+    var outputFont: NSFont? { text.font }
+
+    // MARK: Layout
+
+    private func build() {
+        text.font = RV.mono(UI.Font.body)
+        text.textColor = RV.text
+        timedOutTag.isHidden = true
+        let bar = detailBar([captionLabel], [timedOutTag, exitLabel])
+        let island = ReviewIsland([commandLabel], insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12), spacing: 0)
+        commandLabel.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24).isActive = true
+        for v in [bar, island, scroll, placeholder] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: topAnchor), bar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            island.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 2),
+            island.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            island.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            scroll.topAnchor.constraint(equalTo: island.bottomAnchor, constant: 4),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            placeholder.topAnchor.constraint(equalTo: island.bottomAnchor, constant: 14),
+            placeholder.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            placeholder.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+        ])
+    }
+}
+
+// MARK: - Review
+
+/// A review execution: its stored review as the review brief (as the Flows review tab shows it), the verdict in the
+/// caption. With nothing to review: what happened, and Ask the coder (the latest write step's session), Review Again
+/// and Skip, enabled while the runner takes the choice.
+@MainActor final class ReviewDetailView: NSView {
+    var onOpenSession: ((UUID) -> Void)?
+    /// Open a file (absolute path) at a 1-based line.
+    var onOpenFile: ((String, Int) -> Void)?
+    let key: String
+    private let runID: UUID
+    private let runner: WorkflowRunner
+    private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let stateLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let overview = ReviewOverviewView(frame: .zero)
+    private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
+    private let messageLabel = WrapLabel("The coder changed no files, so there is nothing to review. Ask the coder to "
+                                         + "make the change, then review again, or skip.",
+                                         font: RV.sans(UI.Font.base), color: RV.text)
+    private let askButton = FlatButton(title: "Ask the coder", style: .secondary, size: .small, target: nil, action: nil)
+    private let againButton = FlatButton(title: "Review Again", style: .secondary, size: .small, target: nil, action: nil)
+    private let skipButton = FlatButton(title: "Skip", style: .primary, size: .small, target: nil, action: nil)
+    private lazy var nothingIsland = ReviewIsland([messageLabel, detailBar([], [askButton, againButton, skipButton])],
+                                                  spacing: 8)
+    private var run: WorkflowRun?
+    private var execution: NodeExecution?
+    /// Whether the review (or its placeholder) was shown once; afterwards only a changed execution reloads it.
+    private var shown = false
+    private var coderSession: UUID?
+
+    init(runner: WorkflowRunner, runID: UUID, key: String, node: ReviewNode) {
+        self.runner = runner
+        self.runID = runID
+        self.key = key
+        super.init(frame: .zero)
+        captionLabel.stringValue = executionCaption(node.title ?? node.id, key: key)
+        build()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(run: WorkflowRun, execution: NodeExecution?) {
+        self.run = run
+        let nothing = execution?.needs == .nothingToReview
+        nothingIsland.isHidden = !nothing
+        coderSession = runner.latestWriteSession(runID)
+        askButton.isEnabled = coderSession != nil
+        let resolvable = runner.canResolveReview(runID, key: key)
+        againButton.isEnabled = resolvable
+        skipButton.isEnabled = resolvable
+        if nothing, !resolvable, execution?.state == .needsUser {
+            stateLabel.stringValue = "waiting for the other branches to finish"
+            stateLabel.textColor = RV.secondary
+        } else if nothing {
+            stateLabel.stringValue = "the coder changed no files"
+            stateLabel.textColor = RV.orange
+        } else {
+            switch execution?.state {
+            case .running?:
+                stateLabel.stringValue = "◐ reviewing…"
+                stateLabel.textColor = RV.accent
+            case .done? where execution?.verdict != nil:
+                let (word, color) = WorkflowStyle.verdictText(execution?.verdict)
+                stateLabel.stringValue = word
+                stateLabel.textColor = color
+            default:
+                stateLabel.stringValue = ""
+            }
+        }
+        guard execution != self.execution || !shown else { return }
+        shown = true
+        self.execution = execution
+        showReview()
+    }
+
+    // MARK: Test hooks
+
+    var nothingToReviewShown: Bool { !nothingIsland.isHidden }
+    var messageText: String { messageLabel.stringValue }
+    var askCoderEnabled: Bool { askButton.isEnabled }
+    var reviewAgainEnabled: Bool { againButton.isEnabled }
+    var skipEnabled: Bool { skipButton.isEnabled }
+    /// Whether the stored review's brief is shown.
+    var showsReview: Bool { !overview.isHidden }
+    func tapAskCoder() { askTapped() }
+    func tapReviewAgain() { againTapped() }
+    func tapSkip() { skipTapped() }
+
+    // MARK: Content
+
+    private func showReview() {
+        let stored = execution?.state == .done ? execution?.reviewKey.flatMap(runner.storedReview) : nil
+        overview.isHidden = stored == nil
+        placeholder.isHidden = stored != nil
+        if let stored {
+            let card = ReviewScorecardBuilder.build(findings: stored.findings, summary: stored.summary,
+                                                    coverage: stored.coverage, stats: stored.stats,
+                                                    ciStatus: stored.ciStatus)
+            overview.update(review: stored, scorecard: card, stale: false, busy: false, postable: 0)
+            return
+        }
+        switch execution?.state {
+        case .running?: placeholder.stringValue = "The review is running."
+        case .done? where execution?.verdict == nil: placeholder.stringValue = "Skipped: there was nothing to review."
+        case .done?: placeholder.stringValue = "The stored review is missing."
+        case .failed?: placeholder.stringValue = execution?.error ?? "The review failed."
+        case nil, .pending?: placeholder.stringValue = "The review runs when the run reaches it."
+        default: placeholder.stringValue = ""
+        }
+    }
+
+    @objc private func askTapped() { if let coderSession { onOpenSession?(coderSession) } }
+    @objc private func againTapped() { runner.reviewAgain(runID, key: key) }
+    @objc private func skipTapped() { runner.skip(runID, key: key) }
+
+    // MARK: Layout
+
+    private func build() {
+        overview.showsActions = false
+        overview.onSelectFinding = { [weak self] f in
+            guard let worktree = self?.run?.worktree else { return }
+            self?.onOpenFile?((worktree as NSString).appendingPathComponent(f.file), max(1, f.line))
+        }
+        askButton.target = self
+        askButton.action = #selector(askTapped)
+        askButton.toolTip = "Open the coder's session to ask for the change"
+        againButton.target = self
+        againButton.action = #selector(againTapped)
+        skipButton.target = self
+        skipButton.action = #selector(skipTapped)
+        nothingIsland.isHidden = true
+
+        let column = NSStackView(views: [detailBar([captionLabel], [stateLabel]), nothingIsland])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 8
+        let body = NSView()
+        for v in [column, body] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        for v in [overview, placeholder] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            body.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: topAnchor), column.leadingAnchor.constraint(equalTo: leadingAnchor),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor),
+            column.arrangedSubviews[0].widthAnchor.constraint(equalTo: column.widthAnchor),
+            nothingIsland.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 16),
+            nothingIsland.trailingAnchor.constraint(equalTo: column.trailingAnchor, constant: -16),
+            body.topAnchor.constraint(equalTo: column.bottomAnchor, constant: 4),
+            body.leadingAnchor.constraint(equalTo: leadingAnchor), body.trailingAnchor.constraint(equalTo: trailingAnchor),
+            body.bottomAnchor.constraint(equalTo: bottomAnchor),
+            overview.topAnchor.constraint(equalTo: body.topAnchor), overview.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+            overview.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+            overview.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+            placeholder.topAnchor.constraint(equalTo: body.topAnchor, constant: 14),
+            placeholder.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 16),
+            placeholder.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -16),
+        ])
+    }
+}
+
 // MARK: - Other nodes
 
 /// Until their own detail views exist: a container's or gate's state and error.

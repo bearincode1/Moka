@@ -245,6 +245,18 @@ import IDEmCore
             view.onOpenFile = { [weak self] path, line in self?.onOpenFile?(path, line) }
             show(view)
             view.update(run: run, execution: execution)
+        } else if case .command(let command) = node {
+            let view = (detailView as? CommandDetailView).flatMap { $0.key == key ? $0 : nil }
+                ?? CommandDetailView(runner: runner, runID: runID, key: key, node: command)
+            show(view)
+            view.update(execution: execution)
+        } else if case .review(let review) = node {
+            let view = (detailView as? ReviewDetailView).flatMap { $0.key == key ? $0 : nil }
+                ?? ReviewDetailView(runner: runner, runID: runID, key: key, node: review)
+            view.onOpenSession = { [weak self] sid in self?.onOpenSession?(sid) }
+            view.onOpenFile = { [weak self] path, line in self?.onOpenFile?(path, line) }
+            show(view)
+            view.update(run: run, execution: execution)
         } else if case .step = node {
             let previous = detailView as? StepDetailView
             let view = previous.flatMap { $0.key == key ? $0 : nil } ?? {
