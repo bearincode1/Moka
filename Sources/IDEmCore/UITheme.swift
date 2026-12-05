@@ -52,29 +52,91 @@ public struct ChromeTheme {
     public let text: NSColor
     public let secondaryText: NSColor
 
+    // Stripe text colours, surface colours and the optional enamel set. Missing keys fall back (see `init`).
+    public let meadow: NSColor, marigold: NSColor, tangerine: NSColor, poppy: NSColor, plum: NSColor, lagoon: NSColor
+    public let rim: NSColor          // 1px hairline on islands
+    public let fill: NSColor         // faint filled-control background
+    public let mutedText: NSColor    // tertiary text, quieter than secondaryText
+    private let enamels: [Stripe: NSColor]?
+
+    /// The six accent stripes of the Roast palette.
+    public enum Stripe: String, CaseIterable { case meadow, marigold, tangerine, poppy, plum, lagoon }
+
+    /// Enamel (solid fill) colour of a stripe: the dedicated value on Roast themes, the stripe's text colour otherwise.
+    public func enamel(_ stripe: Stripe) -> NSColor {
+        if let e = enamels?[stripe] { return e }
+        switch stripe {
+        case .meadow: return meadow
+        case .marigold: return marigold
+        case .tangerine: return tangerine
+        case .poppy: return poppy
+        case .plum: return plum
+        case .lagoon: return lagoon
+        }
+    }
+
+    /// Enamel values (dark, light) of the built-in Roast themes.
+    private static let roastEnamels: [Stripe: (dark: UInt32, light: UInt32)] = [
+        .meadow: (0x7FAF6A, 0x6A9E55), .marigold: (0xD9AE55, 0xD0A043), .tangerine: (0xD9874E, 0xCF7A40),
+        .poppy: (0xC9675E, 0xBE5A51), .plum: (0xA774A0, 0x96638F), .lagoon: (0x5E98C2, 0x4F89B4)]
+
+    /// Optional stripe/surface parameters default to nil and then fall back: meadow/marigold/poppy/lagoon take the
+    /// static status colours (not the dynamic `UI.Status` ones, which resolve through the registry), plum the accent,
+    /// tangerine is warning blended 40% toward danger, rim the border, fill the hover colour, mutedText the secondary
+    /// text blended 25% toward the panel.
     init(isDark: Bool, panel: NSColor, editor: NSColor, border: NSColor, hover: NSColor, selected: NSColor,
-         treeSelection: NSColor, accent: NSColor, text: NSColor, secondaryText: NSColor) {
+         treeSelection: NSColor, accent: NSColor, text: NSColor, secondaryText: NSColor,
+         meadow: NSColor? = nil, marigold: NSColor? = nil, tangerine: NSColor? = nil, poppy: NSColor? = nil,
+         plum: NSColor? = nil, lagoon: NSColor? = nil, rim: NSColor? = nil, fill: NSColor? = nil,
+         mutedText: NSColor? = nil, enamels: [Stripe: NSColor]? = nil) {
         self.isDark = isDark; self.panel = panel; self.editor = editor; self.border = border; self.hover = hover
         self.selected = selected; self.treeSelection = treeSelection; self.accent = accent; self.text = text
         self.secondaryText = secondaryText
+        let success = ChromeTheme.hex(isDark ? 0x5FB865 : 0x067D17), danger = ChromeTheme.hex(isDark ? 0xF75464 : 0xC7222D)
+        let warning = ChromeTheme.hex(isDark ? 0xE5A04C : 0xB5651D), info = ChromeTheme.hex(isDark ? 0x548AF7 : 0x2B5FD9)
+        self.meadow = meadow ?? success
+        self.marigold = marigold ?? warning
+        self.tangerine = tangerine ?? (warning.blended(withFraction: 0.4, of: danger) ?? warning)
+        self.poppy = poppy ?? danger
+        self.plum = plum ?? accent
+        self.lagoon = lagoon ?? info
+        self.rim = rim ?? border
+        self.fill = fill ?? hover
+        self.mutedText = mutedText ?? (secondaryText.blended(withFraction: 0.25, of: panel) ?? secondaryText)
+        self.enamels = enamels
     }
 
     /// Builds the chrome colours from a theme; missing or unparsable keys fall back to the matching built-in values.
     init(theme: Theme) {
         let fallback = theme.isDark ? ChromeTheme.dark : ChromeTheme.light
         func c(_ key: String, _ fb: NSColor) -> NSColor { theme.chrome[key].flatMap(ThemeColor.parse) ?? fb }
-        self.init(isDark: theme.isDark, panel: c("panel", fallback.panel), editor: c("editor", fallback.editor),
-                  border: c("border", fallback.border), hover: c("hover", fallback.hover),
+        func o(_ key: String) -> NSColor? { theme.chrome[key].flatMap(ThemeColor.parse) }
+        var enamels: [Stripe: NSColor]?
+        if RoastStyle.for(theme) != nil {
+            enamels = Dictionary(uniqueKeysWithValues: Stripe.allCases.compactMap { s in
+                ChromeTheme.roastEnamels[s].map { (s, ChromeTheme.hex(theme.isDark ? $0.dark : $0.light)) }
+            })
+        }
+        // Surfaces the optional keys may be derived from must use the resolved values, so build the required ones first.
+        let panel = c("panel", fallback.panel), border = c("border", fallback.border), hover = c("hover", fallback.hover)
+        let accent = c("accent", fallback.accent), secondary = c("secondaryText", fallback.secondaryText)
+        self.init(isDark: theme.isDark, panel: panel, editor: c("editor", fallback.editor),
+                  border: border, hover: hover,
                   selected: c("selected", fallback.selected), treeSelection: c("treeSelection", fallback.treeSelection),
-                  accent: c("accent", fallback.accent), text: c("text", fallback.text),
-                  secondaryText: c("secondaryText", fallback.secondaryText))
+                  accent: accent, text: c("text", fallback.text), secondaryText: secondary,
+                  meadow: o("meadow"), marigold: o("marigold"), tangerine: o("tangerine"), poppy: o("poppy"),
+                  plum: o("plum"), lagoon: o("lagoon"), rim: o("rim"), fill: o("fill"), mutedText: o("mutedText"),
+                  enamels: enamels)
     }
 
     /// Property name → hex, the form stored in a `Theme`.
     var dictionary: [String: String] {
         ["panel": ThemeColor.hex(panel), "editor": ThemeColor.hex(editor), "border": ThemeColor.hex(border),
          "hover": ThemeColor.hex(hover), "selected": ThemeColor.hex(selected), "treeSelection": ThemeColor.hex(treeSelection),
-         "accent": ThemeColor.hex(accent), "text": ThemeColor.hex(text), "secondaryText": ThemeColor.hex(secondaryText)]
+         "accent": ThemeColor.hex(accent), "text": ThemeColor.hex(text), "secondaryText": ThemeColor.hex(secondaryText),
+         "meadow": ThemeColor.hex(meadow), "marigold": ThemeColor.hex(marigold), "tangerine": ThemeColor.hex(tangerine),
+         "poppy": ThemeColor.hex(poppy), "plum": ThemeColor.hex(plum), "lagoon": ThemeColor.hex(lagoon),
+         "rim": ThemeColor.hex(rim), "fill": ThemeColor.hex(fill), "mutedText": ThemeColor.hex(mutedText)]
     }
 
     /// WCAG relative luminance of a colour.
@@ -97,7 +159,9 @@ public struct ChromeTheme {
         }
         if n == 0 { return self }
         return ChromeTheme(isDark: isDark, panel: panel, editor: editor, border: border, hover: hover, selected: selected,
-                           treeSelection: treeSelection, accent: accent, text: text, secondaryText: c)
+                           treeSelection: treeSelection, accent: accent, text: text, secondaryText: c,
+                           meadow: meadow, marigold: marigold, tangerine: tangerine, poppy: poppy, plum: plum,
+                           lagoon: lagoon, rim: rim, fill: fill, mutedText: mutedText, enamels: enamels)
     }
 
     public static func hex(_ v: UInt32) -> NSColor {
