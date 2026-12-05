@@ -8,7 +8,7 @@ enum ToolAnchor { case left, bottom, right }
 extension StatusBar.Tool {
     var anchor: ToolAnchor {
         switch self {
-        case .agents, .project, .git, .review, .structure, .taskManager, .flows: return .left
+        case .agents, .project, .git, .review, .structure, .taskManager, .flows, .workflows: return .left
         case .database: return .right
         default: return .bottom
         }
@@ -29,6 +29,7 @@ extension StatusBar.Tool {
         case .agents: return "sparkles"
         case .taskManager: return "checklist"
         case .flows: return "flowchart"
+        case .workflows: return "point.3.connected.trianglepath.dotted"
         }
     }
 
@@ -47,6 +48,7 @@ extension StatusBar.Tool {
         case .agents: return "⌘9"
         case .taskManager: return "⌃⌥T"
         case .flows: return "⌃⌥F"
+        case .workflows: return "⌃⌥W"
         }
     }
 }
@@ -109,8 +111,11 @@ final class StripeButton: NSButton {
 final class ToolStripe: ThemedView {
     var onToggle: ((StatusBar.Tool) -> Void)?
     private var buttons: [StatusBar.Tool: StripeButton] = [:]
+    /// The tools of the top group, in order.
+    let topTools: [StatusBar.Tool]
 
     init(top: [StatusBar.Tool], bottom: [StatusBar.Tool], edge: NSRectEdge) {
+        topTools = top
         super.init(frame: .zero)
         if edge == .minX { usesWindowBackdrop = true } else { leftBorder = true }
         translatesAutoresizingMaskIntoConstraints = false

@@ -1,0 +1,192 @@
+import XCTest
+import AppKit
+@testable import IDEmWorkflows
+
+@MainActor
+final class WorkflowsPanelTests: XCTestCase {
+    private var projectRoot: URL!
+
+    override func setUp() async throws {
+        projectRoot = FileManager.default.temporaryDirectory.appendingPathComponent("wfpanel-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: projectRoot, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: projectRoot)
+    }
+
+    private func library() -> WorkflowLibrary {
+        WorkflowLibrary(projectRoot: projectRoot.path, userDirectory: projectRoot.appendingPathComponent("user"))
+    }
+
+    /// A finished run created `minutesAgo` before the fake clock's now.
+    private func run(_ title: String, recipeName: String = "test", minutesAgo: Double) -> WorkflowRun {
+        var r = recipe(step("a"))
+        r.name = recipeName
+        let t = Date(timeIntervalSince1970: 1_700_000_000 - minutesAgo * 60)
+        return WorkflowRun(title: title, slug: StepText.slug(title), recipe: r, recipeText: "", recipeScope: .project,
+                           inputs: [:], agents: [:], baseCommit: "base", createdAt: t, updatedAt: t, status: .completed)
+    }
+
+    /// A runner over a store holding `runs`.
+    private func runner(_ runs: [WorkflowRun]) throws -> WorkflowRunner {
+        let store = WorkflowStore(directory: projectRoot.appendingPathComponent("store"))
+        for r in runs { try store.save(r) }
+        return makeRunner(store: store, host: FakeSessionHost(workspaceRoot: projectRoot.appendingPathComponent("ws")))
+    }
+
+    private func frame(_ view: NSView, in panel: NSView) -> NSRect { panel.convert(view.bounds, from: view) }
+
+    func testSidebarListsRunsAboveRecipesWithNeedsYouFirst() throws {
+        let oldest = run("Flaky cart test", minutesAgo: 60)
+        let middle = run("a11y fixes", minutesAgo: 30)
+        let newest = run("Coupon codes", minutesAgo: 1)
+        let runner = try runner([middle, newest, oldest])
+        runner.update(oldest.id) { $0.status = .needsUser(.approval) }
+        let panel = WorkflowsPanel(runner: runner, library: library(), git: FakeGit())
+        panel.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        panel.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(panel.sidebar.listedRunIDs, [oldest.id, newest.id, middle.id],
+                       "runs needing the user first, then newest first")
+        XCTAssertEqual(panel.sidebar.runRowTexts.first, "▲ Flaky cart test")
+        let runs = frame(panel.sidebar.runsSection, in: panel)
+        let recipes = frame(panel.sidebar.recipesSection, in: panel)
+        XCTAssertGreaterThan(runs.height, 0)
+        XCTAssertGreaterThan(recipes.height, 0)
+        XCTAssertGreaterThanOrEqual(runs.minY, recipes.maxY, "Runs sit above Recipes")
+        XCTAssertTrue(panel.sidebar.recipeGroups.contains { $0.group == "Built-in" && $0.names.contains("investigate") })
+
+        // A run that changes moves to its group; selecting a run follows it.
+        panel.select(run: middle.id)
+        XCTAssertEqual(panel.selectedRunID, middle.id)
+        runner.update(middle.id) { $0.status = .needsUser(.questions) }
+        XCTAssertEqual(panel.sidebar.listedRunIDs, [middle.id, oldest.id, newest.id])
+        XCTAssertEqual(panel.selectedRunID, middle.id)
+        XCTAssertEqual(panel.sidebar.selectedRunRow, 0)
+
+        // Selecting a recipe leaves the runs.
+        panel.select(recipe: "builtIn/investigate")
+        XCTAssertNil(panel.selectedRunID)
+        XCTAssertEqual(panel.contentTitle, "investigate")
+        XCTAssertEqual(panel.contentRows, ["Investigate  step"])
+
+        // Each run expands to its node tree with the state of each execution; a repeat shows its latest pass.
+        let loop = WorkflowNode.loop(RepeatNode(id: "code-loop", steps: [step("implement"), step("review")], maxIterations: 3))
+        runner.update(newest.id) { r in
+            r.recipe = recipe(step("plan"), loop)
+            r.executions = [
+                "plan": NodeExecution(key: "plan", nodeID: "plan", state: .done),
+                "code-loop": NodeExecution(key: "code-loop", nodeID: "code-loop", state: .running, pass: 2),
+                "code-loop[1]/implement": NodeExecution(key: "code-loop[1]/implement", nodeID: "implement", state: .done),
+                "code-loop[1]/review": NodeExecution(key: "code-loop[1]/review", nodeID: "review", state: .done),
+                "code-loop[2]/implement": NodeExecution(key: "code-loop[2]/implement", nodeID: "implement",
+                                                        state: .running),
+            ]
+        }
+        XCTAssertEqual(panel.sidebar.nodeRowTexts(newest.id),
+                       ["✓ plan", "◐ code-loop  pass 2 of 3", "  ◐ implement", "  ○ review"])
+    }
+
+    func testInvalidRecipeRowShowsError() throws {
+        let dir = projectRoot.appendingPathComponent(".idem/workflows")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "{ not json".write(to: dir.appendingPathComponent("broken.workflow.json"), atomically: true, encoding: .utf8)
+        let lib = library()
+        let error = try XCTUnwrap(lib.recipes.first { $0.name == "broken" }?.error)
+        let panel = WorkflowsPanel(runner: try runner([]), library: lib, git: FakeGit())
+        var launched: [String] = []
+        panel.onLaunch = { launched.append($0.id) }
+
+        XCTAssertTrue(panel.sidebar.recipeGroups.contains { $0.group == "Project" && $0.names == ["broken"] })
+        let broken = try XCTUnwrap(panel.sidebar.recipeCell(for: "project/broken"))
+        XCTAssertFalse(broken.errorMark.isHidden)
+        XCTAssertEqual(broken.errorMark.stringValue, "✗")
+        XCTAssertEqual(broken.toolTip, error)
+        XCTAssertTrue(broken.launchButton.isHidden, "an invalid recipe cannot be launched")
+
+        let valid = try XCTUnwrap(panel.sidebar.recipeCell(for: "builtIn/investigate"))
+        XCTAssertTrue(valid.errorMark.isHidden)
+        XCTAssertFalse(valid.launchButton.isHidden)
+        valid.launchButton.performClick(nil)
+        XCTAssertEqual(launched, ["builtIn/investigate"])
+
+        panel.select(recipe: "project/broken")
+        XCTAssertEqual(panel.contentTitle, "broken")
+        XCTAssertEqual(panel.contentSubtitle, error)
+
+        // `+` creates project recipes: blank, or a copy of a built-in.
+        let menu = panel.sidebar.newRecipeMenu()
+        XCTAssertEqual(menu.items.map(\.title), ["Blank recipe", "From built-in"])
+        XCTAssertEqual(menu.items[1].submenu?.items.map(\.title), ["investigate"])
+        panel.sidebar.onNewBlank?()
+        panel.sidebar.onNewBlank?()
+        let investigate = try XCTUnwrap(lib.recipes.first { $0.id == "builtIn/investigate" })
+        panel.sidebar.onNewFromBuiltIn?(investigate)
+        XCTAssertEqual(panel.sidebar.recipeGroups.first?.names, ["broken", "investigate", "new-recipe", "new-recipe-2"])
+        XCTAssertEqual(panel.contentTitle, "investigate", "the new recipe is selected")
+        XCTAssertNotNil(lib.recipes.first { $0.id == "project/investigate" }?.recipe)
+    }
+
+    func testSearchFiltersRuns() throws {
+        let cart = run("Fix the cart", minutesAgo: 3)
+        let login = run("Login form", recipeName: "feature-pipeline", minutesAgo: 2)
+        let other = run("Docs", minutesAgo: 1)
+        let panel = WorkflowsPanel(runner: try runner([cart, login, other]), library: library(), git: FakeGit())
+        XCTAssertEqual(panel.sidebar.listedRunIDs, [other.id, login.id, cart.id])
+
+        panel.sidebar.search("CART")
+        XCTAssertEqual(panel.sidebar.listedRunIDs, [cart.id], "matches the title, ignoring case")
+        panel.sidebar.search("pipeline")
+        XCTAssertEqual(panel.sidebar.listedRunIDs, [login.id], "matches the recipe name")
+        panel.sidebar.search("nothing like it")
+        XCTAssertEqual(panel.sidebar.listedRunIDs, [])
+        panel.sidebar.search("")
+        XCTAssertEqual(panel.sidebar.listedRunIDs, [other.id, login.id, cart.id])
+
+        // A selected run filtered out is selected again when it comes back.
+        panel.select(run: cart.id)
+        panel.sidebar.search("Docs")
+        XCTAssertEqual(panel.sidebar.selectedRunRow, -1)
+        panel.sidebar.search("")
+        XCTAssertEqual(panel.sidebar.selectedRunRow, 2)
+        XCTAssertEqual(panel.selectedRunID, cart.id)
+    }
+
+    func testStatusTextFormats() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let loop = WorkflowNode.loop(RepeatNode(id: "code-loop", steps: [step("implement")], maxIterations: 3))
+        let approve = WorkflowNode.approval(ApprovalNode(id: "approve-spec", title: "Approve spec", artifacts: ["spec"], reviseStep: "plan"))
+        var r = WorkflowRun(title: "Coupons", slug: "coupons", recipe: recipe(step("plan"), loop, approve), recipeText: "",
+                            recipeScope: .project, inputs: [:], agents: [:], baseCommit: "b", createdAt: start,
+                            updatedAt: start.addingTimeInterval(12 * 60 + 59), status: .running)
+        r.executions["code-loop"] = NodeExecution(key: "code-loop", nodeID: "code-loop", state: .running, pass: 2)
+        r.executions["code-loop[2]/implement"] = NodeExecution(key: "code-loop[2]/implement", nodeID: "implement",
+                                                              state: .running)
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Running · code-loop pass 2 of 3")
+        r.executions = ["plan": NodeExecution(key: "plan", nodeID: "plan", state: .running)]
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Running · plan")
+
+        r.status = .needsUser(.approval)
+        r.executions = ["approve-spec": NodeExecution(key: "approve-spec", nodeID: "approve-spec", state: .needsUser,
+                                                      needs: .approval)]
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Needs you · Approve spec")
+        r.status = .completed
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Completed · 12 min")
+        r.updatedAt = start.addingTimeInterval(59)
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Completed · <1 min")
+        r.status = .failed("boom")
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Failed · boom")
+        r.status = .paused("Interrupted by quit")
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Paused · Interrupted by quit")
+        r.status = .stopped
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Stopped")
+        r.status = .finished("Merged")
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Finished · Merged")
+
+        XCTAssertEqual([NodeState.pending, .running, .needsUser, .done, .failed, .cancelled].map(WorkflowStyle.glyph(for:)),
+                       ["○", "◐", "▲", "✓", "✗", "■"])
+        XCTAssertEqual(WorkflowStyle.verdictText(.changesRequested).0, "Changes requested")
+        XCTAssertEqual(WorkflowStyle.verdictText(nil).0, "No verdict")
+    }
+}

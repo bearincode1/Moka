@@ -1,0 +1,144 @@
+import AppKit
+import IDEmCore
+import IDEmAgents
+import IDEmCodeReview
+import IDEmWorkflows
+
+// MARK: - Workflows plugin (per-project integration)
+
+extension ProjectWindowController {
+    /// Workflows run agent sessions in a worktree of the repository, so they need the Agents plugin and a repository.
+    static func workflowsEnabled(settings: AppSettings, projectSettings: ProjectSettings, isRepository: Bool) -> Bool {
+        isRepository && settings.isEnabled(.workflows) && !projectSettings.disabledPlugins.contains(.workflows)
+            && agentsEnabled(settings: settings, projectSettings: projectSettings)
+    }
+
+    /// False until `bootstrap` has found the repository.
+    var workflowsEnabled: Bool {
+        Self.workflowsEnabled(settings: settings, projectSettings: projectSettings, isRepository: repository != nil)
+    }
+
+    /// `<AppSupport>/IDEm/projects/<project-id>-workflows/`, beside the flows' store: the runs and `reviews.json` for
+    /// the runs' review nodes.
+    var workflowStoreDirectory: URL {
+        flowStoreDirectory.deletingLastPathComponent()
+            .appendingPathComponent("\(project.id.uuidString)-workflows", isDirectory: true)
+    }
+
+    /// `<AppSupport>/IDEm/workflows/`: the user's own recipes (and `roles/`).
+    static var workflowUserDirectory: URL {
+        AppEnvironment.shared.store.baseURL.appendingPathComponent("workflows", isDirectory: true)
+    }
+
+    /// nil = not a workflows action; otherwise whether the menu item is enabled.
+    func workflowsMenuEnabled(_ action: Selector?) -> Bool? {
+        action == #selector(showWorkflowsTool(_:)) ? workflowRunner != nil : nil
+    }
+
+    @objc func showWorkflowsTool(_ sender: Any?) {
+        guard workflowRunner != nil else { return }
+        toggleTool(.workflows)
+    }
+
+    // MARK: Lifecycle
+
+    /// Plugin toggled in Settings, and called when the window is set up and again once the repository is known.
+    /// `enabled` overrides the settings (tests).
+    func workflowsSettingsChanged(enabled: Bool? = nil) {
+        guard !didShutdown else { return }
+        if enabled ?? workflowsEnabled {
+            if workflowRunner == nil, let manager = ensureAgentManager() {
+                let root = project.rootPath
+                let host = SessionManagerWorkflowHost(manager: manager, defaultProfile: {
+                    let s = AppEnvironment.shared.settings
+                    let profiles = s.effectiveAgentProfiles
+                    return profiles.contains { $0.id == s.defaultAgentProfileID } ? s.defaultAgentProfileID : (profiles.first?.id ?? "")
+                })
+                let excluding = Self.workflowCopiedFiles(host: host, manager: manager)
+                let reviewer = EngineWorkflowReviewer(projectRoot: root, projectID: project.id.uuidString,
+                                                      store: ReviewStore(directory: workflowStoreDirectory),
+                                                      profiles: { AppEnvironment.shared.settings.effectiveAgentProfiles },
+                                                      excluding: excluding)
+                let git = GitWorkflowWorkspace(projectRoot: root, excluding: excluding)
+                let library = WorkflowLibrary(projectRoot: root, userDirectory: Self.workflowUserDirectory)
+                let runner = WorkflowRunner(store: WorkflowStore(directory: workflowStoreDirectory), sessions: host,
+                                            reviewer: reviewer, git: git, commands: ShellCommandRunner(),
+                                            roles: { [weak library] id in library?.role(id) })
+                installWorkflows(runner, library: library, git: git)
+            }
+        } else if workflowRunner != nil {
+            removeWorkflows()
+        }
+        updateWorkflowsStripe()
+    }
+
+    /// The credential files IDEm copied into a worktree, kept out of review diffs and the changed files.
+    static func workflowCopiedFiles(host: SessionManagerWorkflowHost, manager: SessionManager) -> (String) -> CopiedFileSet {
+        { [weak host, weak manager] worktree in
+            host?.copiedFiles(worktree: worktree) ?? CopiedFileSet(paths: nil, patterns: manager?.worktreeCopyFiles ?? [])
+        }
+    }
+
+    /// Makes `runner` the project's workflows: observes it for the badge and watches the recipe folders.
+    func installWorkflows(_ runner: WorkflowRunner, library: WorkflowLibrary, git: WorkflowGit) {
+        if workflowRunner != nil { removeWorkflows() }
+        workflowRunner = runner
+        workflowLibrary = library
+        workflowGit = git
+        workflowObserver = runner.addObserver { [weak self] _ in self?.updateWorkflowsStripe() }
+        library.startWatching { [weak self] in self?.workflowsPanel?.reloadRecipes() }
+        updateWorkflowsStripe()
+    }
+
+    /// Drops the workflows. The runner is suspended: walkers let go and running steps become interrupted (their
+    /// sessions keep going), so nothing in flight writes to the store after this window let go of it.
+    func removeWorkflows() {
+        guard let runner = workflowRunner else { return }
+        runner.suspend()
+        if let token = workflowObserver { runner.removeObserver(token) }
+        workflowLibrary?.stopWatching()
+        workflowObserver = nil
+        workflowRunner = nil
+        workflowLibrary = nil
+        workflowGit = nil
+        if visibleTool(at: .left) == .workflows { hideDock(.left) }
+        workflowsPanel?.removeFromSuperview()
+        workflowsPanel = nil
+        updateWorkflowsStripe()
+    }
+
+    func shutdownWorkflows() { removeWorkflows() }
+
+    func updateWorkflowsStripe() {
+        leftStripe.setHidden(.workflows, workflowRunner == nil)
+        leftStripe.setBadge(.workflows, workflowRunner.map { Self.workflowsNeedingUser($0.runs) } ?? 0)
+    }
+
+    static func workflowsNeedingUser(_ runs: [WorkflowRun]) -> Int {
+        runs.filter { if case .needsUser = $0.status { return true }; return false }.count
+    }
+
+    // MARK: Tool window
+
+    func makeWorkflowsPanel() -> WorkflowsPanel? {
+        if let panel = workflowsPanel { return panel }
+        guard let runner = workflowRunner, let library = workflowLibrary, let git = workflowGit else { return nil }
+        let panel = WorkflowsPanel(runner: runner, library: library, git: git)
+        panel.onOpenSession = { [weak self] id in self?.focusAgentSession(id) }
+        panel.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
+        panel.onFinish = { [weak self] anchor in self?.presentFinishSession(anchor) }
+        panel.makeSessionView = { [weak self] id in
+            guard let manager = self?.agentManager else { return nil }
+            return SessionTranscriptPane(manager: manager, sessionID: id)
+        }
+        workflowsPanel = panel
+        applyIslands()   // the panel is styled as it is created, not on the next theme change
+        return panel
+    }
+
+    func focusWorkflowRun(_ id: UUID) {
+        guard workflowRunner?.run(id) != nil else { return }
+        showTool(.workflows)
+        workflowsPanel?.select(run: id)
+    }
+}
