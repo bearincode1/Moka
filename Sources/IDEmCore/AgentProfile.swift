@@ -35,7 +35,7 @@ public struct AgentProfile: Codable, Hashable, Identifiable, Sendable {
                      args: ["--experimental-acp"], installHint: "npm i -g @google/gemini-cli"),
         AgentProfile(id: "opencode", name: "OpenCode", icon: "chevron.left.forwardslash.chevron.right", command: "opencode",
                      args: ["acp"], installHint: "Install OpenCode CLI and run `opencode auth login`"),
-        AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "xal",
+        AgentProfile(id: "xal", name: "Xal", icon: "xmark", command: "xal",
                      installHint: "Install Xal from https://xal.sh/install", runner: .xalHeadless),
     ]
 }

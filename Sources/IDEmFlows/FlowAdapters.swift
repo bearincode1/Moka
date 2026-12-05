@@ -52,11 +52,11 @@ public final class SessionManagerFlowHost: FlowSessionHost {
         switch worktree {
         case .readOnlyAt(let path):
             id = try await manager.start(title: title, prompt: prompt, attachments: [], profileID: profile.id,
-                                         isolate: false, inPlaceRoot: path, taskOrigin: taskOrigin,
+                                         isolate: false, inPlaceRoot: path, taskOrigin: taskOrigin, origin: .flow,
                                          model: xal ? model : nil, readOnly: readOnly, acpModel: xal ? nil : model)
         case .isolatedFrom(let commit):
             id = try await manager.start(title: title, prompt: prompt, attachments: [], profileID: profile.id,
-                                         isolate: true, taskOrigin: taskOrigin, model: xal ? model : nil,
+                                         isolate: true, taskOrigin: taskOrigin, origin: .flow, model: xal ? model : nil,
                                          readOnly: readOnly, acpModel: xal ? nil : model, baseCommit: commit)
         }
         if let model { models[id] = model; saveModels() }
@@ -196,7 +196,8 @@ public final class SessionManagerFlowHost: FlowSessionHost {
         do {
             let next = try await manager.start(title: "\(baseTitle) · fix \(fixes + 1)", prompt: prompt, attachments: [],
                                                profileID: rec.profileID, isolate: false, inPlaceRoot: rec.worktreePath,
-                                               taskOrigin: rec.taskOrigin, model: models[id], readOnly: rec.readOnly ?? false)
+                                               taskOrigin: rec.taskOrigin, origin: .flow, model: models[id],
+                                               readOnly: rec.readOnly ?? false)
             aliases[id] = next
             saveAliases()
             if manager.sessions.first(where: { $0.id == next })?.status.isActive != true { failures.insert(id) }

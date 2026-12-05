@@ -298,6 +298,7 @@ public final class SessionManager {
 
     public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
                       isolate: Bool = true, inPlaceRoot: String? = nil, taskOrigin: TaskOrigin? = nil,
+                      origin: SessionOrigin = .agents,
                       branchTitle: String? = nil, provider: String? = nil, model: String? = nil,
                       readOnly: Bool = false, acpModel: String? = nil, baseCommit: String? = nil,
                       initialDraft: Draft? = nil) async throws -> UUID {
@@ -339,6 +340,7 @@ public final class SessionManager {
             setDraft(rec.id, initialDraft)
         }
         rec.taskOrigin = taskOrigin
+        rec.startedFrom = origin
         if readOnly { rec.readOnly = true }
         let runtime = Runtime()
         runtime.acpModel = acpModel

@@ -286,6 +286,36 @@ final class AgentsUITests: XCTestCase {
         _ = (p1, p2)
     }
 
+    func testFlowAndDirectSessionsAreListedApart() throws {
+        var flow = record("Flow coder", .idle, profile: "silent", ago: 60)
+        flow.startedFrom = .flow
+        let direct = record("Started here", .idle, profile: "silent", ago: 30)
+        let legacy = record("Stored before origins", .idle, profile: "silent", ago: 90)
+        let m = try makeManager(seed: [direct, legacy, flow])
+        let panel = AgentsPanel(manager: m, settings: AppSettings(), externalScanner: nil)
+        _ = host(panel, 400, 800)
+        XCTAssertEqual(panel.originTitles, ["Flow sessions", "Direct sessions"])
+        XCTAssertEqual(panel.rowTitles, ["Flow coder", "Started here", "Stored before origins"],
+                       "flow sessions first; the rest newest first")
+        XCTAssertEqual(panel.sectionTitles, ["Idle", "Idle"], "each origin keeps its own status groups")
+
+        // A record stored before origins existed is placed by the flow's session ids when the host supplies them.
+        panel.flowSessionIDs = { [legacy.id] }
+        XCTAssertEqual(panel.rowTitles, ["Flow coder", "Stored before origins", "Started here"])
+    }
+
+    func testStartRecordsWhereTheSessionCameFrom() async throws {
+        let m = try makeManager()
+        let direct = try await m.start(title: "direct", prompt: "go", attachments: [], profileID: "silent",
+                                       isolate: false, inPlaceRoot: repo)
+        let flow = try await m.start(title: "flow", prompt: "go", attachments: [], profileID: "silent",
+                                     isolate: false, inPlaceRoot: repo, origin: .flow)
+        XCTAssertEqual(m.sessions.first { $0.id == direct }?.origin, .agents)
+        XCTAssertEqual(m.sessions.first { $0.id == flow }?.origin, .flow)
+        let stored = SessionStore(directory: URL(fileURLWithPath: storeDir)).load()
+        XCTAssertEqual(stored.first { $0.id == flow }?.startedFrom, .flow, "it survives a relaunch")
+    }
+
     func testInlineAllowAnswersPermission() async throws {
         let m = try makeManager()
         let panel = AgentsPanel(manager: m, settings: AppSettings())

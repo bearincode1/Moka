@@ -21,6 +21,9 @@ import IDEmGit
     public var onReview: ((UUID) -> Void)? { didSet { detail.onReview = onReview } }
     /// The agent profile an outside Claude Code session continues with inside IDEm.
     public var continueProfileID = "claude"
+    /// The ids of the sessions that belong to a flow (the host knows them): records stored before `startedFrom`
+    /// existed are placed by this, so existing flow sessions do not show up as started here.
+    public var flowSessionIDs: (() -> Set<UUID>)? { didSet { refreshRows(force: true) } }
     /// An outside session was brought into IDEm (the host may want to refresh worktrees).
     public var onContinuedExternal: ((UUID) -> Void)?
 
@@ -29,6 +32,8 @@ import IDEmGit
 
     private enum Row: Equatable {
         case project(String)
+        /// Where the sessions below it came from: a flow's stage, or the Agents tool itself.
+        case origin(SessionOrigin, Int)
         case header(String, Int)
         case file(UUID, PendingReviewFile)
         case session(AgentSessionRecord, PendingPermission?)
@@ -37,6 +42,7 @@ import IDEmGit
         var height: CGFloat {
             switch self {
             case .project: return 36
+            case .origin: return 30
             case .header: return 26
             case .externalHeader: return 30
             case .external: return 32
@@ -124,6 +130,8 @@ import IDEmGit
     }
     static let externalTitle = "Claude Code (outside IDEm)"
     var externalRowTitles: [String] { rows.compactMap { if case .external(let e) = $0 { return e.title }; return nil } }
+    /// The origin sections in the list ("Flow sessions", "Direct sessions"), in display order.
+    var originTitles: [String] { rows.compactMap { if case .origin(let o, _) = $0 { return o.sectionTitle }; return nil } }
     var externalExpandedState: Bool { get { externalExpanded } set { externalExpanded = newValue; refreshRows(force: true) } }
     var selectedExternalSessionID: String? { selectedExternalID }
     public var detailView: SessionDetailView { detail }
@@ -327,23 +335,35 @@ import IDEmGit
         ]
         var out: [Row] = []
         var projectAdded = false
-        for (title, statuses) in groups {
-            switch filter {
-            case .active: if title == "Done" { continue }
-            case .running: if !statuses.contains(where: \.isActive) { continue }
-            case .done: if title != "Done" { continue }
-            case .all: break
+        let flowIDs = flowSessionIDs?() ?? []
+        func source(of r: AgentSessionRecord) -> SessionOrigin { r.startedFrom ?? (flowIDs.contains(r.id) ? .flow : .agents) }
+        // Flow sessions first, then the ones started here: each section keeps its own status groups.
+        for origin in SessionOrigin.allCases.sorted(by: { $0.sectionOrder < $1.sectionOrder }) {
+            var section: [Row] = []
+            var count = 0
+            for (title, statuses) in groups {
+                switch filter {
+                case .active: if title == "Done" { continue }
+                case .running: if !statuses.contains(where: \.isActive) { continue }
+                case .done: if title != "Done" { continue }
+                case .all: break
+                }
+                let recs = manager.sessions.filter { source(of: $0) == origin && statuses.contains($0.status) }
+                    .sorted { $0.lastActivity > $1.lastActivity }
+                if recs.isEmpty { continue }
+                section.append(.header(title, recs.count))
+                for record in recs {
+                    section.append(.session(record, pending(record)))
+                    count += 1
+                    guard expandedIDs.contains(record.id) else { continue }
+                    let files = manager.pendingFiles(record.id)
+                    section.append(contentsOf: (files.filter(\.isLastTurn) + files.filter { !$0.isLastTurn }).map { .file(record.id, $0) })
+                }
             }
-            let recs = manager.sessions.filter { statuses.contains($0.status) }.sorted { $0.lastActivity > $1.lastActivity }
-            if recs.isEmpty { continue }
+            guard count > 0 else { continue }
             if !projectAdded { out.append(.project((manager.projectRootPath as NSString).lastPathComponent)); projectAdded = true }
-            out.append(.header(title, recs.count))
-            for record in recs {
-                out.append(.session(record, pending(record)))
-                guard expandedIDs.contains(record.id) else { continue }
-                let files = manager.pendingFiles(record.id)
-                out.append(contentsOf: (files.filter(\.isLastTurn) + files.filter { !$0.isLastTurn }).map { .file(record.id, $0) })
-            }
+            out.append(.origin(origin, count))
+            out.append(contentsOf: section)
         }
         if !externalSessions.isEmpty {
             out.append(.externalHeader(externalSessions.count, externalExpanded))
@@ -427,6 +447,7 @@ import IDEmGit
         let sameShape = new.count == rows.count && zip(new, rows).allSatisfy { a, b in
             switch (a, b) {
             case (.project(let x), .project(let y)): return x == y
+            case (.origin(let x, _), .origin(let y, _)): return x == y
             case (.file(let x, let f), .file(let y, let g)): return x == y && f.path == g.path
             case (.header(let x, _), .header(let y, _)): return x == y
             case (.session(let x, let p), .session(let y, let q)): return x.id == y.id && (p != nil) == (q != nil)
@@ -466,7 +487,7 @@ import IDEmGit
     }
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         switch rows[row] {
-        case .header, .project, .file: return NSTableRowView()
+        case .header, .project, .origin, .file: return NSTableRowView()
         default: return PillRowView()
         }
     }
@@ -475,6 +496,8 @@ import IDEmGit
         switch rows[row] {
         case .project(let name):
             return projectCell(name)
+        case .origin(let origin, let n):
+            return originCell(origin, count: n)
         case .header(let title, let n):
             return groupCell(title: title, count: n)
         case .externalHeader(let n, let open):
@@ -548,6 +571,25 @@ import IDEmGit
         NSLayoutConstraint.activate([
             l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 18), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
             l.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -4),
+        ])
+        return v
+    }
+
+    /// Where the sessions below came from: the Flows or Agents symbol, the caption in caps and the session count.
+    private func originCell(_ origin: SessionOrigin, count: Int) -> NSView {
+        let icon = NSImageView(image: SessionFormat.symbol(origin.sectionSymbol) ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let l = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
+        l.stringValue = "\(origin.sectionTitle.uppercased())  \(count)"
+        let v = NSView()
+        v.toolTip = origin.sectionHint
+        v.addSubview(icon); v.addSubview(l)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 18), icon.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 14),
+            l.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
+            l.centerYAnchor.constraint(equalTo: v.centerYAnchor),
         ])
         return v
     }
@@ -751,6 +793,16 @@ import IDEmGit
         w.center()
         w.makeKeyAndOrderFront(nil)
     }
+}
+
+/// How the list tells the two kinds of session apart.
+extension SessionOrigin {
+    /// Flows first: their stages run on their own, the sessions started here are the ones the user drives.
+    var sectionOrder: Int { self == .flow ? 0 : 1 }
+    var sectionTitle: String { self == .flow ? "Flow sessions" : "Direct sessions" }
+    /// The same symbols the Flows and Agents tools have in the tool window stripe.
+    var sectionSymbol: String { self == .flow ? "flowchart" : "sparkles" }
+    var sectionHint: String { self == .flow ? "Started by a flow in the Flows tool" : "Started from the Agents tool" }
 }
 
 /// Sidebar selection: a soft rounded pill (like a source list), with a faint hover.

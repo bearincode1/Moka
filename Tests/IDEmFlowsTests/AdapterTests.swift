@@ -162,6 +162,7 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(host.status(id)?.isActive, true)
         XCTAssertEqual(host.worktreePath(id), path)
         XCTAssertEqual(m.sessions.first { $0.id == id }?.readOnly, true)
+        XCTAssertEqual(m.sessions.first { $0.id == id }?.origin, .flow, "the Agents list tells it apart from sessions started there")
         try await waitFor("turn end") { !(host.status(id)?.isActive ?? true) }
         XCTAssertEqual(host.lastReply(id)?.hasPrefix("write refused"), true, host.lastReply(id) ?? "nil")
         XCTAssertTrue(changes.contains(id))
@@ -221,6 +222,7 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(m.sessions.count, 2)
         let fix = try XCTUnwrap(m.sessions.first { $0.id != id })
         XCTAssertEqual(fix.title, "F · Code · fix 1")
+        XCTAssertEqual(fix.origin, .flow, "a follow-up round is still a flow session")
         XCTAssertEqual(fix.worktreePath, wt)
         XCTAssertEqual(fix.profileID, "xal")
         XCTAssertEqual(host.worktreePath(id), wt)
