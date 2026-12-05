@@ -86,7 +86,10 @@ final class RunnerControlTests: XCTestCase {
         await settle()
         XCTAssertEqual(host.starts.count, 2, "not resumed automatically")
 
+        let gone = host.starts[1].id
+        host.statuses[gone] = nil // b's session did not survive the quit
         relaunched.resume(id); await settle()
+        XCTAssertEqual(host.closed, [gone])
         XCTAssertEqual(host.starts.count, 3)
         XCTAssertEqual(host.starts.last?.title, "My run · b")
         XCTAssertTrue(host.starts[2].prompt.contains("<<<output of a\nA\n>>>"))
@@ -108,6 +111,96 @@ final class RunnerControlTests: XCTestCase {
         let suspended = runner.run(id)
         host.complete(host.starts[0].id, "A"); await settle()
         XCTAssertEqual(runner.run(id), suspended)
+    }
+
+    func testResumeReattachesRecordedActiveSession() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("a"), step("b"))))
+        await settle()
+        let s = host.starts[0].id
+        runner.suspend(); await settle()
+        host.statuses[s] = .needsApproval // still alive, waiting for the user
+        runner.resume(id); await settle()
+        XCTAssertEqual(host.starts.count, 1, "no second agent beside the live session")
+        XCTAssertEqual(host.closed, [])
+        XCTAssertEqual(runner.run(id)?.executions["a"]?.sessionID, s)
+        XCTAssertEqual(runner.run(id)?.executions["a"]?.state, .needsUser)
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.sessionWaiting))
+        host.set(s, .working); await settle()
+        host.complete(s, "A"); await settle()
+        XCTAssertEqual(runner.output(id, key: "a"), "A")
+        XCTAssertEqual(host.starts.map(\.title), ["My run · a", "My run · b"])
+    }
+
+    func testResumeCapturesReplyOfRecordedIdleSession() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("a"))))
+        await settle()
+        let s = host.starts[0].id
+        runner.suspend(); await settle()
+        host.statuses[s] = .idle // finished its turn while the window was closed
+        host.replies[s] = "done meanwhile\nVERDICT: PASSED"
+        runner.resume(id); await settle()
+        XCTAssertEqual(host.starts.count, 1)
+        XCTAssertEqual(host.closed, [])
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+        XCTAssertEqual(runner.output(id, key: "a"), "done meanwhile\nVERDICT: PASSED")
+        XCTAssertEqual(runner.run(id)?.executions["a"]?.verdict, .passed)
+    }
+
+    func testResumeRestartsFailedOrSilentRecordedSession() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("a"))))
+        await settle()
+        let failed = host.starts[0].id
+        runner.suspend(); await settle()
+        host.statuses[failed] = .failed
+        runner.resume(id); await settle()
+        XCTAssertEqual(host.closed, [failed])
+        XCTAssertEqual(host.starts.count, 2)
+        let silent = host.starts[1].id
+        XCTAssertEqual(runner.run(id)?.executions["a"]?.sessionID, silent)
+
+        runner.suspend(); await settle()
+        host.statuses[silent] = .idle // ended without a reply
+        runner.resume(id); await settle()
+        XCTAssertEqual(host.closed, [failed, silent])
+        XCTAssertEqual(host.starts.count, 3)
+        host.complete(host.starts[2].id, "A"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+    }
+
+    func testSuspendDuringStartKeepsTheSessionForResume() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        host.holdStarts = true
+        let id = try await runner.launch(request(recipe(step("a"))))
+        await settle()
+        runner.suspend(); await settle()
+        host.releaseStart(); await settle()
+        let s = host.starts[0].id
+        XCTAssertEqual(host.cancelled, [])
+        XCTAssertEqual(runner.run(id)?.executions["a"]?.sessionID, s)
+        XCTAssertEqual(runner.run(id)?.executions["a"]?.state, .interrupted)
+        XCTAssertEqual(runner.run(id)?.status, .paused("Interrupted by quit"))
+
+        host.holdStarts = false
+        runner.resume(id); await settle()
+        XCTAssertEqual(host.starts.count, 1, "resume reattaches to the session")
+        XCTAssertEqual(runner.run(id)?.executions["a"]?.state, .running)
+        host.complete(s, "A"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+    }
+
+    func testStopDuringStartCancelsTheNewSession() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        host.holdStarts = true
+        let id = try await runner.launch(request(recipe(step("a"))))
+        await settle()
+        runner.stop(id); await settle()
+        host.releaseStart(); await settle()
+        XCTAssertEqual(host.cancelled, [host.starts[0].id])
+        XCTAssertNil(runner.run(id)?.executions["a"]?.sessionID)
+        XCTAssertEqual(runner.run(id)?.status, .stopped)
     }
 
     func testRelaunchAdoptsSessionCreatedBeforeQuit() async throws {

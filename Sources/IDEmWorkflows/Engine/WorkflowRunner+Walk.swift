@@ -146,7 +146,12 @@ extension WorkflowRunner {
                 throw fail(error.localizedDescription)
             }
             guard launches[ref] == token else {
-                sessions.cancel(sid)
+                if let current = self.run(id), case .paused = current.status, current.executions[key]?.state == .interrupted {
+                    // Suspended while the session started: it lives on, recorded for resume to reconcile.
+                    updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = now() }
+                } else {
+                    sessions.cancel(sid) // stopped, retried or finished meanwhile
+                }
                 throw CancellationError()
             }
             updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = now() }
@@ -195,15 +200,28 @@ extension WorkflowRunner {
         }
     }
 
-    /// The session an interrupted step started before the app quit without recording it, found by its title and
-    /// launch time. It is adopted (and returned) only when no execution of any run owns it already, as titles repeat
-    /// across runs.
+    /// The session of an interrupted step, which may have outlived the walker (a closed window, a quit): the recorded
+    /// one or, when the step was interrupted before recording it, the one `findSession` finds by title and launch time
+    /// that no execution of any run owns (titles repeat across runs). It is adopted (and returned) while it works or
+    /// waits, or when it ended its turn with a reply; otherwise it is closed and the step starts afresh.
     private func adoptSession(_ ref: ExecutionRef, nodeID: String, title: String) -> UUID? {
-        guard let e = run(ref.run)?.executions[ref.key], e.state == .interrupted, e.sessionID == nil,
-              let launchedAt = e.launchedAt,
-              let sid = sessions.findSession(title: title, startedAfter: launchedAt),
-              !runs.contains(where: { $0.executions.values.contains { $0.sessionID == sid } })
-        else { return nil }
+        guard let e = run(ref.run)?.executions[ref.key], e.state == .interrupted else { return nil }
+        let candidate = e.sessionID ?? e.launchedAt.flatMap { launchedAt in
+            sessions.findSession(title: title, startedAfter: launchedAt).flatMap { sid in
+                runs.contains { $0.executions.values.contains { $0.sessionID == sid } } ? nil : sid
+            }
+        }
+        guard let sid = candidate else { return nil }
+        let usable: Bool
+        switch sessions.status(sid) {
+        case .starting?, .working?, .needsApproval?, .needsInput?: usable = true
+        case .idle?, .doneUnreviewed?, .done?: usable = !sessions.agentReplies(sid).isEmpty
+        case .failed?, nil: usable = false
+        }
+        guard usable else {
+            sessions.close(sid)
+            return nil
+        }
         updateExecution(ref.run, key: ref.key, nodeID: nodeID, event: ("● \(nodeID) reattached to its session", "info")) { e in
             e.state = .running
             e.needs = nil
