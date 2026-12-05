@@ -15,6 +15,14 @@ public enum UI {
         public static func mono(_ size: CGFloat = body, _ w: NSFont.Weight = .regular) -> NSFont {
             make(family: UITokens.current.monoFamily, size: size, weight: w, monospacedFallback: true)
         }
+        /// Interface font at any size: the theme's UI family, else the system font.
+        public static func ui(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
+            make(family: UITokens.current.uiFamily, size: size, weight: weight)
+        }
+        /// Monospaced chrome font (hashes, paths, counts) at any size; never the code editor's font.
+        public static func monoUI(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
+            make(family: UITokens.current.monoFamily, size: size, weight: weight, monospacedFallback: true)
+        }
         /// Heading font: the theme's heading family at regular weight, else system semibold.
         public static func heading(_ size: CGFloat = 18) -> NSFont {
             headingFont(family: UITokens.current.headingFamily, size: size)

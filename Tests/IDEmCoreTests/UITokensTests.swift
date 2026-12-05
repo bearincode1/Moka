@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import CoreText
 @testable import IDEmCore
 
 final class UITokensTests: XCTestCase {
@@ -37,5 +38,48 @@ final class UITokensTests: XCTestCase {
     func testDefaultThemePublicFontsAreSystem() {
         XCTAssertEqual(UI.Font.heading(18), NSFont.systemFont(ofSize: 18, weight: .semibold))
         XCTAssertEqual(UI.Radius.large, UITokens.current.radiusLarge)
+    }
+
+    /// The bundled fonts are registered by the app at launch; register them from the repo for this test process.
+    private func registerBundledFonts() {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources/Fonts")
+        let fonts = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension.lowercased() == "ttf" }
+        CTFontManagerRegisterFontURLs(fonts as CFArray, .process, true, nil)
+    }
+
+    @MainActor func testUIFontFollowsRoast() {
+        registerBundledFonts()
+        RoastTestTheme.with(dark: true, roast: true) {
+            let f = UI.Font.ui(14, .medium)
+            XCTAssertEqual(f.familyName, "Instrument Sans"); XCTAssertEqual(f.pointSize, 14)
+        }
+        RoastTestTheme.with(dark: true, roast: false) {
+            XCTAssertEqual(UI.Font.ui(14, .medium), NSFont.systemFont(ofSize: 14, weight: .medium))
+        }
+    }
+
+    @MainActor func testMonoUIFollowsRoast() {
+        registerBundledFonts()
+        RoastTestTheme.with(dark: false, roast: true) {
+            let f = UI.Font.monoUI(11)
+            XCTAssertEqual(f.familyName, "IBM Plex Mono"); XCTAssertEqual(f.pointSize, 11)
+        }
+        RoastTestTheme.with(dark: false, roast: false) {
+            XCTAssertEqual(UI.Font.monoUI(11, .semibold), NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold))
+        }
+    }
+
+    @MainActor func testRoastTestThemeRestoresSelection() {
+        let before = ThemeRegistry.shared.selection
+        let appearance = NSApplication.shared.appearance
+        RoastTestTheme.with(dark: true, roast: true) {
+            XCTAssertEqual(ThemeRegistry.shared.selection.dark, BuiltInThemes.darkRoastID)
+            XCTAssertEqual(NSApp.appearance?.name, .darkAqua)
+        }
+        XCTAssertEqual(ThemeRegistry.shared.selection.light, before.light)
+        XCTAssertEqual(ThemeRegistry.shared.selection.dark, before.dark)
+        XCTAssertEqual(NSApp.appearance, appearance)
     }
 }

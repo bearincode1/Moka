@@ -53,6 +53,9 @@ public final class ThemeRegistry: @unchecked Sendable {
         }
     }
 
+    /// The theme ids currently selected for light and dark appearance.
+    public var selection: (light: String, dark: String) { lock.withLock { _selection } }
+
     /// Tells the registry which themes the settings select (call whenever settings load or change).
     public func apply(settings: AppSettings) {
         let changed = lock.withLock { () -> Bool in
