@@ -45,13 +45,29 @@ extension WorkflowRunner {
         }
     }
 
-    /// A node boundary: a pending pause saves the run paused and waits here until `resume` (or cancellation).
+    /// A node boundary: while a pause is requested, the run is saved paused (by the first branch to hold) and the
+    /// branch waits here until `resume`. Cancelling the branch's task releases it, and it unwinds without saving.
     func checkpoint(_ id: UUID) async throws {
         try Task.checkCancellation()
-        guard pauseRequests.remove(id) != nil else { return }
-        update(id, event: ("❚❚ Paused", "info")) { $0.status = .paused(nil) }
-        await withCheckedContinuation { pauseGates[id] = $0 }
+        guard pauseRequests.contains(id) else { return }
+        if case .paused = run(id)?.status {} else {
+            update(id, event: ("❚❚ Paused", "info")) { $0.status = .paused(nil) }
+        }
+        let waiter = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                if Task.isCancelled { return c.resume() }
+                pauseGates[id, default: [:]][waiter] = c
+            }
+        } onCancel: {
+            Task { @MainActor in self.releaseGate(id, waiter: waiter) }
+        }
         try Task.checkCancellation()
+    }
+
+    private func releaseGate(_ id: UUID, waiter: UUID) {
+        pauseGates[id]?.removeValue(forKey: waiter)?.resume()
+        if pauseGates[id]?.isEmpty == true { pauseGates[id] = nil }
     }
 
     /// Executes `nodes` in order. `prefix` is the enclosing execution key; `loop` the enclosing repeat's
@@ -338,7 +354,7 @@ extension WorkflowRunner {
             update(id, event: ("\(w.nodeID) is waiting for you", "warn")) { r in
                 r.executions[w.ref.key]?.state = .needsUser
                 r.executions[w.ref.key]?.needs = .sessionWaiting
-                r.status = .needsUser(.sessionWaiting)
+                if case .paused = r.status {} else { r.status = .needsUser(.sessionWaiting) } // resume shows it
             }
         case .failed:
             let error = sessions.lastError(sid)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

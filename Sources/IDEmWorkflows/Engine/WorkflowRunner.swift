@@ -71,10 +71,12 @@ public final class WorkflowRunner {
     private var observers: [ObjectIdentifier: (UUID) -> Void] = [:]
     /// The walker of each run that is executing (or waiting at a pause).
     var walkers: [UUID: Walker] = [:]
-    /// Runs asked to pause at their walker's next node boundary.
+    /// Runs asked to pause: every branch of the walker holds at its next node boundary until `resume` (or the walker
+    /// is let go of).
     var pauseRequests: Set<UUID> = []
-    /// Walkers paused at a node boundary, released by `resume`.
-    var pauseGates: [UUID: CheckedContinuation<Void, Never>] = [:]
+    /// The walker's branches held at a node boundary, by run and by waiter; released by `resume`, or one by one when a
+    /// held branch's task is cancelled.
+    var pauseGates: [UUID: [UUID: CheckedContinuation<Void, Never>]] = [:]
     /// The current launch per execution. A session start or callback for an older launch is ignored.
     var launches: [ExecutionRef: UUID] = [:]
     /// The turn each session's step is waiting for, by session id.
@@ -141,17 +143,21 @@ public final class WorkflowRunner {
         pauseRequests.insert(id)
     }
 
-    /// Continues a paused, stopped or failed run: a walker waiting at a pause goes on; otherwise a new walker walks
-    /// from the root, passing over finished nodes and restarting interrupted, failed and cancelled ones.
+    /// Continues a paused, stopped or failed run. With a live walker it withdraws the pause request and releases every
+    /// branch held at a node boundary; otherwise a new walker walks from the root, passing over finished nodes and
+    /// restarting interrupted, failed and cancelled ones.
     public func resume(_ id: UUID) {
         guard let run = run(id) else { return }
-        if run.status.isActive {
-            pauseRequests.remove(id) // withdraws a pause that has not taken effect yet
-            return
-        }
-        if let gate = pauseGates.removeValue(forKey: id) {
-            update(id, event: ("▶ Resumed", "info")) { $0.status = .running }
-            gate.resume()
+        if walkers[id] != nil {
+            pauseRequests.remove(id)
+            let gates = pauseGates.removeValue(forKey: id) ?? [:]
+            if case .paused = run.status {
+                update(id, event: ("▶ Resumed", "info")) { r in
+                    r.status = r.executions.values.contains { $0.state == .needsUser && $0.needs == .sessionWaiting }
+                        ? .needsUser(.sessionWaiting) : .running
+                }
+            }
+            for gate in gates.values { gate.resume() }
             return
         }
         guard canRestart(run) else { return }
@@ -298,7 +304,7 @@ public final class WorkflowRunner {
     func cancelWalker(_ id: UUID) {
         walkers.removeValue(forKey: id)?.task.cancel()
         pauseRequests.remove(id)
-        pauseGates.removeValue(forKey: id)?.resume()
+        for gate in (pauseGates.removeValue(forKey: id) ?? [:]).values { gate.resume() }
         launches = launches.filter { $0.key.run != id }
         for (sid, w) in waiters where w.ref.run == id { endTurn(sid, .failure(CancellationError())) }
     }

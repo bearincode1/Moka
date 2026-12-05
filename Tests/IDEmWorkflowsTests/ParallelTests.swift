@@ -245,6 +245,92 @@ final class ParallelTests: XCTestCase {
         XCTAssertEqual(host.starts.last?.title, "My run · after")
     }
 
+    private func sequence(_ id: String, _ steps: WorkflowNode...) -> WorkflowNode {
+        .sequence(SequenceNode(id: id, steps: steps))
+    }
+
+    func testPauseHoldsABranchWhileItsSiblingFinishes() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(parallel([sequence("a", review("a1"), review("a2")), review("b")]))))
+        await settle()
+        runner.pause(id)
+        host.complete(try session(host, "a1"), "A1"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .paused(nil), "a holds at its next node boundary")
+        let b = try session(host, "b")
+        host.set(b, .needsInput); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .paused(nil), "a waiting session does not overwrite the pause")
+        XCTAssertEqual(runner.run(id)?.executions["p/b"]?.needs, .sessionWaiting)
+        host.set(b, .working); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .paused(nil))
+        host.complete(b, "B"); await settle()
+
+        XCTAssertEqual(runner.run(id)?.status, .paused(nil))
+        XCTAssertEqual(runner.run(id)?.executions["p/b"]?.state, .done)
+        XCTAssertEqual(host.starts.count, 2, "a2 waits for resume")
+        runner.resume(id); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .running)
+        XCTAssertEqual(host.starts.last?.title, "My run · a2")
+        host.complete(try session(host, "a2"), "A2"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+        XCTAssertTrue(runner.pauseGates.isEmpty)
+    }
+
+    func testOneResumeReleasesEveryHeldBranch() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(
+            parallel([sequence("a", review("a1"), review("a2")), sequence("b", review("b1"), review("b2"))]))))
+        await settle()
+        runner.pause(id)
+        host.complete(try session(host, "a1"), "A1"); await settle()
+        host.complete(try session(host, "b1"), "B1"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .paused(nil))
+        XCTAssertEqual(host.starts.count, 2, "both branches hold")
+        XCTAssertEqual(runner.pauseGates[id]?.count, 2)
+        XCTAssertEqual(runner.run(id)?.events.filter { $0.text == "❚❚ Paused" }.count, 1)
+
+        runner.resume(id); await settle()
+        XCTAssertEqual(Set(host.starts.suffix(2).map(\.title)), ["My run · a2", "My run · b2"])
+        XCTAssertEqual(runner.run(id)?.status, .running)
+        host.complete(try session(host, "a2"), "A2"); await settle()
+        host.complete(try session(host, "b2"), "B2"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+        XCTAssertTrue(runner.pauseGates.isEmpty)
+    }
+
+    func testFailureCancelsABranchHeldAtThePause() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(parallel([sequence("a", review("a1"), review("a2")), review("b")]))))
+        await settle()
+        runner.pause(id)
+        host.complete(try session(host, "a1"), "A1"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .paused(nil))
+        fail(host, try session(host, "b"), "boom"); await settle()
+
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.status, .failed("p: b: boom"), "no resume needed")
+        XCTAssertEqual(run.executions["p/a"]?.state, .cancelled)
+        XCTAssertNil(run.executions["p/a/a2"])
+        XCTAssertNil(runner.walkers[id])
+        XCTAssertTrue(runner.pauseGates.isEmpty)
+        XCTAssertEqual(host.starts.count, 2)
+    }
+
+    func testResumeShowsASessionStillWaiting() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(parallel([sequence("a", review("a1"), review("a2")), review("b")]))))
+        await settle()
+        runner.pause(id)
+        host.complete(try session(host, "a1"), "A1"); await settle()
+        let b = try session(host, "b")
+        host.set(b, .needsInput); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .paused(nil))
+        runner.resume(id); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.sessionWaiting))
+        XCTAssertEqual(host.starts.last?.title, "My run · a2")
+        host.set(b, .working); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .running)
+    }
+
     func testStopCancelsEveryBranch() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(parallel([review("a"), review("b")], join: .any))))
