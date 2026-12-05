@@ -320,6 +320,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
     }
 
+    /// The painted Roast backdrop is built-in only and needs islands.
+    static func roastForWindow(theme: Theme, style: ThemeStyle) -> RoastStyle? {
+        style.islands ? RoastStyle.for(theme) : nil
+    }
+
     /// Applies the active theme's islands style (with the Settings overrides) to this window.
     func applyIslands() {
         guard let window, let islandLayout else { return }
@@ -348,7 +353,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         reviewBanner.bottomBorder = !style.islands
         updateReviewBannerGap()
         let opaque = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
-        vibrancy?.apply(style, opaqueBackground: opaque, roast: style.islands ? RoastStyle.for(theme) : nil)
+        vibrancy?.apply(style, opaqueBackground: opaque, roast: Self.roastForWindow(theme: theme, style: style))
     }
 
     private var didInitialLayout = false
