@@ -452,6 +452,13 @@ final class WorkflowsIntegrationTests: XCTestCase {
         c.startWorkflow(from: task)
         XCTAssertEqual(c.visibleTool(at: .left), .workflows, "the Workflows tool shows first")
         let chooser = try XCTUnwrap(c.workflowsPanel?.recipeChooser)
+        XCTAssertTrue(chooser.anchor === c.workflowsPanel?.sidebar.recipesSection, "shown beside the Recipes list")
+        // No Recipes list to point at: the panel itself.
+        let panel = try XCTUnwrap(c.workflowsPanel)
+        panel.sidebar.recipesSection.isHidden = true
+        panel.chooseRecipe { _ in }
+        XCTAssertTrue(panel.recipeChooser?.anchor === panel)
+        panel.sidebar.recipesSection.isHidden = false
         let rows = chooser.rows
         let pipeline = try XCTUnwrap(rows.first { $0.id == "builtIn/feature-pipeline" })
         XCTAssertEqual(pipeline.source, "Built-in")
@@ -572,8 +579,9 @@ final class WorkflowsIntegrationTests: XCTestCase {
 
     // MARK: Notifications
 
-    /// The run notifications `c` posts, as (title, body, run id).
+    /// The notifications `c` posts, as (title, body, run id), with notifications switched on whatever Settings say.
     private func capture(_ c: ProjectWindowController) -> () -> [(String, String, String?)] {
+        c.agentNotificationsOverride = true
         final class Box { var delivered: [(String, String, String?)] = [] }
         let box = Box()
         let project = record.id.uuidString
@@ -587,7 +595,6 @@ final class WorkflowsIntegrationTests: XCTestCase {
 
     func testNotificationWhenRunNeedsUser() throws {
         let c = controller()
-        try XCTSkipUnless(c.settings.agentNotifications, "notifications are switched off in Settings")
         let delivered = capture(c)
         let active = run("Fix the cart", status: .running)
         let r = try runner([active])
@@ -612,7 +619,6 @@ final class WorkflowsIntegrationTests: XCTestCase {
 
     func testCompletedAndFailedNotifyButPausedAndStoppedDoNot() throws {
         let c = controller()
-        try XCTSkipUnless(c.settings.agentNotifications, "notifications are switched off in Settings")
         let delivered = capture(c)
         let active = run("Fix the cart", status: .running)
         let r = try runner([active])
@@ -643,32 +649,49 @@ final class WorkflowsIntegrationTests: XCTestCase {
         r.update(waiting.id) { $0.status = .needsUser(.questions) }
         XCTAssertTrue(delivered().isEmpty)
         XCTAssertEqual(c.workflowStatuses[waiting.id], .needsUser(.questions))
+        // A real change does notify (notifications are on).
+        r.update(waiting.id) { $0.status = .failed("x") }
+        XCTAssertEqual(delivered().count, 1)
 
         // Plugin off: no notifications.
         c.workflowsSettingsChanged(enabled: false)
         XCTAssertTrue(c.workflowStatuses.isEmpty)
-        r.update(waiting.id) { $0.status = .failed("x") }
+        r.update(waiting.id) { $0.status = .needsUser(.approval) }
+        r.update(waiting.id) { $0.status = .completed }
+        XCTAssertEqual(delivered().count, 1)
+    }
+
+    func testNothingPostedWhenNotificationsAreOff() throws {
+        let c = controller()
+        let delivered = capture(c)
+        c.agentNotificationsOverride = false
+        let active = run("Fix the cart", status: .running)
+        let r = try runner([active])
+        r.update(active.id) { $0.status = .running }
+        install(r, in: c)
+        r.update(active.id) { $0.status = .needsUser(.approval) }
+        r.update(active.id) { $0.status = .completed }
+        r.update(active.id) { $0.status = .failed("x") }
         XCTAssertTrue(delivered().isEmpty)
     }
 
     func testStepSessionBannersCarryTheRun() throws {
         let s = try stepSessions(.running)
-        try XCTSkipUnless(s.controller.settings.agentNotifications, "notifications are switched off in Settings")
         let manager = try XCTUnwrap(s.controller.agentManager)
         let delivered = capture(s.controller)
         func set(_ id: UUID, _ status: SessionStatus) {
             manager.setStatusForTesting(id, status)
             s.controller.agentSessionChanged(id)
         }
-        // A step's turn ending, or failing, moves its run on; the run's own banner tells how it ends.
-        set(s.a, .doneUnreviewed)
+        // The running step's turn ending, or failing, moves its working run on; the run's own banner tells how it ends.
+        set(s.b, .doneUnreviewed)
         set(s.b, .failed)
         XCTAssertTrue(delivered().isEmpty)
         // A session no run has keeps its banners.
         set(s.direct, .failed)
         XCTAssertEqual(delivered().count, 1)
         XCTAssertNil(delivered().last?.2)
-        // A step's session waiting for the user: its banner names the run, and a click shows the run.
+        // The running step's session waiting for the user: its banner names the run, and a click shows the run.
         set(s.b, .needsInput)
         XCTAssertEqual(delivered().count, 2)
         XCTAssertEqual(delivered().last?.0, "Run")
@@ -676,6 +699,49 @@ final class WorkflowsIntegrationTests: XCTestCase {
         // The run's own "waiting" banner is left to the session's.
         s.runner.update(s.run) { $0.status = .needsUser(.sessionWaiting) }
         XCTAssertEqual(delivered().count, 2)
+
+        // A run that is not working leaves its sessions to the user: a turn they run there keeps its banner.
+        s.runner.update(s.run) { r in
+            r.status = .completed
+            r.executions["b"]?.state = .done
+        }
+        let afterCompleted = delivered().count   // the run's "Completed" banner
+        set(s.a, .doneUnreviewed)
+        XCTAssertEqual(delivered().count, afterCompleted + 1)
+        XCTAssertEqual(delivered().last?.1, "Finished — ready for review")
+        XCTAssertNil(delivered().last?.2)
+    }
+
+    func testRunWaitingBannerWhenItsSessionWaitedWhilePaused() throws {
+        let s = try stepSessions(.paused(nil))
+        let manager = try XCTUnwrap(s.controller.agentManager)
+        let delivered = capture(s.controller)
+        // The step's session comes to need the user while the run is paused: its own banner, at that time.
+        manager.setStatusForTesting(s.b, .needsInput)
+        s.controller.agentSessionChanged(s.b)
+        XCTAssertEqual(delivered().count, 1)
+        // Resumed, the run waits for that session: no new session banner (its status did not change), so the run posts.
+        s.runner.update(s.run) { r in
+            r.status = .needsUser(.sessionWaiting)
+            r.executions["b"]?.state = .needsUser
+            r.executions["b"]?.needs = .sessionWaiting
+        }
+        XCTAssertEqual(delivered().count, 2)
+        XCTAssertEqual(delivered().last?.1, "The agent is waiting for input or permission")
+        XCTAssertEqual(delivered().last?.2, s.run.uuidString)
+    }
+
+    func testWorkflowSessionBannersAsUsualWhenThePluginIsOff() throws {
+        let s = try stepSessions(.running)
+        let manager = try XCTUnwrap(s.controller.agentManager)
+        let delivered = capture(s.controller)
+        s.controller.workflowsSettingsChanged(enabled: false)
+        manager.setStatusForTesting(s.b, .doneUnreviewed)
+        s.controller.agentSessionChanged(s.b)
+        manager.setStatusForTesting(s.a, .needsInput)
+        s.controller.agentSessionChanged(s.a)
+        XCTAssertEqual(delivered().map(\.0), ["Run · b", "Run · a"], "plain session banners")
+        XCTAssertTrue(delivered().allSatisfy { $0.2 == nil })
     }
 
     func testTaskActivityListsRunsInsteadOfTheirSessions() {
@@ -697,6 +763,20 @@ final class WorkflowsIntegrationTests: XCTestCase {
         for status: RunStatus in [.completed, .failed("x"), .stopped, .finished("Merged")] {
             waiting.status = status
             XCTAssertTrue(TaskActivity.summary(for: task, flows: [], runs: [waiting], sessions: []).isEmpty, "\(status)")
+        }
+    }
+
+    func testSessionsOfRunsNotListedStayInTheTaskActivity() throws {
+        let s = try stepSessions(.running)
+        let listed = ProjectWindowController.isListedRunSession
+        XCTAssertTrue(listed(s.a, s.runner))
+        XCTAssertTrue(listed(s.anchor, s.runner))
+        XCTAssertFalse(listed(s.direct, s.runner))
+        // A completed (or stopped, failed, finished) run is not on the board: its sessions the user works in are.
+        for status: RunStatus in [.completed, .stopped, .failed("x"), .finished("Merged")] {
+            s.runner.update(s.run) { $0.status = status }
+            XCTAssertFalse(listed(s.a, s.runner), "\(status)")
+            XCTAssertFalse(listed(s.anchor, s.runner), "\(status)")
         }
     }
 

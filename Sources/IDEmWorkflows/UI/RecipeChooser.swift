@@ -45,11 +45,15 @@ import IDEmCore
         onChoose?(entry)
     }
 
-    /// Shows the chooser beside `view` (it must be in a window).
-    public func show(relativeTo view: NSView, edge: NSRectEdge) {
+    /// Shows the chooser beside `rect` of `view` (it must be in a window).
+    public func show(relativeTo rect: NSRect, of view: NSView, edge: NSRectEdge) {
         guard view.window != nil else { return }
-        popover.show(relativeTo: view.bounds, of: view, preferredEdge: edge)
+        anchor = view
+        popover.show(relativeTo: rect, of: view, preferredEdge: edge)
     }
+
+    /// The view the chooser was shown beside (tests).
+    private(set) weak var anchor: NSView?
 
     public func close() { if popover.isShown { popover.close() } }
 

@@ -491,16 +491,18 @@ extension ProjectWindowController {
         let flow = flowOrchestrator?.flows.first(where: { requestingSession(in: $0) == id })
         // A completed stage advances the Flow. Its decision or outcome has its own banner.
         if flow != nil && rec.status == .doneUnreviewed { return }
-        // So does a step's turn ending, or failing, for its run (the run's completion or failure has its own banner).
+        // So does a step's turn ending, or failing, while its run drives the session (the run's own banner tells how it
+        // goes on). A turn the user runs in the session of a run that is not working keeps its banner.
         let run = workflowRun(forSession: id)
-        if run != nil && (rec.status == .doneUnreviewed || rec.status == .failed) { return }
+        noteWorkflowSessionWait(id, status: rec.status, run: run)
+        if let run, rec.status == .doneUnreviewed || rec.status == .failed, isDrivenByWorkflow(id, run: run) { return }
         let showingAgent = leftTool == .agents && editorSplit.isHidden && !mainSplit.isHidden
             && window?.isKeyWindow == true && agentsPanel?.selectedSessionID == id
         let showingFlow = flow.map { window?.isKeyWindow == true && displayedFlowID == $0.id } ?? false
         let showingRun = run.map { window?.isKeyWindow == true && displayedWorkflowRunID == $0.id } ?? false
         let showing = showingAgent || showingFlow || showingRun
         let deliver = AgentCenter.shouldNotify(rec.status, appActive: NSApp.isActive, showingSession: showing,
-                                               enabled: settings.agentNotifications)
+                                               enabled: agentNotificationsEnabled)
         if rec.status == .needsApproval {
             var pending: Set<UUID> = []
             for case .permission(let pid, let req, nil) in m.transcript(id).items {

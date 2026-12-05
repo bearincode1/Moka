@@ -140,18 +140,24 @@ extension ProjectWindowController {
     private func workflowChanged(_ id: UUID) {
         updateWorkflowsStripe()
         refreshWorkflowLocks()   // a run paused or resumed: its step sessions open or lock
-        if let run = workflowRunner?.run(id) {
+        if let runner = workflowRunner, let run = runner.run(id) {
             let previous = workflowStatuses.updateValue(run.status, forKey: id)
-            if previous != run.status { notifyWorkflowTransition(run) }
+            if previous != run.status {
+                notifyWorkflowTransition(run)
+                workflowAnnouncedWaits = workflowAnnouncedWaits.filter { runner.runAndKey(forSession: $0)?.0 != id }
+            }
         } else {
             workflowStatuses[id] = nil
         }
         taskManagerController?.updateActivity()
     }
 
-    /// Whether `session` is one of a run's own: its anchor, or a step's session (a Xal step's follow-ups included).
-    static func isWorkflowSession(_ session: UUID, runner: WorkflowRunner) -> Bool {
-        runner.runs.contains { $0.anchorSession == session } || runner.runAndKey(forSession: session) != nil
+    /// Whether `session` is one of the own sessions (its anchor, or a step's session, a Xal step's follow-ups included)
+    /// of a run the task board lists, which stands for them. Sessions of other runs are listed as sessions.
+    static func isListedRunSession(_ session: UUID, runner: WorkflowRunner) -> Bool {
+        let id = runner.runAndKey(forSession: session)?.0 ?? runner.runs.first { $0.anchorSession == session }?.id
+        guard let run = id.flatMap(runner.run) else { return false }
+        return TaskActivity.runState(run.status) != nil
     }
 
     private func workflowSessionChanged(_ id: UUID) {
@@ -205,6 +211,7 @@ extension ProjectWindowController {
         workflowLibrary = nil
         workflowGit = nil
         workflowStatuses = [:]
+        workflowAnnouncedWaits = []
         if visibleTool(at: .left) == .workflows { hideDock(.left) }
         workflowsPanel?.removeFromSuperview()
         workflowsPanel = nil
@@ -403,6 +410,33 @@ extension ProjectWindowController {
         shouldNotifyFlow(enabled: enabled, appActive: appActive, windowActive: windowActive, selected: selected, flow: run)
     }
 
+    /// Settings › notifications (or the tests' override).
+    var agentNotificationsEnabled: Bool { agentNotificationsOverride ?? settings.agentNotifications }
+
+    /// A run that is working: running, or waiting for the user. A paused, stopped, failed, completed or finished run
+    /// leaves its sessions to the user.
+    static func isWorkflowRunActive(_ status: RunStatus) -> Bool {
+        switch status {
+        case .running, .needsUser: return true
+        default: return false
+        }
+    }
+
+    /// Whether `run` drives `session` now: the run is working and a step's turn goes to the session.
+    func isDrivenByWorkflow(_ session: UUID, run: WorkflowRun) -> Bool {
+        Self.isWorkflowRunActive(run.status) && workflowRunner?.isLiveSession(session) == true
+    }
+
+    /// Records a step session coming to need the user while its run drives it (its banner announces the run's waiting
+    /// state), and forgets it once it no longer needs the user.
+    func noteWorkflowSessionWait(_ session: UUID, status: SessionStatus, run: WorkflowRun?) {
+        if !status.needsUser {
+            workflowAnnouncedWaits.remove(session)
+        } else if let run, isDrivenByWorkflow(session, run: run) {
+            workflowAnnouncedWaits.insert(session)
+        }
+    }
+
     /// The run the Workflows tool shows; nil while the tool is hidden.
     var displayedWorkflowRunID: UUID? {
         guard visibleTool(at: .left) == .workflows else { return nil }
@@ -411,12 +445,17 @@ extension ProjectWindowController {
 
     private func notifyWorkflowTransition(_ run: WorkflowRun) {
         guard let body = Self.workflowNotificationBody(run.status),
-              Self.shouldNotifyWorkflow(enabled: settings.agentNotifications, appActive: NSApp.isActive,
+              Self.shouldNotifyWorkflow(enabled: agentNotificationsEnabled, appActive: NSApp.isActive,
                                         windowActive: window?.isKeyWindow == true, selected: displayedWorkflowRunID,
                                         run: run.id) else { return }
-        // A step's session waiting for the user has its own banner, with the run and any permission actions (as Flows).
+        // A step's session that came to need the user while the run drove it has its own banner, with the run and any
+        // permission actions (as Flows): announced already, or about to be (its observer has not seen the change yet).
+        // A session that was already waiting (it came to while the run was paused) has had its banner: the run posts.
         if run.status == .needsUser(.sessionWaiting), let runner = workflowRunner,
-           agentManager?.sessions.contains(where: { $0.status.needsUser && runner.runAndKey(forSession: $0.id)?.0 == run.id }) == true {
+           agentManager?.sessions.contains(where: { rec in
+               rec.status.needsUser && runner.runAndKey(forSession: rec.id)?.0 == run.id
+                   && (workflowAnnouncedWaits.contains(rec.id) || agentStatuses[rec.id] != rec.status)
+           }) == true {
             return
         }
         agentCenter.notify(project: self, run: run, body: body)

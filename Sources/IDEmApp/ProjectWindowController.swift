@@ -146,6 +146,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Each run's status when last seen, to notify on a change only (seeded when the window starts observing the runner,
     /// so runs restored by a relaunch or a reload do not notify again).
     var workflowStatuses: [UUID: RunStatus] = [:]
+    /// Step sessions that came to need the user while their run was working: their own banner announces the run's
+    /// "waiting" state, so the run posts none for it. Consumed by the run's next status change.
+    var workflowAnnouncedWaits: Set<UUID> = []
+    /// Replaces Settings' agent notifications switch (tests).
+    var agentNotificationsOverride: Bool?
     /// Replaces presenting the launch sheet (tests).
     var workflowLaunchPresenter: ((LaunchSheet) -> Void)?
     /// Called with a run's id once a launch started it (tests).
@@ -574,7 +579,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 return TaskActivity.summary(for: task, flows: orchestrator?.flows ?? [], runs: runner?.runs ?? [],
                                             sessions: self.agentManager?.sessions ?? [],
                                             currentSession: { orchestrator?.currentSession($0) ?? $0 },
-                                            isRunSession: { id in runner.map { Self.isWorkflowSession(id, runner: $0) } ?? false })
+                                            isRunSession: { id in runner.map { Self.isListedRunSession(id, runner: $0) } ?? false })
             }
             controller.onStartFlow = { [weak self] task in self?.startFlow(from: task) }
             controller.flowsAvailable = flowOrchestrator != nil

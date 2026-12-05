@@ -94,7 +94,19 @@ import IDEmCore
             onChoose(entry)
         }
         recipeChooser = chooser
-        chooser.show(relativeTo: sidebar.recipesSection, edge: .maxX)
+        // The panel may have just been shown: lay it out so the anchor has its frame.
+        window?.contentView?.layoutSubtreeIfNeeded()
+        let anchors: [NSView?] = [sidebar.recipesSection, self, window?.contentView]
+        guard let anchor = anchors.compactMap({ $0 }).first(where: {
+            $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && !$0.bounds.isEmpty
+        }) else { return }
+        if anchor === sidebar.recipesSection {
+            chooser.show(relativeTo: anchor.bounds, of: anchor, edge: .maxX)
+        } else {
+            // No Recipes list to point at: the middle of the panel (or window).
+            chooser.show(relativeTo: NSRect(x: anchor.bounds.midX, y: anchor.bounds.midY, width: 1, height: 1), of: anchor,
+                         edge: .maxY)
+        }
     }
 
     /// Re-reads the library's recipes (after it reloaded them); the open editor re-reads its file.

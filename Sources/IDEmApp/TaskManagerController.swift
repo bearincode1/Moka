@@ -16,7 +16,7 @@ struct TaskActivity: Equatable, Identifiable {
 
     var label: String { "\(kind.rawValue) · \(state)" }
 
-    /// `runs` are the workflow runs; `isRunSession` tells a run's own sessions (its anchor and its steps' sessions),
+    /// `runs` are the workflow runs; `isRunSession` tells the own sessions (anchor, steps' sessions) of a listed run,
     /// which the run stands for, as a flow does for its stages' sessions.
     static func summary(for task: TaskRecord, flows: [Flow], runs: [WorkflowRun] = [], sessions: [AgentSessionRecord],
                         currentSession: (UUID) -> UUID = { $0 }, isRunSession: (UUID) -> Bool = { _ in false }) -> [Self] {
@@ -43,17 +43,7 @@ struct TaskActivity: Equatable, Identifiable {
             return Self(id: flow.id, kind: .flow, title: flow.title, state: state, needsUser: needsUser)
         }
         let runActivity: [Self] = runs.compactMap { run in
-            guard let origin = run.taskOrigin, matches(origin) else { return nil }
-            let state: String
-            let needsUser: Bool
-            switch run.status {
-            case .running: (state, needsUser) = ("Running", false)
-            case .paused: (state, needsUser) = ("Paused", true)
-            case .needsUser(.approval): (state, needsUser) = ("Needs approval", true)
-            case .needsUser(.questions): (state, needsUser) = ("Needs answers", true)
-            case .needsUser: (state, needsUser) = ("Needs attention", true)
-            case .completed, .finished, .stopped, .failed: return nil
-            }
+            guard let origin = run.taskOrigin, matches(origin), let (state, needsUser) = runState(run.status) else { return nil }
             return Self(id: run.id, kind: .workflow, title: run.title, state: state, needsUser: needsUser)
         }
         let sessionActivity: [Self] = sessions.compactMap { session in
@@ -71,6 +61,19 @@ struct TaskActivity: Equatable, Identifiable {
                         needsUser: session.status.needsUser)
         }
         return flowActivity + runActivity + sessionActivity
+    }
+
+    /// A run's state on the board and whether it needs the user; nil for runs the board does not list (completed,
+    /// finished, stopped, failed), as for flows.
+    static func runState(_ status: RunStatus) -> (String, Bool)? {
+        switch status {
+        case .running: return ("Running", false)
+        case .paused: return ("Paused", true)
+        case .needsUser(.approval): return ("Needs approval", true)
+        case .needsUser(.questions): return ("Needs answers", true)
+        case .needsUser: return ("Needs attention", true)
+        case .completed, .finished, .stopped, .failed: return nil
+        }
     }
 }
 
