@@ -10,10 +10,11 @@ public enum SessionStatus: String, Codable, Sendable {
     public var isActive: Bool { self == .starting || self == .working || needsUser }
 }
 
-/// Which part of IDEm started a session: the Agents tool itself, or a stage of a flow.
+/// Which part of IDEm started a session: the Agents tool itself, or a stage of a flow, or a step of a workflow.
 public enum SessionOrigin: String, Codable, Hashable, Sendable, CaseIterable {
     case agents
     case flow
+    case workflow
 }
 
 public enum FinishState: Codable, Hashable, Sendable {
@@ -104,6 +105,9 @@ public enum BranchNaming {
 public struct CopiedFileSet: Sendable {
     var paths: [String]?
     var patterns: [String]
+    /// Added by `adding(paths:)`: exact files, and directory prefixes (ending in `/`) whose every file belongs to the set.
+    var extraFiles: [String] = []
+    var directories: [String] = []
     public static let none = CopiedFileSet(paths: [], patterns: [])
     /// `paths`: the exact files copied (nil on records from before they were stored); `patterns` apply only then.
     public init(paths: [String]?, patterns: [String]) {
@@ -113,7 +117,17 @@ public struct CopiedFileSet: Sendable {
     public func contains(_ path: String) -> Bool {
         var p = path
         while p.hasPrefix("./") { p.removeFirst(2) }
+        if extraFiles.contains(p) || directories.contains(where: { p.hasPrefix($0) }) { return true }
         if let paths { return paths.contains(p) }
         return GitRepository.matchesCopyPattern(p, patterns: patterns)
+    }
+
+    /// This set plus these paths. A path ending in `/` stands for everything under that directory.
+    public func adding(paths extra: [String]) -> CopiedFileSet {
+        var set = self
+        for e in extra {
+            if e.hasSuffix("/") { set.directories.append(e) } else { set.extraFiles.append(e) }
+        }
+        return set
     }
 }

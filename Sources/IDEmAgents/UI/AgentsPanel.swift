@@ -819,12 +819,36 @@ import IDEmGit
 
 /// How the list tells the two kinds of session apart.
 extension SessionOrigin {
-    /// Direct sessions first: the list is for the ones the user drives, a flow's stages follow when they are shown.
-    var sectionOrder: Int { self == .agents ? 0 : 1 }
-    var sectionTitle: String { self == .flow ? "Flow sessions" : "Direct sessions" }
-    /// The same symbols the Flows and Agents tools have in the tool window stripe.
-    var sectionSymbol: String { self == .flow ? "flowchart" : "sparkles" }
-    var sectionHint: String { self == .flow ? "Started by a flow in the Flows tool" : "Started from the Agents tool" }
+    /// Direct sessions first: the list is for the ones the user drives, a flow's stages and a workflow's steps follow.
+    var sectionOrder: Int {
+        switch self {
+        case .agents: return 0
+        case .flow: return 1
+        case .workflow: return 2
+        }
+    }
+    var sectionTitle: String {
+        switch self {
+        case .agents: return "Direct sessions"
+        case .flow: return "Flow sessions"
+        case .workflow: return "Workflow sessions"
+        }
+    }
+    /// The same symbols the Flows, Workflows and Agents tools have in the tool window stripe.
+    var sectionSymbol: String {
+        switch self {
+        case .agents: return "sparkles"
+        case .flow: return "flowchart"
+        case .workflow: return "point.3.connected.trianglepath.dotted"
+        }
+    }
+    var sectionHint: String {
+        switch self {
+        case .agents: return "Started from the Agents tool"
+        case .flow: return "Started by a flow in the Flows tool"
+        case .workflow: return "Steps of Workflows runs"
+        }
+    }
 }
 
 /// Sidebar selection: a soft rounded pill (like a source list), with a faint hover.
