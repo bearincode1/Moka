@@ -395,12 +395,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         return items + [.init("settings")]
     }
 
-    private func toolbarButton(_ symbol: String, _ tip: String, _ action: Selector, tint: NSColor? = nil) -> NSButton {
-        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!.withSymbolConfiguration(.init(pointSize: 14, weight: .regular))!,
-                         target: self, action: action)
+    private func toolbarButton(_ icon: ToolIcon, _ symbol: String, _ tip: String, _ action: Selector, tint: NSColor? = nil) -> NSButton {
+        let b = EnamelToolbarButton(icon: icon, symbol: symbol, tip: tip, tint: tint)
+        b.target = self
+        b.action = action
         b.isBordered = false
         b.toolTip = tip
-        if let tint { b.contentTintColor = tint }
         b.widthAnchor.constraint(equalToConstant: 28).isActive = true
         return b
     }
@@ -434,15 +434,15 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             runConfigPopup.font = .systemFont(ofSize: UI.Font.base)
             runConfigPopup.toolTip = "Run configuration"
             item.view = runConfigPopup
-        case "run": item.view = toolbarButton("play.fill", "Run (⌃R)", #selector(runSelectedConfiguration(_:)), tint: ChromeTheme.hex(0x5FB865))
-        case "debug": item.view = toolbarButton("ladybug.fill", "Debug (⌃D)", #selector(debugCurrentFile(_:)), tint: ChromeTheme.hex(0x5FB865))
-        case "stop": item.view = toolbarButton("stop.fill", "Stop", #selector(stopRunning(_:)), tint: ChromeTheme.hex(0xE55765))
-        case "search": item.view = toolbarButton("magnifyingglass", "Search Everywhere (⇧⇧)", #selector(searchEverywhere(_:)))
+        case "run": item.view = toolbarButton(.run, "play.fill", "Run (⌃R)", #selector(runSelectedConfiguration(_:)), tint: ChromeTheme.hex(0x5FB865))
+        case "debug": item.view = toolbarButton(.debug, "ladybug.fill", "Debug (⌃D)", #selector(debugCurrentFile(_:)), tint: ChromeTheme.hex(0x5FB865))
+        case "stop": item.view = toolbarButton(.stop, "stop.fill", "Stop", #selector(stopRunning(_:)), tint: ChromeTheme.hex(0xE55765))
+        case "search": item.view = toolbarButton(.search, "magnifyingglass", "Search Everywhere (⇧⇧)", #selector(searchEverywhere(_:)))
         case "newTask":
-            let button = toolbarButton("square.and.pencil", "New Task", #selector(newTask(_:)))
+            let button = toolbarButton(.compose, "square.and.pencil", "New Task", #selector(newTask(_:)))
             button.setAccessibilityLabel("New Task")
             item.view = button
-        case "settings": item.view = toolbarButton("gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
+        case "settings": item.view = toolbarButton(.settings, "gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
         default: return nil
         }
         return item
@@ -1605,5 +1605,38 @@ struct DoubleShiftTracker {
         }
         if !shift && !none { dirty = true; shiftDown = false }
         return false
+    }
+}
+
+/// A borderless toolbar button that shows the enamel icon under a Roast theme (untinted) and today's SF Symbol (with the
+/// optional tint) otherwise. The image follows appearance and theme changes.
+final class EnamelToolbarButton: NSButton {
+    private let icon: ToolIcon, symbol: String, tip: String, tint: NSColor?
+    private var themeObserver: NSObjectProtocol?
+
+    init(icon: ToolIcon, symbol: String, tip: String, tint: NSColor?) {
+        self.icon = icon; self.symbol = symbol; self.tip = tip; self.tint = tint
+        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        imagePosition = .imageOnly
+        refreshImage()
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshImage() }
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
+
+    func refreshImage() {
+        let enamel = IconCatalog.isRoast(for: self)
+        let img = IconCatalog.image(icon, fallbackSymbol: symbol, for: self, pointSize: 14)
+            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+        if enamel { img?.isTemplate = false }
+        image = img
+        contentTintColor = enamel ? nil : tint
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshImage()
     }
 }
