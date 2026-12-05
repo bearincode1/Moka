@@ -62,7 +62,11 @@ final class SettingsModel: ObservableObject {
     /// Builds Settings › Workflows for the frontmost project; nil when no project window is open.
     var workflowRolesProvider: () -> WorkflowRoleSettingsModel? = { nil }
     @Published var workflowRoles: WorkflowRoleSettingsModel?
-    func refreshWorkflowRoles() { workflowRoles = workflowRolesProvider() }
+    func refreshWorkflowRoles() {
+        let roles = workflowRolesProvider()
+        roles?.onProjectClosed = { [weak self] in self?.refreshWorkflowRoles() }
+        workflowRoles = roles
+    }
 
     func binding(_ p: PluginID) -> Binding<Bool> {
         Binding(get: { self.settings.enabledPlugins.contains(p) },
@@ -459,16 +463,29 @@ final class WorkflowRoleSettingsModel: ObservableObject {
         let name: String
     }
 
+    /// What a saver throws when its project window has closed: the edit has nowhere to go.
+    struct ProjectClosed: Error {}
+
     let projectName: String
+    /// `<project>/.idem/project.json`, named in a save error.
+    let settingsFile: String
     let roles: [WorkflowRole]
     private let profiles: [AgentProfile]
     private let advertisedModels: (String) -> [String]
-    private let save: ([String: FlowStageChoice]) -> Void
+    private let save: ([String: FlowStageChoice]) throws -> Void
+    /// The saved choices: an edit that could not be saved is not kept.
     @Published private(set) var choices: [String: FlowStageChoice]
+    /// Why the last edit was not saved; cleared by the next successful save.
+    @Published private(set) var saveError: String?
+    /// Set once a save finds the project window closed; the owner then shows another project or none.
+    @Published private(set) var projectClosed = false
+    var onProjectClosed: (() -> Void)?
 
-    init(projectName: String, roles: [WorkflowRole], profiles: [AgentProfile], choices: [String: FlowStageChoice],
-         advertisedModels: @escaping (String) -> [String], save: @escaping ([String: FlowStageChoice]) -> Void) {
+    init(projectName: String, settingsFile: String, roles: [WorkflowRole], profiles: [AgentProfile],
+         choices: [String: FlowStageChoice], advertisedModels: @escaping (String) -> [String],
+         save: @escaping ([String: FlowStageChoice]) throws -> Void) {
         self.projectName = projectName
+        self.settingsFile = settingsFile
         self.roles = roles.sorted { $0.id < $1.id }
         self.profiles = profiles
         self.choices = choices
@@ -523,9 +540,17 @@ final class WorkflowRoleSettingsModel: ObservableObject {
     }
 
     private func commit(_ next: [String: FlowStageChoice]) {
-        guard next != choices else { return }
-        choices = next
-        save(next)
+        guard next != choices, !projectClosed else { return }
+        do {
+            try save(next)
+            choices = next
+            saveError = nil
+        } catch is ProjectClosed {
+            projectClosed = true
+            onProjectClosed?()
+        } catch {
+            saveError = "Couldn't save to \(settingsFile): \(error.localizedDescription)"
+        }
     }
 }
 
@@ -568,6 +593,9 @@ private struct WorkflowRoleRows: View {
                 } label: {
                     Text(roles.label(role))
                 }
+            }
+            if let error = roles.saveError {
+                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
             Text("Saved in this project's .idem/project.json. A step's own profile or model wins over this table; Default uses the role file's agent, else the default agent. A profile this machine does not have is skipped at launch.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -615,14 +643,28 @@ final class SettingsWindowController: NSWindowController {
         w.center()
         model.workflowRolesProvider = { ProjectWindowController.frontmost?.workflowRoleSettings() }
         // Settings › Workflows follows the project window that was in front when Settings came forward.
-        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w,
-                                                             queue: .main) { [weak self] _ in
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w,
+                                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.refreshWorkflowRoles() }
-        }
+        })
+        // Another project window came to the front, or one closed (refreshed once it is gone from the window list).
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil,
+                                                                queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { self?.projectWindowChanged(note) }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil,
+                                                                queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { self?.projectWindowChanged(note) }
+        })
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private var keyObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
+
+    private func projectWindowChanged(_ note: Notification) {
+        guard (note.object as? NSWindow)?.windowController is ProjectWindowController else { return }
+        DispatchQueue.main.async { [weak self] in self?.model.refreshWorkflowRoles() }
+    }
 
     override func showWindow(_ sender: Any?) {
         model.refreshInstalled()

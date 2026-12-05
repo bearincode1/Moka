@@ -81,17 +81,24 @@ extension ProjectWindowController {
     /// included) while the plugin runs here, else the built-in roles.
     func workflowRoleSettings() -> WorkflowRoleSettingsModel {
         let roles = workflowLibrary?.roles ?? ((try? BuiltInResources.roles()) ?? [])
+        let file = (project.rootPath as NSString).appendingPathComponent(".idem/project.json")
         return WorkflowRoleSettingsModel(
-            projectName: project.name, roles: roles, profiles: settings.effectiveAgentProfiles,
+            projectName: project.name, settingsFile: file, roles: roles, profiles: settings.effectiveAgentProfiles,
             choices: projectSettings.workflowRoleAgents,
             advertisedModels: { AgentModelCatalog.advertised(profileID: $0).map(\.value) },
-            save: { [weak self] in self?.saveWorkflowRoleAgents($0) })
+            save: { [weak self] choices in
+                guard let self, !self.didShutdown else { throw WorkflowRoleSettingsModel.ProjectClosed() }
+                try self.saveWorkflowRoleAgents(choices)
+            })
     }
 
-    private func saveWorkflowRoleAgents(_ choices: [String: FlowStageChoice]) {
+    /// Writes `.idem/project.json`; the in-memory settings change only once the file is written.
+    private func saveWorkflowRoleAgents(_ choices: [String: FlowStageChoice]) throws {
         guard projectSettings.workflowRoleAgents != choices else { return }
-        projectSettings.workflowRoleAgents = choices
-        try? AppEnvironment.shared.store.saveProjectSettings(projectSettings, root: project.rootPath)
+        var next = projectSettings
+        next.workflowRoleAgents = choices
+        try AppEnvironment.shared.store.saveProjectSettings(next, root: project.rootPath)
+        projectSettings = next
     }
 
     /// The app's default agent profile, or the first profile when that one is gone.
