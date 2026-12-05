@@ -100,7 +100,10 @@ public struct ChromeTheme {
     public let meadow: NSColor, marigold: NSColor, tangerine: NSColor, poppy: NSColor, plum: NSColor, lagoon: NSColor
     public let rim: NSColor          // 1px hairline on islands
     public let fill: NSColor         // faint filled-control background
-    public let mutedText: NSColor    // tertiary text, quieter than secondaryText
+    /// Tertiary text, quieter than `secondaryText`. Allowed only for non-essential decoration (times, counts, hints a
+    /// reader can miss). Over the sidebar's raw backdrop it measures about 3:1, so essential text (titles, labels,
+    /// statuses, section headings) must use `text` or `secondaryText`.
+    public let mutedText: NSColor
     private let enamels: [Stripe: NSColor]?
 
     /// The six accent stripes of the Roast palette.

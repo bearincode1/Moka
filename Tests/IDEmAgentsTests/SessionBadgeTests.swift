@@ -1,0 +1,191 @@
+import AppKit
+import XCTest
+@testable import IDEmAgents
+@testable import IDEmCore
+
+@MainActor
+final class SessionBadgeTests: XCTestCase {
+    private let allStatuses: [SessionStatus] = [.starting, .working, .needsApproval, .needsInput, .idle, .doneUnreviewed, .done, .failed]
+
+    private func rgb(_ c: NSColor) -> (Double, Double, Double) {
+        let s = c.usingColorSpace(.sRGB)!
+        return (Double(s.redComponent) * 255, Double(s.greenComponent) * 255, Double(s.blueComponent) * 255)
+    }
+    private func assertColour(_ c: NSColor, _ hex: UInt32, file: StaticString = #filePath, line: UInt = #line) {
+        let (r, g, b) = rgb(c)
+        let want = (Double((hex >> 16) & 255), Double((hex >> 8) & 255), Double(hex & 255))
+        XCTAssertEqual(r, want.0, accuracy: 1.01, file: file, line: line)
+        XCTAssertEqual(g, want.1, accuracy: 1.01, file: file, line: line)
+        XCTAssertEqual(b, want.2, accuracy: 1.01, file: file, line: line)
+    }
+
+    func testColourMixes() {
+        let tangerine = ChromeTheme.hex(0xD9874E)
+        assertColour(BadgeColours.disc(tangerine), 0xE6B994)
+        // 50 % toward #2A1E16: (D9+2A)/2, (87+1E)/2, (4E+16)/2
+        assertColour(BadgeColours.symbol(tangerine), 0x825232)
+    }
+
+    func testProviderToStripe() {
+        XCTAssertEqual(stripe(forProvider: "claude"), .tangerine)
+        XCTAssertEqual(stripe(forProvider: "codex"), .meadow)
+        XCTAssertEqual(stripe(forProvider: "copilot"), .plum)
+        XCTAssertEqual(stripe(forProvider: "xal"), .marigold)
+        XCTAssertEqual(stripe(forProvider: "gemini"), .lagoon)
+        XCTAssertEqual(stripe(forProvider: "something-new"), .lagoon)
+        XCTAssertEqual(stripe(forProvider: ""), .lagoon)
+    }
+
+    func testStatusDots() {
+        let expected: [SessionStatus: (ChromeTheme.Stripe, Bool)?] = [
+            .working: (.tangerine, true), .starting: (.tangerine, false),
+            .needsApproval: (.marigold, true), .needsInput: (.marigold, true),
+            .doneUnreviewed: (.meadow, false), .failed: (.poppy, false),
+            .idle: nil, .done: nil]
+        XCTAssertEqual(expected.count, allStatuses.count)
+        for s in allStatuses {
+            let want = expected[s]!
+            let got = StatusDot.dot(for: s)
+            XCTAssertEqual(got?.stripe, want?.0, "\(s)")
+            XCTAssertEqual(got?.glow, want?.1, "\(s)")
+        }
+    }
+
+    func testWording() {
+        let roast: [SessionStatus: String] = [.starting: "Grinding…", .working: "Brewing…", .doneUnreviewed: "Ready to taste",
+                                              .done: "Served", .idle: "Resting"]
+        for s in allStatuses {
+            let today = SessionFormat.statusText(s)
+            XCTAssertEqual(RoastWording.label(for: s, roast: false, today: today), today, "\(s) non-roast")
+            XCTAssertEqual(RoastWording.label(for: s, roast: true, today: today), roast[s] ?? today, "\(s) roast")
+        }
+        XCTAssertEqual(RoastWording.label(for: .failed, roast: true, today: "Failed"), "Failed")
+        XCTAssertEqual(RoastWording.label(for: .needsApproval, roast: true, today: "Needs approval"), "Needs approval")
+        XCTAssertEqual(RoastWording.emptyAgents, "Nothing brewing")
+    }
+
+    func testUnknownProviderFallsBackToLagoonWithSymbol() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            let v = SessionBadgeView(provider: "brand-new-agent", status: .working, diameter: 56)
+            XCTAssertEqual(v.stripe, .lagoon)
+            XCTAssertNotNil(v.glyph)
+            XCTAssertNotNil(v.glyph?.isTemplate == true ? v.glyph : nil)
+            XCTAssertEqual(v.accessibilityLabel(), "brand-new-agent, Working")
+        }
+        RoastTestTheme.with(dark: true, roast: true) {
+            XCTAssertTrue(SessionBadgeView(provider: "xal", status: .idle).glyph?.isTemplate == true, "Xal glyph is a template under a roast")
+        }
+    }
+
+    func testBadgePixelsUnderRoastAndNot() throws {
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let chrome = ThemeRegistry.shared.resolvedChrome(dark: dark)
+                let v = SessionBadgeView(provider: "claude", status: .working, diameter: 56)
+                let rep = bitmap(v, dark: dark)
+                // top-left inside the disc ring area but off the glyph: disc colour at the 45 degree rim point
+                let px = pixel(rep, x: 14, y: 14)
+                let want = BadgeColours.disc(chrome.enamel(.tangerine))
+                XCTAssertEqual(rgb(px).0, rgb(want).0, accuracy: 6)
+                XCTAssertEqual(rgb(px).1, rgb(want).1, accuracy: 6)
+                // dot centre lower-right is tangerine enamel
+                let dot = pixel(rep, x: Int(56 - 6.25), y: 6)
+                XCTAssertEqual(rgb(dot).0, rgb(chrome.enamel(.tangerine)).0, accuracy: 6)
+            }
+        }
+        // non-roast: today's tile, no dot drawn: lower-right pixel equals the tile gradient, not a stripe-coloured dot
+        RoastTestTheme.with(dark: true, roast: false) {
+            let v = SessionBadgeView(provider: "claude", status: .working, diameter: 56)
+            XCTAssertNil(v.roastStyleInEffect)
+            let rep = bitmap(v, dark: true)
+            let corner = pixel(rep, x: 2, y: 2)
+            XCTAssertEqual(corner.alphaComponent, 0, accuracy: 0.01, "outside today's rounded tile stays clear")
+            let centre = pixel(rep, x: 8, y: 28)
+            XCTAssertGreaterThan(centre.alphaComponent, 0.9, "today's tile fills its body")
+        }
+    }
+
+    func testSnapshotsOfEveryProviderAndStatus() {
+        let providers = ["claude", "codex", "copilot", "xal", "gemini"]
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let grid = NSView()
+                let cell: CGFloat = 44
+                let rows = providers.count + 1
+                let chrome = ThemeRegistry.shared.resolvedChrome(dark: dark)
+                grid.wantsLayer = true
+                grid.layer?.backgroundColor = chrome.panel.cgColor
+                for (r, p) in providers.enumerated() {
+                    for (c, s) in allStatuses.enumerated() {
+                        let v = SessionBadgeView(provider: p, status: s, diameter: 32)
+                        v.frame = NSRect(x: 8 + CGFloat(c) * cell, y: 8 + CGFloat(rows - 1 - r) * cell, width: 32, height: 32)
+                        grid.addSubview(v)
+                    }
+                }
+                // Non-roast row for comparison: drawn by forcing the today path.
+                for (c, s) in allStatuses.enumerated() {
+                    let v = SessionBadgeView(provider: "claude", status: s, diameter: 32)
+                    v.forceToday = true
+                    v.frame = NSRect(x: 8 + CGFloat(c) * cell, y: 8, width: 32, height: 32)
+                    grid.addSubview(v)
+                }
+                let size = NSSize(width: 16 + CGFloat(allStatuses.count) * cell, height: 16 + CGFloat(rows) * cell)
+                ViewSnapshot.write(grid, size: size, dark: dark, name: "badges-\(dark ? "dark" : "light")-roast")
+                XCTAssertFalse(ViewSnapshot.png(grid, size: size, dark: dark).isEmpty)
+            }
+        }
+    }
+
+    /// Records the contrast of the three text colours over the darkest and lightest sidebar backdrop pixels
+    /// (x 40-340 of a 1280x800 window, no glass). Only `text` is asserted; secondary/muted are recorded because the
+    /// owner accepted about 4:1 and 3:1 there, which is why essential sidebar text must never use `mutedText`.
+    func testSidebarTextContrastOnBackdrop() throws {
+        for theme in [BuiltInThemes.darkRoast, BuiltInThemes.lightRoast] {
+            let backdrop = try XCTUnwrap(RoastStyle.for(theme)).backdrop
+            let img = PaintedBackdropView(backdrop: backdrop).renderedImage(for: CGSize(width: 1280, height: 800), scale: 1)
+            let (w, h) = (img.width, img.height)
+            var data = [UInt8](repeating: 0, count: w * h * 4)
+            data.withUnsafeMutableBytes { buf in
+                let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            var darkest = NSColor.white, lightest = NSColor.black
+            var lo = 2.0, hi = -1.0
+            for y in stride(from: 0, to: h, by: 2) {
+                for x in 40...340 {
+                    let i = (y * w + x) * 4
+                    let c = NSColor(srgbRed: CGFloat(data[i]) / 255, green: CGFloat(data[i + 1]) / 255, blue: CGFloat(data[i + 2]) / 255, alpha: 1)
+                    let l = Contrast.luminance(c)
+                    if l < lo { lo = l; darkest = c }
+                    if l > hi { hi = l; lightest = c }
+                }
+            }
+            let chrome = ChromeTheme(theme: theme)
+            for (name, surface) in [("darkest", darkest), ("lightest", lightest)] {
+                for (n, col) in [("text", chrome.text), ("secondaryText", chrome.secondaryText), ("mutedText", chrome.mutedText)] {
+                    let r = Contrast.ratio(col, surface)
+                    print("SESSIONBADGE-CONTRAST \(theme.id) \(name) \(n) \(String(format: "%.2f", r))")
+                    if n == "text" { XCTAssertGreaterThanOrEqual(r, 4.5, "\(theme.id) text over \(name)") }
+                }
+            }
+        }
+    }
+
+    // MARK: helpers
+
+    private func bitmap(_ v: NSView, dark: Bool) -> NSBitmapImageRep {
+        v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        v.frame = NSRect(x: 0, y: 0, width: v.frame.width, height: v.frame.height)
+        let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+        v.cacheDisplay(in: v.bounds, to: rep)
+        return rep
+    }
+    /// Pixel at (x, y) in points measured from the bottom-left of the view (the bitmap may be 1x or 2x).
+    private func pixel(_ rep: NSBitmapImageRep, x: Int, y: Int) -> NSColor {
+        let k = rep.size.width > 0 ? CGFloat(rep.pixelsWide) / rep.size.width : 1
+        let fromTop = rep.pixelsHigh - 1 - Int(CGFloat(y) * k)
+        return rep.colorAt(x: Int(CGFloat(x) * k), y: fromTop)!.usingColorSpace(.sRGB)!
+    }
+}
