@@ -184,8 +184,8 @@ final class TaskManagerController {
             Task { await self.refresh() }
         }
         panel.onSourceChange = { [weak self] source in self?.source = source }
-        panel.onCreate = { [weak self] in self?.editTask(nil) }
-        panel.onEdit = { [weak self] task in self?.editTask(task) }
+        panel.onCreate = { [weak self] in self?.editTaskFromBoard(nil) }
+        panel.onEdit = { [weak self] task in self?.editTaskFromBoard(task) }
         panel.onDelete = { [weak self] task in self?.deleteTask(task) }
         panel.onMove = { [weak self] task, status in self?.moveTask(task, to: status) }
         panel.onRequestMoves = { [weak self] task in
@@ -214,22 +214,31 @@ final class TaskManagerController {
                         status: errorText ?? (isLoading ? "Loading…" : ""))
     }
 
-    private func editTask(_ task: TaskRecord?) {
+    /// The board presents the shared editor in the window it lives in.
+    private func editTaskFromBoard(_ task: TaskRecord?) {
         guard let window = panel.window else { return }
+        editTask(task, in: window)
+    }
+
+    /// Opens the shared editor in `window`, so the board and the project toolbar can both present it. A new record is
+    /// saved through the local store; the sheet stays open with its draft when saving fails.
+    func editTask(_ task: TaskRecord?, in window: NSWindow) {
         let sheet = TaskEditorSheet(task: task) { [weak self] edited in
             guard let self else { return }
-            Task { @MainActor in
-                do {
-                    if task == nil {
-                        _ = try self.localStore.insert(edited)
-                    } else {
-                        _ = try await self.localStore.update(edited)
-                    }
-                    await self.refresh()
-                } catch { self.showError(error) }
+            if task == nil {
+                _ = try self.localStore.insert(edited)
+            } else {
+                _ = try await self.localStore.update(edited)
             }
+            await self.refreshLocalBoard()
         }
         sheet.present(in: window)
+    }
+
+    /// Reloads the Local board after a save. A board showing Jira keeps its own issues and its source selection.
+    private func refreshLocalBoard() async {
+        guard source == .local else { return }
+        await refresh()
     }
 
     private func deleteTask(_ task: TaskRecord) {
@@ -294,6 +303,7 @@ extension ProjectWindowController {
 
     func taskManagerSettingsChanged() {
         leftStripe.setHidden(.taskManager, !taskManagerEnabled)
+        syncNewTaskToolbarItem()
         if !taskManagerEnabled && visibleTool(at: .left) == .taskManager { showTool(.project) }
 
         var provider: JiraTaskProvider?

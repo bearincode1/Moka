@@ -110,19 +110,20 @@ final class BadgeView: NSView {
     private func refresh() { layer?.backgroundColor = ChromeTheme.current(for: self).accent.cgColor }
 }
 
-/// One session in the sidebar: a coloured provider tile, the title with its branch dimmed beside it, then right-aligned
-/// diff stat (`+1,076 −330` in green / red), cost (when known) and relative age. A spinner / "Needs you" pill replace the
-/// diff while the agent works or waits, and inline Allow / Deny appear on a second line while it waits for approval.
-/// A chevron before the tile expands the session's changed files.
+/// One session in the sidebar: a coloured provider tile, the title with its branch dimmed on the line under it, then
+/// right-aligned diff stat (`+1,076 −330` in green / red), cost (when known) and relative age. A spinner / "Needs you" pill
+/// replace the diff while the agent works or waits, and inline Allow / Deny appear on a third line while it waits for
+/// approval. A chevron before the tile expands the session's changed files.
 @MainActor final class SessionRowView: NSView {
-    nonisolated static let baseHeight: CGFloat = 38
-    nonisolated static let approvalHeight: CGFloat = 78
+    nonisolated static let baseHeight: CGFloat = 44
+    nonisolated static let approvalHeight: CGFloat = 92
 
     var onAnswer: ((_ permission: UUID, _ option: String) -> Void)?
     var onToggle: (() -> Void)?
     private let chevron = NSButton()
     private let icon = ProviderBadge(size: 22)
     private let title = oneLineLabel(size: 13)
+    private let branch = oneLineLabel(size: UI.Font.caption, color: TX.dim)
     private let diff = oneLineLabel(size: 11)
     private let cost = oneLineLabel(size: 11, color: TX.dim)
     private let age = oneLineLabel(size: 11, color: TX.dim)
@@ -161,7 +162,7 @@ final class BadgeView: NSView {
         trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
         trailing.setContentHuggingPriority(.required, for: .horizontal)
         for v in [spinner, badge, diff, cost, age] as [NSView] { trailing.addArrangedSubview(v) }
-        for v in [chevron, icon, title, subtitle, dot, trailing, buttons] as [NSView] { addSubview(v) }
+        for v in [chevron, icon, title, branch, subtitle, dot, trailing, buttons] as [NSView] { addSubview(v) }
         let mid = Self.baseHeight / 2
         NSLayoutConstraint.activate([
             chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12), chevron.widthAnchor.constraint(equalToConstant: 12),
@@ -172,10 +173,12 @@ final class BadgeView: NSView {
             spinner.widthAnchor.constraint(equalToConstant: 14), spinner.heightAnchor.constraint(equalToConstant: 14),
             badge.heightAnchor.constraint(equalToConstant: 16),
             trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16), trailing.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10), title.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10), title.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             title.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -8),
+            branch.leadingAnchor.constraint(equalTo: title.leadingAnchor), branch.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -8),
+            branch.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 1),
             subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor), subtitle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            subtitle.topAnchor.constraint(equalTo: topAnchor, constant: Self.baseHeight - 6),
+            subtitle.topAnchor.constraint(equalTo: branch.bottomAnchor, constant: 4),
             buttons.leadingAnchor.constraint(equalTo: title.leadingAnchor), buttons.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 6),
         ])
     }
@@ -183,12 +186,11 @@ final class BadgeView: NSView {
 
     func configure(_ r: AgentSessionRecord, agentName: String, iconName: String, permission p: (id: UUID, allow: String?, reject: String?, title: String)?,
                    expandable: Bool = false, expanded: Bool = false, showsCost: Bool = false) {
-        let t = NSMutableAttributedString(string: r.title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: r.unread ? .semibold : .regular),
-                                                                       .foregroundColor: r.status == .done ? TX.secondary : TX.text])
-        if !r.branch.isEmpty {
-            t.append(NSAttributedString(string: "  " + Self.shortBranch(r.branch), attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.dim]))
-        }
-        title.attributedStringValue = t
+        title.attributedStringValue = NSAttributedString(string: r.title, attributes: [
+            .font: NSFont.systemFont(ofSize: UI.Font.base, weight: r.unread ? .semibold : .regular),
+            .foregroundColor: r.status == .done ? TX.secondary : TX.text])
+        branch.stringValue = Self.shortBranch(r.branch)
+        branch.isHidden = r.branch.isEmpty
         icon.profileID = r.profileID
         icon.symbol = iconName
         icon.muted = r.status == .done
@@ -246,6 +248,15 @@ final class BadgeView: NSView {
     var diffText: String { diff.stringValue }
     var ageText: String { age.stringValue }
     var costText: String { cost.stringValue }
+    var titleText: String { title.stringValue }
+    var branchText: String { branch.stringValue }
+    /// The view is not flipped, so a smaller y is lower on screen.
+    var branchIsUnderTitle: Bool { branch.frame.midY < title.frame.midY }
+    /// The row heights are fixed, so every visible line has to fit inside them.
+    var contentFitsHeight: Bool {
+        let shown = subviews.filter { !$0.isHidden }
+        return !shown.isEmpty && shown.allSatisfy { $0.frame.minY >= -0.5 && $0.frame.maxY <= bounds.maxY + 0.5 }
+    }
 
     @objc private func toggleTapped() { onToggle?() }
     @objc private func allow() { if let p = permission, let o = p.allow { onAnswer?(p.id, o) } }

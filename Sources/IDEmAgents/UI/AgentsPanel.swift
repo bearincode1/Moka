@@ -29,6 +29,10 @@ import IDEmGit
 
     public enum Filter: Int { case active, running, done, all }
     var filter: Filter = .active { didSet { if filter != oldValue { filterBar.select(filter.rawValue, notify: false); refreshRows(force: true) } } }
+    /// Sessions started by a flow stay out of the list until the user asks for them: the list is for the sessions started here.
+    public var showsFlowSessions = false {
+        didSet { if showsFlowSessions != oldValue { applyFlowToggle(); refreshRows(force: true) } }
+    }
 
     private enum Row: Equatable {
         case project(String)
@@ -61,6 +65,7 @@ import IDEmGit
     private var countsAfterTitle: NSLayoutConstraint!
     private var countsAtEdge: NSLayoutConstraint!
     private let filterBar = FlatTabBar(titles: ["Active", "Running", "Done", "All"])
+    private var flowsButton: FlatButton!
     private let table = NSTableView()
     private let tableScroll = NSScrollView()
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")
@@ -148,13 +153,22 @@ import IDEmGit
         countsAtEdge.isActive = !showsTitle
     }
 
+    /// The toggle reads as pressed while flow sessions are listed.
+    private func applyFlowToggle() {
+        guard flowsButton != nil else { return }
+        flowsButton.style = showsFlowSessions ? .primary : .secondary
+        flowsButton.toolTip = showsFlowSessions ? "Hide sessions started by flows" : "Show sessions started by flows"
+    }
+
     // MARK: Build
 
     private func build() {
         headerBox.fill = { $0.panel }
         titleLabel.stringValue = "Agents"
         let plus = ToolbarIconButton(symbol: "plus", tip: "New Agent Session", target: self, action: #selector(newSession))
-        for v in [titleLabel, countsLabel, plus] as [NSView] { headerBox.addSubview(v) }
+        flowsButton = FlatButton(title: "Flows", style: .secondary, size: .small, target: self, action: #selector(toggleFlowSessions))
+        applyFlowToggle()
+        for v in [titleLabel, countsLabel, flowsButton, plus] as [NSView] { headerBox.addSubview(v) }
         filterBar.onSelect = { [weak self] i in self?.filter = Filter(rawValue: i) ?? .active }
         filterBar.select(filter.rawValue, notify: false)
         filterBar.translatesAutoresizingMaskIntoConstraints = false
@@ -192,7 +206,8 @@ import IDEmGit
             headerBox.topAnchor.constraint(equalTo: leftPane.topAnchor), headerBox.heightAnchor.constraint(equalToConstant: UI.Control.header),
             titleLabel.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), titleLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             countsLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
-            countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: plus.leadingAnchor, constant: -6),
+            countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: flowsButton.leadingAnchor, constant: -6),
+            flowsButton.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -4), flowsButton.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             plus.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -8), plus.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             filterBar.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), filterBar.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
             filterBar.topAnchor.constraint(equalTo: headerBox.bottomAnchor),
@@ -274,6 +289,7 @@ import IDEmGit
 
     public func select(_ id: UUID, focusComposer: Bool = false) {
         guard let record = manager.sessions.first(where: { $0.id == id }) else { return }
+        if source(of: record, flowIDs: flowSessionIDs?() ?? []) == .flow { showsFlowSessions = true }   // a session that is not listed cannot be the selection
         if filter == .active, manager.sessions.first(where: { $0.id == id })?.status == .done { filter = .all }
         if filter == .running, manager.sessions.first(where: { $0.id == id })?.status.isActive != true { filter = .all }
         if filter == .done, manager.sessions.first(where: { $0.id == id })?.status != .done { filter = .all }
@@ -287,6 +303,12 @@ import IDEmGit
     }
 
     @objc private func newSession() { onNewSession?() }
+    @objc private func toggleFlowSessions() { showsFlowSessions.toggle() }
+
+    /// Where a session came from: what it stored, or the flow's session ids for records from before `startedFrom` existed.
+    private func source(of r: AgentSessionRecord, flowIDs: Set<UUID>) -> SessionOrigin {
+        r.startedFrom ?? (flowIDs.contains(r.id) ? .flow : .agents)
+    }
 
     // MARK: Updates (throttled to 20 Hz per session)
 
@@ -336,9 +358,9 @@ import IDEmGit
         var out: [Row] = []
         var projectAdded = false
         let flowIDs = flowSessionIDs?() ?? []
-        func source(of r: AgentSessionRecord) -> SessionOrigin { r.startedFrom ?? (flowIDs.contains(r.id) ? .flow : .agents) }
-        // Flow sessions first, then the ones started here: each section keeps its own status groups.
-        for origin in SessionOrigin.allCases.sorted(by: { $0.sectionOrder < $1.sectionOrder }) {
+        // The sessions started here come first; a flow's stages follow only when the toggle asks for them.
+        let origins = SessionOrigin.allCases.sorted(by: { $0.sectionOrder < $1.sectionOrder }).filter { showsFlowSessions || $0 != .flow }
+        for origin in origins {
             var section: [Row] = []
             var count = 0
             for (title, statuses) in groups {
@@ -348,7 +370,7 @@ import IDEmGit
                 case .done: if title != "Done" { continue }
                 case .all: break
                 }
-                let recs = manager.sessions.filter { source(of: $0) == origin && statuses.contains($0.status) }
+                let recs = manager.sessions.filter { source(of: $0, flowIDs: flowIDs) == origin && statuses.contains($0.status) }
                     .sorted { $0.lastActivity > $1.lastActivity }
                 if recs.isEmpty { continue }
                 section.append(.header(title, recs.count))
@@ -797,8 +819,8 @@ import IDEmGit
 
 /// How the list tells the two kinds of session apart.
 extension SessionOrigin {
-    /// Flows first: their stages run on their own, the sessions started here are the ones the user drives.
-    var sectionOrder: Int { self == .flow ? 0 : 1 }
+    /// Direct sessions first: the list is for the ones the user drives, a flow's stages follow when they are shown.
+    var sectionOrder: Int { self == .agents ? 0 : 1 }
     var sectionTitle: String { self == .flow ? "Flow sessions" : "Direct sessions" }
     /// The same symbols the Flows and Agents tools have in the tool window stripe.
     var sectionSymbol: String { self == .flow ? "flowchart" : "sparkles" }

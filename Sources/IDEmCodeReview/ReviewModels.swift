@@ -176,7 +176,7 @@ public enum ReviewColors {
         switch r {
         case .ready: return .systemGreen
         case .waiting: return .systemYellow
-        case .needsAttention: return .systemOrange
+        case .warnings, .needsAttention: return .systemOrange
         case .needsChanges: return .systemRed
         case .unavailable: return .secondaryLabelColor
         }

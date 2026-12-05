@@ -208,7 +208,7 @@ extension FlowOrchestrator {
         var r = FlowReviewRound(key: key, blocking: blocking.count, advisory: advisory, sentBack: false)
         if blocking.isEmpty {
             let extra = advisory > 0 ? " · \(advisory) advisory" : ""
-            update(id, event: ("Review round \(round) · clean\(extra)", "ok")) { f in
+            update(id, event: ("Review round \(round) · no blocking findings\(extra)", "ok")) { f in
                 f.update(.review) { $0.rounds.append(r); $0.state = .done; $0.endedAt = Date() }
                 f.status = .passed
             }
