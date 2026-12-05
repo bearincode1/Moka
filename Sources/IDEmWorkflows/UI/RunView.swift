@@ -225,7 +225,12 @@ import IDEmCore
             let view = (detailView as? SessionWaitingView).flatMap { $0.key == key ? $0 : nil }
                 ?? SessionWaitingView(key: key, title: node.displayTitle)
             view.onOpenSession = { [weak self] sid in self?.onOpenSession?(sid) }
-            view.update(sessionID: execution?.sessionID)
+            // A gate waiting for its revise step's session to settle has not recorded it yet.
+            var reviseSession: UUID? {
+                guard case .approval(let gate) = node, let stepKey = run.latest[gate.reviseStep] else { return nil }
+                return run.executions[stepKey]?.sessionID
+            }
+            view.update(sessionID: execution?.sessionID ?? reviseSession)
             show(view)
         } else if case .approval(let gate) = node {
             let view = (detailView as? ApprovalDetailView).flatMap { $0.key == key ? $0 : nil }

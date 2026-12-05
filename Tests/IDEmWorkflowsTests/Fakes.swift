@@ -29,6 +29,8 @@ final class FakeSessionHost: WorkflowSessionHost {
     /// Each session's error, as its transcript reports it.
     var errors: [UUID: String] = [:]
     var cancelled: [UUID] = []
+    /// A cancelled session keeps its status (the agent has not ended the turn yet) until the test ends the turn.
+    var holdCancel = false
     var closed: [UUID] = []
     var xalProfiles: Set<String> = []
     /// What a new session shows when `startSession` returns, as if its first turn had already ended this way.
@@ -77,7 +79,10 @@ final class FakeSessionHost: WorkflowSessionHost {
     func status(_ id: UUID) -> SessionStatus? { statuses[id] }
     func agentReplies(_ id: UUID) -> [String] { replies[id].map { [$0] } ?? [] }
     func lastError(_ id: UUID) -> String? { errors[id] }
-    func cancel(_ id: UUID) { cancelled.append(id); statuses[id] = .idle }
+    func cancel(_ id: UUID) {
+        cancelled.append(id)
+        if !holdCancel { statuses[id] = .idle }
+    }
     func close(_ id: UUID) { closed.append(id) }
     func isXal(_ profileID: String) -> Bool { xalProfiles.contains(profileID) }
     func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }

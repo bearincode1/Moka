@@ -302,6 +302,69 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: try file(runner, id), encoding: .utf8), "# Req v2")
     }
 
+    func testResumeAfterStopWaitsForTheCancelledTurnToEnd() async throws {
+        let (runner, host, _, store, id) = try await atGate()
+        let s0 = host.starts[0].id
+        runner.requestChanges(id, key: gate, feedback: "More detail")
+        await settle()
+        host.holdCancel = true
+        runner.stop(id); await settle()
+        XCTAssertEqual(host.cancelled, [s0])
+        XCTAssertEqual(host.statuses[s0], .working, "the agent has not ended the cancelled turn yet")
+
+        runner.resume(id); await settle()
+        XCTAssertEqual(host.sends.count, 1, "nothing is sent while the old turn is in flight")
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.state, .running)
+        host.complete(s0, "partial answer"); await settle()
+        XCTAssertEqual(host.sends.count, 2, "sent once the old turn ended")
+        XCTAssertEqual(runner.run(id)?.revisions["requirements"], 1, "the old turn's reply is not a revision")
+        XCTAssertNil(store.revision(run: id, artifact: "requirements", revision: 2))
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.pendingFeedback, "More detail")
+
+        host.complete(s0, "# Req v2"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+        XCTAssertEqual(store.revision(run: id, artifact: "requirements", revision: 2), "# Req v2")
+        XCTAssertNil(runner.run(id)?.executions[gate]?.pendingFeedback)
+    }
+
+    func testReviseWaitsForATurnInFlight() async throws {
+        let (runner, host, _, store, id) = try await atGate()
+        let s0 = host.starts[0].id
+        host.set(s0, .working) // the user is talking to the step's session
+        runner.requestChanges(id, key: gate, feedback: "More detail")
+        await settle()
+        XCTAssertTrue(host.sends.isEmpty, "waits for the user's turn")
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.state, .running)
+
+        // The session asks for a permission meanwhile: the run waits for it, as for a step.
+        host.set(s0, .needsApproval); await settle()
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.state, .needsUser)
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.needs, .sessionWaiting)
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.sessionWaiting))
+        host.set(s0, .working); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .running)
+
+        host.complete(s0, "the user's answer"); await settle()
+        XCTAssertEqual(host.sends.map(\.prompt), ["Revise requirements based on this feedback:\n\nMore detail"])
+        host.complete(s0, "# Req v2"); await settle()
+        XCTAssertEqual(store.revision(run: id, artifact: "requirements", revision: 2), "# Req v2")
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+    }
+
+    func testSessionGoneWhileSettlingStartsNewSession() async throws {
+        let (runner, host, _, _, id) = try await atGate()
+        let s0 = host.starts[0]
+        host.set(s0.id, .working)
+        runner.requestChanges(id, key: gate, feedback: "More detail")
+        await settle()
+        host.delete(s0.id); await settle()
+        XCTAssertTrue(host.sends.isEmpty)
+        XCTAssertEqual(host.starts.count, 2)
+        XCTAssertEqual(host.starts[1].prompt, s0.prompt + "\n\nRevise requirements based on this feedback:\n\nMore detail")
+        host.complete(host.starts[1].id, "# Req v2"); await settle()
+        XCTAssertEqual(runner.run(id)?.revisions["requirements"], 2)
+    }
+
     func testGateInParallelBranchDoesNotCancelSibling() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(

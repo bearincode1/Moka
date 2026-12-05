@@ -333,6 +333,11 @@ extension WorkflowRunner {
     /// artifact and its output; a write step's artifacts must exist. The gate records the session while the turn runs
     /// (a stop cancels it), and a new session becomes the step's.
     ///
+    /// The text is sent only to a settled session: one still busy with an earlier turn (the user's, or one a stop
+    /// cancelled that the agent has not ended yet) is waited on first, through the same turn waiter, and that turn's
+    /// reply is discarded. If it waits for the user meanwhile, the gate reads waiting for the session (the run Needs
+    /// you · session waiting) until it works again; if it fails or is gone, a new session is started instead.
+    ///
     /// Replay: a turn interrupted (suspend, quit) with its session recorded is waited on while the session works or
     /// waits, and its reply is taken when it ended with one, as `adoptSession` does for a step. Any other recorded turn
     /// (stopped, failed, retried) is dropped and the text is sent again, as is a turn interrupted before its session
@@ -377,7 +382,7 @@ extension WorkflowRunner {
         let begun: Bool
         if let adopted {
             (sid, begun) = (adopted, true) // sent before an interruption: its turn is under way or over
-        } else if let existing = stepExecution.sessionID, let status = sessions.status(existing), status != .failed {
+        } else if let existing = try await settledSession(stepExecution.sessionID, ref: ref, token: token, nodeID: step.id) {
             await sessions.send(existing, prompt: text)
             guard claim(existing, false) else { throw CancellationError() }
             (sid, begun) = (existing, false)
@@ -414,6 +419,25 @@ extension WorkflowRunner {
             if hasOutput { r.executions[stepKey]?.hasOutput = true }
             r.executions[key]?.pendingFeedback = nil
             r.executions[key]?.sessionID = nil
+        }
+    }
+
+    /// The revise step's session once no turn is in flight in it: right away when it is settled, else when its current
+    /// turn ends (the reply is not taken). Nil when there is none, or it is gone or failed, also while waiting.
+    /// Cancelling the walker, or a stop or retry superseding `token`, ends the wait with `CancellationError`.
+    private func settledSession(_ sid: UUID?, ref: ExecutionRef, token: UUID, nodeID: String) async throws -> UUID? {
+        guard let sid, let status = sessions.status(sid), status != .failed else { return nil }
+        switch status {
+        case .starting, .working, .needsApproval, .needsInput:
+            do {
+                _ = try await awaitTurn(sid, ref: ref, token: token, nodeID: nodeID, begun: true)
+            } catch is SessionFailure {
+                return nil
+            }
+            guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+            return sid
+        case .idle, .doneUnreviewed, .done, .failed:
+            return sid
         }
     }
 
