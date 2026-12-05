@@ -125,6 +125,11 @@ extension WorkflowRunner {
     /// Renders and composes the prompt, starts the step's session, awaits its turn, then records output, artifacts
     /// and verdict.
     ///
+    /// `continueSession`: the first execution's session is recorded in `stepSessions`; later executions of the step
+    /// (repeat passes, retries, a resume after a stop) send the composed prompt to it once settled, while it exists and
+    /// has not failed, and otherwise start a new one that later executions continue instead. The whole composed prompt
+    /// goes every time, so a Xal session (a new aliased session per send, in the host) gets the full context.
+    ///
     /// Clarifying questions: a step with `allowQuestions` whose execution has none yet may reply with questions
     /// (`StepText.questions`). They are stored instead of the output and the run waits for the user, whose answers
     /// (`answerQuestions`) go to the same session (`sendAnswers`); that turn's reply is captured as usual, a second
@@ -180,38 +185,57 @@ extension WorkflowRunner {
                                                  ref: ref, token: token, fail: fail)
         } else if let adopted = adoptSession(ref, nodeID: step.id, title: title) {
             sid = adopted
-        } else {
-            do { try store.writePrompt(prompt, run: id, key: key) } catch {
-                log.error("Could not save prompt: \(error.localizedDescription)")
+            if step.continueSession, self.run(id)?.stepSessions[step.id] != adopted {
+                update(id) { $0.stepSessions[step.id] = adopted } // found by title: never recorded
             }
+        } else {
             let label = [agent.profileID, agent.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
-            update(id, event: ("● \(step.id) started · \(label)", "info")) { r in
-                for a in artifacts { r.artifacts[a.name] = a.path }
-                var e = r.executions[key] ?? NodeExecution(key: key, nodeID: step.id)
-                e.state = .running
-                e.needs = nil
-                e.sessionID = nil
-                e.launchedAt = now()
-                e.startedAt = nil
-                e.endedAt = nil
-                e.verdict = nil
-                e.hasOutput = false
-                e.error = nil
-                r.executions[key] = e
+            // Saves the prompt and marks the execution launched, in `session` when it continues one.
+            let launch = { (session: UUID?) in
+                do { try self.store.writePrompt(prompt, run: id, key: key) } catch {
+                    self.log.error("Could not save prompt: \(error.localizedDescription)")
+                }
+                let event = session == nil ? "● \(step.id) started · \(label)" : "● \(step.id) continued its session · \(label)"
+                self.update(id, event: (event, "info")) { r in
+                    for a in artifacts { r.artifacts[a.name] = a.path }
+                    var e = r.executions[key] ?? NodeExecution(key: key, nodeID: step.id)
+                    e.state = .running
+                    e.needs = nil
+                    e.sessionID = session
+                    e.launchedAt = self.now()
+                    e.startedAt = session.map { _ in self.now() }
+                    e.endedAt = nil
+                    e.verdict = nil
+                    e.hasOutput = false
+                    e.error = nil
+                    r.executions[key] = e
+                }
             }
 
-            do {
-                sid = try await sessions.startSession(
-                    title: title, prompt: prompt, agent: agent, worktree: worktree,
-                    readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin)
-            } catch {
-                guard launches[ref] == token else { throw CancellationError() }
-                throw fail(error.localizedDescription)
+            if let existing = try await continuedSession(step, key: key, ref: ref, token: token) {
+                // Recorded in the main-actor turn the send begins in, so an interruption from here on reattaches to
+                // this session (`adoptSession`). Known narrow window, accepted: a quit after this point but before the
+                // prompt reaches the session leaves it idle with the previous execution's reply, which the relaunch's
+                // reconcile then takes as this execution's.
+                launch(existing)
+                await sessions.send(existing, prompt: prompt)
+                guard claimSession(existing, ref: ref, token: token, record: { _ in }) else { throw CancellationError() }
+                (sid, begun) = (existing, false)
+            } else {
+                launch(nil)
+                do {
+                    sid = try await sessions.startSession(
+                        title: title, prompt: prompt, agent: agent, worktree: worktree,
+                        readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin)
+                } catch {
+                    guard launches[ref] == token else { throw CancellationError() }
+                    throw fail(error.localizedDescription)
+                }
+                let claimed = claimSession(sid, ref: ref, token: token) { sid in
+                    self.recordSession(sid, step: step, key: key, run: id)
+                }
+                guard claimed else { throw CancellationError() }
             }
-            let claimed = claimSession(sid, ref: ref, token: token) { sid in
-                self.updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = self.now() }
-            }
-            guard claimed else { throw CancellationError() }
         }
 
         let reply: String
@@ -294,10 +318,38 @@ extension WorkflowRunner {
             throw fail(error.localizedDescription)
         }
         let claimed = claimSession(sid, ref: ref, token: token) { sid in
-            self.updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = self.now() }
+            self.recordSession(sid, step: step, key: key, run: id)
         }
         guard claimed else { throw CancellationError() }
         return (sid, true)
+    }
+
+    /// For a `continueSession` step: the session an earlier execution of the step left (`stepSessions`), once settled
+    /// (`settledSession`: a turn of the user's in flight or queued is waited on first, never queued behind). Nil when
+    /// the step does not continue, has no session yet, or its session is gone or failed. The execution reads running
+    /// meanwhile, with no session recorded, so an interruption while settling sends the prompt again.
+    private func continuedSession(_ step: StepNode, key: String, ref: ExecutionRef, token: UUID) async throws -> UUID? {
+        guard step.continueSession, let previous = run(ref.run)?.stepSessions[step.id] else { return nil }
+        updateExecution(ref.run, key: key, nodeID: step.id) { e in
+            e.state = .running
+            e.needs = nil
+            e.sessionID = nil
+            e.launchedAt = nil
+            e.endedAt = nil
+            e.error = nil
+        }
+        return try await settledSession(previous, ref: ref, token: token, nodeID: step.id)
+    }
+
+    /// Records a session just started for execution `key`; a `continueSession` step's later executions continue it.
+    private func recordSession(_ sid: UUID, step: StepNode, key: String, run id: UUID) {
+        update(id) { r in
+            var e = r.executions[key] ?? NodeExecution(key: key, nodeID: step.id)
+            e.sessionID = sid
+            e.startedAt = now()
+            r.executions[key] = e
+            if step.continueSession { r.stepSessions[step.id] = sid }
+        }
     }
 
     /// After a session was started (or sent a prompt) for `ref`: whether the launch still owns the execution, in which
