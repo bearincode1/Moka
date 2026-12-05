@@ -49,6 +49,25 @@ public enum TemplateRenderer {
         return result
     }
 
+    /// Rewrites the node id inside every `{{id.output}}`, `{{id.verdict}}` and `{{steps.id.output}}`
+    /// reference whose id is a key of `map`. Everything else, including text outside `{{…}}`, is left as is.
+    static func renamingNodes(in text: String, _ map: [String: String]) -> String {
+        var result = text
+        let whole = NSRange(text.startIndex..., in: text)
+        for m in pattern.matches(in: text, range: whole).reversed() {
+            guard let r = Range(m.range(at: 1), in: text) else { continue }
+            let token = String(text[r])
+            var parts = token.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            switch parse(token) {
+            case .output(let id) where parts.count == 3 && map[id] != nil: parts[1] = map[id]!
+            case .output(let id) where map[id] != nil, .verdict(let id) where map[id] != nil: parts[0] = map[id]!
+            default: continue
+            }
+            result.replaceSubrange(r, with: parts.joined(separator: "."))
+        }
+        return result
+    }
+
     private static func tokens(in text: String) -> [(range: Range<String.Index>, token: String)] {
         let whole = NSRange(text.startIndex..., in: text)
         return pattern.matches(in: text, range: whole).compactMap { m in
