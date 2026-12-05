@@ -1,0 +1,71 @@
+{
+  "description": "OpenSpec-style change: explore → propose (proposal, design, tasks, spec deltas) → approve → apply the tasks with review → archive into openspec/",
+  "inputs": {
+    "change": {
+      "kind": "prompt",
+      "required": true
+    },
+    "changeId": {
+      "default": "",
+      "kind": "string"
+    }
+  },
+  "name": "openspec-change",
+  "steps": [
+    {
+      "id": "explore",
+      "prompt": "Explore the codebase for this change. Do not write or change anything.\n\nChange:\n{{change}}\n\nRead the OpenSpec specs in openspec/specs/ if that folder exists, then the code the change touches. Summarise the capabilities and current requirements it affects (by requirement name), the code involved with file:line references, and what you could not determine.",
+      "role": "researcher",
+      "type": "step"
+    },
+    {
+      "allowQuestions": true,
+      "artifacts": {
+        "change": "{{run.dir}}/change.md"
+      },
+      "id": "propose",
+      "prompt": "Propose this change in the OpenSpec format. Do not modify anything.\n\nChange:\n{{change}}\n\nExploration:\n{{explore.output}}\n\nChange id (may be empty: then pick a short kebab-case id): {{changeId}}\n\nReply with the whole change as one Markdown document:\nChange id: <id> (the first line)\n# Proposal with ## Why (the problem, 1-2 paragraphs), ## What Changes (bullets) and ## Impact (affected specs and code)\n# Design: the technical approach, with ## Context, ## Decisions and ## Risks\n# Tasks: a numbered checklist in implementation order, grouped as ## 1. <group> with items - [ ] 1.1 <task>, - [ ] 1.2 <task>\n# Spec delta: <capability> for each capability touched, named like its folder in openspec/specs/ (a new kebab-case name for a new capability), with only the sections that apply:\n## ADDED Requirements\n## MODIFIED Requirements (the full updated requirement, under its current name)\n## REMOVED Requirements (the name and why)\nEach requirement is ### Requirement: <name> with SHALL text and at least one #### Scenario: <name> with - **WHEN** <condition> and - **THEN** <outcome> bullets.",
+      "role": "spec-writer",
+      "type": "step"
+    },
+    {
+      "artifacts": [
+        "change"
+      ],
+      "id": "approve-change",
+      "reviseStep": "propose",
+      "type": "approval"
+    },
+    {
+      "id": "apply-loop",
+      "maxIterations": 3,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "continueSession": true,
+          "id": "apply",
+          "prompt": "Apply the approved change in {{artifacts.change}}: implement the items under # Tasks in order, following # Design, so the code meets every requirement and scenario under # Spec delta. Do not edit that file (it is read-only) and do not touch openspec/ yet.\n\nReview findings to address (may be empty):\n{{review.output}}\n\nReply with the numbers of the tasks you completed (for example 1.1, 1.2) and anything left undone.",
+          "role": "coder",
+          "type": "step"
+        },
+        {
+          "id": "review",
+          "role": "reviewer",
+          "type": "review"
+        }
+      ],
+      "stopCondition": {
+        "of": "review",
+        "verdict": "approved"
+      },
+      "type": "repeat"
+    },
+    {
+      "id": "archive",
+      "prompt": "Archive the change in {{artifacts.change}} into the repository's OpenSpec files. Edit the files directly, without the OpenSpec CLI, and change no code.\nChange id (may be empty: then use the id on the change's first line): {{changeId}}\nDate: today, as YYYY-MM-DD.\n\n1. Write openspec/changes/archive/<YYYY-MM-DD>-<id>/ with proposal.md (the # Proposal section), design.md (# Design), tasks.md (# Tasks with every item checked: - [x]) and specs/<capability>/spec.md (the content of each # Spec delta: <capability> section).\n2. Merge each delta into openspec/specs/<capability>/spec.md: append ADDED requirements, replace MODIFIED ones by requirement name, delete REMOVED ones. Create the file with a # <capability> heading and a ## Requirements section if it is missing.\n\nReply with the files you created or changed.",
+      "role": "coder",
+      "type": "step"
+    }
+  ],
+  "version": 1
+}

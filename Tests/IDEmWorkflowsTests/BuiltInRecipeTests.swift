@@ -5,7 +5,9 @@ import IDEmCodeReview
 
 @MainActor
 final class BuiltInRecipeTests: XCTestCase {
-    private static let names = ["bugfix", "feature-pipeline", "goal", "investigate", "quick-fix"]
+    private static let names = [
+        "bugfix", "explore-plan-build", "feature-pipeline", "goal", "investigate", "openspec-change", "quick-fix", "tdd",
+    ]
 
     // MARK: - Files
 
@@ -223,6 +225,191 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(run.executions["work-loop[1]/check"]?.verdict, .failed)
         XCTAssertEqual(run.executions["work-loop[2]/check"]?.verdict, .passed)
         XCTAssertEqual(run.executions["work-loop"]?.pass, 2)
+    }
+
+    func testExplorePlanBuildBuildsUntilThePlansCheckPasses() async throws {
+        let (runner, host, _, reviewer, _, _) = makeRunner()
+        let inputs = ["task": "Cache the search index", "checkCommand": "swift test --filter Search"]
+        let id = try await runner.launch(request(try builtInRecipe("explore-plan-build"), inputs: inputs))
+        await settle()
+
+        let explore = try start(host, "explore")
+        XCTAssertTrue(explore.readOnly)
+        XCTAssertTrue(explore.prompt.contains("Cache the search index"))
+        XCTAssertTrue(explore.prompt.contains("Do not write or change code"), explore.prompt)
+        try await finish(host, "explore", "The index is rebuilt on every query (Search.swift:12).")
+
+        let plan = try start(host, "plan")
+        XCTAssertTrue(plan.readOnly)
+        XCTAssertTrue(plan.prompt.contains("<<<output of explore\nThe index is rebuilt"), plan.prompt)
+        for text in ["## Goal", "## Approach", "## Changes", "## How we'll know it works", "## Risks", "## Questions",
+                     "swift test --filter Search"] {
+            XCTAssertTrue(plan.prompt.contains(text), text)
+        }
+        let planText = "## Goal\nCache it.\n## How we'll know it works\nswift test --filter Search passes"
+        try await finish(host, "plan", planText)
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+        XCTAssertTrue(runner.approve(id, key: "approve-plan"))
+        XCTAssertEqual(runner.run(id)?.approvals.map(\.artifact), ["plan"])
+        await settle()
+
+        // Pass 1: the check fails; the builder's session continues with the evidence.
+        let build = try start(host, "build")
+        XCTAssertFalse(build.readOnly)
+        XCTAssertTrue(build.prompt.contains(".idem/specs/my-run/plan.md"))
+        try await finish(host, "build", "cached the index")
+        let check = try start(host, "check")
+        XCTAssertTrue(check.prompt.contains(".idem/specs/my-run/plan.md"))
+        XCTAssertTrue(check.prompt.contains("swift test --filter Search"))
+        try await finish(host, "check", "$ swift test --filter Search\n1 failure\nVERDICT: FAILED")
+        XCTAssertEqual(host.sends.map(\.id), [build.id], "the builder's session continues")
+        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of check\n$ swift test --filter Search\n1 failure"))
+        host.complete(build.id, "fixed the stale entry"); await settle()
+        try await finish(host, "check", "$ swift test --filter Search\nall pass\nVERDICT: PASSED")
+
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.status, .completed)
+        XCTAssertEqual(run.executions["build-loop[1]/check"]?.verdict, .failed)
+        XCTAssertEqual(run.executions["build-loop[2]/check"]?.verdict, .passed)
+        XCTAssertEqual(run.executions["build-loop"]?.pass, 2)
+        XCTAssertEqual(run.executions["review"]?.verdict, .approved)
+        XCTAssertEqual(reviewer.calls.count, 1)
+        XCTAssertEqual(host.starts.map(\.title), [
+            "My run · explore", "My run · plan", "My run · build", "My run · check", "My run · check",
+        ])
+        XCTAssertEqual(try artifact(runner, id, "plan.md"), planText)
+    }
+
+    func testTddConfirmsRedThenImplementsUntilGreen() async throws {
+        let (runner, host, _, reviewer, _, _) = makeRunner()
+        let id = try await runner.launch(request(try builtInRecipe("tdd"), inputs: ["behavior": "Empty carts cost nothing"]))
+        await settle()
+
+        let write = try start(host, "write-test")
+        XCTAssertFalse(write.readOnly)
+        XCTAssertTrue(write.prompt.contains("Empty carts cost nothing"))
+        try await finish(host, "write-test", "Added CartTests.testEmptyCart; run: swift test --filter CartTests")
+        let red = try start(host, "confirm-red")
+        XCTAssertTrue(red.prompt.contains("PASSED here means"), red.prompt)
+        XCTAssertTrue(red.prompt.contains("<<<output of write-test\nAdded CartTests.testEmptyCart"))
+        try await finish(host, "confirm-red", "testEmptyCart fails: expected 0, got 5.\nVERDICT: PASSED")
+
+        // Pass 1 of the implement loop is still red; the implementer's session continues with the evidence.
+        let implement = try start(host, "implement")
+        XCTAssertFalse(implement.readOnly)
+        XCTAssertTrue(implement.prompt.contains("Empty carts cost nothing"))
+        try await finish(host, "implement", "totals start at zero")
+        try await finish(host, "green", "testEmptyCart passes; testDiscount fails.\nVERDICT: FAILED")
+        XCTAssertEqual(host.sends.map(\.id), [implement.id], "the implementer's session continues")
+        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of green\ntestEmptyCart passes; testDiscount fails."))
+        host.complete(implement.id, "fixed the discount"); await settle()
+        try await finish(host, "green", "All tests pass.\nVERDICT: PASSED")
+
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.status, .completed)
+        XCTAssertEqual(run.executions["red-loop[1]/confirm-red"]?.verdict, .passed)
+        XCTAssertEqual(run.executions["red-loop"]?.pass, 1)
+        XCTAssertEqual(run.executions["implement-loop[1]/green"]?.verdict, .failed)
+        XCTAssertEqual(run.executions["implement-loop[2]/green"]?.verdict, .passed)
+        XCTAssertEqual(run.executions["implement-loop"]?.pass, 2)
+        XCTAssertEqual(run.executions["review"]?.verdict, .approved)
+        XCTAssertEqual(reviewer.calls.count, 1)
+        XCTAssertEqual(host.starts.map(\.title), [
+            "My run · write-test", "My run · confirm-red", "My run · implement", "My run · green", "My run · green",
+        ])
+    }
+
+    func testTddSendsTheTestWriterBackOnceWhenTheRedCheckFails() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(try builtInRecipe("tdd"), inputs: ["behavior": "Empty carts cost nothing"]))
+        await settle()
+
+        let write = try start(host, "write-test")
+        try await finish(host, "write-test", "Added testEmptyCart")
+        try await finish(host, "confirm-red", "testEmptyCart already passes.\nVERDICT: FAILED")
+        XCTAssertEqual(host.sends.map(\.id), [write.id], "the test writer's session continues")
+        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of confirm-red\ntestEmptyCart already passes."))
+        XCTAssertNil(host.starts.first { $0.title == "My run · implement" }, "nothing is implemented on a failed red check")
+
+        // A second failure stops at the cap: the user decides.
+        host.complete(write.id, "tightened testEmptyCart"); await settle()
+        try await finish(host, "confirm-red", "Compile error in CartTests.\nVERDICT: FAILED")
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.status, .needsUser(.loopCap))
+        XCTAssertEqual(run.executions["red-loop[1]/confirm-red"]?.verdict, .failed)
+        XCTAssertEqual(run.executions["red-loop[2]/confirm-red"]?.verdict, .failed)
+        XCTAssertEqual(run.executions["red-loop"]?.pass, 2)
+        XCTAssertNil(host.starts.first { $0.title == "My run · implement" })
+    }
+
+    func testOpenSpecChangeProposesAppliesAndArchives() async throws {
+        let (runner, host, _, reviewer, _, _) = makeRunner()
+        reviewer.results = [.success([finding(.high, "Scenario untested")]), .success([])]
+        let id = try await runner.launch(request(try builtInRecipe("openspec-change"), inputs: ["change": "Add two-factor login"]))
+        await settle()
+
+        let explore = try start(host, "explore")
+        XCTAssertTrue(explore.readOnly)
+        XCTAssertTrue(explore.prompt.contains("Add two-factor login"))
+        XCTAssertTrue(explore.prompt.contains("openspec/specs/"))
+        try await finish(host, "explore", "No openspec/ folder yet. Login lives in Auth.swift:10.")
+
+        let propose = try start(host, "propose")
+        XCTAssertTrue(propose.readOnly)
+        for text in ["<<<output of explore\nNo openspec/ folder yet.", "## Questions", "Change id:", "# Proposal", "# Design",
+                     "# Tasks", "# Spec delta: <capability>", "## ADDED Requirements", "## MODIFIED Requirements",
+                     "## REMOVED Requirements", "### Requirement:", "#### Scenario:", "- **WHEN**", "- **THEN**"] {
+            XCTAssertTrue(propose.prompt.contains(text), text)
+        }
+        let change = """
+            Change id: add-two-factor
+            # Proposal
+            ## Why
+            Passwords alone are weak.
+            # Design
+            A code step after the password.
+            # Tasks
+            ## 1. Login
+            - [ ] 1.1 Ask for a code
+            # Spec delta: auth
+            ## ADDED Requirements
+            ### Requirement: Two-factor login
+            The system SHALL ask for a one-time code after the password.
+            #### Scenario: Code accepted
+            - **WHEN** the code is right
+            - **THEN** the user is signed in
+            """
+        try await finish(host, "propose", change)
+        XCTAssertEqual(try artifact(runner, id, "change.md"), change)
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+        XCTAssertTrue(runner.approve(id, key: "approve-change"))
+        XCTAssertEqual(runner.run(id)?.approvals.map(\.artifact), ["change"])
+        await settle()
+
+        // Pass 1: the review asks for changes; the coder's session continues with them.
+        let apply = try start(host, "apply")
+        XCTAssertFalse(apply.readOnly)
+        XCTAssertTrue(apply.prompt.contains(".idem/specs/my-run/change.md"))
+        try await finish(host, "apply", "Completed tasks: 1.1")
+        XCTAssertEqual(runner.run(id)?.executions["apply-loop[1]/review"]?.verdict, .changesRequested)
+        XCTAssertEqual(host.sends.map(\.id), [apply.id], "the coder's session continues")
+        XCTAssertTrue(host.sends[0].prompt.contains("Scenario untested"))
+        host.complete(apply.id, "Completed tasks: 1.1 (scenario tested)"); await settle()
+
+        let archive = try start(host, "archive")
+        XCTAssertFalse(archive.readOnly)
+        for text in [".idem/specs/my-run/change.md", "openspec/changes/archive/<YYYY-MM-DD>-<id>/",
+                     "openspec/specs/<capability>/spec.md"] {
+            XCTAssertTrue(archive.prompt.contains(text), text)
+        }
+        try await finish(host, "archive", "Wrote openspec/changes/archive/2026-12-06-add-two-factor/ and openspec/specs/auth/spec.md")
+
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.status, .completed)
+        XCTAssertEqual(run.executions["apply-loop[2]/review"]?.verdict, .approved)
+        XCTAssertEqual(run.executions["apply-loop"]?.pass, 2)
+        XCTAssertEqual(reviewer.calls.count, 2)
+        XCTAssertEqual(host.starts.map(\.title), ["My run · explore", "My run · propose", "My run · apply", "My run · archive"])
     }
 
     // MARK: - Helpers
