@@ -54,12 +54,13 @@ public struct ScorecardMonitor: Hashable, Sendable, Identifiable {
 }
 
 public enum ScorecardReadiness: String, Sendable {
-    case ready, waiting, needsAttention, needsChanges, unavailable
+    case ready, waiting, warnings, needsAttention, needsChanges, unavailable
 
     public var displayName: String {
         switch self {
         case .ready: return "No flagged signals in available data"
         case .waiting: return "Waiting"
+        case .warnings: return "Review warnings"
         case .needsAttention: return "Needs attention"
         case .needsChanges: return "Needs changes"
         case .unavailable: return "Not scored"
@@ -200,9 +201,14 @@ public enum ReviewScorecardBuilder {
     // MARK: Score
 
     static func readiness(for monitors: [ScorecardMonitor]) -> ScorecardReadiness {
+        let findingMonitors = monitors.filter { $0.kind == .risk || $0.kind == .security }
+        if findingMonitors.contains(where: { $0.level == .high })
+            || monitors.contains(where: { $0.kind == .ci && $0.level == .high }) {
+            return .needsChanges
+        }
+        if findingMonitors.contains(where: { $0.level == .medium }) { return .needsAttention }
         let levels = monitors.map(\.level)
-        if levels.contains(.high) { return .needsChanges }
-        if levels.contains(.medium) { return .needsAttention }
+        if levels.contains(.high) || levels.contains(.medium) { return .warnings }
         if levels.contains(.waiting) { return .waiting }
         if levels.contains(.low) { return .ready }
         return .unavailable

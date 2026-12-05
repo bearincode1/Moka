@@ -228,7 +228,7 @@ import IDEmCore
             picker.removeAllItems()
             for (i, r) in rounds.enumerated().reversed() {
                 var title = "Round \(i + 1) · "
-                title += r.blocking == 0 ? "clean" : "\(r.blocking) blocking"
+                title += r.blocking == 0 ? "no blocking findings" : "\(r.blocking) blocking"
                 if r.sentBack { title += " · sent back" }
                 picker.addItem(withTitle: title)
                 picker.lastItem?.tag = i + 1
