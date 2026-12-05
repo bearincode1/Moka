@@ -9,13 +9,11 @@ final class WindowVibrancy {
     private weak var window: NSWindow?
     private let content: NSView
     private let translucent: [ThemedView]
-    /// Backdrop-sharing containers that draw a glass panel (panel colour at chromeOpacity) while the Roast backdrop shows.
-    private let glass: [ThemedView]
     private var effect: NSVisualEffectView?
     private var backdropView: PaintedBackdropView?
 
-    init(window: NSWindow, content: NSView, translucent: [ThemedView], glass: [ThemedView] = []) {
-        self.window = window; self.content = content; self.translucent = translucent; self.glass = glass
+    init(window: NSWindow, content: NSView, translucent: [ThemedView]) {
+        self.window = window; self.content = content; self.translucent = translucent
     }
 
     static func material(_ name: String) -> NSVisualEffectView.Material? {
@@ -35,8 +33,6 @@ final class WindowVibrancy {
         guard let window else { return }
         let material = Self.material(style.material)
         if roast == nil || material != nil { removeBackdrop() }
-        let glassOpacity: CGFloat? = (roast != nil && material == nil) ? CGFloat(style.chromeOpacity) : nil
-        for v in glass { v.backdropGlassOpacity = glassOpacity }
         guard let material else {
             if let effect {
                 content.removeFromSuperview()

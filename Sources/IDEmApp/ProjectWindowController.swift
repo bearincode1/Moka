@@ -270,8 +270,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                                     editorIslands: [editorArea, editorArea2, flowEditor],
                                     edges: [(splitTop, 1), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1)])
         vibrancy = WindowVibrancy(window: window, content: content,
-                                  translucent: [content, rightStripe, statusBar],
-                                  glass: [leftDock, leftStripe])
+                                  translucent: [content, rightStripe, statusBar])
         applyIslands()
         themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyIslands() }

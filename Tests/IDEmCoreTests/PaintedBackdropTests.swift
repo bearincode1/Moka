@@ -56,9 +56,9 @@ final class PaintedBackdropTests: XCTestCase {
         XCTAssertTrue(v.isOpaque)
     }
 
-    /// Spec anti-goal: text on the left dock's glass panel (panel colour at chromeOpacity over the backdrop) stays >= 4.5:1
-    /// wherever the arc sits behind the sidebar (x 40-340 of a 1280x800 window).
-    func testSidebarGlassKeepsTextReadableOverBackdrop() throws {
+    /// Recorded measurement (owner decision: the left panel has no glass): text over the raw backdrop, x 40-340 of a
+    /// 1280x800 window. Only primary text is asserted; secondary text sits near 4:1 over the arc, which the owner accepted.
+    func testSidebarTextContrastOverRawBackdrop() throws {
         for theme in [BuiltInThemes.darkRoast, BuiltInThemes.lightRoast] {
             let backdrop = try XCTUnwrap(RoastStyle.for(theme)).backdrop
             let img = PaintedBackdropView(backdrop: backdrop).renderedImage(for: CGSize(width: 1280, height: 800), scale: 1)
@@ -82,19 +82,12 @@ final class PaintedBackdropTests: XCTestCase {
                 }
             }
             let chrome = ChromeTheme(theme: theme)
-            let a = CGFloat(theme.style.chromeOpacity)
-            let panel = try XCTUnwrap(chrome.panel.usingColorSpace(.sRGB))
-            func glass(over p: (r: Double, g: Double, b: Double)) -> NSColor {
-                func mix(_ f: CGFloat, _ b: Double) -> CGFloat { f * a + CGFloat(b / 255) * (1 - a) }
-                return NSColor(srgbRed: mix(panel.redComponent, p.r), green: mix(panel.greenComponent, p.g),
-                               blue: mix(panel.blueComponent, p.b), alpha: 1)
-            }
-            for (name, over) in [("darkest", darkest), ("lightest", lightest)] {
-                let surface = glass(over: over)
-                for (n, col) in [("text", chrome.text), ("secondaryText", chrome.secondaryText)] {
+            for (name, p) in [("darkest", darkest), ("lightest", lightest)] {
+                let surface = NSColor(srgbRed: p.r / 255, green: p.g / 255, blue: p.b / 255, alpha: 1)
+                for (n, col) in [("text", chrome.text), ("secondaryText", chrome.secondaryText), ("mutedText", chrome.mutedText)] {
                     let r = Contrast.ratio(col, surface)
                     print("SIDEBAR-CONTRAST \(theme.id) \(name) \(n) \(r)")
-                    XCTAssertGreaterThanOrEqual(r, 4.5, "\(theme.id) \(n) over \(name) backdrop")
+                    if n == "text" { XCTAssertGreaterThanOrEqual(r, 4.5, "\(theme.id) text over \(name) backdrop") }
                 }
             }
         }

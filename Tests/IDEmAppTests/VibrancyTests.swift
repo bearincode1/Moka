@@ -57,20 +57,25 @@ final class VibrancyTests: XCTestCase {
         XCTAssertTrue(w.contentView === content)
     }
 
-    func testRoastGivesLeftDockGlassAndNonRoastRestoresIt() throws {
+    /// Renders the view and returns the alpha of its centre pixel (0 = nothing drawn).
+    private func centreAlpha(_ v: NSView) throws -> CGFloat {
+        let rep = try XCTUnwrap(v.bitmapImageRepForCachingDisplay(in: v.bounds))
+        v.cacheDisplay(in: v.bounds, to: rep)
+        return try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)).alphaComponent
+    }
+
+    func testRoastLeftDockHasNoBackground() throws {
         let (w, content, stripe) = window(); defer { w.close() }
         let dock = ThemedView(frame: NSRect(x: 0, y: 0, width: 200, height: 300))
-        dock.usesWindowBackdrop = true
-        content.addSubview(dock)
-        let v = WindowVibrancy(window: w, content: content, translucent: [content, stripe], glass: [dock])
+        let leftStripe = ThemedView(frame: NSRect(x: 0, y: 0, width: 40, height: 300))
+        for v in [dock, leftStripe] { v.usesWindowBackdrop = true; content.addSubview(v) }
+        let v = WindowVibrancy(window: w, content: content, translucent: [content, stripe])
         let roast = try XCTUnwrap(RoastStyle.for(BuiltInThemes.darkRoast))
         v.apply(BuiltInThemes.darkRoast.style, opaqueBackground: .black, roast: roast)
-        XCTAssertEqual(try XCTUnwrap(dock.backdropGlassOpacity), 0.55, accuracy: 0.001)
-        v.apply(style("sidebar"), opaqueBackground: .black, roast: roast)
-        XCTAssertNil(dock.backdropGlassOpacity)
-        v.apply(BuiltInThemes.darkRoast.style, opaqueBackground: .black, roast: roast)
-        v.apply(style("none"), opaqueBackground: .black, roast: nil)
-        XCTAssertNil(dock.backdropGlassOpacity)
+        for view in [dock, leftStripe] {
+            XCTAssertEqual(view.fillAlpha, 1)
+            XCTAssertEqual(try centreAlpha(view), 0, accuracy: 0.001, "left dock/stripe draw nothing under a roast")
+        }
     }
 
     func testMaterialOrNonRoastRemovesBackdrop() throws {
