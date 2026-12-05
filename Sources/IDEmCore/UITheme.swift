@@ -247,6 +247,9 @@ open class ThemedView: NSView {
     public var fillAlpha: CGFloat = 1 { didSet { if fillAlpha != oldValue { needsDisplay = true } } }
     /// Navigation containers share the window backdrop with their nested list and toolbar views.
     public var usesWindowBackdrop = false
+    /// Roast glass: on a backdrop-sharing container, draw the panel colour at this opacity over the painted backdrop
+    /// instead of leaving it bare (keeps text readable where the arc sits behind it). nil = draw nothing, as before.
+    public var backdropGlassOpacity: CGFloat? { didSet { if backdropGlassOpacity != oldValue { needsDisplay = true } } }
     private var inheritsWindowBackdrop: Bool {
         var ancestor: NSView? = self
         while let view = ancestor {
@@ -261,7 +264,10 @@ open class ThemedView: NSView {
     open override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         let f = fill(t)
-        if !inheritsWindowBackdrop || f != t.panel {
+        if let glass = backdropGlassOpacity, inheritsWindowBackdrop, f == t.panel {
+            t.panel.withAlphaComponent(t.panel.alphaComponent * glass).setFill()
+            bounds.fill(using: .sourceOver)
+        } else if !inheritsWindowBackdrop || f != t.panel {
             f.withAlphaComponent(f.alphaComponent * fillAlpha).setFill()
             bounds.fill(using: fillAlpha < 1 ? .copy : .sourceOver)
         }

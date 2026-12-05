@@ -57,6 +57,22 @@ final class VibrancyTests: XCTestCase {
         XCTAssertTrue(w.contentView === content)
     }
 
+    func testRoastGivesLeftDockGlassAndNonRoastRestoresIt() throws {
+        let (w, content, stripe) = window(); defer { w.close() }
+        let dock = ThemedView(frame: NSRect(x: 0, y: 0, width: 200, height: 300))
+        dock.usesWindowBackdrop = true
+        content.addSubview(dock)
+        let v = WindowVibrancy(window: w, content: content, translucent: [content, stripe], glass: [dock])
+        let roast = try XCTUnwrap(RoastStyle.for(BuiltInThemes.darkRoast))
+        v.apply(BuiltInThemes.darkRoast.style, opaqueBackground: .black, roast: roast)
+        XCTAssertEqual(try XCTUnwrap(dock.backdropGlassOpacity), 0.55, accuracy: 0.001)
+        v.apply(style("sidebar"), opaqueBackground: .black, roast: roast)
+        XCTAssertNil(dock.backdropGlassOpacity)
+        v.apply(BuiltInThemes.darkRoast.style, opaqueBackground: .black, roast: roast)
+        v.apply(style("none"), opaqueBackground: .black, roast: nil)
+        XCTAssertNil(dock.backdropGlassOpacity)
+    }
+
     func testMaterialOrNonRoastRemovesBackdrop() throws {
         let (w, content, stripe) = window(); defer { w.close() }
         let v = WindowVibrancy(window: w, content: content, translucent: [content, stripe])
