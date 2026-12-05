@@ -106,13 +106,29 @@ final class AgentsPanelWorkflowTests: XCTestCase {
             item.representedObject = direct.id
             XCTAssertTrue(panel.validateMenuItem(item), "\(action) on a direct session")
         }
-        // Even sent directly, the action leaves a workflow session alone.
-        let item = NSMenuItem(title: "Delete", action: NSSelectorFromString("menuDelete:"), keyEquivalent: "")
-        item.representedObject = step.id
+        // Even sent directly, the actions leave a workflow session alone.
+        let finish = NSMenuItem(title: "Finish…", action: NSSelectorFromString("menuFinish:"), keyEquivalent: "")
+        finish.representedObject = step.id
         var finished: [UUID] = []
         panel.onFinish = { finished.append($0) }
-        panel.perform(NSSelectorFromString("menuFinish:"), with: item)
+        panel.perform(NSSelectorFromString("menuFinish:"), with: finish)
         XCTAssertEqual(finished, [])
+
+        let delete = NSMenuItem(title: "Delete", action: NSSelectorFromString("menuDelete:"), keyEquivalent: "")
+        delete.representedObject = step.id
+        panel.perform(NSSelectorFromString("menuDelete:"), with: delete)
+        settle(panel)
+        XCTAssertNil(panel.window?.attachedSheet, "no confirmation is asked")
+        XCTAssertTrue(managers[0].sessions.contains { $0.id == step.id }, "the session is kept")
+
+        // A direct session still gets the confirmation.
+        delete.representedObject = direct.id
+        panel.perform(NSSelectorFromString("menuDelete:"), with: delete)
+        settle(panel)
+        let sheet = try XCTUnwrap(panel.window?.attachedSheet, "Delete asks first")
+        panel.window?.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        settle(panel)
+        XCTAssertTrue(managers[0].sessions.contains { $0.id == direct.id }, "cancelled")
     }
 
     func testWorkflowSessionsSectionTitle() throws {

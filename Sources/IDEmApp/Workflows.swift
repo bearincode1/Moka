@@ -122,7 +122,7 @@ extension ProjectWindowController {
         workflowGit = git
         workflowObserver = runner.addObserver { [weak self] _ in
             self?.updateWorkflowsStripe()
-            self?.agentsPanel?.refreshComposerLock()   // a run paused or resumed: its step sessions open or lock
+            self?.refreshWorkflowLocks()   // a run paused or resumed: its step sessions open or lock
         }
         if let manager = agentManager {
             workflowSessionObserver = manager.addObserver { [weak self] id in self?.workflowSessionChanged(id) }
@@ -211,16 +211,24 @@ extension ProjectWindowController {
     /// Finish and Delete are the panel's own rule (never for a workflow's session).
     func configureWorkflowSessions(_ panel: AgentsPanel) {
         panel.composerLock = { [weak self] id in
-            self?.workflowRunner.flatMap { Self.workflowComposerLock(session: id, runner: $0) }
+            guard let self, let runner = self.workflowRunner,
+                  self.agentManager?.sessions.first(where: { $0.id == id })?.origin == .workflow else { return nil }
+            return Self.workflowComposerLock(session: id, runner: runner)
         }
-        panel.onSendMessage = { [weak self] id in self?.workflowSessionMessaged(id) }
+        panel.onSendMessage = { [weak self] id in self?.workflowRunner?.markContinuedByUser(session: id) }
         panel.showsWorkflowSessions = workflowRunner != nil
     }
 
     /// The plugin came or went: the Agents tab lists the workflows' sessions or not, and re-reads their locks.
     private func updateWorkflowSessions() {
         agentsPanel?.showsWorkflowSessions = workflowRunner != nil
+        refreshWorkflowLocks()
+    }
+
+    /// Every place the user can message a session re-reads its lock: the conversations and an open review.
+    private func refreshWorkflowLocks() {
         agentsPanel?.refreshComposerLock()
+        agentReview?.refreshComposerLock()
     }
 
     /// A session of a run that is working (running, or waiting in a step's session) takes no messages unless a step's
@@ -234,13 +242,6 @@ extension ProjectWindowController {
         case .running, .needsUser(.sessionWaiting): return runner.isLiveSession(session) ? nil : workflowComposerLockMessage
         default: return nil
         }
-    }
-
-    /// The user messaged a session from the Agents tab, its composer unlocked: in an active run that is a live step's
-    /// session (steering it, nothing to mark); otherwise the runner marks a finished step "continued by you".
-    private func workflowSessionMessaged(_ id: UUID) {
-        guard let runner = workflowRunner, let (run, _) = runner.runAndKey(forSession: id) else { return }
-        runner.markContinuedByUser(run, session: id)
     }
 
     // MARK: Tool window

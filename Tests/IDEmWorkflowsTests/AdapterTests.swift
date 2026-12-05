@@ -224,6 +224,24 @@ final class AdapterTests: XCTestCase {
         let again = self.host(m)
         XCTAssertEqual(again.logicalSession(fix1), id)
         XCTAssertEqual(again.currentSession(id), fix2)
+
+        // Sessions deleted since are forgotten at the next launch; an alias whose step session still exists stays.
+        let goneFix = UUID(), goneStep = UUID(), goneCurrent = UUID()
+        var followUps = try XCTUnwrap(defaults.dictionary(forKey: SessionManagerWorkflowHost.followUpsKey) as? [String: String])
+        followUps[goneFix.uuidString] = id.uuidString
+        defaults.set(followUps, forKey: SessionManagerWorkflowHost.followUpsKey)
+        var aliases = try XCTUnwrap(defaults.dictionary(forKey: SessionManagerWorkflowHost.aliasesKey) as? [String: String])
+        aliases[goneStep.uuidString] = goneCurrent.uuidString
+        defaults.set(aliases, forKey: SessionManagerWorkflowHost.aliasesKey)
+        let pruned = self.host(m)
+        XCTAssertEqual(pruned.logicalSession(goneFix), goneFix)
+        XCTAssertEqual(pruned.currentSession(goneStep), goneStep)
+        XCTAssertEqual(pruned.logicalSession(fix1), id)
+        XCTAssertEqual(pruned.currentSession(id), fix2)
+        let storedFollowUps = defaults.dictionary(forKey: SessionManagerWorkflowHost.followUpsKey) as? [String: String]
+        XCTAssertEqual(storedFollowUps.map { Set($0.keys) }, [fix1.uuidString, fix2.uuidString])
+        let storedAliases = defaults.dictionary(forKey: SessionManagerWorkflowHost.aliasesKey) as? [String: String]
+        XCTAssertEqual(storedAliases, [id.uuidString: fix2.uuidString])
     }
 
     // MARK: Git

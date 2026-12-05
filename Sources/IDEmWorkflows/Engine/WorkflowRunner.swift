@@ -463,13 +463,14 @@ public final class WorkflowRunner {
         }
     }
 
-    /// The user talked to the session of a finished execution of run `id` (done, failed or skipped): its output stays
-    /// the run's, not the session's latest reply, and the execution is marked "continued by you" until it runs again.
-    /// A message to the session of an execution that has not finished (interrupted, cancelled, or one still running)
-    /// steers that step instead, as it does while the step runs: nothing is marked, and the step's reply is taken when
-    /// the run resumes (the walk reconciles the session's turn).
-    public func markContinuedByUser(_ id: UUID, session: UUID) {
-        guard let (runID, key) = runAndKey(forSession: session), runID == id,
+    /// The user talked to `session` (the Agents tab's composer or review feedback, whenever unlocked). When its
+    /// execution (`runAndKey`) has finished (done, failed or skipped), the output stays the run's, not the session's
+    /// latest reply, and the execution is marked "continued by you" until it runs again. A message to the session of
+    /// an execution that has not finished (interrupted, cancelled, or one still running) steers that step instead, as
+    /// it does while the step runs: nothing is marked, and the step's reply is taken when the run resumes (the walk
+    /// reconciles the session's turn). Sessions no execution has are ignored.
+    public func markContinuedByUser(session: UUID) {
+        guard let (id, key) = runAndKey(forSession: session),
               let e = run(id)?.executions[key], [.done, .failed, .skipped].contains(e.state), !e.continuedByUser
         else { return }
         update(id) { $0.executions[key]?.continuedByUser = true }

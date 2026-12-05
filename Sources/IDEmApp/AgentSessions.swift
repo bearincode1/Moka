@@ -354,6 +354,11 @@ extension ProjectWindowController {
             review = ReviewChangesView(manager: manager, sessionID: id, settings: settings)
             review.onEdit = { [weak self] path in self?.openAgentFile(path, line: 1) }
             review.onClose = { [weak self] in self?.displayConversation(true) }
+            // The feedback line messages the session like the composer: same lock, same "continued by you".
+            if let panel = agentsPanel {
+                review.composerLock = panel.composerLock
+                review.onSend = panel.onSendMessage
+            }
             let split = conversationReviewSplit
             split.isVertical = split.bounds.width >= 780
             var previousPosition: CGFloat = 0

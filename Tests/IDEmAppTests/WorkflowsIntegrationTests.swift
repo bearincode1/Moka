@@ -390,6 +390,24 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(s.runner.run(s.run)?.executions["b"]?.continuedByUser, false)
     }
 
+    func testReviewFeedbackFollowsTheLockAndMarksContinued() async throws {
+        let s = try stepSessions(.running)
+        s.panel.onReview?(s.a)
+        let review = try XCTUnwrap(s.controller.agentReview)
+        XCTAssertEqual(review.sessionID, s.a)
+        XCTAssertEqual(review.feedbackLockForTesting, ProjectWindowController.workflowComposerLockMessage)
+        await review.sendFeedback("validate the input")
+        XCTAssertEqual(s.runner.run(s.run)?.executions["a"]?.continuedByUser, false, "locked: nothing was sent")
+
+        s.runner.update(s.run) { $0.status = .completed }
+        XCTAssertNil(review.feedbackLockForTesting, "the lock follows the run live")
+        await review.sendFeedback("validate the input")
+        XCTAssertEqual(s.runner.run(s.run)?.executions["a"]?.continuedByUser, true)
+
+        s.runner.update(s.run) { $0.status = .running }
+        XCTAssertEqual(review.feedbackLockForTesting, ProjectWindowController.workflowComposerLockMessage)
+    }
+
     func testWorkflowSessionsListedWhileThePluginIsOn() throws {
         let s = try stepSessions(.completed)
         XCTAssertTrue(s.panel.showsWorkflowSessions)

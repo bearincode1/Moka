@@ -110,16 +110,16 @@ final class StepSessionTests: XCTestCase {
         let token = runner.addObserver { if $0 == id { notified += 1 } }
         defer { runner.removeObserver(token) }
 
-        runner.markContinuedByUser(id, session: done)
+        runner.markContinuedByUser(session: done)
         XCTAssertEqual(runner.run(id)?.executions["a"]?.continuedByUser, true)
         XCTAssertEqual(notified, 1)
-        runner.markContinuedByUser(id, session: done)
+        runner.markContinuedByUser(session: done)
         XCTAssertEqual(notified, 1, "already marked: nothing to save")
-        runner.markContinuedByUser(id, session: failed)
-        runner.markContinuedByUser(id, session: skipped)
+        runner.markContinuedByUser(session: failed)
+        runner.markContinuedByUser(session: skipped)
         XCTAssertEqual(runner.run(id)?.executions["b"]?.continuedByUser, true)
         XCTAssertEqual(runner.run(id)?.executions["c"]?.continuedByUser, true)
-        runner.markContinuedByUser(UUID(), session: done)   // another run's id
+        runner.markContinuedByUser(session: UUID())   // no execution has it
         XCTAssertEqual(notified, 3)
 
         // Saved with the run.
@@ -143,7 +143,7 @@ final class StepSessionTests: XCTestCase {
         var notified = 0
         let token = runner.addObserver { _ in notified += 1 }
         defer { runner.removeObserver(token) }
-        for s in [interrupted, cancelled, running] { runner.markContinuedByUser(id, session: s) }
+        for s in [interrupted, cancelled, running] { runner.markContinuedByUser(session: s) }
         XCTAssertEqual(notified, 0, "a message to an unfinished step steers it; the run takes its reply on resume")
         XCTAssertFalse(runner.run(id)?.executions.values.contains { $0.continuedByUser } ?? true)
 
@@ -155,7 +155,7 @@ final class StepSessionTests: XCTestCase {
     func testRetryClearsContinuedByUser() async throws {
         let s = UUID()
         let (runner, id) = try seeded(.failed("a failed"), [step("a")], [exec("a", .failed, s)])
-        runner.markContinuedByUser(id, session: s)
+        runner.markContinuedByUser(session: s)
         XCTAssertEqual(runner.run(id)?.executions["a"]?.continuedByUser, true)
         runner.retry(id, key: "a")
         XCTAssertEqual(runner.run(id)?.executions["a"]?.continuedByUser, false, "a re-run's output is the run's again")
@@ -167,7 +167,7 @@ final class StepSessionTests: XCTestCase {
         let s = UUID()
         // A step marked continued that the walk runs again (here: reset to pending as a re-run would leave it).
         let (runner, id) = try seeded(.paused(nil), [step("a")], [exec("a", .done, s)])
-        runner.markContinuedByUser(id, session: s)
+        runner.markContinuedByUser(session: s)
         runner.update(id) { $0.executions["a"]?.state = .pending }
         runner.resume(id)
         for _ in 0..<50 where host.starts.isEmpty { await settle() }

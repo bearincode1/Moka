@@ -41,6 +41,13 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
         followUps = Self.loadMap(defaults, Self.followUpsKey).reduce(into: [:]) { m, kv in
             if let k = UUID(uuidString: kv.key), let v = UUID(uuidString: kv.value) { m[k] = v }
         }
+        // Forget sessions deleted since: a follow-up that is gone, an alias whose step session and current follow-up
+        // are both gone. (An alias whose follow-up alone is gone stays: the step's session must not answer for it.)
+        let existing = Set(manager.sessions.map(\.id))
+        let followUpCount = followUps.count, aliasCount = aliases.count
+        followUps = followUps.filter { existing.contains($0.key) }
+        aliases = aliases.filter { existing.contains($0.key) || existing.contains($0.value) }
+        if followUps.count != followUpCount || aliases.count != aliasCount { saveAliases() }
         manager.addObserver { [weak self] id in
             MainActor.assumeIsolated { self?.forward(id) }
         }

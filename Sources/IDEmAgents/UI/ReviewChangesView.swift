@@ -17,6 +17,11 @@ import IDEmGitUI
     public var onClose: (() -> Void)?
     /// The review takes the whole workspace (true) or sits beside the conversation (false).
     public var onMaximizeChange: ((Bool) -> Void)?
+    /// Why the user cannot message the session now (the feedback line shows it instead of taking text), or nil. Re-read
+    /// on every session change and on `refreshComposerLock()`, as the conversation's composer does.
+    public var composerLock: (UUID) -> String? = { _ in nil } { didSet { refreshComposerLock() } }
+    /// The user sent feedback to the session.
+    public var onSend: ((UUID) -> Void)?
     public private(set) var isMaximized = false
     private var observer: SessionManager.ObserverToken?
     private var record: AgentSessionRecord? { manager.sessions.first { $0.id == sessionID } }
@@ -49,6 +54,8 @@ import IDEmGitUI
     private let diff: FileDiffView
     // Feedback
     private let feedback = NSTextField()
+    private var feedbackSend: FlatButton!
+    static let feedbackPlaceholder = "Ask the agent for a change (e.g. a.php:12 should validate input)…"
 
     public init(manager: SessionManager, sessionID: UUID, settings: AppSettings) {
         self.manager = manager; self.sessionID = sessionID; self.settings = settings
@@ -185,12 +192,13 @@ import IDEmGitUI
         split.setHoldingPriority(.init(250), forSubviewAt: 1)
 
         // Feedback for the agent.
-        feedback.placeholderString = "Ask the agent for a change (e.g. a.php:12 should validate input)…"
+        feedback.placeholderString = Self.feedbackPlaceholder
         feedback.isBordered = false; feedback.drawsBackground = false; feedback.focusRingType = .none
         feedback.font = .systemFont(ofSize: UI.Font.base)
         feedback.target = self; feedback.action = #selector(feedbackEntered)
         let box = FeedbackBox(field: feedback)
         let send = FlatButton(title: "Send", style: .secondary, size: .small, target: self, action: #selector(feedbackEntered))
+        feedbackSend = send
         let feedbackBar = ThemedView(); feedbackBar.fill = { $0.panel }; feedbackBar.topBorder = true
         for v in [box, send] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; feedbackBar.addSubview(v) }
         NSLayoutConstraint.activate([
@@ -213,7 +221,19 @@ import IDEmGitUI
 
     // MARK: Content
 
+    /// Re-reads the host's lock: while it holds, the feedback line takes no text and Send is off.
+    public func refreshComposerLock() {
+        guard feedbackSend != nil else { return }
+        let lock = composerLock(sessionID)
+        feedback.isEnabled = lock == nil
+        feedbackSend.isEnabled = lock == nil
+        feedback.placeholderString = lock ?? Self.feedbackPlaceholder
+    }
+
+    var feedbackLockForTesting: String? { feedback.isEnabled ? nil : feedback.placeholderString }
+
     public func reload() {
+        refreshComposerLock()
         let pending = manager.pendingFiles(sessionID)
         if let r = record, let stat = r.diffStat, stat.added + stat.removed > 0 {
             statLabel.attributedStringValue = SessionRowView.diffString(stat)
@@ -340,8 +360,10 @@ import IDEmGitUI
     }
 
     public func sendFeedback(_ text: String) async {
-        guard let prompt = Self.feedbackPrompt(text, files: files, preferred: selectedFile?.path) else { return }
+        guard composerLock(sessionID) == nil,
+              let prompt = Self.feedbackPrompt(text, files: files, preferred: selectedFile?.path) else { return }
         await manager.send(sessionID, prompt: prompt, attachments: [])
+        onSend?(sessionID)
     }
 
     public func edit(_ file: PendingReviewFile) {
@@ -362,6 +384,7 @@ import IDEmGitUI
     @objc private func editSelected() { if let f = clickedOrSelected { edit(f) } }
     @objc private func revertSelected() { if let f = clickedOrSelected { confirmRevert(f.change) } }
     @objc private func feedbackEntered() {
+        guard composerLock(sessionID) == nil else { return }
         let text = feedback.stringValue
         feedback.stringValue = ""
         Task { await sendFeedback(text) }
