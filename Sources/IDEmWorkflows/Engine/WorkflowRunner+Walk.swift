@@ -1,0 +1,256 @@
+import Foundation
+import IDEmAgents
+
+/// A step waiting for its session's turn to end. `begun` turns true once the session is seen active, so a status left
+/// over from before the prompt never ends the turn.
+struct TurnWaiter {
+    let ref: ExecutionRef
+    let nodeID: String
+    let token: UUID
+    var begun: Bool
+    let continuation: CheckedContinuation<String, Error>
+}
+
+/// A session turn that ended without a reply: the agent failed or the session is gone.
+private struct SessionFailure: Error {
+    let message: String
+}
+
+/// The tree walker. The walk is replayable: a node whose execution is already done or skipped is passed over without
+/// side effects, so a run continues by walking again from the root.
+extension WorkflowRunner {
+    /// Walks the run's root sequence; the run completes when it does.
+    func drive(_ id: UUID) async {
+        defer { walkers[id] = nil }
+        guard let recipe = run(id)?.recipe else { return }
+        do {
+            try await walk(recipe.steps, prefix: nil, run: id, loop: nil)
+            update(id, event: ("✓ Run completed", "ok")) { $0.status = .completed }
+        } catch is CancellationError {
+            // Superseded: whoever cancelled owns the run's state.
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            update(id, event: ("✗ Run failed · \(message)", "error")) { $0.status = .failed(message) }
+        }
+    }
+
+    /// Executes `nodes` in order. `prefix` is the enclosing execution key; `loop` the enclosing repeat's
+    /// (iteration, max).
+    func walk(_ nodes: [WorkflowNode], prefix: String?, run id: UUID, loop: (Int, Int)?) async throws {
+        for (i, node) in nodes.enumerated() {
+            try await execute(node, prefix: prefix, previousID: i > 0 ? nodes[i - 1].id : nil, run: id, loop: loop)
+        }
+    }
+
+    func execute(_ node: WorkflowNode, prefix: String?, previousID: String?, run id: UUID, loop: (Int, Int)?) async throws {
+        let key = prefix.map { "\($0)/\(node.id)" } ?? node.id
+        if let state = run(id)?.executions[key]?.state, state == .done || state == .skipped { return }
+        switch node {
+        case .step(let step):
+            try await runStep(step, key: key, previousID: previousID, run: id, loop: loop)
+        case .sequence(let seq):
+            updateExecution(id, key: key, nodeID: seq.id) { e in
+                e.state = .running
+                if e.startedAt == nil { e.startedAt = now() }
+                e.endedAt = nil
+            }
+            do {
+                try await walk(seq.steps, prefix: key, run: id, loop: loop)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                updateExecution(id, key: key, nodeID: seq.id) { $0.state = .failed; $0.endedAt = now() }
+                throw error
+            }
+            updateExecution(id, key: key, nodeID: seq.id) { $0.state = .done; $0.endedAt = now() }
+        case .parallel, .loop, .approval, .command, .review:
+            throw RunnerError.unsupportedNode(node.typeName)
+        }
+    }
+
+    // MARK: - Steps
+
+    /// Renders and composes the prompt, starts the step's session, awaits its turn, then records output, artifacts
+    /// and verdict.
+    func runStep(_ step: StepNode, key: String, previousID: String?, run id: UUID, loop: (Int, Int)?) async throws {
+        let ref = ExecutionRef(run: id, key: key)
+        let token = UUID()
+        launches[ref] = token
+        let fail = { (message: String) in self.failNode(ref, nodeID: step.id, message) }
+
+        guard let run = self.run(id) else { throw CancellationError() }
+        guard let role = roles(step.role) else { throw fail("Unknown role \(step.role)") }
+        guard let agent = run.agents[step.role] else { throw fail("No agent resolved for role \(step.role)") }
+        guard let worktree = run.worktree else { throw fail("The run has no worktree") }
+
+        let ctx = context(run, previousID: previousID, loop: loop)
+        let rendered: String
+        let artifacts: [(name: String, path: String)]
+        do {
+            rendered = try TemplateRenderer.render(step.prompt, ctx)
+            artifacts = try step.artifacts.sorted { $0.key < $1.key }.map { ($0.key, try TemplateRenderer.render($0.value, ctx)) }
+        } catch {
+            throw fail(Self.describe(error))
+        }
+        let prompt = StepText.compose(role: role, prompt: rendered, artifacts: artifacts, allowQuestions: step.allowQuestions)
+
+        do { try store.writePrompt(prompt, run: id, key: key) } catch {
+            log.error("Could not save prompt: \(error.localizedDescription)")
+        }
+        let label = [agent.profileID, agent.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        update(id, event: ("● \(step.id) started · \(label)", "info")) { r in
+            for a in artifacts { r.artifacts[a.name] = a.path }
+            var e = r.executions[key] ?? NodeExecution(key: key, nodeID: step.id)
+            e.state = .running
+            e.needs = nil
+            e.sessionID = nil
+            e.launchedAt = now()
+            e.startedAt = nil
+            e.endedAt = nil
+            e.verdict = nil
+            e.hasOutput = false
+            e.error = nil
+            r.executions[key] = e
+        }
+
+        let sid: UUID
+        do {
+            sid = try await sessions.startSession(
+                title: "\(run.title) · \(step.title ?? step.id)", prompt: prompt, agent: agent, worktree: worktree,
+                readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin)
+        } catch {
+            guard launches[ref] == token else { throw CancellationError() }
+            throw fail(error.localizedDescription)
+        }
+        guard launches[ref] == token else {
+            sessions.cancel(sid)
+            throw CancellationError()
+        }
+        updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = now() }
+
+        let reply: String
+        do {
+            reply = try await awaitTurn(sid, ref: ref, token: token, nodeID: step.id)
+        } catch let e as SessionFailure {
+            throw fail(e.message)
+        }
+
+        var hasOutput = false
+        if step.captureOutput {
+            do {
+                try store.writeOutput(reply, run: id, key: key)
+                hasOutput = true
+            } catch {
+                log.error("Could not save output: \(error.localizedDescription)")
+            }
+        }
+        let root = URL(fileURLWithPath: worktree)
+        if role.access == .readOnly, artifacts.count == 1, let a = artifacts.first {
+            let url = root.appendingPathComponent(a.path)
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(reply.utf8).write(to: url, options: .atomic)
+            } catch {
+                throw fail("Could not write \(a.name): \(error.localizedDescription)")
+            }
+        }
+        if let missing = artifacts.first(where: { !FileManager.default.fileExists(atPath: root.appendingPathComponent($0.path).path) }) {
+            throw fail("\(step.id) did not produce \(missing.name)")
+        }
+
+        let verdict = StepText.verdict(in: reply)
+        launches[ref] = nil
+        update(id, event: ("└ \(step.id) done · \(verdict?.rawValue ?? "no verdict")", "ok")) { r in
+            r.executions[key]?.state = .done
+            r.executions[key]?.endedAt = now()
+            r.executions[key]?.verdict = verdict
+            r.executions[key]?.hasOutput = hasOutput
+            r.latest[step.id] = key
+        }
+    }
+
+    /// Marks the execution failed and returns the error that fails the walk.
+    func failNode(_ ref: ExecutionRef, nodeID: String, _ message: String) -> RunnerError {
+        launches[ref] = nil
+        updateExecution(ref.run, key: ref.key, nodeID: nodeID, event: ("└ \(nodeID) failed · \(message)", "error")) { e in
+            e.state = .failed
+            e.needs = nil
+            e.error = message
+            e.endedAt = now()
+        }
+        return .nodeFailed(nodeID: nodeID, message: message)
+    }
+
+    /// Template values: the latest output and verdict of every node, the artifacts so far and the run's values.
+    func context(_ run: WorkflowRun, previousID: String?, loop: (Int, Int)?) -> TemplateContext {
+        var outputs: [String: String] = [:]
+        var verdicts: [String: Verdict] = [:]
+        for (nodeID, key) in run.latest {
+            outputs[nodeID] = store.output(run: run.id, key: key)
+            verdicts[nodeID] = run.executions[key]?.verdict
+        }
+        let values = ["dir": ".idem/specs/\(run.slug)", "slug": run.slug, "branch": run.branch ?? "",
+                      "baseCommit": run.baseCommit]
+        let inputs = run.recipe.inputs.compactMapValues(\.defaultValue).merging(run.inputs) { $1 }
+        return TemplateContext(inputs: inputs, outputs: outputs, verdicts: verdicts, artifacts: run.artifacts,
+                               run: values, loop: loop.map { (iteration: $0.0, max: $0.1) }, previousID: previousID)
+    }
+
+    private static func describe(_ error: Error) -> String {
+        switch error {
+        case TemplateError.unknown(let token): return "Unknown template value {{\(token)}}"
+        default: return error.localizedDescription
+        }
+    }
+
+    // MARK: - Turns
+
+    /// Waits for the session's turn to end and returns its last agent reply.
+    private func awaitTurn(_ sid: UUID, ref: ExecutionRef, token: UUID, nodeID: String) async throws -> String {
+        try await withCheckedThrowingContinuation { c in
+            waiters[sid] = TurnWaiter(ref: ref, nodeID: nodeID, token: token, begun: false, continuation: c)
+            sessionChanged(sid) // the session may have moved on while it started
+        }
+    }
+
+    private func endTurn(_ sid: UUID, _ result: Result<String, Error>) {
+        waiters.removeValue(forKey: sid)?.continuation.resume(with: result)
+    }
+
+    func sessionChanged(_ sid: UUID) {
+        guard let w = waiters[sid] else { return }
+        guard launches[w.ref] == w.token else { return endTurn(sid, .failure(CancellationError())) }
+        guard let status = sessions.status(sid) else {
+            return endTurn(sid, .failure(SessionFailure(message: "session was deleted")))
+        }
+        let id = w.ref.run
+        let state = run(id)?.executions[w.ref.key]?.state
+        switch status {
+        case .starting, .working:
+            waiters[sid]?.begun = true
+            guard state == .needsUser else { return }
+            update(id, event: ("\(w.nodeID) is working again", "info")) { r in
+                r.executions[w.ref.key]?.state = .running
+                r.executions[w.ref.key]?.needs = nil
+                if r.status == .needsUser(.sessionWaiting), !r.executions.values.contains(where: { $0.state == .needsUser }) {
+                    r.status = .running
+                }
+            }
+        case .needsApproval, .needsInput:
+            waiters[sid]?.begun = true
+            guard state != .needsUser else { return }
+            update(id, event: ("\(w.nodeID) is waiting for you", "warn")) { r in
+                r.executions[w.ref.key]?.state = .needsUser
+                r.executions[w.ref.key]?.needs = .sessionWaiting
+                r.status = .needsUser(.sessionWaiting)
+            }
+        case .failed:
+            guard w.begun else { return }
+            let error = sessions.lastError(sid)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            endTurn(sid, .failure(SessionFailure(message: error.isEmpty ? "The session failed" : error)))
+        case .idle, .doneUnreviewed, .done:
+            guard w.begun else { return }
+            endTurn(sid, .success(sessions.agentReplies(sid).last ?? ""))
+        }
+    }
+}

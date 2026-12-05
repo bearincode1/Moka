@@ -1,0 +1,220 @@
+import XCTest
+import IDEmAgents
+import IDEmCodeReview
+import IDEmTasks
+@testable import IDEmWorkflows
+
+// MARK: - Fakes
+
+@MainActor
+final class FakeSessionHost: WorkflowSessionHost {
+    struct Start {
+        let id: UUID
+        let title: String
+        let prompt: String
+        let agent: ResolvedAgent
+        let worktree: String
+        let readOnly: Bool
+    }
+
+    /// A real temporary folder; each workspace's worktree is a folder inside it.
+    let workspaceRoot: URL
+    var workspaces: [WorkflowWorkspaceInfo] = []
+    var starts: [Start] = []
+    var sends: [(id: UUID, prompt: String)] = []
+    var statuses: [UUID: SessionStatus] = [:]
+    var replies: [UUID: String] = [:]
+    /// Each session's error, as its transcript reports it.
+    var errors: [UUID: String] = [:]
+    var cancelled: [UUID] = []
+    var closed: [UUID] = []
+    var xalProfiles: Set<String> = []
+    /// Holds `startSession` until `releaseStart()`.
+    var holdStarts = false
+    var pendingStarts: [CheckedContinuation<Void, Never>] = []
+    /// Holds `send` until `releaseSend()`.
+    var holdSends = false
+    var pendingSends: [CheckedContinuation<Void, Never>] = []
+    private var callbacks: [(UUID) -> Void] = []
+
+    init(workspaceRoot: URL) { self.workspaceRoot = workspaceRoot }
+
+    func createWorkspace(title: String, baseCommit: String, taskOrigin: TaskOrigin?) async throws -> WorkflowWorkspaceInfo {
+        let dir = workspaceRoot.appendingPathComponent("ws\(workspaces.count + 1)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let info = WorkflowWorkspaceInfo(anchorSession: UUID(), worktree: dir.path, branch: "wf/\(StepText.slug(title))")
+        workspaces.append(info)
+        return info
+    }
+
+    func startSession(title: String, prompt: String, agent: ResolvedAgent, worktree: String, readOnly: Bool,
+                      taskOrigin: TaskOrigin?) async throws -> UUID {
+        let id = UUID()
+        starts.append(Start(id: id, title: title, prompt: prompt, agent: agent, worktree: worktree, readOnly: readOnly))
+        if holdStarts { await withCheckedContinuation { pendingStarts.append($0) } }
+        statuses[id] = .working
+        return id
+    }
+
+    func findSession(title: String, startedAfter: Date) -> UUID? { starts.last { $0.title == title }?.id }
+
+    func send(_ id: UUID, prompt: String) async {
+        sends.append((id, prompt))
+        if holdSends { await withCheckedContinuation { pendingSends.append($0) } }
+        statuses[id] = .working
+    }
+
+    func status(_ id: UUID) -> SessionStatus? { statuses[id] }
+    func agentReplies(_ id: UUID) -> [String] { replies[id].map { [$0] } ?? [] }
+    func lastError(_ id: UUID) -> String? { errors[id] }
+    func cancel(_ id: UUID) { cancelled.append(id); statuses[id] = .idle }
+    func close(_ id: UUID) { closed.append(id) }
+    func isXal(_ profileID: String) -> Bool { xalProfiles.contains(profileID) }
+    func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }
+
+    /// Ends the session's current turn with `reply`.
+    func complete(_ id: UUID, _ reply: String) {
+        replies[id] = reply
+        set(id, .idle)
+    }
+
+    func set(_ id: UUID, _ status: SessionStatus) {
+        statuses[id] = status
+        for c in callbacks { c(id) }
+    }
+
+    /// The session was deleted in Agents.
+    func delete(_ id: UUID) {
+        statuses[id] = nil
+        for c in callbacks { c(id) }
+    }
+
+    func releaseStart() { pendingStarts.removeFirst().resume() }
+    func releaseSend() { pendingSends.removeFirst().resume() }
+}
+
+@MainActor
+final class FakeGit: WorkflowGit {
+    var head = "base123"
+    var dirty = false
+    var writable: [String: Bool] = [:]
+    var setWritableCalls: [(path: String, writable: Bool)] = []
+    var changes: [WorkflowChangedFile] = []
+
+    func headCommit() async throws -> String { head }
+    func isDirty() async -> Bool { dirty }
+    func setWritable(_ path: String, _ writable: Bool) async throws {
+        setWritableCalls.append((path, writable))
+        self.writable[path] = writable
+    }
+    func changedFiles(base: String, worktree: String) async -> [WorkflowChangedFile] { changes }
+    func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String) { ("old", "new") }
+}
+
+@MainActor
+final class FakeReviewer: WorkflowReviewer {
+    struct Call: Equatable {
+        let key: String
+        let title: String
+        let base: String
+        let worktree: String
+        let agent: ResolvedAgent
+        let excludedPaths: [String]
+    }
+
+    var calls: [Call] = []
+    var results: [Result<[ReviewFinding], Error>] = []
+    var fallback: [ReviewFinding] = []
+    /// Progress lines each review reports before it finishes.
+    var progress: [String] = []
+    /// Holds each review until `releaseReview()`.
+    var holdReviews = false
+    var pendingReviews: [CheckedContinuation<Void, Never>] = []
+    var removedRuns: [UUID] = []
+
+    func releaseReview() { pendingReviews.removeFirst().resume() }
+
+    func removeReviews(runID: UUID) { removedRuns.append(runID) }
+
+    func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent,
+                excludedPaths: [String], onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
+        calls.append(Call(key: key, title: title, base: base, worktree: worktree, agent: agent, excludedPaths: excludedPaths))
+        for line in progress { onProgress(line) }
+        if holdReviews { await withCheckedContinuation { pendingReviews.append($0) } }
+        let findings = try (results.isEmpty ? .success(fallback) : results.removeFirst()).get()
+        return StoredReview(
+            key: key, provider: "workflow", number: 0, headSHA: "h", baseSHA: base, summary: ReviewSummary(), risk: 1,
+            riskRationale: "", findings: findings, coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
+            stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
+            run: ReviewRunMetadata(runID: "r", profileID: agent.profileID, profileName: "R", startedAt: Date(),
+                                   completedAt: Date(), batchCount: 1, contextMode: "x", inputCharacters: 1),
+            ciStatus: nil)
+    }
+}
+
+final class FakeCommands: WorkflowCommandRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _calls: [(command: String, cwd: String, timeoutSec: Int)] = []
+    private var _results: [CommandResult] = []
+
+    var calls: [(command: String, cwd: String, timeoutSec: Int)] { lock.withLock { _calls } }
+
+    /// Queues the results of the next commands; once empty, commands succeed with no output.
+    func enqueue(_ r: CommandResult) { lock.withLock { _results.append(r) } }
+
+    func run(_ command: String, cwd: String, timeoutSec: Int) async -> CommandResult {
+        lock.withLock {
+            _calls.append((command, cwd, timeoutSec))
+            return _results.isEmpty ? CommandResult(exitCode: 0, output: "", timedOut: false) : _results.removeFirst()
+        }
+    }
+}
+
+// MARK: - Helpers
+
+extension XCTestCase {
+    @MainActor
+    func makeRunner() -> (WorkflowRunner, FakeSessionHost, FakeGit, FakeReviewer, FakeCommands, WorkflowStore) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("wfrunner-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = WorkflowStore(directory: root.appendingPathComponent("store"))
+        let host = FakeSessionHost(workspaceRoot: root.appendingPathComponent("workspaces"))
+        let git = FakeGit()
+        let reviewer = FakeReviewer()
+        let commands = FakeCommands()
+        let roles = (try? BuiltInResources.roles()) ?? []
+        // Whole seconds, so runs survive the store's ISO 8601 dates unchanged.
+        let runner = WorkflowRunner(store: store, sessions: host, reviewer: reviewer, git: git, commands: commands,
+                                    roles: { id in roles.first { $0.id == id } },
+                                    now: { Date(timeIntervalSince1970: 1_700_000_000) })
+        return (runner, host, git, reviewer, commands, store)
+    }
+}
+
+/// Lets the runner's tasks run until they wait on something.
+@MainActor
+func settle() async {
+    for _ in 0..<20 { await Task.yield() }
+}
+
+func recipe(_ nodes: WorkflowNode...) -> WorkflowRecipe {
+    WorkflowRecipe(version: 1, name: "test", description: nil, inputs: [:], steps: nodes)
+}
+
+func step(_ id: String, role: String = "coder", prompt: String = "do it", artifacts: [String: String] = [:]) -> WorkflowNode {
+    .step(StepNode(id: id, role: role, prompt: prompt, artifacts: artifacts))
+}
+
+/// A launch with an agent for every role the recipe uses.
+func request(_ recipe: WorkflowRecipe, inputs: [String: String] = [:], title: String = "My run") -> LaunchRequest {
+    var agents: [String: ResolvedAgent] = [:]
+    for node in recipe.allNodes {
+        switch node {
+        case .step(let s): agents[s.role] = ResolvedAgent(profileID: "p", model: nil, warning: nil)
+        case .review(let r): agents[r.role] = ResolvedAgent(profileID: "p", model: nil, warning: nil)
+        default: break
+        }
+    }
+    let text = (try? RecipeCoding.encode(recipe)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    return LaunchRequest(recipe: recipe, recipeText: text, scope: .project, title: title, inputs: inputs, agents: agents)
+}

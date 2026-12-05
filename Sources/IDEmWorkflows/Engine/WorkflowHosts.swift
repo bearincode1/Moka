@@ -1,0 +1,76 @@
+import Foundation
+import IDEmAgents
+import IDEmCodeReview
+import IDEmTasks
+
+/// The run's worktree and branch, and the session that anchors them in Agents.
+public struct WorkflowWorkspaceInfo: Codable, Equatable, Sendable {
+    public var anchorSession: UUID
+    public var worktree: String
+    public var branch: String
+
+    public init(anchorSession: UUID, worktree: String, branch: String) {
+        self.anchorSession = anchorSession; self.worktree = worktree; self.branch = branch
+    }
+}
+
+/// Agent sessions, as the runner sees them.
+@MainActor
+public protocol WorkflowSessionHost: AnyObject {
+    func createWorkspace(title: String, baseCommit: String, taskOrigin: TaskOrigin?) async throws -> WorkflowWorkspaceInfo
+    func startSession(title: String, prompt: String, agent: ResolvedAgent, worktree: String, readOnly: Bool,
+                      taskOrigin: TaskOrigin?) async throws -> UUID
+    func findSession(title: String, startedAfter: Date) -> UUID?
+    func send(_ id: UUID, prompt: String) async
+    /// nil when the session no longer exists.
+    func status(_ id: UUID) -> SessionStatus?
+    /// The agent messages of the session's last turn.
+    func agentReplies(_ id: UUID) -> [String]
+    func lastError(_ id: UUID) -> String?
+    func cancel(_ id: UUID)
+    func close(_ id: UUID)
+    func isXal(_ profileID: String) -> Bool
+    /// Called with the session id whenever a session's status changes.
+    func onSessionChange(_ f: @escaping (UUID) -> Void)
+}
+
+public struct WorkflowChangedFile: Equatable, Sendable {
+    public var status: String
+    public var path: String
+    public var additions: Int
+    public var deletions: Int
+
+    public init(status: String, path: String, additions: Int, deletions: Int) {
+        self.status = status; self.path = path; self.additions = additions; self.deletions = deletions
+    }
+}
+
+@MainActor
+public protocol WorkflowGit: AnyObject {
+    func headCommit() async throws -> String
+    func isDirty() async -> Bool
+    func setWritable(_ path: String, _ writable: Bool) async throws
+    func changedFiles(base: String, worktree: String) async -> [WorkflowChangedFile]
+    func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String)
+}
+
+@MainActor
+public protocol WorkflowReviewer: AnyObject {
+    func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent, excludedPaths: [String],
+                onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview
+    func removeReviews(runID: UUID)
+}
+
+public struct CommandResult: Equatable, Sendable {
+    public var exitCode: Int32
+    public var output: String
+    public var timedOut: Bool
+
+    public init(exitCode: Int32, output: String, timedOut: Bool) {
+        self.exitCode = exitCode; self.output = output; self.timedOut = timedOut
+    }
+}
+
+public protocol WorkflowCommandRunner: Sendable {
+    func run(_ command: String, cwd: String, timeoutSec: Int) async -> CommandResult
+}
