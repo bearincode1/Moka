@@ -131,7 +131,7 @@ final class WorkflowsPanelTests: XCTestCase {
         // `+` creates project recipes: blank, or a copy of a built-in.
         let menu = panel.sidebar.newRecipeMenu()
         XCTAssertEqual(menu.items.map(\.title), ["Blank recipe", "From built-in"])
-        XCTAssertEqual(menu.items[1].submenu?.items.map(\.title), ["investigate"])
+        XCTAssertEqual(menu.items[1].submenu?.items.map(\.title), ["bugfix", "feature-pipeline", "goal", "investigate", "quick-fix"])
         panel.sidebar.onNewBlank?()
         panel.sidebar.onNewBlank?()
         let investigate = try XCTUnwrap(lib.recipes.first { $0.id == "builtIn/investigate" })

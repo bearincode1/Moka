@@ -1,0 +1,65 @@
+{
+  "description": "Root-cause a bug → approved bugfix spec → reproduce with a failing test and fix until review approves → verify",
+  "inputs": {
+    "bug": {
+      "kind": "prompt",
+      "required": true
+    },
+    "testCommand": {
+      "default": "",
+      "kind": "string"
+    }
+  },
+  "name": "bugfix",
+  "steps": [
+    {
+      "allowQuestions": true,
+      "artifacts": {
+        "bugfix": "{{run.dir}}/bugfix.md"
+      },
+      "id": "analyze",
+      "prompt": "Analyze this bug by reading the codebase. Do not fix it.\n\nBug:\n{{bug}}\n\nReply with a Markdown bugfix spec with exactly these sections:\n## Current behavior (what happens now and how to reproduce it)\n## Expected behavior (what should happen instead)\n## Unchanged behavior (what must keep working as it does today)\n## Root cause (where and why it goes wrong, with file:line references)\nState clearly what you could not determine.",
+      "role": "spec-writer",
+      "type": "step"
+    },
+    {
+      "artifacts": [
+        "bugfix"
+      ],
+      "id": "approve-bugfix",
+      "reviseStep": "analyze",
+      "type": "approval"
+    },
+    {
+      "id": "fix-loop",
+      "maxIterations": 3,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "continueSession": true,
+          "id": "fix",
+          "prompt": "Fix the bug described in {{artifacts.bugfix}}.\nFirst reproduce it with a failing test that fails for the reason under Root cause, then fix the code so the test passes. Keep everything under Unchanged behavior working.\nTest command (empty: use the project's usual one): {{testCommand}}\nReview findings to address (may be empty):\n{{fix-review.output}}",
+          "role": "coder",
+          "type": "step"
+        },
+        {
+          "id": "fix-review",
+          "role": "reviewer",
+          "type": "review"
+        }
+      ],
+      "stopCondition": {
+        "of": "fix-review",
+        "verdict": "approved"
+      },
+      "type": "repeat"
+    },
+    {
+      "id": "verify",
+      "prompt": "Verify the fix for {{artifacts.bugfix}}.\nTest command (empty: use the project's usual one): {{testCommand}}\nRun the tests. Check that a test reproduces the bug and now passes, and that everything under Unchanged behavior still works. Fix trivial failures.",
+      "role": "validator",
+      "type": "step"
+    }
+  ],
+  "version": 1
+}

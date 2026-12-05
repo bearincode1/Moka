@@ -1,0 +1,129 @@
+{
+  "description": "Requirements → design loop → approved spec → plan → code loop with parallel reviews → validate",
+  "inputs": {
+    "task": {
+      "kind": "prompt",
+      "required": true
+    }
+  },
+  "name": "feature-pipeline",
+  "steps": [
+    {
+      "allowQuestions": true,
+      "artifacts": {
+        "requirements": "{{run.dir}}/requirements.md"
+      },
+      "id": "requirements",
+      "prompt": "Write requirements for this task as user stories with acceptance criteria numbered AC-1, AC-2…\n\n{{task}}",
+      "role": "spec-writer",
+      "type": "step"
+    },
+    {
+      "id": "design-loop",
+      "maxIterations": 2,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "artifacts": {
+            "design": "{{run.dir}}/design.md"
+          },
+          "id": "design-draft",
+          "prompt": "Design the change for {{artifacts.requirements}}.\nReviewer feedback from the last pass (may be empty):\n{{design-review.output}}",
+          "role": "designer",
+          "type": "step"
+        },
+        {
+          "id": "design-review",
+          "prompt": "Review {{artifacts.design}} against {{artifacts.requirements}}.",
+          "role": "design-reviewer",
+          "type": "step"
+        }
+      ],
+      "stopCondition": {
+        "of": "design-review",
+        "verdict": "approved"
+      },
+      "type": "repeat"
+    },
+    {
+      "artifacts": [
+        "requirements",
+        "design"
+      ],
+      "id": "approve-spec",
+      "reviseStep": "design-draft",
+      "type": "approval"
+    },
+    {
+      "artifacts": {
+        "tasks": "{{run.dir}}/tasks.md"
+      },
+      "id": "plan",
+      "prompt": "Break {{artifacts.design}} into tasks, each linked to the AC ids it satisfies.",
+      "role": "planner",
+      "type": "step"
+    },
+    {
+      "id": "code-loop",
+      "maxIterations": 3,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "continueSession": true,
+          "id": "implement",
+          "prompt": "Implement {{artifacts.tasks}} following {{artifacts.design}}.\nFindings to address (may be empty):\n{{code-aggregate.output}}",
+          "role": "coder",
+          "type": "step"
+        },
+        {
+          "branches": [
+            {
+              "id": "review-correctness",
+              "role": "reviewer",
+              "type": "review"
+            },
+            {
+              "id": "review-tests",
+              "prompt": "Check the diff against {{run.baseCommit}} covers every AC in {{artifacts.requirements}} with tests.",
+              "role": "test-reviewer",
+              "type": "step"
+            }
+          ],
+          "id": "reviews",
+          "joinPolicy": "allSettled",
+          "type": "parallel"
+        },
+        {
+          "id": "code-aggregate",
+          "prompt": "Merge these reviews into one list of must-fix findings.\n{{review-correctness.output}}\n{{review-tests.output}}",
+          "role": "aggregator",
+          "type": "step"
+        }
+      ],
+      "stopCondition": {
+        "of": "code-aggregate",
+        "verdict": "approved"
+      },
+      "type": "repeat"
+    },
+    {
+      "id": "validate-gate",
+      "maxIterations": 2,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "id": "validate",
+          "prompt": "Run the tests. For each AC in {{artifacts.requirements}} report pass/fail with evidence. Fix trivial failures.",
+          "role": "validator",
+          "type": "step"
+        }
+      ],
+      "stopCondition": {
+        "of": "validate",
+        "verdict": "passed"
+      },
+      "type": "repeat"
+    }
+  ],
+  "version": 1
+}

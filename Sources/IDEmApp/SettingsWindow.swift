@@ -4,6 +4,7 @@ import IDEmCore
 import IDEmAgents
 import IDEmCodeReview
 import IDEmTasks
+import IDEmWorkflows
 
 @MainActor
 final class SettingsModel: ObservableObject {
@@ -56,6 +57,13 @@ final class SettingsModel: ObservableObject {
         return path
     }
 
+    // MARK: Workflows
+
+    /// Builds Settings › Workflows for the frontmost project; nil when no project window is open.
+    var workflowRolesProvider: () -> WorkflowRoleSettingsModel? = { nil }
+    @Published var workflowRoles: WorkflowRoleSettingsModel?
+    func refreshWorkflowRoles() { workflowRoles = workflowRolesProvider() }
+
     func binding(_ p: PluginID) -> Binding<Bool> {
         Binding(get: { self.settings.enabledPlugins.contains(p) },
                 set: { on in
@@ -64,14 +72,20 @@ final class SettingsModel: ObservableObject {
     }
 }
 
-private enum SettingsDestination: String, CaseIterable {
+enum SettingsDestination: String, CaseIterable {
     case appearance = "Appearance"
     case editor = "Editor"
     case plugins = "Plugins"
     case servers = "Language Servers"
     case agents = "Agents"
     case review = "Review"
+    case workflows = "Workflows"
     case tasks = "Tasks & Jira"
+
+    /// The categories listed: Workflows only while its plugin is enabled.
+    static func visible(_ settings: AppSettings) -> [SettingsDestination] {
+        allCases.filter { $0 != .workflows || settings.isEnabled(.workflows) }
+    }
 
     var symbol: String {
         switch self {
@@ -81,6 +95,7 @@ private enum SettingsDestination: String, CaseIterable {
         case .servers: "server.rack"
         case .agents: "person.2"
         case .review: "text.bubble"
+        case .workflows: "point.3.connected.trianglepath.dotted"
         case .tasks: "checklist"
         }
     }
@@ -95,7 +110,7 @@ struct SettingsView: View {
     var body: some View {
         let chrome = ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark)
         HStack(spacing: 0) {
-            List(SettingsDestination.allCases, id: \.self, selection: Binding<SettingsDestination?>(
+            List(SettingsDestination.visible(model.settings), id: \.self, selection: Binding<SettingsDestination?>(
                 get: { destination },
                 set: { if let item = $0 { destination = item } }
             )) { item in
@@ -125,6 +140,7 @@ struct SettingsView: View {
                     case .servers: serversTab
                     case .agents: AgentsSettingsView(model: model)
                     case .review: ReviewSettingsView(model: model)
+                    case .workflows: WorkflowsSettingsView(model: model)
                     case .tasks: TaskManagerSettingsView(model: model)
                     }
                 }
@@ -136,6 +152,9 @@ struct SettingsView: View {
         }
         .tint(Color(nsColor: chrome.accent))
         .onAppear { model.refreshInstalled() }
+        .onChange(of: model.settings.enabledPlugins) { _, _ in
+            if !SettingsDestination.visible(model.settings).contains(destination) { destination = .plugins }
+        }
     }
 
     private var editorTab: some View {
@@ -431,6 +450,155 @@ struct ReviewSettingsView: View {
     }
 }
 
+/// Settings › Workflows: which agent runs each workflow role in one project, as `ProjectSettings.workflowRoleAgents`
+/// (role id → profile and model). "Default" (no key) leaves the role to its role file or the default agent.
+@MainActor
+final class WorkflowRoleSettingsModel: ObservableObject {
+    struct ProfileOption: Equatable {
+        let id: String
+        let name: String
+    }
+
+    let projectName: String
+    let roles: [WorkflowRole]
+    private let profiles: [AgentProfile]
+    private let advertisedModels: (String) -> [String]
+    private let save: ([String: FlowStageChoice]) -> Void
+    @Published private(set) var choices: [String: FlowStageChoice]
+
+    init(projectName: String, roles: [WorkflowRole], profiles: [AgentProfile], choices: [String: FlowStageChoice],
+         advertisedModels: @escaping (String) -> [String], save: @escaping ([String: FlowStageChoice]) -> Void) {
+        self.projectName = projectName
+        self.roles = roles.sorted { $0.id < $1.id }
+        self.profiles = profiles
+        self.choices = choices
+        self.advertisedModels = advertisedModels
+        self.save = save
+    }
+
+    func label(_ role: WorkflowRole) -> String { "\(role.name) · \(role.access == .write ? "write" : "read-only")" }
+
+    /// The chosen profile id; "" for Default.
+    func profileID(_ role: String) -> String { choices[role]?.profileID ?? "" }
+
+    /// The chosen model; "" for the agent's default.
+    func model(_ role: String) -> String { choices[role]?.model ?? "" }
+
+    /// Default, the installed profiles, and the chosen profile when this machine does not have it (project settings
+    /// are shared through git; profiles are per machine).
+    func profileOptions(_ role: String) -> [ProfileOption] {
+        var options = [ProfileOption(id: "", name: "Default")] + profiles.map { ProfileOption(id: $0.id, name: $0.name) }
+        let chosen = profileID(role)
+        if !chosen.isEmpty, !profiles.contains(where: { $0.id == chosen }) {
+            options.append(ProfileOption(id: chosen, name: "\(chosen) (not installed)"))
+        }
+        return options
+    }
+
+    /// The models the chosen profile's agent advertised; none for Default.
+    func models(for role: String) -> [String] {
+        let profile = profileID(role)
+        return profile.isEmpty ? [] : advertisedModels(profile)
+    }
+
+    /// "" removes the role's key. A model belongs to its profile, so changing the profile clears it.
+    func setProfile(_ profileID: String, for role: String) {
+        var next = choices
+        if profileID.isEmpty {
+            next[role] = nil
+        } else if choices[role]?.profileID != profileID {
+            next[role] = FlowStageChoice(profileID: profileID)
+        }
+        commit(next)
+    }
+
+    /// Ignored for Default, which has no model; an empty model is the agent's default.
+    func setModel(_ model: String, for role: String) {
+        guard var choice = choices[role] else { return }
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        choice.model = trimmed.isEmpty ? nil : trimmed
+        var next = choices
+        next[role] = choice
+        commit(next)
+    }
+
+    private func commit(_ next: [String: FlowStageChoice]) {
+        guard next != choices else { return }
+        choices = next
+        save(next)
+    }
+}
+
+/// Settings › Workflows: a row per role of the frontmost project (name and access, profile popup, model combo).
+struct WorkflowsSettingsView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
+            if let roles = model.workflowRoles {
+                WorkflowRoleRows(roles: roles)
+            } else {
+                Section("Role agents") {
+                    Text("Open a project to choose which agent runs each workflow role.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { model.refreshWorkflowRoles() }
+    }
+}
+
+private struct WorkflowRoleRows: View {
+    @ObservedObject var roles: WorkflowRoleSettingsModel
+
+    var body: some View {
+        Section("Role agents · \(roles.projectName)") {
+            ForEach(roles.roles, id: \.id) { role in
+                LabeledContent {
+                    HStack(spacing: UI.Space.s) {
+                        Picker("Profile", selection: Binding(get: { roles.profileID(role.id) },
+                                                             set: { roles.setProfile($0, for: role.id) })) {
+                            ForEach(roles.profileOptions(role.id), id: \.id) { Text($0.name).tag($0.id) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 170)
+                        modelCombo(role.id)
+                    }
+                } label: {
+                    Text(roles.label(role))
+                }
+            }
+            Text("Saved in this project's .idem/project.json. A step's own profile or model wins over this table; Default uses the role file's agent, else the default agent. A profile this machine does not have is skipped at launch.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// A model field with a menu of the profile's advertised models; disabled for Default.
+    private func modelCombo(_ role: String) -> some View {
+        let isDefault = roles.profileID(role).isEmpty
+        let offered = roles.models(for: role)
+        return HStack(spacing: 2) {
+            TextField("Model", text: Binding(get: { roles.model(role) }, set: { roles.setModel($0, for: role) }),
+                      prompt: Text("Agent default"))
+                .labelsHidden()
+                .autocorrectionDisabled()
+            Menu {
+                Button("Agent default") { roles.setModel("", for: role) }
+                ForEach(offered, id: \.self) { m in Button(m) { roles.setModel(m, for: role) } }
+            } label: {
+                Image(systemName: "chevron.down")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(offered.isEmpty)
+        }
+        .frame(width: 200)
+        .disabled(isDefault)
+    }
+}
+
 @MainActor
 final class SettingsWindowController: NSWindowController {
     private let model = SettingsModel()
@@ -445,11 +613,20 @@ final class SettingsWindowController: NSWindowController {
         w.contentMinSize = NSSize(width: 720, height: 480)
         w.setContentSize(NSSize(width: 800, height: 560))
         w.center()
+        model.workflowRolesProvider = { ProjectWindowController.frontmost?.workflowRoleSettings() }
+        // Settings › Workflows follows the project window that was in front when Settings came forward.
+        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w,
+                                                             queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.refreshWorkflowRoles() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private var keyObserver: NSObjectProtocol?
+
     override func showWindow(_ sender: Any?) {
         model.refreshInstalled()
+        model.refreshWorkflowRoles()
         super.showWindow(sender)
     }
 }

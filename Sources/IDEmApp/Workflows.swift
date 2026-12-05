@@ -70,6 +70,30 @@ extension ProjectWindowController {
         updateWorkflowsStripe()
     }
 
+    // MARK: Role settings
+
+    /// The project window nearest the front (Settings › Workflows edits its project).
+    static var frontmost: ProjectWindowController? {
+        NSApp.orderedWindows.lazy.compactMap { $0.windowController as? ProjectWindowController }.first
+    }
+
+    /// Settings › Workflows for this project. The roles are the project's library roles (project and user roles
+    /// included) while the plugin runs here, else the built-in roles.
+    func workflowRoleSettings() -> WorkflowRoleSettingsModel {
+        let roles = workflowLibrary?.roles ?? ((try? BuiltInResources.roles()) ?? [])
+        return WorkflowRoleSettingsModel(
+            projectName: project.name, roles: roles, profiles: settings.effectiveAgentProfiles,
+            choices: projectSettings.workflowRoleAgents,
+            advertisedModels: { AgentModelCatalog.advertised(profileID: $0).map(\.value) },
+            save: { [weak self] in self?.saveWorkflowRoleAgents($0) })
+    }
+
+    private func saveWorkflowRoleAgents(_ choices: [String: FlowStageChoice]) {
+        guard projectSettings.workflowRoleAgents != choices else { return }
+        projectSettings.workflowRoleAgents = choices
+        try? AppEnvironment.shared.store.saveProjectSettings(projectSettings, root: project.rootPath)
+    }
+
     /// The app's default agent profile, or the first profile when that one is gone.
     static func workflowDefaultProfile(_ s: AppSettings) -> String {
         let profiles = s.effectiveAgentProfiles

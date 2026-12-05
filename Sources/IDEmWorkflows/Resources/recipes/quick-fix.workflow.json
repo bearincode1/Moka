@@ -1,0 +1,55 @@
+{
+  "description": "Short spec → approval → implement and review until approved (Flows as a recipe)",
+  "inputs": {
+    "task": {
+      "kind": "prompt",
+      "required": true
+    }
+  },
+  "name": "quick-fix",
+  "steps": [
+    {
+      "allowQuestions": true,
+      "artifacts": {
+        "spec": "{{run.dir}}/spec.md"
+      },
+      "id": "plan",
+      "prompt": "Plan this task. Investigate the codebase freely (read and search), but do not modify anything and do not use the network.\n\nTask:\n{{task}}\n\nReply with the spec in your message. Do not create or write files.\nReply with the spec only, as Markdown, about one screen long, with exactly these sections:\n## Goal (2-3 sentences)\n## Approach (one short paragraph)\n## Changes (one line per file or area)\n## Tests (a few lines)\n## Open questions (only if there are any)\nNo filler, no restating the task, no long lists. Include only what the coder needs.",
+      "role": "planner",
+      "type": "step"
+    },
+    {
+      "artifacts": [
+        "spec"
+      ],
+      "id": "approve-spec",
+      "reviseStep": "plan",
+      "type": "approval"
+    },
+    {
+      "id": "code-loop",
+      "maxIterations": 3,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "continueSession": true,
+          "id": "implement",
+          "prompt": "Implement this task exactly as the approved spec in {{artifacts.spec}} says.\n\nTask:\n{{task}}\n\nReview findings to address (may be empty):\n{{review.output}}\n\nRun the project's tests if there are any. Reply with a short summary of what changed and anything left undone.",
+          "role": "coder",
+          "type": "step"
+        },
+        {
+          "id": "review",
+          "role": "reviewer",
+          "type": "review"
+        }
+      ],
+      "stopCondition": {
+        "of": "review",
+        "verdict": "approved"
+      },
+      "type": "repeat"
+    }
+  ],
+  "version": 1
+}
