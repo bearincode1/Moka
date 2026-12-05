@@ -36,6 +36,8 @@ extension WorkflowRunner {
             update(id, event: ("✓ Run completed", "ok")) { $0.status = .completed }
         } catch is CancellationError {
             // Superseded: whoever cancelled owns the run's state.
+        } catch is WalkStop {
+            // A node left the run waiting for the user and saved it so; the user's answer starts a new walker.
         } catch {
             guard !Task.isCancelled else { return }
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -60,6 +62,10 @@ extension WorkflowRunner {
         }
     }
 
+    /// Errors that end the walk without failing the containers they pass through: the walker was cancelled, or a node
+    /// left the run waiting for the user.
+    static func endsWalk(_ error: Error) -> Bool { error is CancellationError || error is WalkStop }
+
     func execute(_ node: WorkflowNode, prefix: String?, previousID: String?, run id: UUID, loop: (Int, Int)?) async throws {
         let key = prefix.map { "\($0)/\(node.id)" } ?? node.id
         if let state = run(id)?.executions[key]?.state, state == .done || state == .skipped { return }
@@ -75,8 +81,8 @@ extension WorkflowRunner {
             }
             do {
                 try await walk(seq.steps, prefix: key, run: id, loop: loop)
-            } catch is CancellationError {
-                throw CancellationError()
+            } catch let error where Self.endsWalk(error) {
+                throw error
             } catch {
                 updateExecution(id, key: key, nodeID: seq.id) { $0.state = .failed; $0.endedAt = now() }
                 throw error
@@ -84,7 +90,9 @@ extension WorkflowRunner {
             updateExecution(id, key: key, nodeID: seq.id) { $0.state = .done; $0.endedAt = now() }
         case .loop(let node):
             try await executeRepeat(node, key: key, run: id)
-        case .parallel, .approval, .command, .review:
+        case .parallel(let node):
+            try await executeParallel(node, key: key, run: id, loop: loop)
+        case .approval, .command, .review:
             throw RunnerError.unsupportedNode(node.typeName)
         }
     }
@@ -298,6 +306,15 @@ extension WorkflowRunner {
         waiters.removeValue(forKey: sid)?.continuation.resume(with: result)
     }
 
+    /// A run waiting for sessions that no longer wait reads running again. (A repeat at its cap in a parallel branch
+    /// does not hold it: the parallel says the run waits once its other branches settle.)
+    static func endSessionWait(_ r: inout WorkflowRun) {
+        if r.status == .needsUser(.sessionWaiting),
+           !r.executions.values.contains(where: { $0.state == .needsUser && $0.needs == .sessionWaiting }) {
+            r.status = .running
+        }
+    }
+
     func sessionChanged(_ sid: UUID) {
         guard let w = waiters[sid] else { return }
         guard launches[w.ref] == w.token else { return endTurn(sid, .failure(CancellationError())) }
@@ -313,9 +330,7 @@ extension WorkflowRunner {
             update(id, event: ("\(w.nodeID) is working again", "info")) { r in
                 r.executions[w.ref.key]?.state = .running
                 r.executions[w.ref.key]?.needs = nil
-                if r.status == .needsUser(.sessionWaiting), !r.executions.values.contains(where: { $0.state == .needsUser }) {
-                    r.status = .running
-                }
+                Self.endSessionWait(&r)
             }
         case .needsApproval, .needsInput:
             waiters[sid]?.begun = true

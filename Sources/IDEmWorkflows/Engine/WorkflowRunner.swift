@@ -19,6 +19,13 @@ public enum RunnerError: Error, LocalizedError, Equatable {
     }
 }
 
+/// Ends a walker without failing anything: a node left the run waiting for the user (a repeat at its cap), its state
+/// already saved. Containers pass it through untouched, a parallel once its other branches settle; `drive` ends the
+/// walk without changing the run's status. The user's answer starts a new walker.
+enum WalkStop: Error {
+    case awaitingUser(NeedsUserReason)
+}
+
 /// Identifies an observer added with `WorkflowRunner.addObserver`.
 public final class ObserverToken {
     init() {}
@@ -208,7 +215,6 @@ public final class WorkflowRunner {
             r.executions[key]?.needs = nil
             r.status = .running
         }
-        cancelWalker(id) // one that has not unwound from the cap yet
         startWalker(id)
     }
 
@@ -221,13 +227,14 @@ public final class WorkflowRunner {
             r.executions[key]?.continuedByUser = true
             r.status = .running
         }
-        cancelWalker(id)
         startWalker(id)
     }
 
-    /// The execution, when it is a repeat waiting at its cap.
+    /// The execution, when it is a repeat waiting at its cap and the run's walker has ended. In a parallel branch the
+    /// walker lives on while sibling branches run (the run reads running); the choice is taken once they settle.
     private func atCap(_ id: UUID, key: String) -> NodeExecution? {
-        guard let e = run(id)?.executions[key], e.state == .needsUser, e.needs == .loopCap else { return nil }
+        guard walkers[id] == nil, let e = run(id)?.executions[key], e.state == .needsUser, e.needs == .loopCap
+        else { return nil }
         return e
     }
 
@@ -308,8 +315,10 @@ public final class WorkflowRunner {
         }
     }
 
-    private static func settleBusyExecutions(_ r: inout WorkflowRun, as state: NodeState, at t: Date) {
-        for (key, e) in r.executions where busy.contains(e.state) {
+    /// Settles the busy executions whose key matches `filter` (all of them by default) as `state`.
+    static func settleBusyExecutions(_ r: inout WorkflowRun, as state: NodeState, at t: Date,
+                                     where filter: (String) -> Bool = { _ in true }) {
+        for (key, e) in r.executions where busy.contains(e.state) && filter(key) {
             r.executions[key]?.state = state
             // A repeat at its cap stays there: the next walk returns to the cap instead of running another pass.
             if e.needs != .loopCap { r.executions[key]?.needs = nil }
