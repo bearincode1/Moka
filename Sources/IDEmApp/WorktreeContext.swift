@@ -88,7 +88,7 @@ final class WorktreeContext {
             guard let en = fm.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: [.isRegularFileKey],
                                          options: [], errorHandler: nil) else { return [] }
             let prefix = root.count + 1
-            for case let url as URL in en {
+            while let url = en.nextObject() as? URL {
                 let p = url.path
                 let name = url.lastPathComponent
                 let rel = p.count > prefix ? String(p.dropFirst(prefix)) : name

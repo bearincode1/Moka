@@ -1001,7 +1001,7 @@ import IDEmReview
         runningTasks[key] = Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await engine.run(number: sel.number, summary: sel) { progress in
+                let result = try await engine.run(number: sel.number, summary: sel) { [self] progress in
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         self.runningProgress[key] = progress.displayMessage

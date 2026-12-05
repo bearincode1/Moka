@@ -70,7 +70,7 @@ extension ProjectWindowController {
     /// Lists composer scripts, npm scripts, artisan / bin/console commands and lets you run one.
     @objc func runAnything(_ sender: Any?) {
         let root = current.path
-        Task {
+        Task { [self] in
             var items: [PaletteItem] = []
             func add(_ title: String, _ sub: String, _ cmd: String, icon: String = "play.fill") {
                 items.append(PaletteItem(title: title, subtitle: sub, icon: icon) { [weak self] in self?.runInTerminal(cmd, label: title) })
@@ -289,7 +289,7 @@ extension ProjectWindowController {
         let range = TextRange(start: text.position(ofUTF16Offset: sel.location), end: text.position(ofUTF16Offset: NSMaxRange(sel)))
         let line = range.start.line
         let diags = doc.diagnostics.filter { $0.range.start.line <= line && $0.range.end.line >= line }
-        Task {
+        Task { [self] in
             guard let client = await ctx.lsp.client(for: doc.language) else {
                 statusBar.progress.stringValue = "Context actions need a language server (Settings › Plugins)"
                 NSSound.beep(); return
@@ -329,7 +329,7 @@ extension ProjectWindowController {
         let ctx = current!
         let text = doc.text
         let end = text.position(ofUTF16Offset: (text as NSString).length)
-        Task {
+        Task { [self] in
             guard let client = await ctx.lsp.client(for: doc.language) else { NSSound.beep(); return }
             if !doc.lspOpened { await lspOpen(doc, in: ctx) } else { await client.didChange(path: doc.path, text: text) }
             await client.setApplyEditHandler { edits in Task { @MainActor [weak self] in self?.applyWorkspaceEdit(edits, in: ctx) } }

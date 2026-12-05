@@ -32,7 +32,7 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
 
     /// The model asked for, else the one Xal reported when its last run started.
     var model: String? {
-        get async { lock.lock(); defer { lock.unlock() }; return requestedModel ?? reportedModel }
+        get async { lock.withLock { requestedModel ?? reportedModel } }
     }
 
     init(profile: AgentProfile, cwd: String, model: String?, timeout: TimeInterval,
@@ -49,7 +49,7 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
         if let requestedModel, !requestedModel.isEmpty { args += ["--model", requestedModel] }
         args.append(prompt)
         let runner = XalRunner(command: profile.command, arguments: args, cwd: cwd)
-        lock.lock(); current = runner; lock.unlock()
+        lock.withLock { current = runner }
         let replies = TextBuffer(), failure = TextBuffer(), streamed = TextBuffer()
         let progress = onProgress
         let status = try await withThrowingTimeout(timeout, onTimeout: { runner.cancel() }) {
@@ -66,7 +66,7 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
                 }
             } onCancel: { runner.cancel() }
         }
-        lock.lock(); current = nil; lock.unlock()
+        lock.withLock { current = nil }
         if !failure.text.isEmpty { throw ReviewAgentError.emptyResponse(failure.text) }
         var text = replies.text
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = streamed.text }

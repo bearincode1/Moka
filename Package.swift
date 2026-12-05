@@ -36,7 +36,7 @@ let package = Package(
         .testTarget(name: "IDEmSyntaxTests", dependencies: ["IDEmSyntax", "IDEmEditor", "IDEmCore"]),
         .testTarget(name: "IDEmIndexTests", dependencies: ["IDEmIndex"]),
         .testTarget(name: "IDEmGitTests", dependencies: ["IDEmGit"]),
-        .testTarget(name: "IDEmLSPTests", dependencies: ["IDEmLSP"]),
+        .testTarget(name: "IDEmLSPTests", dependencies: ["IDEmLSP"], resources: [.copy("Fixtures")]),
         .testTarget(name: "IDEmAppTests", dependencies: ["IDEmApp"]),
         .testTarget(name: "IDEmReviewTests", dependencies: ["IDEmReview"]),
         .testTarget(name: "IDEmDebugTests", dependencies: ["IDEmDebug"]),

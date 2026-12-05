@@ -155,7 +155,7 @@ extension ProjectWindowController {
 
 // MARK: - CodeEditorDelegate
 
-extension ProjectWindowController: CodeEditorDelegate {
+extension ProjectWindowController: @MainActor CodeEditorDelegate {
     func document(for editor: CodeEditorView) -> (Document, WorktreeContext)? {
         for ctx in contexts.values {
             if let d = ctx.documents.first(where: { $0.editor === editor || $0.clone === editor }) { return (d, ctx) }
@@ -489,7 +489,7 @@ extension ProjectWindowController {
     @objc func fileStructure(_ sender: Any?) {
         guard let doc = current.activeDocument else { return }
         let ctx = current!
-        Task {
+        Task { [self] in
             var syms: [SymbolInfo] = []
             if let client = await ctx.lsp.client(for: doc.language) {
                 if !doc.lspOpened { await self.lspOpen(doc, in: ctx) }

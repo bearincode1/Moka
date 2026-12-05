@@ -372,10 +372,9 @@ extension ProjectWindowController {
             pipe.fileHandleForReading.readabilityHandler = nil
             let data = FileManager.default.contents(atPath: cmd.junitPath) ?? Data()
             try? FileManager.default.removeItem(atPath: cmd.junitPath)
-            let roots = JUnitParser.parse(data)
             let code = proc.terminationStatus
             DispatchQueue.main.async {
-                panel.finish(roots: roots, exitCode: code, elapsed: Date().timeIntervalSince(started))
+                panel.finish(roots: JUnitParser.parse(data), exitCode: code, elapsed: Date().timeIntervalSince(started))
                 self.testProcess = nil
             }
         }

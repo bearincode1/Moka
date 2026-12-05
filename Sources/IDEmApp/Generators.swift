@@ -47,7 +47,7 @@ extension ProjectWindowController {
             a.runModal(); return
         }
         statusBar.progress.stringValue = "Loading generators…"
-        Task {
+        Task { [self] in
             let r = try? await Shell.run("php", console + ["list", "--format=json"], cwd: root)
             statusBar.progress.stringValue = ""
             let cmds = Generators.makeCommands(fromListJSON: r?.stdout ?? "")

@@ -14,7 +14,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/IDEm" "$APP/Contents/MacOS/IDEm"
 # SwiftPM resource bundles (if any dependency ships resources)
-for b in "$BIN"/*.bundle(N); do cp -R "$b" "$APP/Contents/Resources/"; done
+for b in "$BIN"/*.bundle; do [ -d "$b" ] || continue; cp -R "$b" "$APP/Contents/Resources/"; done
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 [[ -d Resources/Fonts ]] && cp -R Resources/Fonts "$APP/Contents/Resources/"
 [[ -d Resources/Web ]] && cp -R Resources/Web "$APP/Contents/Resources/"

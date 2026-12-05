@@ -174,7 +174,7 @@ final class AutomationHarness {
         case "left":
             if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first, let t = StatusBar.Tool(rawValue: arg) { c.showTool(t) }
         case "settings":
-            NSApp.sendAction(Selector(("showSettings:")), to: nil, from: nil)
+            NSApp.sendAction(#selector(AppDelegate.showSettings(_:)), to: nil, from: nil)
         case "tool":
             if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first {
                 c.setBottomTool(StatusBar.Tool(rawValue: arg))

@@ -406,7 +406,6 @@ public struct Finisher {
         if canonicalPath(rec.worktreePath) == canonicalPath(mainWorktree) || manager.isInPlace(rec) {
             throw fail("This session works directly in the project; there is nothing to merge.")
         }
-        let session = GitOperations(root: rec.worktreePath)
         if !(try await pendingPaths(rec)).isEmpty { throw fail("Commit the pending changes before merging.") }
         let tip = try await branchTip(rec)
         try await assertPublishable(rec, scope: .local, tip: tip, confirmed: confirmed)

@@ -92,7 +92,7 @@ extension ProjectWindowController {
 
     @objc func newWorktree(_ sender: Any?) {
         guard let repo = repository else { return }
-        Task {
+        Task { [self] in
             let local = (try? await repo.localBranches()) ?? []
             let remote = (try? await repo.remoteBranches()) ?? []
             let currentBranch = await repo.currentBranch(in: current.path) ?? "HEAD"

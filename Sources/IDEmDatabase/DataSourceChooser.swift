@@ -54,7 +54,10 @@ final class DataSourceChooserView: ThemedView, NSTableViewDataSource, NSTableVie
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.initialFirstResponder = search.field
-        DispatchQueue.main.async { [weak self] in self.map { $0.window?.makeFirstResponder($0.search.field) } }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            window?.makeFirstResponder(search.field)
+        }
     }
 
     /// Test hooks.

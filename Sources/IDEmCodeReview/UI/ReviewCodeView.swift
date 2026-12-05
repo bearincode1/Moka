@@ -50,16 +50,18 @@ import IDEmGit
         for clip in clips {
             observers.append(NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
-                    guard let self, self.mode == .sideBySide, !self.syncing else { return }
-                    self.syncing = true
-                    let y = clip.bounds.origin.y
-                    for other in clips where other !== clip {
-                        var origin = other.bounds.origin
-                        origin.y = y
-                        other.scroll(to: origin)
-                        other.enclosingScrollView?.reflectScrolledClipView(other)
+                    MainActor.assumeIsolated {
+                        guard let self, self.mode == .sideBySide, !self.syncing else { return }
+                        self.syncing = true
+                        let y = clip.bounds.origin.y
+                        for other in clips where other !== clip {
+                            var origin = other.bounds.origin
+                            origin.y = y
+                            other.scroll(to: origin)
+                            other.enclosingScrollView?.reflectScrolledClipView(other)
+                        }
+                        self.syncing = false
                     }
-                    self.syncing = false
                 })
         }
     }

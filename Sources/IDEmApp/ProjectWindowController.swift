@@ -1447,7 +1447,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
 // MARK: - Menu actions
 
-extension ProjectWindowController: ProjectActions {
+extension ProjectWindowController: @MainActor ProjectActions {
     @objc func newFile(_ sender: Any?) {
         let base = current.activeDocument.map { ($0.path as NSString).deletingLastPathComponent } ?? current.path
         let a = NSAlert()
