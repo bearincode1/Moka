@@ -257,6 +257,7 @@ extension ProjectWindowController {
         panel.onDeleteWorktree = { [weak self] anchor in self?.deleteWorkflowWorktree(anchor: anchor) }
         panel.onLaunch = { [weak self] entry in self?.presentWorkflowLaunch(entry) }
         panel.onOpenJSON = { [weak self] url in self?.openFile(url.path) }
+        panel.agents = workflowInspectorAgents(library: library)
         panel.makeSessionView = { [weak self] id in
             guard let manager = self?.agentManager else { return nil }
             return SessionTranscriptPane(manager: manager, sessionID: id)
@@ -264,6 +265,23 @@ extension ProjectWindowController {
         workflowsPanel = panel
         applyIslands()   // the panel is styled as it is created, not on the next theme change
         return panel
+    }
+
+    /// The recipe editor's agents: the installed profiles, a profile's advertised models, and the agent a role runs with
+    /// here, resolved as a launch does (this project's role settings, the role file, the default profile), read live.
+    private func workflowInspectorAgents(library: WorkflowLibrary) -> InspectorAgents {
+        InspectorAgents(
+            profiles: { [weak self] in self?.settings.effectiveAgentProfiles ?? [] },
+            advertisedModels: { [weak self] id in self?.agentManager?.advertisedModels(profileID: id).map(\.value) ?? [] },
+            roleAgent: { [weak self, weak library] id in
+                guard let self, let role = library?.role(id) else { return nil }
+                let profiles = self.settings.effectiveAgentProfiles
+                return RoleResolver.resolve(role: role, stepProfile: nil, stepModel: nil,
+                                            projectSetting: self.projectSettings.workflowRoleAgents[id],
+                                            defaultProfile: Self.workflowDefaultProfile(self.settings),
+                                            profileExists: { p in profiles.contains { $0.id == p } },
+                                            profileName: { p in profiles.first { $0.id == p }?.name ?? p })
+            })
     }
 
     /// ▶ on a recipe: the launch sheet, planned with this project's role settings; Start launches the run and selects it.

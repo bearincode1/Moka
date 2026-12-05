@@ -135,6 +135,13 @@ public enum RecipeValidator {
         return refs
     }
 
+    /// The steps that run strictly before `nodeID` (not its ancestors, not in another branch of a parallel around it),
+    /// in recipe order: the steps whose artifacts an approval there may list, and the steps it may send back.
+    public static func stepsBefore(_ nodeID: String, in r: WorkflowRecipe) -> [StepNode] {
+        let tree = Tree(r)
+        return tree.firstIndex[nodeID].map(tree.stepsStrictlyBefore) ?? []
+    }
+
     // MARK: - Checks
 
     private enum Allowed { case all, pathOnly }
@@ -191,10 +198,7 @@ public enum RecipeValidator {
 
     private static func checkApproval(_ a: ApprovalNode, at e: Tree.Entry, _ tree: Tree,
                                       _ error: (String?, String) -> Void) {
-        var declared: Set<String> = []
-        for other in tree.entries where tree.isStrictlyEarlier(other.index, than: e.index) {
-            if case .step(let s) = other.node { declared.formUnion(s.artifacts.keys) }
-        }
+        let declared = Set(tree.stepsStrictlyBefore(e.index).flatMap(\.artifacts.keys))
         for name in a.artifacts where !declared.contains(name) {
             error(a.id, "Approval \"\(a.id)\" lists artifact \"\(name)\", which is not declared by an earlier step.")
         }
@@ -278,6 +282,13 @@ public enum RecipeValidator {
         /// Strictly earlier in run order; loop-body "later" nodes do not count.
         func isStrictlyEarlier(_ target: Int, than from: Int) -> Bool {
             target < from && !isAncestor(target, of: from) && !inDifferentBranches(target, from)
+        }
+
+        func stepsStrictlyBefore(_ i: Int) -> [StepNode] {
+            entries.compactMap { e in
+                guard isStrictlyEarlier(e.index, than: i), case .step(let s) = e.node else { return nil }
+                return s
+            }
         }
 
         func previousOutputIsMeaningful(_ i: Int) -> Bool {

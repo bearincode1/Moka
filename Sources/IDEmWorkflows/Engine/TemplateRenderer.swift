@@ -49,6 +49,21 @@ public enum TemplateRenderer {
         return result
     }
 
+    /// The `{{…}}` text of a reference, as a prompt spells it (`{{a.output}}`, `{{artifacts.plan}}`, `{{task}}`).
+    public static func template(_ ref: TemplateRef) -> String {
+        let token: String
+        switch ref {
+        case .input(let name): token = name
+        case .previousOutput: token = "previous.output"
+        case .output(let id): token = "\(id).output"
+        case .verdict(let id): token = "\(id).verdict"
+        case .artifact(let key): token = "artifacts.\(key)"
+        case .run(let key): token = "run.\(key)"
+        case .loop(let key): token = "loop.\(key)"
+        }
+        return "{{\(token)}}"
+    }
+
     /// Rewrites the node id inside every `{{id.output}}`, `{{id.verdict}}` and `{{steps.id.output}}`
     /// reference whose id is a key of `map`. Everything else, including text outside `{{…}}`, is left as is.
     static func renamingNodes(in text: String, _ map: [String: String]) -> String {

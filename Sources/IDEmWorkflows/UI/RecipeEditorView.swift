@@ -3,9 +3,10 @@ import IDEmCodeReview
 import IDEmCore
 
 /// A recipe in the outline editor: the header (name, scope, Run…, Open JSON), the edit toolbar, the outline in edit mode
-/// beside the inspector of the selected node, and the issues footer. Built-in recipes are read-only, with "Duplicate to
-/// project" instead of the edit tools; project and user recipes are edited in place. Every edit is a `RecipeEditing`
-/// operation on the recipe in memory, re-validated at once and saved to the recipe's file 300 ms after the last edit.
+/// beside the inspector of the selected node (or of the recipe), and the issues footer. Built-in recipes are read-only,
+/// with "Duplicate to project" instead of the edit tools; project and user recipes are edited in place. Every edit (the
+/// inspector's included) is a `RecipeEditing` operation on the recipe in memory, re-validated at once and saved to the
+/// recipe's file 300 ms after the last edit.
 /// A change to the file by anyone else reloads the editor; with edits not saved yet, the user chooses which to keep.
 @MainActor final class RecipeEditorView: ThemedView {
     enum ConflictChoice { case keepMine, useFile }
@@ -16,11 +17,14 @@ import IDEmCore
     var onOpenJSON: ((URL) -> Void)?
     /// "Duplicate to project" wrote a copy: its entry id (`project/<name>`).
     var onDuplicated: ((String) -> Void)?
+    /// The recipe's file was renamed (its name changed in the inspector): the new entry id.
+    var onRenamed: ((String) -> Void)?
     /// Asks which version to keep when the file changed on disk while edits were not saved yet. Tests replace it.
     var resolveConflict: (@escaping (ConflictChoice) -> Void) -> Void = { _ in }
 
     let entry: RecipeEntry
     let outline: RecipeOutlineView
+    let inspector = NodeInspector()
     private(set) var recipe: WorkflowRecipe
     /// Edits not written to the file yet (a save is pending, or waits for the user's choice).
     private(set) var hasUnsavedEdits = false
@@ -28,6 +32,7 @@ import IDEmCore
 
     private let library: WorkflowLibrary
     private let roles: () -> [WorkflowRole]
+    private let agents: InspectorAgents
     /// False while the recipe never parsed: there is no tree to edit.
     private var loaded: Bool
     private var issues: [ValidationIssue] = []
@@ -47,9 +52,6 @@ import IDEmCore
                                          font: RV.sans(UI.Font.body), color: RV.secondary)
     private var buttons: [Tool: FlatButton] = [:]
     private let split = ThemedSplitView()
-    private let inspector = ThemedView()
-    private let inspectorTitle = lineLabel(font: RV.sans(UI.Font.body, .semibold), color: RV.text)
-    private let inspectorBody = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
     private let footer = IssuesFooter()
 
     private enum Tool: String, CaseIterable {
@@ -76,10 +78,12 @@ import IDEmCore
         }
     }
 
-    init(entry: RecipeEntry, library: WorkflowLibrary, roles: @escaping () -> [WorkflowRole]) {
+    init(entry: RecipeEntry, library: WorkflowLibrary, roles: @escaping () -> [WorkflowRole],
+         agents: InspectorAgents = InspectorAgents()) {
         self.entry = entry
         self.library = library
         self.roles = roles
+        self.agents = agents
         recipe = entry.recipe ?? WorkflowRecipe(version: 1, name: entry.name, description: nil, inputs: [:], steps: [])
         loaded = entry.recipe != nil
         parseError = entry.error
@@ -92,10 +96,11 @@ import IDEmCore
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// A pending save is written before the editor leaves the window (another selection, the panel going away), and
-    /// its undo actions go: nothing is left to undo them.
+    /// A pending save is written before the editor leaves the window (another selection, the panel going away), typing
+    /// in the prompt not committed yet included, and its undo actions go: nothing is left to undo them.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil, window != nil {
+            inspector.commitPending()
             flushPendingSave()
             undoManager?.removeAllActions(withTarget: self)
         }
@@ -327,6 +332,39 @@ import IDEmCore
         }
     }
 
+    /// The id field: renames the node and every reference to it; why not when refused (the recipe is unchanged).
+    private func renameNode(_ id: String, to new: String) -> String? {
+        guard canEdit else { return nil }
+        var next = recipe
+        do {
+            try RecipeEditing.rename(id, to: new, in: &next)
+        } catch RecipeEditError.invalidID(_, let message) {
+            return message
+        } catch RecipeEditError.duplicateID(let taken) {
+            return "Node id \"\(taken)\" is already used."
+        } catch {
+            return error.localizedDescription
+        }
+        if next != recipe { commit(next, select: new, actionName: "Rename") }
+        return nil
+    }
+
+    /// The recipe's name: its file is renamed to match, after the edits not saved yet are written; the panel then
+    /// shows the renamed recipe (a new editor). Why not when refused.
+    private func renameRecipe(to name: String) -> String? {
+        guard canEdit, name != entry.name else { return nil }
+        flushPendingSave()
+        guard !hasUnsavedEdits, !resolving, saveError == nil else { return "Save the recipe before renaming it." }
+        do {
+            let renamed = try library.rename(entry, to: name)
+            // Not while the inspector is still ending its edit: the panel replaces this editor.
+            DispatchQueue.main.async { [weak self] in self?.onRenamed?(renamed.id) }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     private func siblings(in parent: String?) -> [WorkflowNode] {
         parent.flatMap { recipe.node($0)?.children } ?? recipe.steps
     }
@@ -412,17 +450,15 @@ import IDEmCore
         outline.isEditable = canEdit
     }
 
-    /// Until the node inspectors: the selected node's kind and its validation messages.
+    /// The selected node's fields and issues, with the references valid at it; the recipe's with nothing selected.
     private func refreshInspector() {
-        guard let node = outline.selectedNodeID.flatMap(recipe.node) else {
-            inspectorTitle.stringValue = "Recipe"
-            let messages = issues.filter { $0.nodeID == nil }.map(\.message)
-            inspectorBody.stringValue = messages.isEmpty ? "Select a node to see its problems." : messages.joined(separator: "\n")
-            return
-        }
-        inspectorTitle.stringValue = "\(node.typeName) · \(node.id)"
-        let messages = issues.filter { $0.nodeID == node.id }.map(\.message)
-        inspectorBody.stringValue = messages.isEmpty ? "No problems." : messages.joined(separator: "\n")
+        let node = outline.selectedNodeID.flatMap(recipe.node)
+        let roles = roles()
+        let known = Dictionary(roles.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let references = node.map { RecipeValidator.visibleReferences(in: recipe, at: $0.id, role: { known[$0] }) } ?? []
+        inspector.isEditable = canEdit
+        inspector.show(node: node, recipe: recipe, roles: roles, references: references, profiles: agents.profiles(),
+                       issues: issues.filter { $0.nodeID == node?.id })
     }
 
     /// The parse or save error first, then every validation issue; clicking one selects its node.
@@ -439,7 +475,9 @@ import IDEmCore
         footer.show(rows)
     }
 
+    /// Selects and reveals the issue's node. A field being typed in commits first, as the outline takes the focus.
     private func selectIssue(_ row: IssuesFooter.Row) {
+        outline.focus()
         guard let id = row.nodeID, recipe.node(id) != nil else { return }
         outline.reveal(node: id)
         outline.selectedNodeID = id
@@ -470,7 +508,7 @@ import IDEmCore
 
     var issueTexts: [String] { footer.rows.map(\.text) }
     func tapIssue(_ index: Int) { selectIssue(footer.rows[index]) }
-    var inspectorText: String { "\(inspectorTitle.stringValue)\n\(inspectorBody.stringValue)" }
+    var inspectorText: String { ([inspector.titleText] + inspector.issueTexts).joined(separator: "\n") }
     var titleText: String { titleLabel.stringValue }
     var subtitleText: String { subtitle.isHidden ? "" : subtitle.stringValue }
 
@@ -508,6 +546,24 @@ import IDEmCore
             self?.refreshInspector()
         }
         outline.onEditCommand = { [weak self] in self?.perform($0) }
+        outline.onReturn = { [weak self] in self?.inspector.focusFirstField() }
+        inspector.agents = agents
+        inspector.onChange = { [weak self] node in
+            self?.edit("Edit") { r in
+                RecipeEditing.replace(node, in: &r)
+                return node.id
+            }
+        }
+        inspector.onRecipeChange = { [weak self] changed in
+            self?.edit("Edit Recipe") { r in
+                r.description = changed.description
+                r.inputs = changed.inputs
+                return nil
+            }
+        }
+        inspector.onRename = { [weak self] old, new in self?.renameNode(old, to: new) }
+        inspector.onRenameRecipe = { [weak self] name in self?.renameRecipe(to: name) }
+        inspector.onExit = { [weak self] in self?.outline.focus() }
         outline.onMove = { [weak self] id, parent, index in self?.move(id, into: parent, at: index) }
         footer.onSelect = { [weak self] in self?.selectIssue($0) }
         scopeTag.text = WorkflowStyle.scopeTitle(entry.scope)
@@ -533,22 +589,6 @@ import IDEmCore
         titleRow.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -28).isActive = true
         subtitle.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -28).isActive = true
         editRow.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -28).isActive = true
-
-        // The inspector (Task 25 fills it): for now the selected node's validation messages.
-        inspector.fill = { $0.editor }
-        let inspectorStack = NSStackView(views: [inspectorTitle, inspectorBody])
-        inspectorStack.orientation = .vertical
-        inspectorStack.alignment = .leading
-        inspectorStack.spacing = 6
-        inspectorStack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-        inspectorStack.translatesAutoresizingMaskIntoConstraints = false
-        inspector.addSubview(inspectorStack)
-        NSLayoutConstraint.activate([
-            inspectorStack.topAnchor.constraint(equalTo: inspector.topAnchor),
-            inspectorStack.leadingAnchor.constraint(equalTo: inspector.leadingAnchor),
-            inspectorStack.trailingAnchor.constraint(equalTo: inspector.trailingAnchor),
-            inspectorBody.widthAnchor.constraint(equalTo: inspectorStack.widthAnchor, constant: -24),
-        ])
 
         split.isVertical = true
         // The panes start at sizes their minimum widths fit in; at zero size the split's first layout breaks them.
@@ -578,83 +618,4 @@ import IDEmCore
             footer.trailingAnchor.constraint(equalTo: trailingAnchor), footer.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
-}
-
-// MARK: - Issues footer
-
-/// The recipe's problems, one clickable line each, under a hairline; hidden when there are none.
-@MainActor private final class IssuesFooter: ThemedView {
-    struct Row {
-        var text: String
-        var color: NSColor
-        var nodeID: String?
-    }
-
-    var onSelect: ((Row) -> Void)?
-    private(set) var rows: [Row] = []
-    private let stack = NSStackView()
-    private let scroll = NSScrollView()
-    private lazy var height = scroll.heightAnchor.constraint(equalToConstant: 0)
-    private static let rowHeight: CGFloat = 20
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        fill = { $0.editor }
-        topBorder = true
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 0
-        stack.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
-        let document = FlippedView()
-        document.translatesAutoresizingMaskIntoConstraints = false
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(stack)
-        scroll.documentView = document
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scroll)
-        NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: topAnchor, constant: 1), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.topAnchor.constraint(equalTo: document.topAnchor), stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            height,
-        ])
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func show(_ new: [Row]) {
-        rows = new
-        stack.setViews(new.enumerated().map { i, row in
-            let button = NSButton(title: "", target: self, action: #selector(rowTapped(_:)))
-            button.isBordered = false
-            button.tag = i
-            button.alignment = .left
-            button.lineBreakMode = .byTruncatingTail
-            button.attributedTitle = NSAttributedString(string: row.text, attributes: [
-                .font: RV.sans(UI.Font.body), .foregroundColor: row.color,
-            ])
-            button.toolTip = row.text
-            button.heightAnchor.constraint(equalToConstant: Self.rowHeight).isActive = true
-            button.setContentCompressionResistancePriority(.init(200), for: .horizontal)
-            return button
-        }, in: .top)
-        isHidden = new.isEmpty
-        height.constant = new.isEmpty ? 0 : CGFloat(min(new.count, 5)) * Self.rowHeight + 8
-    }
-
-    @objc private func rowTapped(_ sender: NSButton) {
-        guard rows.indices.contains(sender.tag) else { return }
-        onSelect?(rows[sender.tag])
-    }
-}
-
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
 }

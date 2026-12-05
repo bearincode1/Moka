@@ -77,6 +77,8 @@ struct OutlineRowContent: Equatable {
     }
     /// A keyboard edit of the selected node.
     var onEditCommand: ((EditCommand) -> Void)?
+    /// Return in an editable outline (the editor moves the focus to the inspector).
+    var onReturn: (() -> Void)?
     /// A node dropped: its id, its new parent (nil = the root) and its index among that parent's children as they are
     /// before the move (`RecipeEditing.move`).
     var onMove: ((String, String?, Int) -> Void)?
@@ -133,6 +135,11 @@ struct OutlineRowContent: Equatable {
         restoreExpansion(of: items)
     }
 
+    /// Makes the outline the window's first responder (a field being typed in elsewhere ends its edit).
+    func focus() { outline.window?.makeFirstResponder(outline) }
+
+    var hasFocus: Bool { outline.window?.firstResponder === outline }
+
     /// The execution key a node shows, with the pass shown of each repeat around it.
     func executionKey(of nodeID: String) -> String? { item(forNode: nodeID)?.key }
 
@@ -154,6 +161,10 @@ struct OutlineRowContent: Equatable {
         }
         return texts(items, 0)
     }
+
+    /// A row's tooltip (edit mode: its issues) and glyph colour (edit mode: red for errors, orange for warnings).
+    func tooltip(of id: String) -> String? { item(forNode: id)?.content.tooltip }
+    func glyphColor(of id: String) -> NSColor? { item(forNode: id)?.content.glyphColor }
 
     /// Expands or collapses a node's row as the user does.
     func setExpanded(_ id: String, _ expanded: Bool) {
@@ -194,6 +205,11 @@ struct OutlineRowContent: Equatable {
     }
 
     fileprivate func handleKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        if canEdit, [36, 76].contains(event.keyCode), flags.isEmpty, let onReturn {
+            onReturn()
+            return true
+        }
         guard canEdit, let command = Self.editCommand(for: event) else { return false }
         onEditCommand?(command)
         return true

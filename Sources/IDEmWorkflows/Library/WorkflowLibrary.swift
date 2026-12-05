@@ -21,11 +21,16 @@ public struct RecipeEntry: Identifiable, Equatable {
 public enum WorkflowLibraryError: Error, LocalizedError {
     case alreadyExists(URL)
     case invalidRecipe(String)
+    case invalidName(String)
+    case notRenamable(String)
 
     public var errorDescription: String? {
         switch self {
         case .alreadyExists(let url): return "\(url.lastPathComponent) already exists"
         case .invalidRecipe(let name): return "Recipe “\(name)” could not be loaded"
+        case .invalidName(let name):
+            return "Recipe name “\(name)” is invalid; use lowercase letters and digits, with single hyphens between them."
+        case .notRenamable(let name): return "Recipe “\(name)” cannot be renamed"
         }
     }
 }
@@ -171,6 +176,33 @@ public final class WorkflowLibrary {
         recipe.name = name
         try save(recipe, to: url)
         return url
+    }
+
+    /// Renames a project or user recipe: its file moves to `<name>.workflow.json` in the same folder (refused when that
+    /// file exists), with the new name inside. Built-in recipes and files that do not parse are not renamed. The
+    /// recipes are not reloaded.
+    @discardableResult
+    public func rename(_ entry: RecipeEntry, to name: String) throws -> RecipeEntry {
+        guard entry.scope != .builtIn, let url = entry.url else { throw WorkflowLibraryError.notRenamable(entry.name) }
+        guard name.range(of: "^[a-z0-9]+(-[a-z0-9]+)*$", options: .regularExpression) != nil else {
+            throw WorkflowLibraryError.invalidName(name)
+        }
+        guard case .success(var recipe) = Self.parse(try Data(contentsOf: url), name: entry.name) else {
+            throw WorkflowLibraryError.invalidRecipe(entry.name)
+        }
+        let target = url.deletingLastPathComponent().appendingPathComponent("\(name)\(Self.recipeSuffix)")
+        if FileManager.default.fileExists(atPath: target.path) { throw WorkflowLibraryError.alreadyExists(target) }
+        // The move itself refuses a target that appeared meanwhile; the new name is then written over the moved file.
+        try FileManager.default.moveItem(at: url, to: target)
+        recipe.name = name
+        do {
+            let data = try save(recipe, to: target)
+            return RecipeEntry(name: name, scope: entry.scope, url: target, text: String(decoding: data, as: UTF8.self),
+                               recipe: recipe, error: nil)
+        } catch {
+            try? FileManager.default.moveItem(at: target, to: url)
+            throw error
+        }
     }
 
     public func newProjectRecipe(name: String) throws -> URL {

@@ -19,6 +19,8 @@ import IDEmCore
     public var onLaunch: ((RecipeEntry) -> Void)? { didSet { sidebar.onLaunch = onLaunch } }
     /// Open JSON in the recipe editor: the recipe's file.
     public var onOpenJSON: ((URL) -> Void)?
+    /// The recipe editor's inspector: profiles, their models, and the agent each role runs in this project.
+    public var agents = InspectorAgents()
 
     private enum Selection: Equatable { case run(UUID), recipe(String) }
 
@@ -130,15 +132,18 @@ import IDEmCore
 
     private func makeEditor(_ entry: RecipeEntry) -> RecipeEditorView {
         let library = library
-        let view = RecipeEditorView(entry: entry, library: library, roles: { library.roles })
+        let view = RecipeEditorView(entry: entry, library: library, roles: { library.roles }, agents: agents)
         view.onRun = { [weak self] in self?.onLaunch?($0) }
         view.onOpenJSON = { [weak self] in self?.onOpenJSON?($0) }
-        view.onDuplicated = { [weak self] id in
+        // A copy was written, or the recipe's file renamed: the library reads it, and the panel shows it.
+        let show: (String) -> Void = { [weak self] id in
             guard let self else { return }
             self.library.reload()
             self.reloadRecipes()
             self.select(recipe: id)
         }
+        view.onDuplicated = show
+        view.onRenamed = show
         fillRight(with: view)
         return view
     }
