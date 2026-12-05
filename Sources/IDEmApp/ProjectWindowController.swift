@@ -261,13 +261,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             statusBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
 
-        islandLayout = IslandLayout(backdrop: content, chrome: [leftStripe, rightStripe, statusBar],
+        islandLayout = IslandLayout(backdrop: content, chrome: [rightStripe, statusBar],
                                     splits: [mainSplit, rightSplit, editorSplit, conversationReviewSplit, flowSplit],
-                                    toolIslands: [leftDock, rightDock, bottomDock],
+                                    toolIslands: [rightDock, bottomDock],
                                     editorIslands: [editorArea, editorArea2, flowEditor],
                                     edges: [(splitTop, 1), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1)])
         vibrancy = WindowVibrancy(window: window, content: content,
-                                  translucent: [content, leftStripe, rightStripe, statusBar, leftDock, rightDock, bottomDock])
+                                  translucent: [content, rightStripe, statusBar])
         applyIslands()
         themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyIslands() }

@@ -193,8 +193,8 @@ import IDEmTasks
         let newButton = FlatButton(title: "+ New Flow", style: .secondary, size: .small, target: self, action: #selector(newFlowTapped))
         list.onSelect = { [weak self] id in self?.select(id) }
         list.menuFor = { [weak self] id in self?.menu(for: id) }
-        let left = ThemedView()
-        left.fill = { $0.panel }
+        fill = { _ in .clear }
+        let left = NSView()
         for v in [newButton, list] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; left.addSubview(v) }
         NSLayoutConstraint.activate([
             newButton.topAnchor.constraint(equalTo: left.topAnchor, constant: 8),
@@ -276,7 +276,8 @@ import IDEmTasks
 
         let content = ThemedView()
         content.fill = { $0.editor }
-        let right = NSView()
+        let right = ThemedView()
+        right.fill = { $0.editor }
         for v in [header, tabs, content, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; right.addSubview(v) }
         for v in [specView, codeView, reviewView, activityView] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false

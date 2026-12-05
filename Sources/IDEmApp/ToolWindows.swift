@@ -112,7 +112,7 @@ final class ToolStripe: ThemedView {
 
     init(top: [StatusBar.Tool], bottom: [StatusBar.Tool], edge: NSRectEdge) {
         super.init(frame: .zero)
-        if edge == .minX { rightBorder = true } else { leftBorder = true }
+        if edge == .minX { usesWindowBackdrop = true } else { leftBorder = true }
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: 40).isActive = true
         let topStack = NSStackView(), bottomStack = NSStackView()
@@ -162,7 +162,7 @@ final class ToolDock: ThemedView {
     init(anchor: ToolAnchor) {
         super.init(frame: .zero)
         switch anchor {
-        case .left: rightBorder = false
+        case .left: usesWindowBackdrop = true
         case .right: leftBorder = false
         case .bottom: topBorder = false
         }

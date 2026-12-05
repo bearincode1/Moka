@@ -51,7 +51,10 @@ final class ProjectWindowTests: XCTestCase {
         let resolved = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
         try XCTSkipUnless(resolved.islands, "islands are switched off in Settings")
         let radius = CGFloat(resolved.cornerRadius)
-        XCTAssertEqual(controller.leftDock.cornerRadius, radius, "the fixed islands are rounded")
+        XCTAssertEqual(controller.leftDock.cornerRadius, 0)
+        XCTAssertFalse(controller.leftDock.isOpaque)
+        XCTAssertFalse(controller.leftStripe.isOpaque)
+        XCTAssertEqual(controller.rightDock.cornerRadius, radius)
 
         // The banner above the editor is a surface of its own: rounded, and one gap above the editor while it shows.
         XCTAssertEqual(controller.reviewBanner.cornerRadius, radius)
