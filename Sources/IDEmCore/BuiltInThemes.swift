@@ -139,7 +139,7 @@ public enum BuiltInThemes {
         func v(_ dark: String, _ light: String) -> String { d ? dark : light }
         let meadow = v("#94BC80", "#4A7A3A"), marigold = v("#D7B670", "#8C6A1E"), tangerine = v("#DDA078", "#A65A26")
         let poppy = v("#D88E84", "#A2443C"), plum = v("#C29BBB", "#7E4B78"), lagoon = v("#88B5D6", "#33668F")
-        let text = v("#EDE5D8", "#2A231D"), secondary = v("#ADA192", "#5F554A"), muted = v("#8C8073", "#76695C")
+        let text = v("#EDE5D8", "#2A231D"), secondary = v("#ADA192", "#5F554A"), muted = v("#9A8E80", "#76695C")
         var style = ThemeStyle()
         style.islands = true; style.cornerRadius = 22; style.gap = 8; style.material = "none"
         style.chromeOpacity = d ? 0.55 : 0.58; style.editorOpacity = d ? 0.82 : 0.86

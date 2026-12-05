@@ -112,11 +112,9 @@ final class ThemeTests: XCTestCase {
     func testRoastTextContrastAgainstPanel() {
         for t in [BuiltInThemes.lightRoast, BuiltInThemes.darkRoast] {
             let c = ChromeTheme(theme: t)
-            for (n, col) in [("secondaryText", c.secondaryText), ("text", c.text)] {
+            for (n, col) in [("mutedText", c.mutedText), ("secondaryText", c.secondaryText), ("text", c.text)] {
                 XCTAssertGreaterThanOrEqual(ChromeTheme.contrast(col, c.panel), 4.5, "\(t.id) \(n)")
             }
-            // The specified muted values (#8C8073 dark) reach only ~3.9:1; muted is tertiary text (gutters, hints).
-            XCTAssertGreaterThanOrEqual(ChromeTheme.contrast(c.mutedText, c.panel), 3.5, "\(t.id) mutedText")
         }
     }
 
