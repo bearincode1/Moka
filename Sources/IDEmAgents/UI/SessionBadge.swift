@@ -50,15 +50,21 @@ struct StatusDot: Equatable {
     let provider: String
     var status: SessionStatus { didSet { if status != oldValue { needsDisplay = true } } }
     let diameter: CGFloat
-    /// Test hook: draw today's tile even under a Roast theme.
-    var forceToday = false { didSet { needsDisplay = true } }
+    /// The profile's SF Symbol (today's row passes `profile.icon`), used by today's tile and as the roast glyph fallback.
+    let symbol: String
+    /// Transparent margin around the disc so the dot's glow is not clipped. The alignment rect is the disc alone, so
+    /// Auto Layout positions and sizes the badge exactly as a `diameter`-square view; only the frame is larger.
+    static let glowPad: CGFloat = 8
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets(top: Self.glowPad, left: Self.glowPad, bottom: Self.glowPad, right: Self.glowPad) }
+    private var discRect: NSRect { bounds.insetBy(dx: Self.glowPad, dy: Self.glowPad) }
     private var observer: NSObjectProtocol?
 
-    init(provider: String, status: SessionStatus, diameter: CGFloat = 28) {
+    init(provider: String, status: SessionStatus, diameter: CGFloat = 28, symbol: String = "sparkles") {
         self.provider = provider
+        self.symbol = symbol
         self.status = status
         self.diameter = diameter
-        super.init(frame: NSRect(x: 0, y: 0, width: diameter, height: diameter))
+        super.init(frame: NSRect(x: 0, y: 0, width: diameter + 2 * Self.glowPad, height: diameter + 2 * Self.glowPad))
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: diameter).isActive = true
         heightAnchor.constraint(equalToConstant: diameter).isActive = true
@@ -75,7 +81,7 @@ struct StatusDot: Equatable {
 
     var stripe: ChromeTheme.Stripe { IDEmAgents.stripe(forProvider: provider) }
     /// The glyph drawn in the disc: a template image (Xal's mark is redrawn as one), else the SF Symbol fallback.
-    var glyph: NSImage? { ProviderArtwork.glyph(profileID: provider, symbol: "sparkles") }
+    var glyph: NSImage? { ProviderArtwork.glyph(profileID: provider, symbol: symbol) }
 
     private var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
     var roastStyleInEffect: RoastStyle? { RoastStyle.for(ThemeRegistry.shared.resolvedTheme(dark: isDark)) }
@@ -94,26 +100,27 @@ struct StatusDot: Equatable {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard !forceToday, roastStyleInEffect != nil else {
-            ProviderBadge.drawToday(in: bounds, profileID: provider, symbol: "sparkles", muted: status == .done,
+        let disc = discRect
+        guard roastStyleInEffect != nil else {
+            ProviderBadge.drawToday(in: disc, profileID: provider, symbol: symbol, muted: status == .done,
                                     theme: ChromeTheme.current(for: self))
             return
         }
         let chrome = ChromeTheme.current(for: self)
         let enamel = chrome.enamel(stripe)
         BadgeColours.disc(enamel).setFill()
-        NSBezierPath(ovalIn: bounds).fill()
+        NSBezierPath(ovalIn: disc).fill()
         if let glyph {
-            let side = bounds.width * 0.54
-            var rect = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+            let side = disc.width * 0.54
+            var rect = NSRect(x: disc.midX - side / 2, y: disc.midY - side / 2, width: side, height: side)
             let aspect = glyph.size.width / max(1, glyph.size.height)
-            if aspect > 1 { rect.size.height = side / aspect; rect.origin.y = bounds.midY - rect.height / 2 }
-            else if aspect < 1 { rect.size.width = side * aspect; rect.origin.x = bounds.midX - rect.width / 2 }
+            if aspect > 1 { rect.size.height = side / aspect; rect.origin.y = disc.midY - rect.height / 2 }
+            else if aspect < 1 { rect.size.width = side * aspect; rect.origin.x = disc.midX - rect.width / 2 }
             glyph.tinted(BadgeColours.symbol(enamel)).draw(in: rect)
         }
         guard let dot = StatusDot.dot(for: status) else { return }
         let dotRadius: CGFloat = 3.75, ring: CGFloat = 2.5
-        let centre = NSPoint(x: bounds.maxX - dotRadius - ring, y: dotRadius + ring)
+        let centre = NSPoint(x: disc.maxX - dotRadius - ring, y: disc.minY + dotRadius + ring)
         let outer = dotRadius + ring
         chrome.panel.setFill()
         NSBezierPath(ovalIn: NSRect(x: centre.x - outer, y: centre.y - outer, width: outer * 2, height: outer * 2)).fill()

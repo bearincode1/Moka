@@ -69,7 +69,7 @@ final class SessionBadgeTests: XCTestCase {
             let v = SessionBadgeView(provider: "brand-new-agent", status: .working, diameter: 56)
             XCTAssertEqual(v.stripe, .lagoon)
             XCTAssertNotNil(v.glyph)
-            XCTAssertNotNil(v.glyph?.isTemplate == true ? v.glyph : nil)
+            XCTAssertEqual(v.glyph?.isTemplate, true)
             XCTAssertEqual(v.accessibilityLabel(), "brand-new-agent, Working")
         }
         RoastTestTheme.with(dark: true, roast: true) {
@@ -77,31 +77,65 @@ final class SessionBadgeTests: XCTestCase {
         }
     }
 
-    func testBadgePixelsUnderRoastAndNot() throws {
+    func testBadgePixelsUnderRoast() throws {
+        let pad = Int(SessionBadgeView.glowPad)
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let chrome = ThemeRegistry.shared.resolvedChrome(dark: dark)
                 let v = SessionBadgeView(provider: "claude", status: .working, diameter: 56)
                 let rep = bitmap(v, dark: dark)
-                // top-left inside the disc ring area but off the glyph: disc colour at the 45 degree rim point
-                let px = pixel(rep, x: 14, y: 14)
+                let px = pixel(rep, x: pad + 14, y: pad + 14)
                 let want = BadgeColours.disc(chrome.enamel(.tangerine))
                 XCTAssertEqual(rgb(px).0, rgb(want).0, accuracy: 6)
                 XCTAssertEqual(rgb(px).1, rgb(want).1, accuracy: 6)
-                // dot centre lower-right is tangerine enamel
-                let dot = pixel(rep, x: Int(56 - 6.25), y: 6)
+                let dot = pixel(rep, x: pad + 56 - 6, y: pad + 6)
                 XCTAssertEqual(rgb(dot).0, rgb(chrome.enamel(.tangerine)).0, accuracy: 6)
+                // The glow (working) reaches past the disc's right and bottom edges instead of being cut flat.
+                XCTAssertGreaterThan(pixel(rep, x: pad + 56 + 1, y: pad + 6).alphaComponent, 0.01, "glow right of the ring")
+                XCTAssertGreaterThan(pixel(rep, x: pad + 50, y: pad - 1).alphaComponent, 0.01, "glow below the ring")
+                // No glow for a status without one: the same points stay clear.
+                let still = bitmap(SessionBadgeView(provider: "claude", status: .doneUnreviewed, diameter: 56), dark: dark)
+                XCTAssertEqual(pixel(still, x: pad + 56 + 1, y: pad + 6).alphaComponent, 0, accuracy: 0.005)
+                XCTAssertEqual(pixel(still, x: pad + 50, y: pad - 1).alphaComponent, 0, accuracy: 0.005)
             }
         }
-        // non-roast: today's tile, no dot drawn: lower-right pixel equals the tile gradient, not a stripe-coloured dot
-        RoastTestTheme.with(dark: true, roast: false) {
-            let v = SessionBadgeView(provider: "claude", status: .working, diameter: 56)
-            XCTAssertNil(v.roastStyleInEffect)
-            let rep = bitmap(v, dark: true)
-            let corner = pixel(rep, x: 2, y: 2)
-            XCTAssertEqual(corner.alphaComponent, 0, accuracy: 0.01, "outside today's rounded tile stays clear")
-            let centre = pixel(rep, x: 8, y: 28)
-            XCTAssertGreaterThan(centre.alphaComponent, 0.9, "today's tile fills its body")
+    }
+
+    func testBadgeKeepsDiameterForLayout() {
+        let v = SessionBadgeView(provider: "claude", status: .working, diameter: 28)
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        host.addSubview(v)
+        NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 10),
+                                     v.topAnchor.constraint(equalTo: host.topAnchor, constant: 10)])
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(v.alignmentRect(forFrame: v.frame).size, NSSize(width: 28, height: 28))
+        XCTAssertEqual(v.alignmentRect(forFrame: v.frame).origin.x, 10, accuracy: 0.01)
+    }
+
+    /// Under a non-roast theme the badge is today's `ProviderBadge`, pixel for pixel, for every profile and symbol.
+    func testNonRoastMatchesTodaysProviderBadge() throws {
+        let pad = Int(SessionBadgeView.glowPad)
+        let cases: [(String, String, SessionStatus)] = [
+            ("claude", "sparkles", .working), ("codex", "sparkles", .done), ("copilot", "sparkles", .idle),
+            ("xal", "sparkles", .working), ("custom-agent", "star", .failed), ("gemini", "bolt", .done)]
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: false) {
+                for (id, symbol, status) in cases {
+                    let badge = SessionBadgeView(provider: id, status: status, diameter: 56, symbol: symbol)
+                    XCTAssertNil(badge.roastStyleInEffect)
+                    let today = ProviderBadge(size: 56)
+                    today.profileID = id; today.symbol = symbol; today.muted = status == .done
+                    let a = bitmap(badge, dark: dark), b = bitmap(today, dark: dark)
+                    var worst = 0.0
+                    for y in 0..<56 { for x in 0..<56 {
+                        let p = pixel(a, x: pad + x, y: pad + y), q = pixel(b, x: x, y: y)
+                        worst = max(worst, abs(p.redComponent - q.redComponent), abs(p.greenComponent - q.greenComponent),
+                                    abs(p.blueComponent - q.blueComponent), abs(p.alphaComponent - q.alphaComponent))
+                    } }
+                    XCTAssertLessThanOrEqual(worst, 1.0 / 255, "\(id)/\(symbol)/\(status) dark=\(dark)")
+                    XCTAssertNil(badge.layer?.sublayers?.first, "no extra layers")
+                }
+            }
         }
     }
 
@@ -118,14 +152,15 @@ final class SessionBadgeTests: XCTestCase {
                 for (r, p) in providers.enumerated() {
                     for (c, s) in allStatuses.enumerated() {
                         let v = SessionBadgeView(provider: p, status: s, diameter: 32)
-                        v.frame = NSRect(x: 8 + CGFloat(c) * cell, y: 8 + CGFloat(rows - 1 - r) * cell, width: 32, height: 32)
+                        let pad = SessionBadgeView.glowPad
+                        v.frame = NSRect(x: 8 + CGFloat(c) * cell - pad, y: 8 + CGFloat(rows - 1 - r) * cell - pad, width: 32 + 2 * pad, height: 32 + 2 * pad)
                         grid.addSubview(v)
                     }
                 }
                 // Non-roast row for comparison: drawn by forcing the today path.
                 for (c, s) in allStatuses.enumerated() {
-                    let v = SessionBadgeView(provider: "claude", status: s, diameter: 32)
-                    v.forceToday = true
+                    let v = ProviderBadge(size: 32)
+                    v.profileID = "claude"; v.muted = s == .done
                     v.frame = NSRect(x: 8 + CGFloat(c) * cell, y: 8, width: 32, height: 32)
                     grid.addSubview(v)
                 }
@@ -166,8 +201,9 @@ final class SessionBadgeTests: XCTestCase {
             for (name, surface) in [("darkest", darkest), ("lightest", lightest)] {
                 for (n, col) in [("text", chrome.text), ("secondaryText", chrome.secondaryText), ("mutedText", chrome.mutedText)] {
                     let r = Contrast.ratio(col, surface)
-                    print("SESSIONBADGE-CONTRAST \(theme.id) \(name) \(n) \(String(format: "%.2f", r))")
-                    if n == "text" { XCTAssertGreaterThanOrEqual(r, 4.5, "\(theme.id) text over \(name)") }
+                    let line = "\(theme.id) \(name) \(n) \(String(format: "%.2f", r))"
+                    XCTContext.runActivity(named: "contrast \(line)") { _ in }
+                    if n == "text" { XCTAssertGreaterThanOrEqual(r, 4.5, "\(line)") }
                 }
             }
         }
