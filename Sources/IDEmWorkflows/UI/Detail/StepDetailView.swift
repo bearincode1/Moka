@@ -10,6 +10,9 @@ import IDEmCore
 @MainActor final class StepDetailView: NSView, NSTextViewDelegate {
     enum Tab: Int { case output, prompt, transcript, files }
     private static let titles = ["Output", "Prompt", "Transcript", "Files"]
+    /// Shown when the user talked to the step's session after the step ended.
+    static let continuedText = "Continued by you in its session after the step ended. The output is the run's, "
+        + "not the session's latest reply."
 
     var onOpenSession: ((UUID) -> Void)?
     /// Open a file (absolute path) at a 1-based line.
@@ -23,6 +26,7 @@ import IDEmCore
     private let tabBar = FlatTabBar(titles: StepDetailView.titles)
     private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
     private let errorLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.red)
+    private let continuedLabel = WrapLabel(StepDetailView.continuedText, font: RV.sans(UI.Font.body), color: RV.secondary)
     private let openButton = FlatButton(title: "Open in Agents ↗", style: .secondary, size: .small, target: nil, action: nil)
     private let body = NSView()
     private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
@@ -65,6 +69,7 @@ import IDEmCore
             promptText.string = prompt ?? ""
             errorLabel.stringValue = execution?.error ?? ""
             errorLabel.isHidden = execution?.error == nil
+            continuedLabel.isHidden = execution?.continuedByUser != true
             openButton.isHidden = execution?.sessionID == nil
         }
         applyTab()
@@ -80,6 +85,7 @@ import IDEmCore
     var shownOutput: String { outputText.string }
     var shownPrompt: String { promptText.string }
     var promptFont: NSFont? { promptText.font }
+    var continuedNote: String? { continuedLabel.isHidden ? nil : continuedLabel.stringValue }
     func tapOpenInAgents() { openTapped() }
 
     // MARK: Tabs
@@ -196,16 +202,17 @@ import IDEmCore
         openButton.action = #selector(openTapped)
         openButton.isHidden = true
         errorLabel.isHidden = true
+        continuedLabel.isHidden = true
         tabBar.onSelect = { [weak self] _ in self?.applyTab() }
         let bar = detailBar([captionLabel], [openButton])
-        let column = NSStackView(views: [tabBar, bar, errorLabel])
+        let column = NSStackView(views: [tabBar, bar, continuedLabel, errorLabel])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 0
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
         for v in [tabBar, bar] as [NSView] { v.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true }
-        errorLabel.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -32).isActive = true
+        for v in [continuedLabel, errorLabel] { v.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -32).isActive = true }
         column.setCustomSpacing(4, after: bar)
         body.translatesAutoresizingMaskIntoConstraints = false
         addSubview(body)

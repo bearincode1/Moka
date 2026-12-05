@@ -197,6 +197,35 @@ final class AdapterTests: XCTestCase {
         XCTAssertFalse(changes.contains(fix.id))
     }
 
+    func testXalFollowUpSessionsMapBackToTheStepsSession() async throws {
+        let m = manager([try acpProfile("basic"), try xalProfile()])
+        let host = host(m)
+        let info = try await host.createWorkspace(title: "Run", baseCommit: base, taskOrigin: nil)
+        let id = try await host.startSession(title: "Run · Code", prompt: "code it", agent: ResolvedAgent(profileID: "xal", model: nil, warning: nil),
+                                             worktree: info.worktree, readOnly: false, taskOrigin: nil)
+        try await waitFor("first turn") { !(host.status(id)?.isActive ?? true) }
+        XCTAssertEqual(host.logicalSession(id), id)
+        XCTAssertEqual(host.currentSession(id), id)
+
+        await host.send(id, prompt: "fix it")
+        let fix1 = try XCTUnwrap(m.sessions.first { $0.title == "Run · Code · fix 1" }).id
+        try await waitFor("fix 1") { !(host.status(id)?.isActive ?? true) }
+        await host.send(id, prompt: "fix it again")
+        let fix2 = try XCTUnwrap(m.sessions.first { $0.title == "Run · Code · fix 2" }).id
+        try await waitFor("fix 2") { !(host.status(id)?.isActive ?? true) }
+
+        XCTAssertEqual(host.currentSession(id), fix2, "the follow-up answering for the step now")
+        XCTAssertEqual(host.logicalSession(fix2), id)
+        XCTAssertEqual(host.logicalSession(fix1), id, "a superseded follow-up still belongs to the step")
+        let other = UUID()
+        XCTAssertEqual(host.logicalSession(other), other)
+
+        // Kept across a relaunch.
+        let again = self.host(m)
+        XCTAssertEqual(again.logicalSession(fix1), id)
+        XCTAssertEqual(again.currentSession(id), fix2)
+    }
+
     // MARK: Git
 
     func testSetWritableTogglesAndRefusesProjectRoot() async throws {

@@ -241,6 +241,7 @@ public final class WorkflowRunner {
             e.answered = false
             e.answersSent = false
             e.replyBaseline = nil
+            e.continuedByUser = false // the re-run's output is the run's again
             r.executions[key] = e
         }
         resume(id)
@@ -430,6 +431,48 @@ public final class WorkflowRunner {
         }
         let latest = writes.max { Self.runOrder($0.key, order).lexicographicallyPrecedes(Self.runOrder($1.key, order)) }
         return latest?.sessionID
+    }
+
+    // MARK: - Step sessions
+
+    /// The run and the execution key whose session is `session`, as the Agents tab lists it (a Xal step's follow-up
+    /// sessions, superseded ones included, resolve to the step's session): the live (running or waiting) execution
+    /// when there is one, else the latest in run order (a `continueSession` step's passes share a session). Nil for a
+    /// session no execution has, such as one started in the Agents tab or a run's anchor.
+    public func runAndKey(forSession session: UUID) -> (UUID, String)? {
+        let logical = sessions.logicalSession(session)
+        for run in runs {
+            let matches = run.executions.values.filter { $0.sessionID == logical || $0.sessionID == session }
+            guard !matches.isEmpty else { continue }
+            if let live = matches.first(where: { Self.busy.contains($0.state) }) { return (run.id, live.key) }
+            let order = Dictionary(run.recipe.allNodes.enumerated().map { ($1.id, $0) }) { first, _ in first }
+            let latest = matches.max { Self.runOrder($0.key, order).lexicographicallyPrecedes(Self.runOrder($1.key, order)) }
+            return latest.map { (run.id, $0.key) }
+        }
+        return nil
+    }
+
+    /// Whether `session` is the one a running or waiting execution's turn goes to now: the session the user steers the
+    /// step through while its run is active. A Xal step's superseded follow-ups (and its first session, once followed
+    /// up) are not: a message there would not reach the step.
+    public func isLiveSession(_ session: UUID) -> Bool {
+        runs.contains { run in
+            run.executions.values.contains { e in
+                Self.busy.contains(e.state) && e.sessionID.map { sessions.currentSession($0) } == session
+            }
+        }
+    }
+
+    /// The user talked to the session of a finished execution of run `id` (done, failed or skipped): its output stays
+    /// the run's, not the session's latest reply, and the execution is marked "continued by you" until it runs again.
+    /// A message to the session of an execution that has not finished (interrupted, cancelled, or one still running)
+    /// steers that step instead, as it does while the step runs: nothing is marked, and the step's reply is taken when
+    /// the run resumes (the walk reconciles the session's turn).
+    public func markContinuedByUser(_ id: UUID, session: UUID) {
+        guard let (runID, key) = runAndKey(forSession: session), runID == id,
+              let e = run(id)?.executions[key], [.done, .failed, .skipped].contains(e.state), !e.continuedByUser
+        else { return }
+        update(id) { $0.executions[key]?.continuedByUser = true }
     }
 
     /// An execution key's place in the walk: per segment, the node's place in the recipe and the pass (0 outside a

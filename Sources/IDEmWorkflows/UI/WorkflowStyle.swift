@@ -3,6 +3,9 @@ import IDEmCodeReview
 
 /// Glyphs, colours and words for runs and node executions, shared by the sidebar and the run view.
 @MainActor enum WorkflowStyle {
+    /// An execution whose session the user talked to after it ended: its output is the run's, not the latest reply.
+    static let continuedByUser = "continued by you"
+
     static func glyph(for state: NodeState) -> String {
         switch state {
         case .pending, .skipped: return "○"

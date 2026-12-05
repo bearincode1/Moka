@@ -14,12 +14,15 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
     public static let aliasesKey = "IDEm.workflowSessionAliases"
     /// Logical session id → the step's chosen model, to re-apply on follow-ups.
     public static let modelsKey = "IDEm.workflowSessionModels"
+    /// Every follow-up session → its logical session id, superseded follow-ups included (the Agents tab lists them all).
+    public static let followUpsKey = "IDEm.workflowSessionFollowUps"
 
     private let manager: SessionManager
     private let defaultProfile: () -> String
     private let defaults: UserDefaults
     private var aliases: [UUID: UUID]
     private var models: [UUID: String]
+    private var followUps: [UUID: UUID]
     /// Logical ids whose last send could not start a turn; reported as `.failed` until the next send.
     private var failures: Set<UUID> = []
     private var sendErrors: [UUID: String] = [:]
@@ -34,6 +37,9 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
         }
         models = Self.loadMap(defaults, Self.modelsKey).reduce(into: [:]) { m, kv in
             if let k = UUID(uuidString: kv.key) { m[k] = kv.value }
+        }
+        followUps = Self.loadMap(defaults, Self.followUpsKey).reduce(into: [:]) { m, kv in
+            if let k = UUID(uuidString: kv.key), let v = UUID(uuidString: kv.value) { m[k] = v }
         }
         manager.addObserver { [weak self] id in
             MainActor.assumeIsolated { self?.forward(id) }
@@ -120,6 +126,12 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
 
     public func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }
 
+    public func currentSession(_ id: UUID) -> UUID { resolve(id) }
+
+    public func logicalSession(_ id: UUID) -> UUID {
+        followUps[id] ?? aliases.first { $0.value == id }?.key ?? id
+    }
+
     /// The credential files IDEm copied into the session worktree at `worktree`. For a worktree no session owns,
     /// the project's copy patterns, so a user's own .env never slips through.
     public func copiedFiles(worktree: String) -> CopiedFileSet {
@@ -179,6 +191,7 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
                                                taskOrigin: rec.taskOrigin, origin: .workflow, model: models[id],
                                                readOnly: rec.readOnly ?? false)
             aliases[id] = next
+            followUps[next] = id
             saveAliases()
             if manager.sessions.first(where: { $0.id == next })?.status.isActive != true { failures.insert(id) }
             notify(id)
@@ -199,6 +212,8 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
     private func saveAliases() {
         defaults.set(Dictionary(uniqueKeysWithValues: aliases.map { ($0.key.uuidString, $0.value.uuidString) }),
                      forKey: Self.aliasesKey)
+        defaults.set(Dictionary(uniqueKeysWithValues: followUps.map { ($0.key.uuidString, $0.value.uuidString) }),
+                     forKey: Self.followUpsKey)
     }
 
     private func saveModels() {

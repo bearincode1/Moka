@@ -4,7 +4,8 @@ import IDEmGit
 
 /// The Agents tool window: a grouped session list plus the selected session's transcript.
 /// Side by side when wide, list above detail when narrow.
-@MainActor public final class AgentsPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, NSMenuDelegate {
+@MainActor public final class AgentsPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, NSMenuDelegate,
+                                              NSMenuItemValidation {
     public var onOpenFile: ((String, Int) -> Void)? { didSet { detail.onOpenFile = onOpenFile } }
     public var onOpenWorktree: ((String) -> Void)? { didSet { detail.onOpenWorktree = onOpenWorktree } }
     public var onReviewFile: ((UUID, PendingReviewFile) -> Void)?
@@ -26,12 +27,24 @@ import IDEmGit
     public var flowSessionIDs: (() -> Set<UUID>)? { didSet { refreshRows(force: true) } }
     /// An outside session was brought into IDEm (the host may want to refresh worktrees).
     public var onContinuedExternal: ((UUID) -> Void)?
+    /// Whether the host lets the user finish (and delete) a session. Never for a workflow's sessions: the run's Finish
+    /// and delete own their branch and worktree.
+    public var canFinish: (UUID) -> Bool = { _ in true } { didSet { applyHostRules() } }
+    /// Why the user cannot message a session now (the composer shows it instead of taking text), or nil. Re-read on
+    /// every session change and on `refreshComposerLock()`.
+    public var composerLock: (UUID) -> String? = { _ in nil } { didSet { applyHostRules() } }
+    /// The user sent a message to a session from its composer.
+    public var onSendMessage: ((UUID) -> Void)? { didSet { applyHostRules() } }
 
     public enum Filter: Int { case active, running, done, all }
     var filter: Filter = .active { didSet { if filter != oldValue { filterBar.select(filter.rawValue, notify: false); refreshRows(force: true) } } }
     /// Sessions started by a flow stay out of the list until the user asks for them: the list is for the sessions started here.
     public var showsFlowSessions = false {
         didSet { if showsFlowSessions != oldValue { applyFlowToggle(); refreshRows(force: true) } }
+    }
+    /// Sessions started by a workflow are listed while the Workflows plugin is on (the host says so).
+    public var showsWorkflowSessions = false {
+        didSet { if showsWorkflowSessions != oldValue { refreshRows(force: true) } }
     }
 
     private enum Row: Equatable {
@@ -135,7 +148,7 @@ import IDEmGit
     }
     static let externalTitle = "Claude Code (outside IDEm)"
     var externalRowTitles: [String] { rows.compactMap { if case .external(let e) = $0 { return e.title }; return nil } }
-    /// The origin sections in the list ("Flow sessions", "Direct sessions"), in display order.
+    /// The origin sections in the list ("Direct sessions", "Flow sessions", "Workflow sessions"), in display order.
     var originTitles: [String] { rows.compactMap { if case .origin(let o, _) = $0 { return o.sectionTitle }; return nil } }
     var externalExpandedState: Bool { get { externalExpanded } set { externalExpanded = newValue; refreshRows(force: true) } }
     var selectedExternalSessionID: String? { selectedExternalID }
@@ -231,6 +244,7 @@ import IDEmGit
         ])
         detail.onOpenFile = onOpenFile
         detail.onOpenInWindow = { [weak self] id in self?.openInWindow(id) }
+        applyHostRules()
         detail.onContinueExternal = { [weak self] s in Task { @MainActor in _ = await self?.continueExternal(s) } }
         for st in [leftPane, rightPane] as [NSView] {
             st.translatesAutoresizingMaskIntoConstraints = false
@@ -305,6 +319,32 @@ import IDEmGit
     @objc private func newSession() { onNewSession?() }
     @objc private func toggleFlowSessions() { showsFlowSessions.toggle() }
 
+    /// The host's state behind `composerLock` changed (a workflow run paused or resumed): the open conversations
+    /// re-read it.
+    public func refreshComposerLock() {
+        detail.refreshComposerLock()
+        for d in detachedWindows { d.view.refreshComposerLock() }
+    }
+
+    /// Hands the host's rules to the conversation views, the panel's and the detached windows'.
+    private func applyHostRules() {
+        for view in [detail] + detachedWindows.map(\.view) {
+            configure(view)
+            view.refresh()
+        }
+    }
+
+    private func configure(_ view: SessionDetailView) {
+        view.canFinish = canFinish
+        view.composerLock = composerLock
+        view.onSend = onSendMessage
+    }
+
+    /// Finish and Delete: not for a workflow's sessions, nor for those the host withholds.
+    private func allowsFinishAndDelete(_ r: AgentSessionRecord) -> Bool {
+        SessionDetailView.allowsFinishAndDelete(r, canFinish)
+    }
+
     /// Where a session came from: what it stored, or the flow's session ids for records from before `startedFrom` existed.
     private func source(of r: AgentSessionRecord, flowIDs: Set<UUID>) -> SessionOrigin {
         r.startedFrom ?? (flowIDs.contains(r.id) ? .flow : .agents)
@@ -359,7 +399,8 @@ import IDEmGit
         var projectAdded = false
         let flowIDs = flowSessionIDs?() ?? []
         // The sessions started here come first; a flow's stages follow only when the toggle asks for them.
-        let origins = SessionOrigin.allCases.sorted(by: { $0.sectionOrder < $1.sectionOrder }).filter { showsFlowSessions || $0 != .flow }
+        let origins = SessionOrigin.allCases.sorted(by: { $0.sectionOrder < $1.sectionOrder })
+            .filter { (showsFlowSessions || $0 != .flow) && (showsWorkflowSessions || $0 != .workflow) }
         for origin in origins {
             var section: [Row] = []
             var count = 0
@@ -698,6 +739,10 @@ import IDEmGit
             return
         }
         guard let r = menuSession else { return }
+        addSessionItems(for: r, to: menu)
+    }
+
+    private func addSessionItems(for r: AgentSessionRecord, to menu: NSMenu) {
         func add(_ title: String, _ sel: Selector, enabled: Bool = true) {
             let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
             it.target = self; it.isEnabled = enabled; it.representedObject = r.id
@@ -711,9 +756,25 @@ import IDEmGit
         menu.addItem(.separator())
         add("Stop", #selector(menuStop(_:)), enabled: r.status.isActive)
         add("Mark as Done", #selector(menuDone(_:)), enabled: r.status != .done)
+        guard allowsFinishAndDelete(r) else { return }
         add("Finish…", #selector(menuFinish(_:)), enabled: !r.worktreeRemoved)
         menu.addItem(.separator())
         add("Delete", #selector(menuDelete(_:)))
+    }
+
+    /// The titles of a session's context menu (tests).
+    func contextMenuTitles(for id: UUID) -> [String] {
+        guard let r = manager.sessions.first(where: { $0.id == id }) else { return [] }
+        let menu = NSMenu()
+        addSessionItems(for: r, to: menu)
+        return menu.items.filter { !$0.isSeparatorItem }.map(\.title)
+    }
+
+    /// Refuses Finish and Delete for a session that does not allow them, however the item came to be; every other
+    /// item stays enabled, as without validation.
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let action = item.action, [#selector(menuFinish(_:)), #selector(menuDelete(_:))].contains(action) else { return true }
+        return rec(item).map(allowsFinishAndDelete) ?? false
     }
 
     private func external(_ s: Any?) -> ExternalSession? {
@@ -732,7 +793,7 @@ import IDEmGit
     }
     @objc private func menuStop(_ s: Any?) { if let i = id(s) { manager.stop(i) } }
     @objc private func menuDone(_ s: Any?) { if let i = id(s) { manager.markDone(i) } }
-    @objc private func menuFinish(_ s: Any?) { if let i = id(s) { onFinish?(i) } }
+    @objc private func menuFinish(_ s: Any?) { if let r = rec(s), allowsFinishAndDelete(r) { onFinish?(r.id) } }
 
     @objc private func menuRename(_ s: Any?) {
         guard let r = rec(s) else { return }
@@ -756,7 +817,7 @@ import IDEmGit
     }
 
     @objc private func menuDelete(_ s: Any?) {
-        guard let r = rec(s) else { return }
+        guard let r = rec(s), allowsFinishAndDelete(r) else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Delete session “\(r.title)”?"
@@ -798,6 +859,7 @@ import IDEmGit
         guard let rec = manager.sessions.first(where: { $0.id == id }) else { return }
         let view = SessionDetailView(manager: manager, settings: settings)
         view.onOpenFile = onOpenFile; view.onOpenWorktree = onOpenWorktree; view.onFinish = onFinish; view.onReview = onReview
+        configure(view)
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
         w.title = rec.title
@@ -846,7 +908,7 @@ extension SessionOrigin {
         switch self {
         case .agents: return "Started from the Agents tool"
         case .flow: return "Started by a flow in the Flows tool"
-        case .workflow: return "Steps of Workflows runs"
+        case .workflow: return "Started by a workflow in the Workflows tool"
         }
     }
 }

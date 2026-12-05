@@ -84,6 +84,12 @@ import IDEmTasks
     var onOpenInWindow: ((UUID) -> Void)?
     var onResumeExternal: ((ExternalSession) -> Void)?
     var onContinueExternal: ((ExternalSession) -> Void)?
+    /// Why the user cannot message a session now (shown in place of the composer's placeholder), or nil.
+    var composerLock: (UUID) -> String? = { _ in nil }
+    /// Whether the host lets the user finish a session; a workflow's sessions never show Finish.
+    var canFinish: (UUID) -> Bool = { _ in true }
+    /// The user sent a message to the session.
+    var onSend: ((UUID) -> Void)?
     private(set) var externalSession: ExternalSession?
     private let resumeButton = FlatButton(title: "Resume in Terminal", style: .secondary, size: .small, target: nil, action: nil)
     private let continueButton = FlatButton(title: "Continue in IDEm", style: .primary, size: .small, target: nil, action: nil)
@@ -442,17 +448,9 @@ import IDEmTasks
         worktreeButton.isEnabled = !rec.worktreeRemoved
         stopButton.isEnabled = rec.status.isActive
         let isXal = manager.profile(rec.profileID)?.runner == .xalHeadless
-        let preparing = rec.firstMessageTitle != nil && rec.status == .starting
-        composer.isEditable = !rec.worktreeRemoved && !preparing
-        sendButton.isEnabled = composer.isEditable
         modeButton.isEnabled = !rec.worktreeRemoved && !isXal
-        if rec.worktreeRemoved {
-            composer.placeholder = "The worktree was removed; start a new session to continue."
-        } else {
-            composer.placeholder = Self.composerPlaceholder
-        }
-        attachButton.isEnabled = composer.isEditable
-        composer.needsDisplay = true
+        applyComposerState(rec)
+        finishButton.isHidden = !Self.allowsFinishAndDelete(rec, canFinish)
         finishButton.isEnabled = !rec.worktreeRemoved && (rec.finish == .none || rec.status != .done)
         let active = rec.status.isActive
         cancelButton.isHidden = !active
@@ -463,6 +461,33 @@ import IDEmTasks
         if !modelButton.isHidden { modelChip.isHidden = true }
         chips.isHidden = [modelChip, modelButton, effortButton, modeButton].allSatisfy(\.isHidden)
         transcriptView.update(manager.transcript(rec.id).items, forceBottom: forceBottom, running: active)
+    }
+
+    /// Whether the composer takes messages, and its placeholder: a removed worktree, the first message's title still
+    /// being made, or the host's lock (a workflow run working in the session's worktree) stop it.
+    private func applyComposerState(_ rec: AgentSessionRecord) {
+        let preparing = rec.firstMessageTitle != nil && rec.status == .starting
+        let lock = rec.worktreeRemoved ? nil : composerLock(rec.id)
+        composer.isEditable = !rec.worktreeRemoved && !preparing && lock == nil
+        sendButton.isEnabled = composer.isEditable
+        if rec.worktreeRemoved {
+            composer.placeholder = "The worktree was removed; start a new session to continue."
+        } else {
+            composer.placeholder = lock ?? Self.composerPlaceholder
+        }
+        attachButton.isEnabled = composer.isEditable
+        composer.needsDisplay = true
+        sendButton.needsDisplay = true
+    }
+
+    /// Re-reads the host's composer lock (its state changed, not the session's).
+    func refreshComposerLock() {
+        if let rec = record { applyComposerState(rec) }
+    }
+
+    /// Finish and Delete belong to whoever owns the worktree: a workflow's run, not its sessions.
+    static func allowsFinishAndDelete(_ rec: AgentSessionRecord, _ canFinish: (UUID) -> Bool) -> Bool {
+        rec.origin != .workflow && canFinish(rec.id)
     }
 
     private func refreshModes() {
@@ -631,6 +656,7 @@ import IDEmTasks
         attachmentLabel.isHidden = true
         manager.setDraft(id, nil)
         Task { await manager.send(id, prompt: text, attachments: blocks) }
+        onSend?(id)
     }
 
     func cancelTurn() {

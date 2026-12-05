@@ -325,6 +325,7 @@ extension ProjectWindowController {
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         p.detailView.onToggleInspector = { [weak self] in self?.toggleSessionDetails(nil) }
+        configureWorkflowSessions(p)
         agentsPanel = p
         applyIslands()   // the conversation pane is created with the panel, so it is styled now, not on the next theme change
         return p

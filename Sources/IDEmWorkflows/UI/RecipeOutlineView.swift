@@ -17,14 +17,16 @@ struct OutlineRowContent: Equatable {
     var passTitles: [String] = []
     /// The pass shown, 1-based.
     var pass = 0
+    /// "continued by you" on an execution whose session the user talked to after it ended.
+    var note = ""
     var verdict = ""
     var verdictColor = RV.dim
     var duration = ""
     var tooltip: String?
 
-    /// `glyph title  role  badges  progress  verdict  duration`, without the empty parts.
+    /// `glyph title  role  badges  progress  note  verdict  duration`, without the empty parts.
     var text: String {
-        ([glyph.isEmpty ? title : "\(glyph) \(title)", role] + badges + [progress, verdict, duration])
+        ([glyph.isEmpty ? title : "\(glyph) \(title)", role] + badges + [progress, note, verdict, duration])
             .filter { !$0.isEmpty }.joined(separator: "  ")
     }
 }
@@ -210,6 +212,10 @@ struct OutlineRowContent: Equatable {
                         }
                     }
                 }
+                // A repeat's flag says the user continued it at its cap; its passes show what ran.
+                if execution?.continuedByUser == true, node.children.isEmpty {
+                    content.note = WorkflowStyle.continuedByUser
+                }
                 if let verdict = execution?.verdict {
                     (content.verdict, content.verdictColor) = WorkflowStyle.verdictText(verdict)
                 }
@@ -351,7 +357,7 @@ struct OutlineRowContent: Equatable {
 
 // MARK: - Row
 
-/// glyph · **title** · role · badges · progress or pass popup ········ verdict · duration
+/// glyph · **title** · role · badges · progress or pass popup · note ········ verdict · duration
 @MainActor final class OutlineRowCell: NSTableCellView {
     var onPass: ((Int) -> Void)?
     private let glyph = lineLabel(font: RV.mono(11), color: RV.dim)
@@ -360,6 +366,7 @@ struct OutlineRowContent: Equatable {
     private let badges = NSStackView()
     private let progress = lineLabel(font: RV.mono(10.5), color: RV.secondary)
     private let passPopup = FlatPopUpButton()
+    private let note = lineLabel(font: RV.sans(UI.Font.body), color: RV.secondary)
     private let verdict = lineLabel(font: RV.sans(UI.Font.body, .medium), color: RV.dim)
     private let duration = lineLabel(font: RV.mono(10.5), color: RV.dim)
 
@@ -372,7 +379,7 @@ struct OutlineRowContent: Equatable {
         for v in [glyph, title, verdict, duration] { v.setContentCompressionResistancePriority(.init(700), for: .horizontal) }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [glyph, title, role, badges, progress, passPopup, spacer, verdict, duration])
+        let row = NSStackView(views: [glyph, title, role, badges, progress, passPopup, note, spacer, verdict, duration])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
@@ -404,6 +411,8 @@ struct OutlineRowContent: Equatable {
         }
         passPopup.selectItem(withTag: c.pass)
         passPopup.isHidden = c.passTitles.isEmpty
+        note.stringValue = c.note
+        note.isHidden = c.note.isEmpty
         verdict.stringValue = c.verdict
         verdict.textColor = c.verdictColor
         verdict.isHidden = c.verdict.isEmpty

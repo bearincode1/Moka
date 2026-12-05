@@ -120,7 +120,10 @@ extension ProjectWindowController {
         workflowRunner = runner
         workflowLibrary = library
         workflowGit = git
-        workflowObserver = runner.addObserver { [weak self] _ in self?.updateWorkflowsStripe() }
+        workflowObserver = runner.addObserver { [weak self] _ in
+            self?.updateWorkflowsStripe()
+            self?.agentsPanel?.refreshComposerLock()   // a run paused or resumed: its step sessions open or lock
+        }
         if let manager = agentManager {
             workflowSessionObserver = manager.addObserver { [weak self] id in self?.workflowSessionChanged(id) }
             // An anchor session finished while the plugin was off.
@@ -128,6 +131,7 @@ extension ProjectWindowController {
         }
         library.startWatching { [weak self] in self?.workflowsPanel?.reloadRecipes() }
         updateWorkflowsStripe()
+        updateWorkflowSessions()
     }
 
     private func workflowSessionChanged(_ id: UUID) {
@@ -184,6 +188,7 @@ extension ProjectWindowController {
         workflowsPanel?.removeFromSuperview()
         workflowsPanel = nil
         updateWorkflowsStripe()
+        updateWorkflowSessions()
     }
 
     func shutdownWorkflows() { removeWorkflows() }
@@ -195,6 +200,47 @@ extension ProjectWindowController {
 
     static func workflowsNeedingUser(_ runs: [WorkflowRun]) -> Int {
         runs.filter { if case .needsUser = $0.status { return true }; return false }.count
+    }
+
+    // MARK: Step sessions in the Agents tab
+
+    static let workflowComposerLockMessage = "This run is active. Pause it to talk to this step."
+
+    /// The Agents tab's rules for the sessions workflows start: listed while the plugin is on, their composer locked
+    /// while their run is active (`workflowComposerLock`), "continued by you" when the user talks to a finished step.
+    /// Finish and Delete are the panel's own rule (never for a workflow's session).
+    func configureWorkflowSessions(_ panel: AgentsPanel) {
+        panel.composerLock = { [weak self] id in
+            self?.workflowRunner.flatMap { Self.workflowComposerLock(session: id, runner: $0) }
+        }
+        panel.onSendMessage = { [weak self] id in self?.workflowSessionMessaged(id) }
+        panel.showsWorkflowSessions = workflowRunner != nil
+    }
+
+    /// The plugin came or went: the Agents tab lists the workflows' sessions or not, and re-reads their locks.
+    private func updateWorkflowSessions() {
+        agentsPanel?.showsWorkflowSessions = workflowRunner != nil
+        agentsPanel?.refreshComposerLock()
+    }
+
+    /// A session of a run that is working (running, or waiting in a step's session) takes no messages unless a step's
+    /// turn goes to it now (`isLiveSession`; parallel steps are all live): another step's session, or the run's anchor,
+    /// shares the run's worktree. Any session of a paused, stopped, failed or completed run, or of one waiting for the
+    /// user's answer in the run view, is open. Nil for sessions no run knows.
+    static func workflowComposerLock(session: UUID, runner: WorkflowRunner) -> String? {
+        let runID = runner.runAndKey(forSession: session)?.0 ?? runner.runs.first { $0.anchorSession == session }?.id
+        guard let run = runID.flatMap(runner.run) else { return nil }
+        switch run.status {
+        case .running, .needsUser(.sessionWaiting): return runner.isLiveSession(session) ? nil : workflowComposerLockMessage
+        default: return nil
+        }
+    }
+
+    /// The user messaged a session from the Agents tab, its composer unlocked: in an active run that is a live step's
+    /// session (steering it, nothing to mark); otherwise the runner marks a finished step "continued by you".
+    private func workflowSessionMessaged(_ id: UUID) {
+        guard let runner = workflowRunner, let (run, _) = runner.runAndKey(forSession: id) else { return }
+        runner.markContinuedByUser(run, session: id)
     }
 
     // MARK: Tool window

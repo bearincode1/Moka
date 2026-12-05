@@ -47,6 +47,10 @@ final class FakeSessionHost: WorkflowSessionHost {
     /// Holds `send` until `releaseSend()`.
     var holdSends = false
     var pendingSends: [CheckedContinuation<Void, Never>] = []
+    /// Xal follow-ups: each follow-up session → the step's first session, and that first session → the follow-up
+    /// answering for it now.
+    var logicalIDs: [UUID: UUID] = [:]
+    var currentIDs: [UUID: UUID] = [:]
     private var callbacks: [(UUID) -> Void] = []
 
     init(workspaceRoot: URL) { self.workspaceRoot = workspaceRoot }
@@ -92,6 +96,8 @@ final class FakeSessionHost: WorkflowSessionHost {
     func close(_ id: UUID) { closed.append(id) }
     func isXal(_ profileID: String) -> Bool { xalProfiles.contains(profileID) }
     func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }
+    func currentSession(_ id: UUID) -> UUID { currentIDs[id] ?? id }
+    func logicalSession(_ id: UUID) -> UUID { logicalIDs[id] ?? id }
 
     /// Ends the session's current turn with `reply`; a queued turn then starts in the same synchronous run.
     func complete(_ id: UUID, _ reply: String) {

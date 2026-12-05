@@ -210,6 +210,7 @@ extension WorkflowRunner {
                     e.hasOutput = false
                     e.error = nil
                     e.replyBaseline = baseline
+                    e.continuedByUser = false // a new turn: its output is the run's again
                     r.executions[key] = e
                 }
             }
