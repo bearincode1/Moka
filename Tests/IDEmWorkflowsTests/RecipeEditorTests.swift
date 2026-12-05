@@ -225,15 +225,74 @@ final class RecipeEditorTests: XCTestCase {
         XCTAssertTrue(editor.issueTexts[0].hasPrefix("✗ "))
         XCTAssertNotEqual(editor.issueTexts[0], "✗ ")
 
-        // With unsaved edits too: no question, the tree stays (and saving ours writes a valid file again).
+        XCTAssertTrue(editor.isEnabled("+ Step"), "without edits of its own the editor stays editable")
+    }
+
+    func testInvalidExternalWriteOverUnsavedEditsAsks() throws {
+        let url = try write(step("a"), step("b"))
+        let editor = try editor()
+        var pending: [(RecipeEditorView.ConflictChoice) -> Void] = []
+        editor.resolveConflict = { pending.append($0) }
+        let broken = Data("{ \"half typed".utf8)
+
+        // A pending edit, then a broken file: asked, and the file is not written before the choice.
         editor.outline.selectedNodeID = "b"
         editor.tap("+ Step")
+        try broken.write(to: url)
         editor.reloadFromDisk()
-        XCTAssertEqual(ids(editor.recipe.steps), ["a", "b", "step-1"])
+        XCTAssertEqual(pending.count, 1)
+        XCTAssertTrue(editor.issueTexts.first?.hasPrefix("✗ ") == true, "the parse error shows")
+        waitUntil(0.5) { false }
         editor.flushPendingSave()
+        XCTAssertEqual(try Data(contentsOf: url), broken)
+        XCTAssertEqual(ids(editor.recipe.steps), ["a", "b", "step-1"], "the tree stays")
+
+        // Keep mine writes ours.
+        pending[0](.keepMine)
         XCTAssertEqual(ids(try onDisk(url).steps), ["a", "b", "step-1"])
+        XCTAssertEqual(editor.issueTexts, [], "the parse error is gone once ours is written")
+
+        // Again, and Use the file: the broken file stays, the edits go, and editing is off until the file parses.
+        editor.tap("+ Step")
+        try broken.write(to: url)
+        editor.flushPendingSave()
+        XCTAssertEqual(pending.count, 2, "a save that finds a broken file asks too")
+        pending[1](.useFile)
+        XCTAssertEqual(try Data(contentsOf: url), broken)
+        XCTAssertFalse(editor.hasUnsavedEdits)
+        XCTAssertFalse(editor.isEnabled("+ Step"))
+        XCTAssertFalse(editor.isEnabled("Run…"))
+        XCTAssertFalse(editor.outline.drop("a", into: nil, at: 0))
+        XCTAssertFalse(editor.subtitleText.isEmpty, "the parse error under the name")
+        waitUntil(0.5) { false }
+        XCTAssertEqual(try Data(contentsOf: url), broken)
+        try write(step("fixed"))
         editor.reloadFromDisk()
-        XCTAssertEqual(editor.issueTexts, [], "the parse error is gone once the file parses")
+        XCTAssertEqual(ids(editor.recipe.steps), ["fixed"])
+        XCTAssertTrue(editor.isEnabled("+ Step"), "editable once the file parses again")
+        XCTAssertEqual(pending.count, 2)
+    }
+
+    func testFailedSaveThenInvalidWriteIsNotOverwritten() throws {
+        let url = try write(step("a"))
+        let editor = try editor()
+        var asked = 0
+        editor.resolveConflict = { _ in asked += 1 }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: projectDir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: projectDir.path) }
+        editor.outline.selectedNodeID = "a"
+        editor.tap("+ Step")
+        editor.flushPendingSave()
+        XCTAssertTrue(editor.hasUnsavedEdits, "the save failed")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: projectDir.path)
+
+        let broken = Data("{ nope".utf8)
+        try broken.write(to: url)
+        editor.reloadFromDisk()
+        XCTAssertEqual(asked, 1)
+        waitUntil(0.5) { false }
+        editor.flushPendingSave()
+        XCTAssertEqual(try Data(contentsOf: url), broken, "no silent overwrite")
     }
 
     func testExternalValidEditReloads() throws {

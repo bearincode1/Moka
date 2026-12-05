@@ -71,6 +71,7 @@ struct OutlineRowContent: Equatable {
     /// Edit mode: keyboard edits and drag and drop are on.
     var isEditable = false {
         didSet {
+            guard isEditable != oldValue else { return }
             if isEditable { outline.registerForDraggedTypes([Self.nodeType]) } else { outline.unregisterDraggedTypes() }
         }
     }

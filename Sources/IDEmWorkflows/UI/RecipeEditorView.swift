@@ -135,8 +135,9 @@ import IDEmCore
 
     /// The library changed (its watcher): the same bytes as last written or read are no change to the file, but the
     /// recipe is validated again (roles may have changed). A file that no longer parses keeps the tree and shows why in
-    /// the footer; edits not saved yet are then saved over it. Otherwise the file replaces the tree, unless there are
-    /// edits not saved yet: then the user chooses. The choice outlives the editor (another selection meanwhile).
+    /// the footer. A file that parses replaces the tree. Either way, with edits not saved yet the user chooses first:
+    /// nothing is ever written over someone else's change without asking. The choice outlives the editor (another
+    /// selection meanwhile).
     func reloadFromDisk() {
         guard !resolving else { return }
         guard let url = entry.url, let data = try? Data(contentsOf: url), data != diskBytes else {
@@ -145,27 +146,45 @@ import IDEmCore
         }
         switch WorkflowLibrary.parse(data, name: entry.name) {
         case .failure(let error):
-            diskBytes = data
+            // The known bytes stay: the broken file still counts as a change, so no save writes over it unasked.
             parseError = error.message
             refreshFooter()
-            if hasUnsavedEdits { scheduleSave() }
+            if hasUnsavedEdits { askWhichToKeep() }
         case .success(let theirs):
             guard hasUnsavedEdits, theirs != recipe else { adopt(theirs, data); return }
-            pendingSave?.cancel()
-            pendingSave = nil
-            resolving = true
-            resolveConflict { choice in
-                self.resolving = false
-                switch choice {
-                case .keepMine:
-                    self.save(force: true)
-                case .useFile:
-                    // The file as it is now, not as it was when the question was asked.
-                    self.hasUnsavedEdits = false
-                    self.diskBytes = nil
-                    self.reloadFromDisk()
-                }
+            askWhichToKeep()
+        }
+    }
+
+    /// "The file changed on disk": Keep mine writes the edits over the file; Use the file drops them.
+    private func askWhichToKeep() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        resolving = true
+        resolveConflict { choice in
+            self.resolving = false
+            switch choice {
+            case .keepMine: self.save(force: true)
+            case .useFile: self.useFile()
             }
+        }
+    }
+
+    /// Drops the edits not saved yet and takes the file as it is now (not as it was when the question was asked). A
+    /// file that does not parse leaves the editor as for a recipe that never parsed: shown, not editable, until the file
+    /// parses again.
+    private func useFile() {
+        hasUnsavedEdits = false
+        guard let url = entry.url, let data = try? Data(contentsOf: url) else { return }
+        switch WorkflowLibrary.parse(data, name: entry.name) {
+        case .success(let theirs):
+            adopt(theirs, data)
+        case .failure(let error):
+            diskBytes = nil
+            parseError = error.message
+            loaded = false
+            undoManager?.removeAllActions(withTarget: self)
+            refresh(select: nil)
         }
     }
 
@@ -367,7 +386,7 @@ import IDEmCore
             outline.selectedNodeID = select
         }
         titleLabel.stringValue = entry.name
-        let text = loaded ? (recipe.description ?? "") : (entry.error ?? "")
+        let text = loaded ? (recipe.description ?? "") : (parseError ?? entry.error ?? "")
         subtitle.stringValue = text
         subtitle.isHidden = text.isEmpty
         refreshFooter()
@@ -390,6 +409,7 @@ import IDEmCore
         }
         editRow.isHidden = isReadOnly
         readOnlyNote.isHidden = !isReadOnly
+        outline.isEditable = canEdit
     }
 
     /// Until the node inspectors: the selected node's kind and its validation messages.
@@ -483,7 +503,6 @@ import IDEmCore
                                     target: self, action: #selector(buttonTapped(_:)))
             buttons[tool] = button
         }
-        outline.isEditable = !isReadOnly
         outline.onSelect = { [weak self] _ in
             self?.refreshControls()
             self?.refreshInspector()
