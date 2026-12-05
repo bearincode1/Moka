@@ -92,21 +92,33 @@ import IDEmCore
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// A pending save is written before the editor leaves the window (another selection, the panel going away).
+    /// A pending save is written before the editor leaves the window (another selection, the panel going away), and
+    /// its undo actions go: nothing is left to undo them.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil, window != nil { flushPendingSave() }
+        if newWindow == nil, window != nil {
+            flushPendingSave()
+            undoManager?.removeAllActions(withTarget: self)
+        }
         super.viewWillMove(toWindow: newWindow)
     }
 
     // MARK: Disk
 
-    /// Writes edits not saved yet now. A file deleted meanwhile stays deleted: the edits are dropped.
-    func flushPendingSave() {
+    /// Writes edits not saved yet now. A file deleted meanwhile stays deleted: the edits are dropped. A file someone
+    /// else changed since it was last written or read here is not overwritten: that is a change on disk
+    /// (`reloadFromDisk`), unless the user chose to keep their edits (`force`).
+    func flushPendingSave() { save(force: false) }
+
+    private func save(force: Bool) {
         pendingSave?.cancel()
         pendingSave = nil
         guard hasUnsavedEdits, !resolving, let url = entry.url else { return }
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        guard let current = try? Data(contentsOf: url) else {
             hasUnsavedEdits = false
+            return
+        }
+        if !force, current != diskBytes {
+            reloadFromDisk()
             return
         }
         do {
@@ -118,29 +130,40 @@ import IDEmCore
             saveError = "Could not save: \(error.localizedDescription)"
         }
         refreshFooter()
+        refreshControls()
     }
 
-    /// The file changed (the library's watcher): the same bytes as last written or read are no change. A file that no
-    /// longer parses keeps the tree and shows why in the footer. Otherwise it replaces the tree, unless there are
-    /// edits not saved yet: then the user chooses.
+    /// The library changed (its watcher): the same bytes as last written or read are no change to the file, but the
+    /// recipe is validated again (roles may have changed). A file that no longer parses keeps the tree and shows why in
+    /// the footer; edits not saved yet are then saved over it. Otherwise the file replaces the tree, unless there are
+    /// edits not saved yet: then the user chooses. The choice outlives the editor (another selection meanwhile).
     func reloadFromDisk() {
-        guard let url = entry.url, !resolving, let data = try? Data(contentsOf: url), data != diskBytes else { return }
+        guard !resolving else { return }
+        guard let url = entry.url, let data = try? Data(contentsOf: url), data != diskBytes else {
+            refresh(select: nil)
+            return
+        }
         switch WorkflowLibrary.parse(data, name: entry.name) {
         case .failure(let error):
             diskBytes = data
             parseError = error.message
             refreshFooter()
+            if hasUnsavedEdits { scheduleSave() }
         case .success(let theirs):
             guard hasUnsavedEdits, theirs != recipe else { adopt(theirs, data); return }
             pendingSave?.cancel()
             pendingSave = nil
             resolving = true
-            resolveConflict { [weak self] choice in
-                guard let self else { return }
+            resolveConflict { choice in
                 self.resolving = false
                 switch choice {
-                case .keepMine: self.flushPendingSave()
-                case .useFile: self.adopt(theirs, data)
+                case .keepMine:
+                    self.save(force: true)
+                case .useFile:
+                    // The file as it is now, not as it was when the question was asked.
+                    self.hasUnsavedEdits = false
+                    self.diskBytes = nil
+                    self.reloadFromDisk()
                 }
             }
         }
@@ -319,9 +342,11 @@ import IDEmCore
         }
     }
 
-    /// Run… : saves, then launches the recipe as it is now.
+    /// Run… : saves, then launches the recipe as it is now; not when it could not be saved (the launch's recipe text is
+    /// the file's).
     private func runRecipe() {
         flushPendingSave()
+        guard !hasUnsavedEdits, saveError == nil else { NSSound.beep(); return }
         var current = entry
         current.recipe = recipe
         current.error = nil
@@ -357,7 +382,7 @@ import IDEmCore
             switch tool {
             case .duplicateToProject: button.isHidden = !isReadOnly; button.isEnabled = entry.recipe != nil
             case .openJSON: button.isHidden = entry.url == nil
-            case .run: button.isEnabled = loaded && !hasErrors
+            case .run: button.isEnabled = loaded && !hasErrors && saveError == nil
             case .duplicate, .delete, .wrapLoop, .wrapParallel: button.isEnabled = canEdit && selected != nil
             case .unwrap: button.isEnabled = canEdit && selected?.isContainer == true
             default: button.isEnabled = canEdit

@@ -367,7 +367,99 @@ final class RecipeEditorTests: XCTestCase {
         XCTAssertEqual(ids(editor.recipe.steps), ["a"])
         editor.flushPendingSave()
         XCTAssertEqual(ids(try onDisk(url).steps), ["a"], "undo and redo save too")
+        XCTAssertTrue(undo.canUndo)
         window.contentView = nil
+        XCTAssertFalse(undo.canUndo, "an editor leaving the window takes its undo actions along")
+    }
+
+    func testExternalWriteWithinTheDebounceIsNotOverwritten() throws {
+        let url = try write(step("a"))
+        let editor = try editor()
+        var pending: [(RecipeEditorView.ConflictChoice) -> Void] = []
+        editor.resolveConflict = { pending.append($0) }
+        editor.outline.selectedNodeID = "a"
+        editor.tap("+ Step")
+        try write(step("a"), step("theirs"))
+        let theirs = try Data(contentsOf: url)
+
+        waitUntil { !pending.isEmpty }
+        XCTAssertEqual(pending.count, 1, "the debounced save finds the file changed and asks")
+        waitUntil(0.5) { false }
+        XCTAssertEqual(try Data(contentsOf: url), theirs, "not overwritten while the user chooses")
+        editor.flushPendingSave()
+        XCTAssertEqual(try Data(contentsOf: url), theirs, "nor by a flush meanwhile")
+
+        // The file changes again before the user picks "Use the file": the editor takes the file as it is then.
+        try write(step("later"))
+        pending[0](.useFile)
+        XCTAssertEqual(ids(editor.recipe.steps), ["later"])
+        XCTAssertFalse(editor.hasUnsavedEdits)
+
+        // Keep mine writes over the file.
+        editor.outline.selectedNodeID = "later"
+        editor.tap("+ Step")
+        try write(step("x"))
+        editor.flushPendingSave()
+        XCTAssertEqual(pending.count, 2)
+        pending[1](.keepMine)
+        XCTAssertEqual(ids(try onDisk(url).steps), ["later", "step-1"])
+        XCTAssertFalse(editor.hasUnsavedEdits)
+    }
+
+    func testDropBelowTheRowsGoesToTheEnd() throws {
+        try write(step("a"), .loop(RepeatNode(id: "l", steps: [step("x")], maxIterations: 3)), step("b"))
+        let editor = try editor()
+        XCTAssertTrue(editor.outline.drop("x", into: nil, at: NSOutlineViewDropOnItemIndex))
+        XCTAssertEqual(ids(editor.recipe.steps), ["a", "l", "b", "x"], "below the rows: the end of the root")
+        XCTAssertTrue(editor.outline.drop("a", into: "l", at: NSOutlineViewDropOnItemIndex))
+        XCTAssertEqual(children("l", editor.recipe), ["a"], "on a container: at its end")
+        XCTAssertTrue(editor.outline.drop("x", into: "b", at: NSOutlineViewDropOnItemIndex))
+        XCTAssertEqual(ids(editor.recipe.steps), ["l", "b", "x"], "on a step: right after it")
+    }
+
+    func testOutlineIsInertInRunMode() throws {
+        let r = recipe(step("a"), step("b"))
+        let run = WorkflowRun(title: "t", slug: "t", recipe: r, recipeText: "", recipeScope: .project, inputs: [:],
+                              agents: [:], baseCommit: "base", createdAt: Date(), updatedAt: Date(), status: .running)
+        let outline = RecipeOutlineView(recipe: r, mode: .run(run))
+        outline.isEditable = true
+        outline.onEditCommand = { _ in XCTFail("no edits in a run") }
+        outline.onMove = { _, _, _ in XCTFail("no moves in a run") }
+        outline.selectedNodeID = "b"
+        for event in [up, down, tab, backtab, backspace, cmdD] { outline.sendKey(event) }
+        XCTAssertFalse(outline.drop("b", into: nil, at: 0))
+        XCTAssertEqual(outline.selectedNodeID, "b")
+    }
+
+    func testUnchangedFileStillRevalidatesAndASaveErrorBlocksRun() throws {
+        let url = try write(step("a"))
+        library.reload()
+        let entry = try XCTUnwrap(library.recipes.first { $0.id == "project/mine" })
+        var known: [WorkflowRole] = []
+        let all = library.roles
+        let editor = RecipeEditorView(entry: entry, library: library, roles: { known })
+        XCTAssertFalse(editor.isEnabled("Run…"), "role coder unknown")
+        known = all
+        editor.reloadFromDisk()
+        XCTAssertEqual(editor.issueTexts, [], "validated again with the roles as they are now")
+        XCTAssertTrue(editor.isEnabled("Run…"))
+
+        // A save that fails (read-only folder) blocks Run… until a save succeeds.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: projectDir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: projectDir.path) }
+        var launched = 0
+        editor.onRun = { _ in launched += 1 }
+        editor.outline.selectedNodeID = "a"
+        editor.tap("+ Step")
+        editor.flushPendingSave()
+        XCTAssertTrue(editor.issueTexts.first?.hasPrefix("✗ Could not save") == true)
+        XCTAssertFalse(editor.isEnabled("Run…"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: projectDir.path)
+        editor.flushPendingSave()
+        XCTAssertTrue(editor.isEnabled("Run…"))
+        editor.tap("Run…")
+        XCTAssertEqual(launched, 1)
+        XCTAssertEqual(ids(try onDisk(url).steps), ["a", "step-1"])
     }
 
     func testValidationMarksIssuesAndBlocksRun() throws {

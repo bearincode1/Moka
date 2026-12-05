@@ -164,8 +164,14 @@ struct OutlineRowContent: Equatable {
     /// A key press in the outline, as the user types it.
     func sendKey(_ event: NSEvent) { outline.keyDown(with: event) }
 
-    /// Drops node `id` into `parent` (nil = the root) at `index`, as dragging it there does; false when refused.
-    func drop(_ id: String, into parent: String?, at index: Int) -> Bool { performDrop(id, into: parent, at: index) }
+    /// Drops node `id` on `parent`'s row (nil = the empty space below the rows) with `index` -1, or between its
+    /// children at `index`, as dragging it there does; false when refused.
+    func drop(_ id: String, into parent: String?, at index: Int) -> Bool {
+        let item = parent.flatMap { self.item(forNode: $0) }
+        guard parent == nil || item != nil else { return false }
+        let target = dropTarget(item, index)
+        return performDrop(id, into: target.parent, at: target.index)
+    }
 
     // MARK: Editing
 
@@ -205,9 +211,11 @@ struct OutlineRowContent: Equatable {
         return true
     }
 
-    /// Where a drop lands: on a container, at its end; on any other row, right after it; between rows, there.
+    /// Where a drop lands: on a container, at its end; on any other row, right after it; below the rows, at the end
+    /// of the root; between rows, there.
     private func dropTarget(_ item: OutlineItem?, _ index: Int) -> (parent: String?, index: Int, retarget: Bool) {
-        guard let item, index == NSOutlineViewDropOnItemIndex else { return (item?.node.id, index, false) }
+        guard index == NSOutlineViewDropOnItemIndex else { return (item?.node.id, index, false) }
+        guard let item else { return (nil, items.count, true) }
         if item.node.isContainer { return (item.node.id, item.children.count, false) }
         let parent = outline.parent(forItem: item) as? OutlineItem
         let at = (parent?.children ?? items).firstIndex { $0 === item } ?? 0
