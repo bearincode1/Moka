@@ -278,6 +278,26 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(store.revision(run: id, artifact: "requirements", revision: 3), "# Req v3")
     }
 
+    func testInterruptedReviseCutShortByAQuitIsSentAgain() async throws {
+        let (runner, host, _, store, id) = try await atGate()
+        let s0 = host.starts[0].id
+        runner.requestChanges(id, key: gate, feedback: "More detail")
+        await settle()
+        runner.suspend()
+        host.statuses[s0] = .idle // Agents ends every turn active at quit and marks the session interrupted
+        host.interrupted.insert(s0)
+        host.replies[s0] = "# Req v1 and a ha"
+
+        let relaunched = makeRunner(store: store, host: host)
+        relaunched.resume(id); await settle()
+        XCTAssertEqual(host.sends.map(\.id), [s0, s0], "the partial reply is not a revision: the text goes again")
+        XCTAssertEqual(host.closed, [])
+        XCTAssertEqual(relaunched.run(id)?.revisions["requirements"], 1)
+        host.complete(s0, "# Req v2"); await settle()
+        XCTAssertEqual(relaunched.run(id)?.revisions["requirements"], 2)
+        XCTAssertEqual(store.revision(run: id, artifact: "requirements", revision: 2), "# Req v2")
+    }
+
     func testStopDuringReviseSendsAgainOnResume() async throws {
         let (runner, host, _, store, id) = try await atGate()
         let s0 = host.starts[0].id

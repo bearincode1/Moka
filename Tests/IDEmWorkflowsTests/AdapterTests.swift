@@ -112,6 +112,21 @@ final class AdapterTests: XCTestCase {
         host.close(id)
     }
 
+    func testWasInterruptedReportsATurnAQuitCutShort() async throws {
+        let m = manager([try acpProfile("silent")])
+        let host = host(m)
+        let id = try await host.startSession(title: "R · S", prompt: "go", agent: ResolvedAgent(profileID: "fake", model: nil, warning: nil),
+                                             worktree: repo, readOnly: true, taskOrigin: nil)
+        XCTAssertEqual(host.status(id)?.isActive, true)
+        XCTAssertFalse(host.wasInterrupted(id))
+        m.shutdown() // the app quits mid-turn
+
+        let host2 = self.host(manager([try acpProfile("silent")]))
+        XCTAssertEqual(host2.status(id), .idle)
+        XCTAssertTrue(host2.wasInterrupted(id))
+        XCTAssertFalse(host2.wasInterrupted(UUID()))
+    }
+
     func testStartSessionWithUnknownProfileThrows() async throws {
         let m = manager([try acpProfile("basic")])
         do {

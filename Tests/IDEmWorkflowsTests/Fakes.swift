@@ -29,6 +29,8 @@ final class FakeSessionHost: WorkflowSessionHost {
     /// Each session's error, as its transcript reports it.
     var errors: [UUID: String] = [:]
     var cancelled: [UUID] = []
+    /// Sessions whose turn a quit cut short, as Agents marks them on relaunch.
+    var interrupted: Set<UUID> = []
     /// User turns queued in each session. When a turn ends, the next queued one starts right away, as Agents does.
     var queued: [UUID: Int] = [:]
     /// A cancelled session keeps its status (the agent has not ended the turn yet) until the test ends the turn.
@@ -82,6 +84,7 @@ final class FakeSessionHost: WorkflowSessionHost {
     func agentReplies(_ id: UUID) -> [String] { replies[id].map { [$0] } ?? [] }
     func queuedTurns(_ id: UUID) -> Int { queued[id] ?? 0 }
     func lastError(_ id: UUID) -> String? { errors[id] }
+    func wasInterrupted(_ id: UUID) -> Bool { interrupted.contains(id) }
     func cancel(_ id: UUID) {
         cancelled.append(id)
         if !holdCancel { statuses[id] = .idle }

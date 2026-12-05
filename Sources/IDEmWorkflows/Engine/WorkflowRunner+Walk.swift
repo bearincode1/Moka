@@ -192,6 +192,7 @@ extension WorkflowRunner {
             let label = [agent.profileID, agent.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
             // Saves the prompt and marks the execution launched, in `session` when it continues one.
             let launch = { (session: UUID?) in
+                let baseline = session.map { self.sessions.agentReplies($0).last ?? "" }
                 do { try self.store.writePrompt(prompt, run: id, key: key) } catch {
                     self.log.error("Could not save prompt: \(error.localizedDescription)")
                 }
@@ -208,15 +209,17 @@ extension WorkflowRunner {
                     e.verdict = nil
                     e.hasOutput = false
                     e.error = nil
+                    e.replyBaseline = baseline
                     r.executions[key] = e
                 }
             }
 
             if let existing = try await continuedSession(step, key: key, ref: ref, token: token) {
-                // Recorded in the main-actor turn the send begins in, so an interruption from here on reattaches to
-                // this session (`adoptSession`). Known narrow window, accepted: a quit after this point but before the
-                // prompt reaches the session leaves it idle with the previous execution's reply, which the relaunch's
-                // reconcile then takes as this execution's.
+                // Recorded, with the session's last reply as the baseline, in the main-actor turn the send begins in,
+                // so an interruption from here on reattaches to this session (`adoptSession`). A quit before the prompt
+                // reached the session leaves it idle with the baseline reply, and one during the turn leaves it marked
+                // interrupted: either way reconcile sends again rather than take a stale or partial reply. Accepted
+                // cost: a new reply identical to the previous one is sent again too.
                 launch(existing)
                 await sessions.send(existing, prompt: prompt)
                 guard claimSession(existing, ref: ref, token: token, record: { _ in }) else { throw CancellationError() }
@@ -276,9 +279,10 @@ extension WorkflowRunner {
     }
 
     /// Sends the user's answers to the step's questions (`StepText.answers`). A turn sent before an interruption whose
-    /// session works, waits or ended it with a reply is taken over, as `adoptSession` does. Otherwise the answers go to
-    /// the step's session once it is settled (`settledSession`), marked sent in the same main-actor turn as the send,
-    /// so a turn that was stopped or cancelled is sent again; when that session is gone or failed, a new one starts
+    /// session works, waits or finished it with a new reply (`canAdopt` against the reply before the send) is taken
+    /// over, as `adoptSession` does. Otherwise the answers go to the step's session once it is settled
+    /// (`settledSession`), marked sent with that baseline in the same main-actor turn as the send, so a turn that was
+    /// stopped, cancelled or cut short by a quit is sent again; when that session is gone or failed, a new one starts
     /// with the step's prompt as sent, a blank line and the answers. Returns the session and whether its turn has begun.
     private func sendAnswers(_ e: NodeExecution, step: StepNode, prompt: String, title: String, agent: ResolvedAgent,
                              worktree: String, readOnly: Bool, run: WorkflowRun, ref: ExecutionRef, token: UUID,
@@ -293,13 +297,17 @@ extension WorkflowRunner {
                 e.error = nil
             }
         }
-        if e.answersSent, e.state == .interrupted, let sid = e.sessionID, canAdopt(sid) {
+        if e.answersSent, e.state == .interrupted, let sid = e.sessionID, canAdopt(sid, baseline: e.replyBaseline) {
             working("● \(step.id) reattached to its session")
             return (sid, true) // sent before the interruption: its turn is under way or over
         }
         working("● \(step.id) got its answers")
         if let existing = try await settledSession(e.sessionID, ref: ref, token: token, nodeID: step.id) {
-            updateExecution(id, key: key, nodeID: step.id) { $0.answersSent = true }
+            let baseline = sessions.agentReplies(existing).last ?? ""
+            updateExecution(id, key: key, nodeID: step.id) { e in
+                e.answersSent = true
+                e.replyBaseline = baseline
+            }
             await sessions.send(existing, prompt: text)
             guard claimSession(existing, ref: ref, token: token, record: { _ in }) else { throw CancellationError() }
             return (existing, false)
@@ -307,6 +315,7 @@ extension WorkflowRunner {
         updateExecution(id, key: key, nodeID: step.id) { e in
             e.answersSent = true
             e.sessionID = nil
+            e.replyBaseline = nil
         }
         let sid: UUID
         do {
@@ -426,18 +435,25 @@ extension WorkflowRunner {
 
     /// The session of an interrupted step, which may have outlived the walker (a closed window, a quit): the recorded
     /// one or, when the step was interrupted before recording it, the one `findSession` finds by title and launch time
-    /// that no execution of any run owns (titles repeat across runs). It is adopted (and returned) while it works or
-    /// waits, or when it ended its turn with a reply; otherwise it is closed and the step starts afresh.
+    /// that no run owns (as an execution's or a step's continued session; titles repeat across runs). It is adopted
+    /// (and returned) while it works or waits, or when it finished its turn with a reply (`canAdopt`). Otherwise a
+    /// session the step had started is closed (and no longer continued) and the step starts afresh; one it had sent
+    /// its prompt to (`replyBaseline`, a continued session) is kept, and the prompt is sent to it again.
     private func adoptSession(_ ref: ExecutionRef, nodeID: String, title: String) -> UUID? {
         guard let e = run(ref.run)?.executions[ref.key], e.state == .interrupted else { return nil }
         let candidate = e.sessionID ?? e.launchedAt.flatMap { launchedAt in
             sessions.findSession(title: title, startedAfter: launchedAt).flatMap { sid in
-                runs.contains { $0.executions.values.contains { $0.sessionID == sid } } ? nil : sid
+                runs.contains { r in
+                    r.executions.values.contains { $0.sessionID == sid } || r.stepSessions.values.contains(sid)
+                } ? nil : sid
             }
         }
         guard let sid = candidate else { return nil }
-        guard canAdopt(sid) else {
-            sessions.close(sid)
+        guard canAdopt(sid, baseline: e.replyBaseline) else {
+            if e.replyBaseline == nil {
+                sessions.close(sid)
+                if run(ref.run)?.stepSessions[nodeID] == sid { update(ref.run) { $0.stepSessions[nodeID] = nil } }
+            }
             return nil
         }
         updateExecution(ref.run, key: ref.key, nodeID: nodeID, event: ("● \(nodeID) reattached to its session", "info")) { e in
@@ -451,12 +467,16 @@ extension WorkflowRunner {
         return sid
     }
 
-    /// Whether a turn that outlived its walker can be waited on: the session works or waits, or it ended the turn with
-    /// a reply.
-    func canAdopt(_ sid: UUID) -> Bool {
+    /// Whether a turn that outlived its walker can be waited on: the session works or waits, or it finished the turn
+    /// with a reply. An idle session that a quit interrupted (`wasInterrupted`) did not finish it, whatever its replies
+    /// say. For a turn sent to a session that already had one, `baseline` is its reply before the send: the same reply
+    /// means the prompt never reached the session.
+    func canAdopt(_ sid: UUID, baseline: String? = nil) -> Bool {
         switch sessions.status(sid) {
         case .starting?, .working?, .needsApproval?, .needsInput?: return true
-        case .idle?, .doneUnreviewed?, .done?: return !sessions.agentReplies(sid).isEmpty
+        case .idle?, .doneUnreviewed?, .done?:
+            guard !sessions.wasInterrupted(sid), let last = sessions.agentReplies(sid).last else { return false }
+            return last != baseline
         case .failed?, nil: return false
         }
     }

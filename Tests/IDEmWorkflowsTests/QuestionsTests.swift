@@ -211,6 +211,29 @@ final class QuestionsTests: XCTestCase {
         XCTAssertEqual(store.output(run: id, key: key), "# Req")
     }
 
+    func testAnswersSentAgainWhenAQuitCutTheirTurnShortOrTheyNeverArrived() async throws {
+        let (runner, host, store, id) = try await atQuestions()
+        let s0 = host.starts[0].id
+        runner.answerQuestions(id, key: key, answers: [nil, nil]); await settle()
+        XCTAssertEqual(runner.run(id)?.executions[key]?.replyBaseline, questionsReply)
+        runner.suspend()
+        host.statuses[s0] = .idle // never got the answers: its last reply is still the questions
+        let relaunched = makeRunner(store: store, host: host)
+        relaunched.resume(id); await settle()
+        XCTAssertEqual(host.sends.map(\.id), [s0, s0], "the questions reply is not taken as the answers' turn")
+
+        relaunched.suspend()
+        host.statuses[s0] = .idle // the answers' turn was under way at quit
+        host.interrupted.insert(s0)
+        host.replies[s0] = "# Re"
+        let third = makeRunner(store: store, host: host)
+        third.resume(id); await settle()
+        XCTAssertEqual(host.sends.map(\.id), [s0, s0, s0])
+        XCTAssertEqual(host.closed, [])
+        host.complete(s0, "# Req"); await settle()
+        XCTAssertEqual(store.output(run: id, key: key), "# Req")
+    }
+
     func testAnswersSentAgainAfterStopAndToANewSessionWhenGone() async throws {
         let (runner, host, store, id) = try await atQuestions()
         let s0 = host.starts[0]

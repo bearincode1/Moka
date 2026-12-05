@@ -340,9 +340,10 @@ extension WorkflowRunner {
     /// you · session waiting) until it works again; if it fails or is gone, a new session is started instead.
     ///
     /// Replay: a turn interrupted (suspend, quit) with its session recorded is waited on while the session works or
-    /// waits, and its reply is taken when it ended with one, as `adoptSession` does for a step. Any other recorded turn
-    /// (stopped, failed, retried) is dropped and the text is sent again, as is a turn interrupted before its session
-    /// was recorded.
+    /// waits, and its reply is taken when it finished with one (`canAdopt`: not cut short by a quit), as `adoptSession`
+    /// does for a step; the session is recorded only once the send returned, so no reply baseline is needed. Any other
+    /// recorded turn (cut short by a quit, stopped, failed, retried) is dropped and the text is sent again, as is a turn
+    /// interrupted before its session was recorded.
     private func revise(_ node: ApprovalNode, key: String, feedback: String, run id: UUID) async throws {
         let ref = ExecutionRef(run: id, key: key)
         let token = UUID()

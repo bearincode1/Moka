@@ -29,6 +29,9 @@ public protocol WorkflowSessionHost: AnyObject {
     /// The user turns queued in the session behind the current one (or waiting for an agent slot).
     func queuedTurns(_ id: UUID) -> Int
     func lastError(_ id: UUID) -> String?
+    /// Whether the session's turn was cut short by a quit (Agents marks every session active at quit): an idle session
+    /// that was interrupted did not finish its last turn, whatever its replies say.
+    func wasInterrupted(_ id: UUID) -> Bool
     func cancel(_ id: UUID)
     func close(_ id: UUID)
     func isXal(_ profileID: String) -> Bool

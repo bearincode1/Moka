@@ -170,6 +170,26 @@ final class RunnerControlTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.status, .completed)
     }
 
+    func testResumeRestartsATurnAQuitCutShort() async throws {
+        let (runner, host, _, _, _, store) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("a"))))
+        await settle()
+        let s = host.starts[0].id
+        runner.suspend(); await settle()
+        host.statuses[s] = .idle // Agents ends every turn active at quit and marks the session interrupted
+        host.interrupted.insert(s)
+        host.replies[s] = "half an answ"
+
+        let relaunched = makeRunner(store: store, host: host)
+        relaunched.resume(id); await settle()
+        XCTAssertEqual(host.closed, [s], "a partial reply is not the step's")
+        XCTAssertEqual(host.starts.count, 2)
+        XCTAssertEqual(relaunched.run(id)?.executions["a"]?.sessionID, host.starts[1].id)
+        host.complete(host.starts[1].id, "A"); await settle()
+        XCTAssertEqual(relaunched.run(id)?.status, .completed)
+        XCTAssertEqual(relaunched.output(id, key: "a"), "A")
+    }
+
     func testSuspendDuringStartKeepsTheSessionForResume() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         host.holdStarts = true
@@ -258,6 +278,26 @@ final class RunnerControlTests: XCTestCase {
         let runner = makeRunner(store: store, host: host)
         runner.resume(saved.id); await settle()
         XCTAssertEqual(host.starts.count, 1, "a session another run owns is not adopted")
+        XCTAssertEqual(runner.run(saved.id)?.executions["a"]?.sessionID, host.starts[0].id)
+    }
+
+    func testRelaunchDoesNotAdoptAnotherRunsContinuedSession() async throws {
+        let (_, host, _, _, _, store) = makeRunner()
+        let launchedAt = Date(timeIntervalSince1970: 1_699_999_000)
+        let sid = UUID()
+        var other = savedRun(recipe(step("a")), worktree: host.workspaceRoot.path, status: .completed,
+                             executions: ["a": NodeExecution(key: "a", nodeID: "a", state: .done)])
+        other.stepSessions = ["a": sid] // no execution names it (a retry cleared it), the step still continues it
+        try store.save(other)
+        let saved = savedRun(recipe(step("a")), worktree: host.workspaceRoot.path,
+                             executions: ["a": NodeExecution(key: "a", nodeID: "a", state: .running, launchedAt: launchedAt)])
+        try store.save(saved)
+        host.existing = [("My run · a", launchedAt, sid)]
+        host.statuses[sid] = .working
+
+        let runner = makeRunner(store: store, host: host)
+        runner.resume(saved.id); await settle()
+        XCTAssertEqual(host.starts.count, 1, "a session another run continues is not adopted")
         XCTAssertEqual(runner.run(saved.id)?.executions["a"]?.sessionID, host.starts[0].id)
     }
 

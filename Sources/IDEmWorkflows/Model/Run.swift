@@ -85,6 +85,10 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     /// is the session it went to.
     public var asked = false
     public var pendingFeedback: String?
+    /// A turn sent to a session that already had one (a continued step's pass, a step's answers): the session's last
+    /// agent reply before the send ("" when it had none). Reconciling the turn after a quit takes an idle session's
+    /// reply only when it differs: the same reply means the prompt never reached the session.
+    public var replyBaseline: String?
 
     public init(key: String, nodeID: String, state: NodeState = .pending, needs: NeedsUserReason? = nil,
                 sessionID: UUID? = nil, launchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
@@ -125,6 +129,7 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         continuedByUser = try c.decodeIfPresent(Bool.self, forKey: .continuedByUser) ?? false
         asked = try c.decodeIfPresent(Bool.self, forKey: .asked) ?? false
         pendingFeedback = try c.decodeIfPresent(String.self, forKey: .pendingFeedback)
+        replyBaseline = try c.decodeIfPresent(String.self, forKey: .replyBaseline)
     }
 }
 

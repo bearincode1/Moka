@@ -236,6 +236,7 @@ public final class WorkflowRunner {
             e.questions = nil // a step retried afresh may ask again
             e.answered = false
             e.answersSent = false
+            e.replyBaseline = nil
             r.executions[key] = e
         }
         resume(id)

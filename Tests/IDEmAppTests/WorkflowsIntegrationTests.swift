@@ -22,6 +22,7 @@ import IDEmTasks
     func agentReplies(_ id: UUID) -> [String] { [] }
     func queuedTurns(_ id: UUID) -> Int { 0 }
     func lastError(_ id: UUID) -> String? { nil }
+    func wasInterrupted(_ id: UUID) -> Bool { false }
     func cancel(_ id: UUID) {}
     func close(_ id: UUID) {}
     func isXal(_ profileID: String) -> Bool { false }

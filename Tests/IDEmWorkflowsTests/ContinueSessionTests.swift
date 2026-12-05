@@ -39,6 +39,7 @@ final class ContinueSessionTests: XCTestCase {
         XCTAssertEqual(e.state, .running)
         XCTAssertEqual(e.sessionID, s0)
         XCTAssertNotNil(e.launchedAt)
+        XCTAssertEqual(e.replyBaseline, "impl 1", "the session's reply before the send")
         XCTAssertEqual(store.prompt(run: id, key: "l[2]/impl"), host.sends.first?.prompt)
 
         host.complete(s0, "impl 2"); await settle()
@@ -166,17 +167,91 @@ final class ContinueSessionTests: XCTestCase {
 
     func testStopMidPass2SendsAgainOnResume() async throws {
         let (runner, host, store, id, s0) = try await afterPass1()
+        host.holdCancel = true // the agent has not ended the cancelled turn yet
         runner.stop(id)
         XCTAssertEqual(host.cancelled, [s0])
         XCTAssertEqual(runner.run(id)?.executions["l[2]/impl"]?.state, .cancelled)
-        host.replies[s0] = "partial" // the cancelled turn's last message
         await settle()
 
         runner.resume(id); await settle()
+        XCTAssertEqual(host.sends.count, 1, "nothing is sent while the cancelled turn is in flight")
+        host.complete(s0, "partial"); await settle() // the cancelled turn's last message
         XCTAssertEqual(host.sends.map(\.id), [s0, s0], "the cancelled turn is not adopted: the prompt goes again")
         XCTAssertEqual(host.sends.last?.prompt, host.sends.first?.prompt)
         XCTAssertEqual(host.starts.count, 2)
         host.complete(s0, "impl 2"); await settle()
         XCTAssertEqual(store.output(run: id, key: "l[2]/impl"), "impl 2")
+        XCTAssertNotEqual(store.output(run: id, key: "l[2]/impl"), "partial")
+    }
+
+    /// Pass 2 sent to `s0`, then the app quit; `prepare` sets the session as the relaunch finds it. Returns the
+    /// relaunched runner, resumed.
+    private func relaunchMidPass2(_ prepare: (FakeSessionHost, UUID) -> Void) async throws
+        -> (WorkflowRunner, FakeSessionHost, WorkflowStore, UUID, UUID) {
+        let (runner, host, store, id, s0) = try await afterPass1()
+        XCTAssertEqual(runner.run(id)?.executions["l[2]/impl"]?.replyBaseline, "impl 1")
+        runner.suspend()
+        prepare(host, s0)
+        let relaunched = makeRunner(store: store, host: host)
+        relaunched.resume(id); await settle()
+        return (relaunched, host, store, id, s0)
+    }
+
+    func testRelaunchAfterAQuitCutPass2ShortSendsAgain() async throws {
+        let (runner, host, store, id, s0) = try await relaunchMidPass2 { host, s0 in
+            host.statuses[s0] = .idle // Agents ends every turn active at quit and marks the session interrupted
+            host.interrupted.insert(s0)
+        }
+        XCTAssertEqual(host.sends.map(\.id), [s0, s0], "the pass-1 reply is not taken as pass 2's")
+        XCTAssertEqual(host.sends.last?.prompt, host.sends.first?.prompt)
+        XCTAssertEqual(host.closed, [], "a continued session is kept")
+        XCTAssertEqual(host.starts.count, 2)
+        XCTAssertEqual(runner.run(id)?.executions["l[2]/impl"]?.state, .running)
+        host.complete(s0, "impl 2"); await settle()
+        XCTAssertEqual(store.output(run: id, key: "l[2]/impl"), "impl 2")
+    }
+
+    func testRelaunchBeforeThePromptReachedTheSessionSendsAgain() async throws {
+        let (_, host, store, id, s0) = try await relaunchMidPass2 { host, s0 in
+            host.statuses[s0] = .idle // never got the prompt: its last reply is still pass 1's
+        }
+        XCTAssertEqual(host.sends.map(\.id), [s0, s0])
+        XCTAssertEqual(host.closed, [])
+        host.complete(s0, "impl 2"); await settle()
+        XCTAssertEqual(store.output(run: id, key: "l[2]/impl"), "impl 2")
+    }
+
+    func testRelaunchCapturesAPass2TurnThatFinishedWhileClosed() async throws {
+        let (runner, host, store, id, s0) = try await relaunchMidPass2 { host, s0 in
+            host.statuses[s0] = .idle
+            host.replies[s0] = "impl 2"
+        }
+        XCTAssertEqual(host.sends.count, 1, "not sent again")
+        XCTAssertEqual(store.output(run: id, key: "l[2]/impl"), "impl 2")
+        XCTAssertEqual(runner.run(id)?.executions["l[2]/impl"]?.state, .done)
+        XCTAssertEqual(host.starts.last?.title, "My run · r")
+    }
+
+    func testFirstPassCutShortByAQuitRestartsAndIsContinuedFromTheNewSession() async throws {
+        let (runner, host, _, _, _, store) = makeRunner()
+        let id = try await runner.launch(request(recipe(loop(continuing("impl")))))
+        await settle()
+        let s0 = host.starts[0].id
+        XCTAssertEqual(runner.run(id)?.stepSessions["impl"], s0)
+        runner.suspend()
+        host.statuses[s0] = .idle
+        host.interrupted.insert(s0)
+        host.replies[s0] = "half an answ"
+
+        let relaunched = makeRunner(store: store, host: host)
+        relaunched.resume(id); await settle()
+        XCTAssertEqual(host.closed, [s0])
+        XCTAssertEqual(host.starts.count, 2)
+        let s1 = host.starts[1].id
+        XCTAssertEqual(relaunched.run(id)?.stepSessions["impl"], s1)
+        host.complete(s1, "impl 1"); await settle()
+        XCTAssertEqual(store.output(run: id, key: "l[1]/impl"), "impl 1")
+        host.complete(host.starts[2].id, "VERDICT: CHANGES_REQUESTED"); await settle()
+        XCTAssertEqual(host.sends.map(\.id), [s1], "pass 2 continues the new session, never the closed one")
     }
 }

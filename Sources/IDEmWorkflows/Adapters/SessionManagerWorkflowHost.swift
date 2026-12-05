@@ -103,6 +103,11 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
         return manager.lastError(resolve(id))
     }
 
+    public func wasInterrupted(_ id: UUID) -> Bool {
+        let current = resolve(id)
+        return manager.sessions.first { $0.id == current }?.interrupted ?? false
+    }
+
     public func cancel(_ id: UUID) { manager.cancel(resolve(id)) }
 
     public func close(_ id: UUID) {
