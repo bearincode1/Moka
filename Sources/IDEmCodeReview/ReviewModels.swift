@@ -255,6 +255,8 @@ public struct ReviewRunMetadata: Codable, Hashable, Sendable {
     public var runID: String
     public var profileID: String
     public var profileName: String
+    /// The model the agent ran the review with, when it reports one.
+    public var model: String?
     public var startedAt: Date
     public var completedAt: Date
     public var batchCount: Int
@@ -262,10 +264,10 @@ public struct ReviewRunMetadata: Codable, Hashable, Sendable {
     public var inputCharacters: Int
 
     public init(runID: String, profileID: String, profileName: String, startedAt: Date, completedAt: Date,
-                batchCount: Int, contextMode: String, inputCharacters: Int) {
+                batchCount: Int, contextMode: String, inputCharacters: Int, model: String? = nil) {
         self.runID = runID; self.profileID = profileID; self.profileName = profileName; self.startedAt = startedAt
         self.completedAt = completedAt; self.batchCount = batchCount; self.contextMode = contextMode
-        self.inputCharacters = inputCharacters
+        self.inputCharacters = inputCharacters; self.model = model
     }
 }
 

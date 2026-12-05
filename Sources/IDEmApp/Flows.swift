@@ -102,6 +102,7 @@ extension ProjectWindowController {
                 if let coder = flow.stage(.code)?.sessionID { flowSessionChanged(coder) }
             }
         }
+        taskManagerController?.updateActivity()
         taskManagerController?.flowsAvailable = true
         updateFlowsStripe()
     }
@@ -122,9 +123,10 @@ extension ProjectWindowController {
         flowReviews = nil
         flowSessionIDs = [:]
         flowStatuses = [:]
+        if visibleTool(at: .left) == .flows { hideDock(.left) }
         flowsPanel?.removeFromSuperview()
         flowsPanel = nil
-        if leftTool == .flows { showTool(.project) }
+        taskManagerController?.updateActivity()
         taskManagerController?.flowsAvailable = false
         updateFlowsStripe()
     }
@@ -159,6 +161,7 @@ extension ProjectWindowController {
             flowStatuses[id] = nil
             if let gone = flowSessionIDs.removeValue(forKey: id) { flowHost?.forget(sessionIDs: gone) }
         }
+        taskManagerController?.updateActivity()
         updateFlowsStripe()
     }
 
@@ -182,7 +185,7 @@ extension ProjectWindowController {
     }
 
     var displayedFlowID: UUID? {
-        guard leftTool == .flows, !mainSplit.isHidden else { return nil }
+        guard visibleTool(at: .left) == .flows else { return nil }
         return flowsPanel?.selectedFlowID
     }
 
@@ -260,6 +263,9 @@ extension ProjectWindowController {
                                advertisedModels: { [weak manager] profileID in
                                    manager?.advertisedModels(profileID: profileID).map(\.value) ?? []
                                },
+                               discoverModels: { [weak manager] profileID in
+                                   await manager?.discoverModels(profileID: profileID).map(\.value) ?? []
+                               },
                                reviews: flowReviews,
                                isDirty: { await workspace.isDirty() })
         panel.onOpenSession = { [weak self] id in self?.focusAgentSession(id) }
@@ -278,7 +284,14 @@ extension ProjectWindowController {
             return SessionTranscriptPane(manager: manager, sessionID: id)
         }
         flowsPanel = panel
+        applyIslands()   // the panel is styled as it is created, not on the next theme change
         return panel
+    }
+
+    func focusFlow(_ id: UUID) {
+        guard flowOrchestrator?.flows.contains(where: { $0.id == id }) == true else { return }
+        showTool(.flows)
+        flowsPanel?.select(id)
     }
 
     /// "Start Flow" from a Task Manager task: the Flows tool with the New Flow sheet prefilled from the task.

@@ -81,6 +81,9 @@ public final class SessionManager {
         var forceAcpModel = false
         var xalFailedMessage: String?
         var xalFailureRecorded = false
+        /// Earlier exchanges, replayed into each new headless run because `xal run` keeps no session between invocations.
+        var xalHistory: [(user: String, reply: String)] = []
+        var xalReply = ""
         var connecting: Task<ACPClient, Error>?
         var connectingClient: ACPClient?
         var pendingPermissions: [UUID: CheckedContinuation<String?, Never>] = [:]
@@ -226,25 +229,30 @@ public final class SessionManager {
         return error
     }
 
-    private static func advertisedModelsKey(_ profileID: String) -> String { "IDEm.advertisedModels.\(profileID)" }
-
     /// Models the profile's agent advertised the last time a session of it connected; empty when never seen.
     public func advertisedModels(profileID: String) -> [AgentConfigChoice] {
-        guard let rows = UserDefaults.standard.array(forKey: Self.advertisedModelsKey(profileID)) as? [[String: String]] else { return [] }
-        return rows.compactMap { r in
-            guard let v = r["value"] else { return nil }
-            return AgentConfigChoice(value: v, name: r["name"] ?? v, description: r["description"])
-        }
+        AgentModelCatalog.advertised(profileID: profileID)
     }
 
-    private func cacheAdvertisedModels(_ profileID: String, _ options: [AgentConfigOption]) {
-        guard let opt = options.first(where: { $0.category.lowercased() == "model" }), !opt.options.isEmpty else { return }
-        let rows: [[String: String]] = opt.options.map {
-            var r = ["value": $0.value, "name": $0.name]
-            if let d = $0.description { r["description"] = d }
-            return r
+    private var modelLookups: [AgentProfile: Task<[AgentConfigChoice], Never>] = [:]
+    private var profilesWithoutModels: Set<AgentProfile> = []
+
+    /// Uses an ACP session with no prompt, transcript or worktree to obtain the profile's advertised model IDs.
+    public func discoverModels(profileID: String) async -> [AgentConfigChoice] {
+        let cached = advertisedModels(profileID: profileID)
+        guard cached.isEmpty, !isShutDown, let profile = profile(profileID),
+              profile.runner != .xalHeadless, !profilesWithoutModels.contains(profile) else { return cached }
+        if let lookup = modelLookups[profile] { return await lookup.value }
+
+        let lookup = Task<[AgentConfigChoice], Never> { @MainActor in
+            defer { modelLookups[profile] = nil }
+            let choices = await AgentModelCatalog.discover(profile: profile, cwd: projectRoot)
+            guard !isShutDown, self.profile(profileID) == profile else { return [] }
+            if choices.isEmpty { profilesWithoutModels.insert(profile) }
+            return choices
         }
-        UserDefaults.standard.set(rows, forKey: Self.advertisedModelsKey(profileID))
+        modelLookups[profile] = lookup
+        return await lookup.value
     }
 
     /// Switches the agent's mode; a no-op when not connected.
@@ -418,10 +426,6 @@ public final class SessionManager {
 
     public func send(_ id: UUID, prompt: String, attachments: [ContentBlock]) async {
         guard let rec = sessions.first(where: { $0.id == id }), !isShutDown else { return }
-        if profile(rec.profileID)?.runner == .xalHeadless && rec.firstMessageTitle == nil {
-            record(id, .error(text: "Xal runs once per session. Start a new Xal session to send another task."))
-            return
-        }
         if rec.worktreeRemoved {
             record(id, .error(text: "This session's worktree was removed; start a new session to continue."))
             return
@@ -554,14 +558,16 @@ public final class SessionManager {
             return
         }
         guard !rt.stopRequested, !isShutDown else { await finishTurn(id, rt, .cancelled); return }
-        var args = profile.args + ["run", "--format", "jsonl", "--mode", "normal"]
+        // A read-only session (a flow's planner) runs in Xal's plan mode, which withholds every file-modifying tool.
+        var args = profile.args + ["run", "--format", "jsonl", "--mode", rec.readOnly == true ? "plan" : "normal"]
         if let provider = rt.xalProvider?.trimmingCharacters(in: .whitespacesAndNewlines), !provider.isEmpty {
             args += ["--provider", provider]
         }
         if let model = rt.xalModel?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
             args += ["--model", model]
         }
-        args.append(Self.xalPrompt(turn.text, attachments: turn.attachments))
+        args.append(Self.xalPrompt(Self.xalContext(rt.xalHistory) + turn.text, attachments: turn.attachments))
+        rt.xalReply = ""
         let runner = XalRunner(command: profile.command, arguments: args, cwd: rec.worktreePath)
         rt.xalRunner = runner
         rt.xalFailedMessage = nil
@@ -582,6 +588,7 @@ public final class SessionManager {
                 let stderr = runner.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
                 throw SessionManagerError.failed("Xal exited with code \(status)" + (stderr.isEmpty ? "" : ": \(stderr)"))
             }
+            rt.xalHistory.append((turn.text, rt.xalReply))
             await finishTurn(id, rt, .end_turn)
         } catch {
             rt.xalRunner = nil
@@ -598,6 +605,7 @@ public final class SessionManager {
         do {
             switch try XalJSONLParser.parseLine(line) {
             case .assistantMessage(let text), .textDelta(let text):
+                rt.xalReply += text
                 record(id, .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": text]]))
             case .reasoning(let text):
                 record(id, .update(["sessionUpdate": "agent_thought_chunk", "content": ["type": "text", "text": text]]))
@@ -617,6 +625,14 @@ public final class SessionManager {
         } catch {
             record(id, .error(text: error.localizedDescription))
         }
+    }
+
+    /// The conversation so far as a preface, so a follow-up continues the same work (files are already in the worktree).
+    private static func xalContext(_ history: [(user: String, reply: String)]) -> String {
+        guard !history.isEmpty else { return "" }
+        let body = history.suffix(6).map { "User: \($0.user.prefix(4000))\nAssistant: \($0.reply.prefix(4000))" }
+            .joined(separator: "\n\n")
+        return "Earlier in this conversation (the work is already in the working directory):\n\n\(body)\n\nNew message from the user:\n"
     }
 
     private static func xalToolKind(_ name: String) -> String {
@@ -725,7 +741,7 @@ public final class SessionManager {
                 if rec.agentSessionID != nil { rt.summaryForNextPrompt = summary(id) }
                 mutate(id, save: true) { $0.agentSessionID = newID }
             }
-            cacheAdvertisedModels(profile.id, client.configOptions)
+            AgentModelCatalog.cache(profileID: profile.id, options: client.configOptions)
             if let wanted = rt.acpModel, rt.forceAcpModel || !(rec.agentSessionID != nil && client.supportsLoad),
                let opt = client.configOptions.first(where: { $0.category.lowercased() == "model" }),
                opt.options.contains(where: { $0.value == wanted }), opt.currentValue != wanted {

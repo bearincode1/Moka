@@ -1,4 +1,6 @@
 import XCTest
+import AppKit
+import IDEmAgents
 import IDEmCore
 import IDEmReview
 @testable import IDEmCodeReview
@@ -69,6 +71,16 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(CodeReviewPanel.commentsText([], worktree: "/repo").string.contains("no comments"))
     }
 
+    func testNumericScoreColorThresholds() {
+        let cases: [(Int?, NSColor)] = [
+            (0, RV.red), (49, RV.red), (50, RV.orange), (79, RV.orange),
+            (80, RV.green), (100, RV.green), (nil, RV.dim),
+        ]
+        for (score, expected) in cases {
+            XCTAssertTrue(RV.score(score) === expected, "Score \(String(describing: score))")
+        }
+    }
+
     func testSummarySectionsAndColours() {
         let review = StoredReview(
             key: "github|1", provider: "github", number: 1, headSHA: "abcdef1234", baseSHA: "base",
@@ -81,6 +93,22 @@ final class PanelTests: XCTestCase {
                                    completedAt: Date(), batchCount: 1, contextMode: "worktree_agent",
                                    inputCharacters: 10),
             ciStatus: "success")
+        let card = ReviewScorecard(monitors: [.init(kind: .risk, level: .high, reasons: ["Cross-tenant access"])],
+                                   readiness: .needsChanges, score: 88)
+        let overview = ReviewOverviewView(frame: .zero)
+        overview.update(review: review, scorecard: card, stale: false, busy: false, postable: 0)
+        func descendants(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(descendants)
+        }
+        let views = descendants(overview)
+        let ring = views.compactMap { $0 as? ScoreRingView }.first
+        XCTAssertEqual(ring?.score, 88)
+        XCTAssertTrue(ring?.color === RV.green)
+        let verdict = views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Needs changes" }
+        XCTAssertTrue(verdict?.textColor === RV.red)
+        let badge = CodeReviewPanel.scoreBadge(scorecard: card, running: false) as? TagView
+        XCTAssertTrue(badge?.color === RV.green)
+
         let sections = ReviewOverviewView.summarySections(review)
         XCTAssertEqual(sections.map(\.title), ["What changed · 1", "Risks · 1", "Test gaps · 1"])
         XCTAssertEqual(sections[1].items, ["cross-tenant"])
@@ -226,6 +254,25 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(ReviewEffort.estimate(additions: 10, deletions: 2, files: 1).level, 1)
         XCTAssertEqual(ReviewEffort.estimate(additions: 300, deletions: 50, files: 12).level, 3)
         XCTAssertEqual(ReviewEffort.estimate(additions: 5597, deletions: 656, files: 57).level, 5)
+    }
+
+    func testModelPickerOffersTheAgentDefaultAndTheAdvertisedModels() {
+        let id = "review-panel-\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: "IDEm.advertisedModels.\(id)") }
+        XCTAssertEqual(CodeReviewPanel.modelChoices(profileID: id), ["Agent default"])
+        AgentModelCatalog.cache(profileID: id, options: [
+            AgentConfigOption(id: "model", category: "model", name: "Model", currentValue: "model-b",
+                              options: [AgentConfigChoice(value: "model-a", name: "Model A"),
+                                        AgentConfigChoice(value: "model-b", name: "Model B")]),
+        ])
+        XCTAssertEqual(CodeReviewPanel.modelChoices(profileID: id), ["Agent default", "model-a", "model-b"])
+    }
+
+    func testPickedModelResolvesToTheAgentDefaultWhenNoneIsChosen() {
+        XCTAssertNil(CodeReviewPanel.resolvedModel(""))
+        XCTAssertNil(CodeReviewPanel.resolvedModel("   "))
+        XCTAssertNil(CodeReviewPanel.resolvedModel("Agent default"))
+        XCTAssertEqual(CodeReviewPanel.resolvedModel(" model-a "), "model-a")
     }
 
     func testFixPromptNamesTheLocationAndTheChange() {

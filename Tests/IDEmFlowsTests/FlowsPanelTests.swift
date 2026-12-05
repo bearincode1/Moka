@@ -153,19 +153,55 @@ final class FlowsPanelTests: XCTestCase {
         XCTAssertEqual(orch.flows.first?.status, .planning)
     }
 
-    func testNewFlowSheetHidesXalOutsideCode() {
+    func testNewFlowSheetOffersXalForEveryStage() {
         let p = panel(seed([]))
         let task = TaskRecord(key: "T-1", title: "Add CSV export", description: "Reports need CSV.")
         p.showNewFlow(task: task)
         guard let sheet = p.newFlowSheet else { return XCTFail("no sheet") }
-        XCTAssertFalse(sheet.profileIDs(for: .plan).contains("xal"))
-        XCTAssertFalse(sheet.profileIDs(for: .review).contains("xal"))
+        XCTAssertTrue(sheet.profileIDs(for: .plan).contains("xal"))
+        XCTAssertTrue(sheet.profileIDs(for: .review).contains("xal"))
         XCTAssertTrue(sheet.profileIDs(for: .code).contains("xal"))
         XCTAssertEqual(sheet.titleText, "Add CSV export")
         XCTAssertEqual(sheet.taskText, "Reports need CSV.")
         XCTAssertEqual(sheet.modelChoices(for: .code), ["gpt-5-codex", "o3"])
         XCTAssertEqual(sheet.modelText(for: .code), "code-model")
         XCTAssertEqual(sheet.maxRounds, 3)
+    }
+
+    func testModelDiscoveryPreservesOverridesAndIgnoresOldProfileResults() async throws {
+        var pending: [String: [CheckedContinuation<[String], Never>]] = [:]
+        let sheet = NewFlowSheet(profiles: Self.profiles,
+                                 defaults: ["plan": plan, "code": code, "review": review], maxRounds: 3,
+                                 advertisedModels: { _ in [] }, discoverModels: { id in
+            await withCheckedContinuation { pending[id, default: []].append($0) }
+        }, task: nil, isDirty: { false })
+        defer {
+            for calls in pending.values { for call in calls { call.resume(returning: []) } }
+        }
+        try await waitFor { pending["claude"]?.count == 2 && pending["codex"]?.count == 1 }
+        let picker = try XCTUnwrap(sheet.popups[.code])
+        let xal = try XCTUnwrap(sheet.profileIDs(for: .code).firstIndex(of: "xal"))
+        picker.selectItem(at: xal)
+        _ = picker.sendAction(picker.action, to: picker.target)
+        sheet.models[.code]?.stringValue = "typed-model"
+        try await waitFor { pending["xal"]?.count == 1 }
+
+        for call in pending.removeValue(forKey: "codex") ?? [] { call.resume(returning: ["stale-model"]) }
+        for call in pending.removeValue(forKey: "xal") ?? [] { call.resume(returning: []) }
+        for call in pending.removeValue(forKey: "claude") ?? [] { call.resume(returning: ["model-a", "model-b"]) }
+        try await waitFor { sheet.modelChoices(for: .review) == ["model-a", "model-b"] }
+        XCTAssertEqual(sheet.modelChoices(for: .plan), ["model-a", "model-b"])
+        XCTAssertTrue(sheet.modelChoices(for: .code).isEmpty)
+        XCTAssertEqual(sheet.modelText(for: .plan), "plan-model")
+        XCTAssertEqual(sheet.modelText(for: .code), "typed-model")
+        sheet.taskText = "Task"
+        for (stage, model) in [(FlowStageKind.plan, "model-a"), (.review, "model-b")] {
+            sheet.models[stage]?.stringValue = model
+            XCTAssertEqual(sheet.request?.choices[stage]?.model, model)
+        }
+        XCTAssertEqual(sheet.request?.choices[.code], FlowStageChoice(profileID: "xal", model: "typed-model"))
+        sheet.models[.code]?.stringValue = "Agent default"
+        XCTAssertNil(sheet.request?.choices[.code]?.model)
     }
 
     func testNeedsUserCount() {
@@ -196,12 +232,15 @@ final class FlowsPanelTests: XCTestCase {
         let reviews = ReviewStore(directory: dir)
         let finding = ReviewFinding(id: "x", file: "A.swift", line: 1, title: "Boom", comment: "c", rationale: "r",
                                     nextAction: "n", severity: .high, category: .correctness, anchored: true)
-        try reviews.save(StoredReview(
+        var stored = StoredReview(
             key: "flow|a|2", provider: "flow", number: 0, headSHA: "h", baseSHA: "b", summary: ReviewSummary(), risk: 1,
             riskRationale: "", findings: [finding], coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
             stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
             run: ReviewRunMetadata(runID: "r", profileID: "claude", profileName: "R", startedAt: Date(), completedAt: Date(),
-                                   batchCount: 1, contextMode: "x", inputCharacters: 1), ciStatus: nil))
+                                   batchCount: 1, contextMode: "x", inputCharacters: 1), ciStatus: nil)
+        try reviews.save(stored)
+        stored.key = "flow|a|1"
+        try reviews.save(stored)
         let p = FlowsPanel(orchestrator: seed([f]), profiles: Self.profiles, defaults: [:], maxRounds: 3, reviews: reviews)
         p.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
         p.select(f.id)
@@ -216,6 +255,19 @@ final class FlowsPanelTests: XCTestCase {
         XCTAssertTrue(shown.contains("Dismiss"), "\(shown)")
         XCTAssertFalse(shown.contains("Edit…"), "flows have no finding editing: \(shown)")
         XCTAssertFalse(shown.contains("Re-run"), "\(shown)")
+
+        XCTAssertFalse(p.reviewView.fixFindingsVisible)
+        orch.update(f.id) { $0.status = .passed }
+        XCTAssertTrue(p.reviewView.fixFindingsVisible)
+        p.reviewView.selectRound(1)
+        XCTAssertFalse(p.reviewView.fixFindingsVisible)
+        p.reviewView.selectRound(2)
+        XCTAssertTrue(p.reviewView.fixFindingsVisible)
+        p.reviewView.onStatus?("flow|a|2", finding.id, .rejected)
+        XCTAssertFalse(p.reviewView.fixFindingsVisible)
+        try reviews.update(key: "flow|a|2") { $0.findings = [] }
+        p.reviewView.reloadRound()
+        XCTAssertFalse(p.reviewView.fixFindingsVisible)
     }
 
     func testRejectedFindingIsLeftOutWhenSentBackAgain() async throws {

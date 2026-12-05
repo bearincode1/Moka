@@ -1,4 +1,5 @@
 import AppKit
+import IDEmAgents
 import IDEmCore
 import IDEmGit
 import IDEmGitUI
@@ -50,6 +51,8 @@ import IDEmReview
     private var tab = 0
 
     private let filterControl = FlatPopUpButton(pullsDown: false)
+    private let searchField = NSSearchField()
+    private var searchText = ""
     private let split = ThemedSplitView()
     private var listPane: NSView!
     private var didPositionSplit = false
@@ -111,7 +114,11 @@ import IDEmReview
         refresh()
     }
 
-    public func apply(settings: AppSettings) { self.settings = settings }
+    public func apply(settings: AppSettings) {
+        // A changed GitLab host can turn an earlier "no remote detected" into a match.
+        if settings.gitlabHost != self.settings.gitlabHost { backend = nil; backendLoaded = false }
+        self.settings = settings
+    }
 
     /// Uses `backend` instead of detecting one from the worktree's remote (tests).
     func useBackend(_ backend: ReviewBackend) {
@@ -151,13 +158,14 @@ import IDEmReview
         if worktreeIsGone() { return }
         loadToken += 1
         let token = loadToken
-        let wt = worktree, f = filter
+        let wt = worktree, f = filter, query = searchText
+        let gitlabHost = settings.gitlabHost
         setStatus("Loading…")
         begin()
         Task { [weak self] in
             var be = self?.backend
             if be == nil, let s = self, !s.backendLoaded {
-                be = await ReviewBackendFactory.detect(worktree: wt)
+                be = await ReviewBackendFactory.detect(worktree: wt, gitlabHost: gitlabHost)
             }
             guard let self else { return }
             guard token == self.loadToken else { self.end(); return }
@@ -169,7 +177,12 @@ import IDEmReview
                 return
             }
             do {
-                let list = try await be.list(state: f)
+                let list: [PullRequestSummary]
+                if let n = Self.requestNumber(query) {
+                    list = [try await be.summary(number: n)]
+                } else {
+                    list = Self.matching(try await be.list(state: f), query: query)
+                }
                 guard token == self.loadToken else { self.end(); return }
                 self.requests = list
                 self.reloadListUI()
@@ -195,6 +208,11 @@ import IDEmReview
         filterControl.action = #selector(filterChanged)
         filterControl.setContentHuggingPriority(.required, for: .horizontal)
 
+        searchField.placeholderString = "Search or #number"
+        searchField.target = self
+        searchField.action = #selector(searchChanged)
+        searchField.controlSize = .small
+
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
@@ -212,13 +230,13 @@ import IDEmReview
         refreshBtn = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
         let filterRow = NSStackView(views: [filterControl, spinner, filterSpacer, refreshBtn])
         filterRow.orientation = .horizontal
-        let left = NSStackView(views: [filterRow, listRows, statusLabel])
+        let left = NSStackView(views: [filterRow, searchField, listRows, statusLabel])
         left.orientation = .vertical
         left.alignment = .leading
         left.distribution = .fill
         left.spacing = 6
         left.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-        for v in [filterRow, listRows, statusLabel] as [NSView] {
+        for v in [filterRow, searchField, listRows, statusLabel] as [NSView] {
             v.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
         }
         listRows.setContentHuggingPriority(.init(1), for: .vertical)
@@ -359,7 +377,7 @@ import IDEmReview
     }
 
     private func wire() {
-        overview.onRun = { [weak self] in self?.runReview() }
+        overview.onRun = { [weak self] in self?.askRunReview() }
         overview.onCancel = { [weak self] in self?.cancelSelectedReview() }
         overview.onPost = { [weak self] in self?.postSelected() }
         overview.onStatus = { [weak self] id, status, comment in self?.setFindingStatus(id, status, comment: comment) }
@@ -510,6 +528,24 @@ import IDEmReview
         refresh()
     }
 
+    @objc private func searchChanged() {
+        let text = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text != searchText else { return }
+        searchText = text
+        refresh()
+    }
+
+    /// "42", "#42" or "!42" look a request up by number, whatever the selected filter.
+    static func requestNumber(_ query: String) -> Int? {
+        Int(query.trimmingCharacters(in: CharacterSet(charactersIn: "#!").union(.whitespaces)))
+    }
+
+    static func matching(_ list: [PullRequestSummary], query: String) -> [PullRequestSummary] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return list }
+        return list.filter { [$0.title, $0.author, $0.sourceBranch, $0.targetBranch].contains { $0.lowercased().contains(q) } }
+    }
+
     @objc private func refreshPressed() {
         refresh()
         guard selected != nil else { return }
@@ -571,7 +607,7 @@ import IDEmReview
         return out
     }
 
-    /// The score pill in the request list: the score in its readiness colour, or nothing when there is no review.
+    /// The score pill in the request list: the score coloured by its numeric value, or nothing when there is no review.
     static func scoreCell(scorecard: ReviewScorecard?, running: Bool = false) -> NSAttributedString {
         if running {
             return NSAttributedString(string: "  …  ", attributes: [
@@ -580,9 +616,9 @@ import IDEmReview
         guard let scorecard else { return NSAttributedString(string: "") }
         guard let score = scorecard.score else {
             return NSAttributedString(string: "–", attributes: [
-                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.tertiaryLabelColor])
+                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: RV.score(nil)])
         }
-        let color = ReviewOverviewView.color(for: scorecard.readiness)
+        let color = RV.score(score)
         let out = NSMutableAttributedString(string: "  \(score)  ", attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .bold),
             .foregroundColor: color,
@@ -590,12 +626,12 @@ import IDEmReview
         return out
     }
 
-    /// The score badge in the request list: the score in its readiness colour, "…" while a review runs.
+    /// The score badge in the request list: the score coloured by its numeric value, "…" while a review runs.
     static func scoreBadge(scorecard: ReviewScorecard?, running: Bool) -> NSView? {
         if running { return TagView("…", color: RV.accent, font: RV.mono(11, bold: true)) }
         guard let scorecard else { return nil }
-        guard let score = scorecard.score else { return TagView("–", color: RV.dim, filled: false, font: RV.mono(11)) }
-        let tag = TagView("\(score)", color: RV.readiness(scorecard.readiness), font: RV.mono(11, bold: true))
+        guard let score = scorecard.score else { return TagView("–", color: RV.score(nil), filled: false, font: RV.mono(11)) }
+        let tag = TagView("\(score)", color: RV.score(score), font: RV.mono(11, bold: true))
         tag.toolTip = ReviewOverviewView.readinessWord(scorecard.readiness)
         return tag
     }
@@ -887,14 +923,72 @@ import IDEmReview
 
     // MARK: Review
 
-    private var reviewProfile: AgentProfile? {
-        let profiles = settings.effectiveAgentProfiles
-        if let id = settings.reviewAgentProfileID, let p = profiles.first(where: { $0.id == id }) { return p }
-        if let p = profiles.first(where: { $0.id == settings.defaultAgentProfileID }) { return p }
-        return profiles.first
+    /// The first entry of the model picker: whatever model the agent itself uses.
+    static let agentDefaultModel = "Agent default"
+
+    /// What the picker offers for a profile: the agent's own default, then the models it advertised.
+    static func modelChoices(profileID: String) -> [String] {
+        [agentDefaultModel] + AgentModelCatalog.advertised(profileID: profileID).map(\.value)
     }
 
-    private func runReview() {
+    /// The model a picker entry stands for; nil is the agent's own default.
+    static func resolvedModel(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (t.isEmpty || t == agentDefaultModel) ? nil : t
+    }
+
+    private var reviewProfile: AgentProfile? { settings.reviewAgentProfile }
+
+    /// Asks which model the review should run with, then starts it. The configured default is preselected.
+    private func askRunReview() {
+        guard let sel = selected, let key = selectedKey, runningTasks[key] == nil else { return }
+        guard let profile = reviewProfile else {
+            showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
+            return
+        }
+        let combo = NSComboBox()
+        combo.completes = true
+        combo.font = RV.sans(UI.Font.body)
+        combo.placeholderString = Self.agentDefaultModel
+        combo.addItems(withObjectValues: Self.modelChoices(profileID: profile.id))
+        combo.stringValue = settings.reviewModel ?? ""
+        combo.translatesAutoresizingMaskIntoConstraints = false
+        combo.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        let row = NSStackView(views: [lineLabel("Model", font: RV.sans(UI.Font.base), color: RV.text), combo])
+        row.orientation = .horizontal
+        row.spacing = 8
+
+        let alert = NSAlert()
+        alert.messageText = "Run an AI review of #\(sel.number)?"
+        alert.informativeText = "\(profile.name) reviews \(sel.sourceBranch) → \(sel.targetBranch) read-only, in a temporary "
+            + "worktree of its head revision. Nothing is posted unless you post it."
+        alert.accessoryView = row
+        alert.addButton(withTitle: "Run Review")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = combo
+
+        // The agent's models are only known once one of its sessions has connected: ask it while the alert is up.
+        var discovery: Task<Void, Never>?
+        if AgentModelCatalog.advertised(profileID: profile.id).isEmpty {
+            let root = worktree
+            discovery = Task { @MainActor [weak combo] in
+                let choices = await AgentModelCatalog.discover(profile: profile, cwd: root)
+                guard !Task.isCancelled, let combo else { return }
+                let text = combo.stringValue
+                combo.addItems(withObjectValues: choices.map(\.value))
+                combo.stringValue = text
+            }
+        }
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            discovery?.cancel()
+            guard response == .alertFirstButtonReturn else { return }
+            self?.runReview(model: Self.resolvedModel(combo.stringValue))
+        }
+        if let w = window { alert.beginSheetModal(for: w, completionHandler: finish) } else { finish(alert.runModal()) }
+    }
+
+    /// Runs the review with `model`; nil leaves the choice to the agent. Ignored when the agent does not advertise it.
+    private func runReview(model: String?) {
         guard let be = backend, let sel = selected, let key = selectedKey else { return }
         guard let profile = reviewProfile else {
             showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
@@ -902,8 +996,8 @@ import IDEmReview
         }
         guard runningTasks[key] == nil else { return }
         let engine = ReviewEngine(backend: be, projectRoot: worktree, projectID: projectID, profile: profile,
-                                  store: store)
-        runningProgress[key] = "Starting the review…"
+                                  model: model, store: store)
+        runningProgress[key] = model.map { "Starting the review with \($0)…" } ?? "Starting the review…"
         runningTasks[key] = Task { [weak self] in
             guard let self else { return }
             do {
@@ -1108,8 +1202,8 @@ import IDEmReview
 
     // MARK: Automation
 
-    /// Harness: start a review of the selected request.
-    public func runReviewForAutomation() { runReview() }
+    /// Harness: start a review of the selected request with the configured default model.
+    public func runReviewForAutomation() { runReview(model: settings.reviewModel) }
 
     /// Harness: what the panel currently shows.
     public func automationState() -> String {

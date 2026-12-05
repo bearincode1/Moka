@@ -17,11 +17,13 @@ final class TaskManagerPanel: ThemedView {
         get { model.flowsAvailable }
         set { model.flowsAvailable = newValue }
     }
+    var onOpenFlow: ((UUID) -> Void)?
     var onOpenSession: ((UUID) -> Void)?
     var onRefresh: (() -> Void)?
     var onSourceChange: ((TaskSource) -> Void)?
 
     fileprivate final class Model: ObservableObject {
+        @Published var activity: [UUID: [TaskActivity]] = [:]
         @Published var tasks: [TaskRecord] = []
         @Published var source: TaskSource = .local
         @Published var jiraEnabled = false
@@ -47,6 +49,21 @@ final class TaskManagerPanel: ThemedView {
         model.source = source
         model.jiraEnabled = jiraEnabled
         model.message = status
+    }
+
+    func configureActivity(_ activity: [UUID: [TaskActivity]]) {
+        if model.activity != activity { model.activity = activity }
+    }
+
+    func activity(for task: TaskRecord) -> [TaskActivity] {
+        model.activity[task.id] ?? []
+    }
+
+    func openActivity(_ activity: TaskActivity) {
+        switch activity.kind {
+        case .flow: onOpenFlow?(activity.id)
+        case .session: onOpenSession?(activity.id)
+        }
     }
 
     /// The card's and detail's "Start Flow…" action; ignored while the Flows plugin is off.
@@ -177,14 +194,25 @@ private struct TaskWorkspace: View {
             } else if !task.description.isEmpty {
                 Text(task.description).font(.callout).foregroundStyle(.secondary).lineLimit(2)
             }
-            if task.assignee != nil || task.sprint != nil || task.linkedSessionID != nil {
+            if task.assignee != nil || task.sprint != nil {
                 Divider()
                 HStack(spacing: 8) {
                     if let owner = task.assignee { Label(owner, systemImage: "person.crop.circle") }
                     if let sprint = task.sprint { Label(sprint, systemImage: "flag") }
                     Spacer(minLength: 0)
-                    if task.linkedSessionID != nil { Image(systemName: "terminal").accessibilityLabel("Linked session") }
                 }.lineLimit(1).font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(model.activity[task.id] ?? []) { activity in
+                Button {
+                    model.panel?.openActivity(activity)
+                } label: {
+                    Label(activity.label, systemImage: activity.needsUser ? "exclamationmark.circle" : "play.circle")
+                        .font(.caption)
+                        .foregroundStyle(activity.needsUser ? Color.orange : Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .help(activity.title)
+                .accessibilityLabel("\(activity.label), \(activity.title)")
             }
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)

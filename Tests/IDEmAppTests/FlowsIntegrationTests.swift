@@ -46,6 +46,24 @@ import IDEmTasks
     func isDirty() async -> Bool { false }
 }
 
+@MainActor private final class CountingJiraProvider: TaskProvider {
+    let source: TaskSource = .jira
+    let displayName = "Jira"
+    let task: TaskRecord
+    private(set) var refreshCount = 0
+
+    init(task: TaskRecord) { self.task = task }
+    func listTasks() async throws -> [TaskRecord] { [task] }
+    func refresh() async throws -> [TaskRecord] {
+        refreshCount += 1
+        return [task]
+    }
+    func create(title: String, description: String) async throws -> TaskRecord { throw TaskProviderError.notFound }
+    func update(_ task: TaskRecord) async throws -> TaskRecord { throw TaskProviderError.notFound }
+    func delete(_ task: TaskRecord) async throws { throw TaskProviderError.notFound }
+    func move(_ task: TaskRecord, to status: TaskStatus) async throws -> TaskRecord { throw TaskProviderError.notFound }
+}
+
 // MARK: - Tests
 
 @MainActor
@@ -71,7 +89,7 @@ final class FlowsIntegrationTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: root)
         try? FileManager.default.removeItem(at: storeDir)
         let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
-        for suffix in [".json", "-flows", "-agents"] {
+        for suffix in [".json", "-flows", "-agents", "-tasks"] {
             try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
         }
     }
@@ -149,7 +167,7 @@ final class FlowsIntegrationTests: XCTestCase {
         c.showTool(.project)
         let info = ["project": record.id.uuidString, "flow": waiting.id.uuidString]
         c.agentCenter.handle(info: info, action: UNNotificationDefaultActionIdentifier)
-        XCTAssertEqual(c.leftTool, .flows)
+        XCTAssertEqual(c.visibleTool(at: .left), .flows)
         XCTAssertEqual(c.flowsPanel?.selectedFlowID, waiting.id)
         XCTAssertEqual(c.flowsPanel?.specView.isHidden, false)
         c.flowsPanel?.showTab(3)
@@ -160,7 +178,7 @@ final class FlowsIntegrationTests: XCTestCase {
         XCTAssertNil(c.flowStatuses[waiting.id])
         c.showTool(.project)
         c.agentCenter.handle(info: info, action: UNNotificationDefaultActionIdentifier)
-        XCTAssertEqual(c.leftTool, .project)
+        XCTAssertEqual(c.visibleTool(at: .left), .project)
     }
 
     func testFlowNotificationPreferenceAndForegroundSelection() {
@@ -201,7 +219,7 @@ final class FlowsIntegrationTests: XCTestCase {
         XCTAssertFalse(c.leftStripe.isToolHidden(.flows))
         XCTAssertEqual(c.leftStripe.badge(.flows), 1)
         c.showTool(.flows)
-        XCTAssertEqual(c.leftTool, .flows)
+        XCTAssertEqual(c.visibleTool(at: .left), .flows)
         XCTAssertNotNil(c.flowsPanel)
 
         // Plugin off: the tool goes away and cannot be shown.
@@ -209,9 +227,86 @@ final class FlowsIntegrationTests: XCTestCase {
         XCTAssertNil(c.flowOrchestrator)
         XCTAssertNil(c.flowsPanel)
         XCTAssertTrue(c.leftStripe.isToolHidden(.flows))
-        XCTAssertNotEqual(c.leftTool, .flows)
+        XCTAssertNotEqual(c.visibleTool(at: .left), .flows)
         c.showTool(.flows)
-        XCTAssertNotEqual(c.leftTool, .flows)
+        XCTAssertNotEqual(c.visibleTool(at: .left), .flows)
+    }
+
+    func testFlowsWorkspaceResizesClosesAndRestoresProject() throws {
+        let c = controller()
+        c.switchToWorktree(path: root)
+        c.showTool(.project)
+        let projectFile = URL(fileURLWithPath: root).appendingPathComponent("source.txt")
+        let spec = URL(fileURLWithPath: root).appendingPathComponent("spec.md")
+        for file in [projectFile, spec] { try "content".write(to: file, atomically: true, encoding: .utf8) }
+        c.openFile(projectFile.path)
+        let original = c.current.activeDocument
+        let flow = passedFlow(coder: UUID())
+        c.installFlows(try orchestrator([passedFlow(coder: UUID()), flow]), host: nil)
+        c.showTool(.flows)
+        let panel = try XCTUnwrap(c.flowsPanel)
+        panel.select(flow.id)
+        let split = try XCTUnwrap(panel.superview as? NSSplitView)
+        func layout() { c.window?.contentView?.layoutSubtreeIfNeeded() }
+        func checkFullWidth() {
+            layout()
+            XCTAssertTrue(c.mainSplit.isHidden)
+            XCTAssertTrue(panel.superview === split)
+            XCTAssertEqual(split.arrangedSubviews.count, 1)
+            XCTAssertEqual(panel.frame.width, c.mainSplit.frame.width, accuracy: 1)
+            XCTAssertEqual(panel.selectedFlowID, flow.id)
+        }
+        checkFullWidth()
+        panel.onEditSpec?(spec)
+        layout()
+        XCTAssertEqual(split.arrangedSubviews.count, 2)
+        let right = try XCTUnwrap(split.arrangedSubviews.last)
+        XCTAssertTrue(c.current.activeDocument?.editor.isDescendant(of: right) == true)
+        let width = right.frame.width
+        split.setPosition(panel.frame.width + 40, ofDividerAt: 0)
+        layout()
+        XCTAssertLessThan(right.frame.width, width)
+        try XCTUnwrap(buttons(in: right).first { $0.title == "Close Editor" }).performClick(nil)
+        checkFullWidth()
+        panel.onEditSpec?(spec)
+        c.closeTab(nil)
+        checkFullWidth()
+        panel.onEditSpec?(spec)
+        XCTAssertEqual(split.arrangedSubviews.count, 2)
+        c.hideDock(.left)
+        XCTAssertFalse(c.mainSplit.isHidden)
+        XCTAssertEqual(c.visibleTool(at: .left), .project)
+        XCTAssertTrue(c.current.activeDocument === original)
+    }
+
+    func testFlowsWorkspacePanelsGetTheIslandRadius() throws {
+        let c = controller()
+        let registry = ThemeRegistry.shared
+        let savedThemes = registry.userThemes
+        defer { registry.userThemes = savedThemes }
+        // Islands on: shadow the active theme of this window's appearance with one that has rounded surfaces.
+        let dark = try XCTUnwrap(c.window).effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        var style = ThemeStyle()
+        style.islands = true
+        style.cornerRadius = 8
+        registry.userThemes = [Theme(id: registry.resolvedTheme(dark: dark).id, name: "Islands", isDark: dark, style: style)]
+        let resolved = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
+        try XCTSkipUnless(resolved.islands, "islands are switched off in Settings")
+        let radius = CGFloat(resolved.cornerRadius)
+
+        c.switchToWorktree(path: root)
+        c.installFlows(try orchestrator([passedFlow(coder: UUID())]), host: nil)
+        c.showTool(.flows)
+        let panel = try XCTUnwrap(c.flowsPanel)
+        XCTAssertEqual(panel.cornerRadius, radius, "the panel is styled as it is created, not on the next theme change")
+        let split = try XCTUnwrap(panel.superview as? NSSplitView)
+        XCTAssertEqual(split.dividerThickness, CGFloat(resolved.gap), "the flow editor is an island of its own")
+
+        let spec = URL(fileURLWithPath: root).appendingPathComponent("spec.md")
+        try "content".write(to: spec, atomically: true, encoding: .utf8)
+        panel.onEditSpec?(spec)
+        let editor = try XCTUnwrap(split.arrangedSubviews.last?.subviews.compactMap { $0 as? EditorArea }.first)
+        XCTAssertEqual(editor.cornerRadius, radius)
     }
 
     func testStartFlowFromTaskPrefillsTheSheet() throws {
@@ -231,10 +326,69 @@ final class FlowsIntegrationTests: XCTestCase {
         let c = controller()
         c.installFlows(try orchestrator([]), host: nil)
         c.startFlow(from: task)
-        XCTAssertEqual(c.leftTool, .flows)
+        XCTAssertEqual(c.visibleTool(at: .left), .flows)
         let sheet = try XCTUnwrap(c.flowsPanel?.newFlowSheet)
         XCTAssertEqual(sheet.titleText, "Fix the cart")
         XCTAssertEqual(sheet.taskText, "The cart total ignores discounts.")
+    }
+
+    func testTaskBoardReopensWithFlowActivityAndOpensTheMatchingRun() async throws {
+        let c = controller()
+        c.showTool(.taskManager)
+        let board = try XCTUnwrap(c.taskManagerController)
+        let task = try board.localStore.insert(TaskRecord(title: "Fix the cart"))
+        var waiting = passedFlow(coder: UUID())
+        waiting.taskOrigin = task.origin
+        waiting.status = .needsUser(.specApproval)
+        let other = passedFlow(coder: UUID())
+        let restored = try orchestrator([other, waiting])
+        c.installFlows(restored, host: nil)
+        await board.refresh()
+
+        c.showTool(.flows)
+        c.flowsPanel?.select(other.id)
+        c.showTool(.taskManager)
+        let activity = try XCTUnwrap(board.panel.activity(for: task).first)
+        XCTAssertEqual(activity.label, "Flow · Needs approval")
+        board.panel.openActivity(activity)
+        XCTAssertEqual(c.flowsPanel?.selectedFlowID, waiting.id)
+
+        c.showTool(.taskManager)
+        await board.refresh()
+        // The live flow notification updates the currently displayed card synchronously.
+        restored.markFinished(waiting.id, outcome: "Merged")
+        XCTAssertTrue(board.panel.activity(for: task).isEmpty)
+    }
+
+    func testJiraFlowActivityUpdatesWithoutRefreshingTheProvider() async throws {
+        let c = controller()
+        c.showTool(.taskManager)
+        let board = try XCTUnwrap(c.taskManagerController)
+        await Task.yield()
+        let task = TaskRecord(key: "TEST-1", title: "Jira task", source: .jira)
+        let provider = CountingJiraProvider(task: task)
+        board.configureJira(provider: provider, enabled: true)
+        board.panel.onSourceChange?(.jira)
+        await board.refresh()
+        await Task.yield()
+        let refreshCount = provider.refreshCount
+
+        var waiting = passedFlow(coder: UUID())
+        waiting.taskOrigin = task.origin
+        waiting.status = .needsUser(.specApproval)
+        let restored = try orchestrator([waiting])
+        c.installFlows(restored, host: nil)
+        XCTAssertEqual(board.panel.activity(for: task).first?.id, waiting.id)
+        let coder = UUID()
+        restored.update(waiting.id) {
+            $0.status = .coding
+            $0.update(.code) { $0.sessionID = coder }
+        }
+        XCTAssertEqual(board.panel.activity(for: task).first?.label, "Flow · Coding")
+        restored.markFinished(waiting.id, outcome: "Merged")
+        await Task.yield()
+        XCTAssertTrue(board.panel.activity(for: task).isEmpty)
+        XCTAssertEqual(provider.refreshCount, refreshCount)
     }
 
     func testFinishOpensTheCoderSessionFinishSheet() throws {

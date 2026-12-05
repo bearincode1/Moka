@@ -76,7 +76,8 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: Notifications
 
-    private var canNotify: Bool { Bundle.main.bundleIdentifier != nil }   // `swift run` binaries have none and would crash
+    // `swift run` binaries and the XCTest runner are not app bundles: `UNUserNotificationCenter.current()` would crash.
+    private var canNotify: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app" }
 
     private func whenAuthorized(_ body: @escaping @MainActor () -> Void) {
         guard canNotify else { return }
@@ -228,6 +229,7 @@ extension ProjectWindowController {
         m.fileWritten = { [weak self] path in self?.agentWrote(path) }
         agentObserver = m.addObserver { [weak self] id in self?.agentSessionChanged(id) }
         agentManager = m
+        taskManagerController?.updateActivity()
         agentCenter.register(self)
         for r in m.sessions { agentStatuses[r.id] = r.status }
         if settings.resumeAgentsOnOpen {
@@ -323,6 +325,7 @@ extension ProjectWindowController {
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         p.detailView.onToggleInspector = { [weak self] in self?.toggleSessionDetails(nil) }
         agentsPanel = p
+        applyIslands()   // the conversation pane is created with the panel, so it is styled now, not on the next theme change
         return p
     }
 
@@ -363,6 +366,7 @@ extension ProjectWindowController {
             split.adjustSubviews()
             split.setPosition((split.isVertical ? split.bounds.width : split.bounds.height) * (split.isVertical ? 0.40 : 0.48), ofDividerAt: 0)
             agentReview = review
+            applyIslands()
         }
         if let file { Task { await review.open(file) } }
 
@@ -382,6 +386,7 @@ extension ProjectWindowController {
             agentsPanel?.detailPane.removeFromSuperview()
             shutdownAgents()
             agentManager = nil
+            taskManagerController?.updateActivity()
             agentsPanel = nil
             agentStatuses = [:]
             notifiedAgentPermissions = [:]
@@ -448,6 +453,7 @@ extension ProjectWindowController {
     // MARK: Status changes (badge, notifications)
 
     func agentSessionChanged(_ id: UUID) {
+        taskManagerController?.updateActivity()
         guard let m = agentManager else { return }
         updateAgentsStripe()
         guard let rec = m.sessions.first(where: { $0.id == id }) else {

@@ -43,6 +43,15 @@ public enum RV {
         }
     }
 
+    static func score(_ value: Int?) -> NSColor {
+        guard let value else { return dim }
+        switch value {
+        case 80...: return green
+        case 50...79: return orange
+        default: return red
+        }
+    }
+
     static func readiness(_ r: ScorecardReadiness) -> NSColor {
         switch r {
         case .ready: return green
@@ -281,7 +290,7 @@ public final class FlowRow: NSView {
     }
 }
 
-/// The score as a ring in the readiness colour, with the number in the middle (a dash when nothing is scorable).
+/// The score as a ring coloured by its numeric value, with the number in the middle (a dash when nothing is scorable).
 final class ScoreRingView: NSView {
     var score: Int? { didSet { needsDisplay = true } }
     var color: NSColor = RV.green { didSet { needsDisplay = true } }

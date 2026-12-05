@@ -67,6 +67,8 @@ public struct ReviewEngine: Sendable {
     public let projectRoot: String
     public let projectID: String
     public let profile: AgentProfile
+    /// The model the review should run with; nil keeps the agent's own default.
+    public let model: String?
     public let runner: any ReviewAgentRunner
     public let store: ReviewStore
     public let guidelines: String
@@ -75,13 +77,14 @@ public struct ReviewEngine: Sendable {
     public let worktreeRoot: URL
 
     public init(backend: (any ReviewBackend)?, projectRoot: String, projectID: String, profile: AgentProfile,
-                runner: (any ReviewAgentRunner)? = nil, store: ReviewStore, guidelines: String? = nil,
+                model: String? = nil, runner: (any ReviewAgentRunner)? = nil, store: ReviewStore, guidelines: String? = nil,
                 batchBudget: Int = 80_000, readOnlyWorktree: Bool = true, worktreeRoot: URL? = nil) {
         self.backend = backend
         self.projectRoot = projectRoot
         self.projectID = projectID
         self.profile = profile
-        self.runner = runner ?? ACPReviewAgent(profile: profile)
+        self.model = model
+        self.runner = runner ?? ACPReviewAgent(profile: profile, model: model)
         self.store = store
         self.guidelines = guidelines ?? ReviewGuidelines.load()
         self.batchBudget = batchBudget
@@ -191,6 +194,7 @@ public struct ReviewEngine: Sendable {
             onProgress(ReviewProgress(stage: .analyzing, message: detail))
         }
         defer { session.close() }
+        let usedModel = await session.model
 
         var candidates: [FindingCandidate] = []
         var summaries: [ReviewSummary] = []
@@ -260,7 +264,8 @@ public struct ReviewEngine: Sendable {
                                    testFiles: diff.files.filter { ReviewScorecardBuilder.isTestFile($0.path) }.count),
             run: ReviewRunMetadata(runID: runID, profileID: profile.id, profileName: profile.name,
                                    startedAt: startedAt, completedAt: Date(), batchCount: plan.batches.count,
-                                   contextMode: "worktree_agent", inputCharacters: inputCharacters),
+                                   contextMode: "worktree_agent", inputCharacters: inputCharacters,
+                                   model: usedModel),
             ciStatus: ciStatus)
         try store.save(stored)
         return stored
