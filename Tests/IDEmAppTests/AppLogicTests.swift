@@ -1,6 +1,6 @@
 import XCTest
 @testable import IDEmApp
-import IDEmCore
+@testable import IDEmCore
 
 final class AppLogicTests: XCTestCase {
     func testFuzzyPrefersWordStarts() {
@@ -203,5 +203,12 @@ final class GeneratorTests: XCTestCase {
         let symfony = " created: src/Controller/UserController.php\n created: templates/user/index.html.twig\n\n  Success!"
         XCTAssertEqual(Set(Generators.createdFiles(fromOutput: symfony, root: "/r")),
                        ["/r/src/Controller/UserController.php", "/r/templates/user/index.html.twig"])
+    }
+
+    @MainActor func testBundledRoastFontsRegister() {
+        BundledFonts.register()
+        for family in ["Fraunces", "Instrument Sans", "IBM Plex Mono"] {
+            XCTAssertEqual(UI.Font.make(family: family, size: 13, weight: .regular).familyName, family, family)
+        }
     }
 }
