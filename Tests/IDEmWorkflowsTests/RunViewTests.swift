@@ -215,6 +215,36 @@ final class RunViewTests: XCTestCase {
         XCTAssertEqual(view.specStripTexts, ["requirements ✓ changed since approval"], "a missing approved file has changed")
     }
 
+    func testGateInParallelIsAnsweredOnceSiblingsSettle() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(
+            step("requirements", role: "spec-writer", artifacts: ["requirements": "{{run.dir}}/requirements.md"]),
+            .parallel(ParallelNode(id: "p", branches: [
+                .approval(ApprovalNode(id: "approve-spec", artifacts: ["requirements"], reviseStep: "requirements")),
+                step("check", role: "reviewer"),
+            ])))))
+        await settle()
+        host.complete(host.starts[0].id, "# Req"); await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.select(node: "approve-spec")
+        let detail = try XCTUnwrap(view.detailView as? ApprovalDetailView)
+        XCTAssertEqual(detail.key, "p/approve-spec")
+        XCTAssertFalse(detail.approveEnabled, "a sibling still runs")
+        detail.setComment("More detail")
+        XCTAssertFalse(detail.requestChangesEnabled)
+        XCTAssertEqual(detail.stateText, "Waiting for the other branches to finish before you can answer.")
+        detail.tapRequestChanges()
+        XCTAssertEqual(detail.commentText, "More detail", "a rejected request keeps the comment")
+        XCTAssertNil(runner.run(id)?.executions["p/approve-spec"]?.pendingFeedback)
+
+        host.complete(host.starts[1].id, "ok"); await settle()
+        XCTAssertTrue(detail.approveEnabled)
+        XCTAssertTrue(detail.requestChangesEnabled)
+        detail.tapRequestChanges()
+        XCTAssertEqual(detail.commentText, "")
+        XCTAssertEqual(runner.run(id)?.executions["p/approve-spec"]?.pendingFeedback, "More detail")
+    }
+
     func testApprovalDetailAndSpecStripOpenTheGate() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(

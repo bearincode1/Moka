@@ -273,15 +273,18 @@ public final class WorkflowRunner {
         return e
     }
 
-    /// At a waiting approval gate: records the SHA-256 of each artifact's current file with its current revision,
-    /// marks the gate done and goes on. A missing artifact file blocks the approval (the gate keeps waiting).
-    public func approve(_ id: UUID, key: String) {
-        guard let node = waitingGate(id, key: key), let run = run(id) else { return }
+    /// At a waiting approval gate (see `canAnswerGate`): records the SHA-256 of each artifact's current file with its
+    /// current revision, marks the gate done and goes on. A missing artifact file blocks the approval (the gate keeps
+    /// waiting). Returns whether the gate was approved.
+    @discardableResult
+    public func approve(_ id: UUID, key: String) -> Bool {
+        guard let node = waitingGate(id, key: key), let run = run(id) else { return false }
         let t = now()
         var records: [ApprovalRecord] = []
         for name in node.artifacts {
             guard let data = Self.artifactURL(run, name).flatMap({ FileManager.default.contents(atPath: $0.path) }) else {
-                return update(id, event: ("\(node.id) not approved · \(name) is missing", "warn")) { _ in }
+                update(id, event: ("\(node.id) not approved · \(name) is missing", "warn")) { _ in }
+                return false
             }
             records.append(ApprovalRecord(artifact: name, sha256: Self.sha256(data), revision: run.revisions[name] ?? 0,
                                           approvedAt: t))
@@ -295,13 +298,16 @@ public final class WorkflowRunner {
             r.status = .running
         }
         startWalker(id)
+        return true
     }
 
-    /// At a waiting approval gate: saves the feedback on the gate and continues the run, whose walker has the revise
-    /// step make the changes and then asks again. Empty feedback does nothing.
-    public func requestChanges(_ id: UUID, key: String, feedback: String) {
+    /// At a waiting approval gate (see `canAnswerGate`): saves the feedback on the gate and continues the run, whose
+    /// walker has the revise step make the changes and then asks again. Empty feedback does nothing. Returns whether
+    /// the request was taken.
+    @discardableResult
+    public func requestChanges(_ id: UUID, key: String, feedback: String) -> Bool {
         let feedback = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !feedback.isEmpty, let node = waitingGate(id, key: key) else { return }
+        guard !feedback.isEmpty, let node = waitingGate(id, key: key) else { return false }
         update(id, event: ("↻ \(node.id) changes requested", "info")) { r in
             r.executions[key]?.pendingFeedback = feedback
             r.executions[key]?.asked = false // the revision will be new
@@ -310,7 +316,12 @@ public final class WorkflowRunner {
             r.status = .running
         }
         startWalker(id)
+        return true
     }
+
+    /// Whether the user can answer the approval gate now: it waits for the user and the run's walker has ended. A gate
+    /// in a parallel branch waits for its sibling branches to settle first.
+    public func canAnswerGate(_ id: UUID, key: String) -> Bool { waitingGate(id, key: key) != nil }
 
     /// The approval gate whose execution this is, when it waits for the user and the run's walker has ended (in a
     /// parallel branch the user answers once the other branches settle).
@@ -544,7 +555,7 @@ public final class WorkflowRunner {
         }
     }
 
-    private func notify(_ id: UUID) {
+    func notify(_ id: UUID) {
         for f in Array(observers.values) { f(id) }
     }
 

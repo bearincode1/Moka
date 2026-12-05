@@ -27,6 +27,7 @@ extension WorkflowRunner {
             if walkers[id]?.generation == generation {
                 walkers[id] = nil
                 pauseRequests.remove(id)
+                notify(id) // what the user can answer depends on it
             }
         }
         guard let recipe = run(id)?.recipe else { return }
@@ -182,16 +183,10 @@ extension WorkflowRunner {
                 guard launches[ref] == token else { throw CancellationError() }
                 throw fail(error.localizedDescription)
             }
-            guard launches[ref] == token else {
-                if let current = self.run(id), case .paused = current.status, current.executions[key]?.state == .interrupted {
-                    // Suspended while the session started: it lives on, recorded for resume to reconcile.
-                    updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = now() }
-                } else {
-                    sessions.cancel(sid) // stopped, retried or finished meanwhile
-                }
-                throw CancellationError()
+            let claimed = claimSession(sid, ref: ref, token: token) { sid in
+                self.updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = self.now() }
             }
-            updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = now() }
+            guard claimed else { throw CancellationError() }
         }
 
         let reply: String
@@ -203,24 +198,9 @@ extension WorkflowRunner {
         // The turn may have ended just as the walker was stopped or superseded.
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
-        var hasOutput = false
-        if step.captureOutput {
-            do {
-                try store.writeOutput(reply, run: id, key: key)
-                hasOutput = true
-            } catch {
-                log.error("Could not save output: \(error.localizedDescription)")
-            }
-        }
-        let root = URL(fileURLWithPath: worktree)
-        if role.access == .readOnly, artifacts.count == 1, let a = artifacts.first,
-           let failure = await writeArtifact(reply, name: a.name, to: root.appendingPathComponent(a.path),
-                                             runDir: root.appendingPathComponent(Self.runDir(run.slug)), run: id) {
-            throw fail(failure)
-        }
-        if let missing = artifacts.first(where: { !FileManager.default.fileExists(atPath: root.appendingPathComponent($0.path).path) }) {
-            throw fail("\(step.id) did not produce \(missing.name)")
-        }
+        let hasOutput = try await captureTurn(reply, step: step, readOnly: role.access == .readOnly,
+                                              saveOutput: step.captureOutput, artifacts: artifacts, key: key, run: run,
+                                              worktree: worktree, fail: fail)
 
         let verdict = StepText.verdict(in: reply)
         launches[ref] = nil
@@ -233,10 +213,54 @@ extension WorkflowRunner {
         }
     }
 
+    /// After a session was started (or sent a prompt) for `ref`: whether the launch still owns the execution, in which
+    /// case `record` saves the session. Superseded by a suspend (the run paused, the execution interrupted), the session
+    /// lives on and is recorded for resume to reconcile; otherwise (stopped, retried or finished meanwhile) its turn is
+    /// cancelled.
+    func claimSession(_ sid: UUID, ref: ExecutionRef, token: UUID, record: (UUID) -> Void) -> Bool {
+        if launches[ref] == token {
+            record(sid)
+            return true
+        }
+        if let current = run(ref.run), case .paused = current.status, current.executions[ref.key]?.state == .interrupted {
+            record(sid)
+        } else {
+            sessions.cancel(sid)
+        }
+        return false
+    }
+
+    /// Takes a step's finished turn: saves the reply as the output of execution `key` when `saveOutput`, writes it as
+    /// a read-only step's single artifact, then checks that every artifact exists. Returns whether the output was
+    /// saved; a failure is thrown through `fail`.
+    func captureTurn(_ reply: String, step: StepNode, readOnly: Bool, saveOutput: Bool,
+                     artifacts: [(name: String, path: String)], key: String, run: WorkflowRun, worktree: String,
+                     fail: (String) -> RunnerError) async throws -> Bool {
+        var hasOutput = false
+        if saveOutput {
+            do {
+                try store.writeOutput(reply, run: run.id, key: key)
+                hasOutput = true
+            } catch {
+                log.error("Could not save output: \(error.localizedDescription)")
+            }
+        }
+        let root = URL(fileURLWithPath: worktree)
+        if readOnly, artifacts.count == 1, let a = artifacts.first,
+           let failure = await writeArtifact(reply, name: a.name, to: root.appendingPathComponent(a.path),
+                                             runDir: root.appendingPathComponent(Self.runDir(run.slug)), run: run.id) {
+            throw fail(failure)
+        }
+        if let missing = artifacts.first(where: { !FileManager.default.fileExists(atPath: root.appendingPathComponent($0.path).path) }) {
+            throw fail("\(step.id) did not produce \(missing.name)")
+        }
+        return hasOutput
+    }
+
     /// Writes a read-only step's artifact into its unwritable worktree: makes only the run's folder writable, writes
     /// and makes the folder unwritable again, all in one turn of the run's permission changes, so a parallel branch
     /// never writes while another has just closed the folder. Returns the failure's message, if any.
-    func writeArtifact(_ text: String, name: String, to url: URL, runDir: URL, run id: UUID) async -> String? {
+    private func writeArtifact(_ text: String, name: String, to url: URL, runDir: URL, run id: UUID) async -> String? {
         await withPermissions(id) {
             let fm = FileManager.default
             do { try fm.createDirectory(at: runDir, withIntermediateDirectories: true) } catch {

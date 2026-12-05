@@ -340,10 +340,12 @@ import IDEmCore
     func update(run: WorkflowRun, execution: NodeExecution?) {
         self.run = run
         self.execution = execution
-        let waiting = isWaiting
+        let answerable = canAnswer
         switch execution?.state {
-        case .needsUser? where waiting:
+        case .needsUser? where answerable:
             stateLabel.stringValue = node.message ?? "Review the artifacts, then approve them or request changes."
+        case .needsUser? where execution?.needs == .approval:
+            stateLabel.stringValue = "Waiting for the other branches to finish before you can answer."
         case .running? where execution?.pendingFeedback != nil:
             stateLabel.stringValue = "\(node.reviseStep) is revising: \(execution?.pendingFeedback ?? "")"
         case .done?: stateLabel.stringValue = "Approved."
@@ -351,7 +353,7 @@ import IDEmCore
         case nil, .pending?: stateLabel.stringValue = "The run has not reached this gate yet."
         case let state?: stateLabel.stringValue = "\(WorkflowStyle.glyph(for: state)) \(state.rawValue)"
         }
-        approveButton.isEnabled = waiting
+        approveButton.isEnabled = answerable
         updateChangesButton()
         reloadRevisions()
         render()
@@ -368,6 +370,8 @@ import IDEmCore
     var shownText: String { text.string }
     var approveEnabled: Bool { approveButton.isEnabled }
     var requestChangesEnabled: Bool { changesButton.isEnabled }
+    var commentText: String { comment.string }
+    var stateText: String { stateLabel.stringValue }
     var revisionTitles: [String] { revisionPopup.itemTitles }
     var selectedArtifact: String? { node.artifacts.indices.contains(tabBar.selectedIndex) ? node.artifacts[tabBar.selectedIndex] : nil }
     func setComment(_ s: String) {
@@ -384,10 +388,12 @@ import IDEmCore
 
     // MARK: Content
 
-    private var isWaiting: Bool { execution?.state == .needsUser && execution?.needs == .approval }
+    /// Whether the runner takes an answer now: the gate waits and no walker runs (a gate in a parallel branch waits
+    /// for its siblings first).
+    private var canAnswer: Bool { runner.canAnswerGate(runID, key: key) }
 
     private func updateChangesButton() {
-        changesButton.isEnabled = isWaiting && !comment.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        changesButton.isEnabled = canAnswer && !comment.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// "Current file", then the stored revisions newest first; keeps the choice while it still exists.
@@ -425,16 +431,13 @@ import IDEmCore
         onOpenFile?(url.path, 1)
     }
 
-    @objc private func approveTapped() {
-        guard approveButton.isEnabled else { return }
-        runner.approve(runID, key: key)
-    }
+    @objc private func approveTapped() { runner.approve(runID, key: key) }
 
+    /// The comment is cleared only when the runner takes the request.
     @objc private func changesTapped() {
-        guard changesButton.isEnabled else { return }
-        let feedback = comment.string
+        guard runner.requestChanges(runID, key: key, feedback: comment.string) else { return }
         comment.string = ""
-        runner.requestChanges(runID, key: key, feedback: feedback)
+        updateChangesButton()
     }
 
     // MARK: Layout

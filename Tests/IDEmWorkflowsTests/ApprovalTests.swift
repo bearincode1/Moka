@@ -278,6 +278,30 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(store.revision(run: id, artifact: "requirements", revision: 3), "# Req v3")
     }
 
+    func testStopDuringReviseSendsAgainOnResume() async throws {
+        let (runner, host, _, store, id) = try await atGate()
+        let s0 = host.starts[0].id
+        runner.requestChanges(id, key: gate, feedback: "More detail")
+        await settle()
+        XCTAssertEqual(host.sends.count, 1)
+        runner.stop(id)
+        XCTAssertEqual(host.cancelled, [s0])
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.state, .cancelled)
+        host.replies[s0] = "partial answer" // the cancelled turn's last message
+        await settle()
+
+        runner.resume(id); await settle()
+        XCTAssertEqual(host.sends.count, 2, "the cancelled turn is not adopted: the text is sent again")
+        XCTAssertEqual(host.sends.last?.id, s0)
+        XCTAssertEqual(host.sends.last?.prompt, "Revise requirements based on this feedback:\n\nMore detail")
+        XCTAssertEqual(runner.run(id)?.revisions["requirements"], 1)
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.pendingFeedback, "More detail")
+        host.complete(s0, "# Req v2"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+        XCTAssertEqual(store.revision(run: id, artifact: "requirements", revision: 2), "# Req v2")
+        XCTAssertEqual(try String(contentsOfFile: try file(runner, id), encoding: .utf8), "# Req v2")
+    }
+
     func testGateInParallelBranchDoesNotCancelSibling() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(
