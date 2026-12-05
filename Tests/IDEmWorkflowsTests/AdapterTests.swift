@@ -175,6 +175,7 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(canonicalPath(fix.worktreePath), canonicalPath(info.worktree))
         let stored = defaults.dictionary(forKey: "IDEm.workflowSessionAliases") as? [String: String]
         XCTAssertEqual(stored?[id.uuidString], fix.id.uuidString)
+        changes = []   // notifications before the alias exists are under the new id
         try await waitFor("fix turn") { !(host.status(id)?.isActive ?? true) }
         XCTAssertEqual(host.agentReplies(id), ["hello from Xal"])
         XCTAssertTrue(changes.contains(id))
@@ -276,6 +277,37 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(lines.last, "500")
         let pwd = await r.run("pwd", cwd: tempRoot, timeoutSec: 10)
         XCTAssertEqual(canonicalPath(pwd.output), tempRoot)
+    }
+
+    func testShellCommandRunnerConcurrentRunsAndSigpipe() async {
+        let r = ShellCommandRunner()
+        async let slow = r.run("sleep 3", cwd: NSTemporaryDirectory(), timeoutSec: 10)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let start = Date()
+        let fast = await r.run("echo done; exit 2", cwd: NSTemporaryDirectory(), timeoutSec: 10)
+        XCTAssertEqual(fast.exitCode, 2)
+        XCTAssertFalse(fast.timedOut)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "the slow run's fds are not inherited")
+        let piped = await r.run("yes | head -1", cwd: NSTemporaryDirectory(), timeoutSec: 10)
+        XCTAssertEqual(piped.exitCode, 0)
+        XCTAssertEqual(piped.output, "y")
+        _ = await slow
+    }
+
+    func testShellCommandRunnerCancellationKillsTheProcessGroup() async throws {
+        let marker = "sleep 31\(Int.random(in: 100...999))"
+        let r = ShellCommandRunner()
+        let task = Task { await r.run(marker, cwd: NSTemporaryDirectory(), timeoutSec: 60) }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let start = Date()
+        task.cancel()
+        let res = await task.value
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        XCTAssertFalse(res.timedOut)
+        XCTAssertEqual(res.exitCode, -1)
+        XCTAssertTrue(res.output.hasSuffix("(cancelled)"), res.output)
+        let ps = try await Shell.run("pgrep", ["-f", marker])
+        XCTAssertEqual(ps.exitCode, 1, "process still running: \(ps.stdout)")
     }
 
     // MARK: CopiedFileSet
