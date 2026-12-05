@@ -218,7 +218,7 @@ struct OutlineRowContent: Equatable {
         var c = OutlineRowContent()
         c.title = node.displayTitle
         switch node {
-        case .step(let s): c.role = roleText(s.role)
+        case .step(let s): c.role = roleText(s.role, step: s.id)
         case .review(let r): c.role = roleText(r.role)
         case .approval: c.role = "approval"
         case .command: c.role = "command"
@@ -229,9 +229,10 @@ struct OutlineRowContent: Equatable {
         return c
     }
 
-    /// The role, and in a run the agent it resolved to ("spec-writer · Opus").
-    private func roleText(_ role: String) -> String {
-        guard let agent = run?.agents[role] else { return role }
+    /// The role, and in a run the agent it resolved to ("spec-writer · Opus"): the step's own agent when it has one.
+    private func roleText(_ role: String, step: String? = nil) -> String {
+        let own = step.flatMap { run?.agents[LaunchPlanner.stepKey($0)] }
+        guard let agent = own ?? run?.agents[role] else { return role }
         let name = agent.model.flatMap { $0.isEmpty ? nil : $0 } ?? agent.profileID
         return name.isEmpty ? role : "\(role) · \(name)"
     }

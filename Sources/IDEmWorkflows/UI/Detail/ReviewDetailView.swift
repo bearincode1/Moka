@@ -7,7 +7,7 @@ import IDEmCore
 
 /// A review execution: its stored review as the review brief (as the Flows review tab shows it), the verdict in the
 /// caption. With nothing to review: what happened, and Ask the coder (the latest write step's session), Review Again
-/// and Skip, enabled while the runner takes the choice.
+/// and Skip, enabled while the runner takes the choice (a review in a parallel branch waits for its siblings first).
 @MainActor final class ReviewDetailView: NSView {
     var onOpenSession: ((UUID) -> Void)?
     /// Open a file (absolute path) at a 1-based line.
@@ -25,7 +25,9 @@ import IDEmCore
     private let askButton = FlatButton(title: "Ask the coder", style: .secondary, size: .small, target: nil, action: nil)
     private let againButton = FlatButton(title: "Review Again", style: .secondary, size: .small, target: nil, action: nil)
     private let skipButton = FlatButton(title: "Skip", style: .primary, size: .small, target: nil, action: nil)
-    private lazy var nothingIsland = ReviewIsland([messageLabel, detailBar([], [askButton, againButton, skipButton])],
+    private let noteLabel = WrapLabel(waitingForBranchesNote, font: RV.sans(UI.Font.body), color: RV.secondary)
+    private lazy var nothingIsland = ReviewIsland([messageLabel,
+                                                   detailBar([noteLabel], [askButton, againButton, skipButton])],
                                                   spacing: 8)
     private var run: WorkflowRun?
     private var execution: NodeExecution?
@@ -48,14 +50,12 @@ import IDEmCore
         let nothing = execution?.needs == .nothingToReview
         nothingIsland.isHidden = !nothing
         coderSession = runner.latestWriteSession(runID)
-        askButton.isEnabled = coderSession != nil
         let resolvable = runner.canResolveReview(runID, key: key)
+        askButton.isEnabled = resolvable && coderSession != nil
         againButton.isEnabled = resolvable
         skipButton.isEnabled = resolvable
-        if nothing, !resolvable, execution?.state == .needsUser {
-            stateLabel.stringValue = "waiting for the other branches to finish"
-            stateLabel.textColor = RV.secondary
-        } else if nothing {
+        noteLabel.isHidden = resolvable || !runner.isWalking(runID)
+        if nothing {
             stateLabel.stringValue = "no reviewable changes"
             stateLabel.textColor = RV.orange
         } else {
@@ -84,6 +84,7 @@ import IDEmCore
     var askCoderEnabled: Bool { askButton.isEnabled }
     var reviewAgainEnabled: Bool { againButton.isEnabled }
     var skipEnabled: Bool { skipButton.isEnabled }
+    var waitingNoteShown: Bool { !noteLabel.isHidden }
     /// Whether the stored review's brief is shown.
     var showsReview: Bool { !overview.isHidden }
     /// The titles of the buttons in the brief (the finding cards' included).

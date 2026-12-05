@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import CryptoKit
+import IDEmCodeReview
 @testable import IDEmWorkflows
 
 @MainActor
@@ -232,7 +233,7 @@ final class RunViewTests: XCTestCase {
         XCTAssertFalse(detail.approveEnabled, "a sibling still runs")
         detail.setComment("More detail")
         XCTAssertFalse(detail.requestChangesEnabled)
-        XCTAssertEqual(detail.stateText, "Waiting for the other branches to finish before you can answer.")
+        XCTAssertEqual(detail.stateText, "Waiting for the other branches to finish.")
         detail.tapRequestChanges()
         XCTAssertEqual(detail.commentText, "More detail", "a rejected request keeps the comment")
         XCTAssertNil(runner.run(id)?.executions["p/approve-spec"]?.pendingFeedback)
@@ -450,5 +451,247 @@ final class RunViewTests: XCTestCase {
         XCTAssertTrue(lines[1].hasSuffix("  └ requirements done · approved"), lines[1])
         runner.update(run.id) { $0.events.append(RunEvent(at: t, text: "✓ Run completed", level: "ok")) }
         XCTAssertTrue(view.activityText.hasSuffix("✓ Run completed"))
+    }
+
+    // MARK: - Every node kind
+
+    /// A finished run of `nodes`, saved for a runner to load.
+    private func storedRun(_ nodes: WorkflowNode..., agents: [String: ResolvedAgent] = [:]) -> WorkflowRun {
+        let t = Date(timeIntervalSince1970: 1_700_000_000)
+        let recipe = WorkflowRecipe(version: 1, name: "test", description: nil, inputs: [:], steps: nodes)
+        return WorkflowRun(title: "Stored", slug: "stored", recipe: recipe, recipeText: "", recipeScope: .project,
+                           inputs: [:], agents: agents, baseCommit: "a1b2c3d", worktree: worktree.path, createdAt: t,
+                           updatedAt: t, status: .completed)
+    }
+
+    /// code-loop: code, then code-review, until code-review approves.
+    private func codeLoop(max: Int = 3) -> WorkflowNode {
+        .loop(RepeatNode(id: "code-loop", steps: [step("code"), step("code-review", role: "reviewer")], maxIterations: max,
+                         stopCondition: .verdict(.approved, of: "code-review")))
+    }
+
+    /// Ends the running pass of the code loop: code replies, then code-review with `verdict`.
+    private func finishPass(_ host: FakeSessionHost, verdict: String = "CHANGES_REQUESTED") async {
+        host.complete(host.starts[host.starts.count - 1].id, "done"); await settle()
+        host.complete(host.starts[host.starts.count - 1].id, "VERDICT: \(verdict)"); await settle()
+    }
+
+    /// Launches the code loop and runs it to its cap, every review asking for changes.
+    private func loopAtCap(_ runner: WorkflowRunner, _ host: FakeSessionHost, title: String = "My run") async throws -> UUID {
+        let id = try await runner.launch(request(recipe(codeLoop()), title: title))
+        await settle()
+        for _ in 1...3 { await finishPass(host) }
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.loopCap))
+        return id
+    }
+
+    private let notes = ["notes": "{{run.dir}}/notes.md"]
+
+    func testCapPaneButtonsCallRunner() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await loopAtCap(runner, host)
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.select(node: "code-loop")
+        let cap = try XCTUnwrap(view.detailView as? CapDetailView)
+        XCTAssertEqual(cap.message, "code-loop reached 3 passes without approval")
+        XCTAssertEqual(cap.buttonTitles, ["Run one more pass", "Continue anyway", "Stop"])
+        XCTAssertTrue(cap.runAnotherPassEnabled)
+        XCTAssertTrue(cap.continueAnywayEnabled)
+        XCTAssertTrue(cap.stopEnabled)
+        XCTAssertFalse(cap.waitingNoteShown)
+
+        // Run one more pass: the runner allows a fourth pass and runs it.
+        cap.tapRunAnotherPass(); await settle()
+        XCTAssertEqual(runner.run(id)?.executions["code-loop"]?.extraPasses, 1)
+        XCTAssertEqual(runner.run(id)?.executions["code-loop[4]/code"]?.state, .running)
+        XCTAssertFalse(view.detailView is CapDetailView, "the loop runs again")
+        await finishPass(host)
+        let again = try XCTUnwrap(view.detailView as? CapDetailView)
+        XCTAssertEqual(again.message, "code-loop reached 4 passes without approval")
+
+        // Continue anyway: the loop ends as it is and the run goes on.
+        again.tapContinueAnyway(); await settle()
+        XCTAssertEqual(runner.run(id)?.executions["code-loop"]?.state, .done)
+        XCTAssertEqual(runner.run(id)?.executions["code-loop"]?.continuedByUser, true)
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+
+        // Stop: the run stops at the cap.
+        let other = try await loopAtCap(runner, host, title: "Other")
+        let otherView = RunView(runner: runner, runID: other, git: FakeGit())
+        let otherCap = try XCTUnwrap(otherView.detailView as? CapDetailView, "opening a run that needs you shows why")
+        otherCap.tapStop()
+        XCTAssertEqual(runner.run(other)?.status, .stopped)
+    }
+
+    func testCapPaneTextFollowsTheStopCondition() {
+        func text(_ condition: StopCondition?, max: Int = 3, extra: Int = 0) -> String {
+            var execution = NodeExecution(key: "code-loop", nodeID: "code-loop")
+            execution.extraPasses = extra
+            return CapDetailView.capText(RepeatNode(id: "code-loop", steps: [], maxIterations: max, stopCondition: condition),
+                                         execution: execution)
+        }
+        XCTAssertEqual(text(.verdict(.approved, of: "code-review")), "code-loop reached 3 passes without approval")
+        XCTAssertEqual(text(.verdict(.passed, of: "tests"), extra: 2), "code-loop reached 5 passes without passing")
+        XCTAssertEqual(text(.containsText("DONE", of: nil)), "code-loop reached 3 passes without meeting its stop condition")
+        XCTAssertEqual(text(.fileCheck(path: "a.json", jsonPath: "$.ok", value: .bool(true)), max: 1),
+                       "code-loop reached 1 pass without meeting its stop condition")
+    }
+
+    func testNeedsUserAutoSelectsNode() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(.loop(RepeatNode(
+            id: "l", steps: [step("draft", role: "spec-writer", artifacts: notes),
+                             .approval(ApprovalNode(id: "approve", artifacts: ["notes"], reviseStep: "draft")),
+                             step("check", role: "reviewer")],
+            maxIterations: 2, stopCondition: .verdict(.approved, of: "check"))))))
+        await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        XCTAssertNil(view.outline.selectedNodeID)
+
+        host.complete(host.starts[0].id, "# Notes v1"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+        XCTAssertEqual(view.outline.selectedNodeID, "approve", "the run needs the user at the gate")
+        XCTAssertEqual(view.shownExecutionKey, "l[1]/approve")
+        XCTAssertTrue(view.detailView is ApprovalDetailView)
+
+        XCTAssertTrue(runner.approve(id, key: "l[1]/approve")); await settle()
+        host.complete(host.starts[1].id, "VERDICT: CHANGES_REQUESTED"); await settle()
+        // The user looks back at pass 1 while pass 2 drafts.
+        view.outline.choosePass(1, forRepeat: "l")
+        view.select(node: "check")
+        XCTAssertEqual(view.shownExecutionKey, "l[1]/check")
+
+        host.complete(host.starts[2].id, "# Notes v2"); await settle()
+        XCTAssertEqual(view.outline.selectedNodeID, "approve")
+        XCTAssertEqual(view.shownExecutionKey, "l[2]/approve", "the pass that needs the user")
+        XCTAssertEqual((view.detailView as? ApprovalDetailView)?.key, "l[2]/approve")
+    }
+
+    func testAutoSelectKeepsALaterUserSelection() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(
+            step("requirements", role: "spec-writer", artifacts: notes),
+            .approval(ApprovalNode(id: "approve-spec", artifacts: ["notes"], reviseStep: "requirements")))))
+        await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        host.complete(host.starts[0].id, "# Notes"); await settle()
+        XCTAssertEqual(view.outline.selectedNodeID, "approve-spec")
+
+        view.select(node: "requirements")
+        runner.update(id) { $0.events.append(RunEvent(at: Date(), text: "x", level: "info")) }
+        XCTAssertEqual(view.outline.selectedNodeID, "requirements", "only the change to needs-you selects")
+        XCTAssertTrue(view.detailView is StepDetailView)
+    }
+
+    func testApprovalPaneApproveCallsRunner() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(
+            step("requirements", role: "spec-writer", artifacts: notes),
+            .approval(ApprovalNode(id: "approve-spec", artifacts: ["notes"], reviseStep: "requirements")))))
+        await settle()
+        host.complete(host.starts[0].id, "# Notes"); await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        let detail = try XCTUnwrap(view.detailView as? ApprovalDetailView)
+        XCTAssertTrue(detail.approveEnabled)
+        detail.tapApprove(); await settle()
+        XCTAssertEqual(runner.run(id)?.executions["approve-spec"]?.state, .done)
+        XCTAssertEqual(runner.run(id)?.approvals.map(\.artifact), ["notes"])
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+    }
+
+    func testQuestionsPaneSendsAnswers() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(.step(StepNode(
+            id: "requirements", role: "spec-writer", prompt: "Write the requirements",
+            artifacts: ["requirements": "{{run.dir}}/requirements.md"], allowQuestions: true)))))
+        await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        let sid = host.starts[0].id
+        host.complete(sid, "## Questions\n1. Which database? — Guess: Postgres\n2. How many? — Guess: one"); await settle()
+        let detail = try XCTUnwrap(view.detailView as? QuestionsDetailView, "selected: the step asks")
+        XCTAssertTrue(detail.sendEnabled)
+        detail.setAnswer(0, "SQLite")
+        detail.tapSend(); await settle()
+        XCTAssertEqual(runner.run(id)?.executions["requirements"]?.questions?.map(\.answer), ["SQLite", nil])
+        XCTAssertEqual(host.sends.last?.id, sid)
+        XCTAssertTrue(host.sends.last?.prompt.contains("1. Which database? — SQLite") == true)
+    }
+
+    func testParallelBadgeShowsJoinPolicy() throws {
+        let run = storedRun(
+            .parallel(ParallelNode(id: "p-any", branches: [step("a"), step("b")], joinPolicy: .any)),
+            .parallel(ParallelNode(id: "p-settled", branches: [step("c")], joinPolicy: .allSettled)),
+            .parallel(ParallelNode(id: "p-all", branches: [step("d")])))
+        let view = RunView(runner: try runner([run]), runID: run.id, git: FakeGit())
+        XCTAssertEqual(view.outline.rowTexts, [
+            "○ p-any  parallel  any", "  ○ a  coder", "  ○ b  coder",
+            "○ p-settled  parallel  allSettled", "  ○ c  coder",
+            "○ p-all  parallel", "  ○ d  coder",
+        ])
+    }
+
+    func testRoleTextShowsTheStepsOwnAgent() throws {
+        let run = storedRun(step("code"), step("polish"), agents: [
+            "coder": ResolvedAgent(profileID: "claude", model: "Sonnet", warning: nil),
+            LaunchPlanner.stepKey("code"): ResolvedAgent(profileID: "claude", model: "Opus", warning: nil),
+        ])
+        let view = RunView(runner: try runner([run]), runID: run.id, git: FakeGit())
+        XCTAssertEqual(view.outline.rowTexts, ["○ code  coder · Opus", "○ polish  coder · Sonnet"])
+    }
+
+    func testNeedsYouControlsWaitForTheOtherBranches() async throws {
+        // A repeat at its cap in one branch while the other still works.
+        let (runner, host, _, _, _, _) = makeRunner()
+        let loop = WorkflowNode.loop(RepeatNode(id: "l", steps: [step("r", role: "reviewer")], maxIterations: 1,
+                                                stopCondition: .verdict(.approved, of: "r")))
+        let id = try await runner.launch(request(recipe(
+            .parallel(ParallelNode(id: "p", branches: [loop, step("b", role: "reviewer")])))))
+        await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        host.complete(host.starts[0].id, "VERDICT: CHANGES_REQUESTED"); await settle()
+        XCTAssertTrue(runner.isWalking(id))
+        view.select(node: "l")
+        let cap = try XCTUnwrap(view.detailView as? CapDetailView)
+        XCTAssertEqual(cap.message, "l reached 1 pass without approval")
+        XCTAssertFalse(cap.runAnotherPassEnabled)
+        XCTAssertFalse(cap.continueAnywayEnabled)
+        XCTAssertFalse(cap.stopEnabled)
+        XCTAssertTrue(cap.waitingNoteShown)
+        XCTAssertEqual(cap.waitingNote, "Waiting for the other branches to finish.")
+
+        host.complete(host.starts[1].id, "ok"); await settle()
+        XCTAssertFalse(runner.isWalking(id))
+        XCTAssertTrue(view.detailView === cap)
+        XCTAssertTrue(cap.runAnotherPassEnabled)
+        XCTAssertTrue(cap.continueAnywayEnabled)
+        XCTAssertTrue(cap.stopEnabled)
+        XCTAssertFalse(cap.waitingNoteShown)
+
+        // Nothing to review in one branch while the other review still runs.
+        let (runner2, host2, _, reviewer, _, _) = makeRunner()
+        reviewer.holdReviews = true
+        reviewer.results = [.failure(ReviewEngineError.noReviewableFiles), .success([])]
+        let other = try await runner2.launch(request(recipe(step("code"), .parallel(ParallelNode(
+            id: "p", branches: [.review(ReviewNode(id: "r1", role: "reviewer")), .review(ReviewNode(id: "r2", role: "reviewer"))],
+            joinPolicy: .allSettled)))))
+        await settle()
+        host2.complete(host2.starts[0].id, "done"); await settle()
+        let otherView = RunView(runner: runner2, runID: other, git: FakeGit())
+        reviewer.releaseReview(); await settle()
+        let first = try XCTUnwrap(reviewer.calls.first?.key.components(separatedBy: "/").last)
+        otherView.select(node: first)
+        let review = try XCTUnwrap(otherView.detailView as? ReviewDetailView)
+        XCTAssertTrue(review.nothingToReviewShown)
+        XCTAssertFalse(review.askCoderEnabled)
+        XCTAssertFalse(review.reviewAgainEnabled)
+        XCTAssertFalse(review.skipEnabled)
+        XCTAssertTrue(review.waitingNoteShown)
+
+        reviewer.releaseReview(); await settle()
+        XCTAssertTrue(otherView.detailView === review)
+        XCTAssertTrue(review.askCoderEnabled)
+        XCTAssertTrue(review.reviewAgainEnabled)
+        XCTAssertTrue(review.skipEnabled)
+        XCTAssertFalse(review.waitingNoteShown)
     }
 }

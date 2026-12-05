@@ -48,7 +48,7 @@ import IDEmCore
         let answerable = canAnswer
         stateLabel.stringValue = answerable
             ? "\(title) has questions. Leave a field empty to use its guess."
-            : "Waiting for the other branches to finish before you can answer."
+            : waitingForBranchesNote
         guessesButton.isEnabled = answerable
         sendButton.isEnabled = answerable
     }

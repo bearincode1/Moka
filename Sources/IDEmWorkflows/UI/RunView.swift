@@ -4,7 +4,8 @@ import IDEmCore
 
 /// A run: the header (recipe and title, status, base and branch, controls), the spec strip (artifacts and their
 /// approval marks; clicking one opens it), and two tabs: Steps (the outline with live state above the selected node's detail) and Activity
-/// (the event log). Follows the runner and updates in place, keeping the outline's selection, scroll and passes.
+/// (the event log). Follows the runner and updates in place, keeping the outline's selection, scroll and passes. When
+/// the run comes to need the user, the node that needs them is selected (once: a later choice of the user's stays).
 @MainActor final class RunView: ThemedView {
     var onOpenSession: ((UUID) -> Void)?
     /// Open a file (absolute path) at a 1-based line.
@@ -39,6 +40,8 @@ import IDEmCore
     private(set) var detailView: NSView?
     private(set) var specStripTexts: [String] = []
     private var artifactPopover: NSPopover?
+    /// The run's status at the last refresh, to see it come to need the user.
+    private var shownStatus: RunStatus?
 
     private enum Control: String, CaseIterable {
         case pause = "Pause", resume = "Resume", stop = "Stop", retry = "Retry", finish = "Finish…"
@@ -117,7 +120,21 @@ import IDEmCore
         refreshSpecStrip(run)
         outline.update(recipe: run.recipe, mode: .run(run))
         activity.update(events: run.events)
+        if case .needsUser = run.status, run.status != shownStatus { selectWaitingNode(run) }
+        shownStatus = run.status
         refreshDetail()
+    }
+
+    /// Selects the node that needs the user, showing the passes of the repeats it is in (their latest pass, as
+    /// usual, unless it waits in an earlier one).
+    private func selectWaitingNode(_ run: WorkflowRun) {
+        guard let waiting = WorkflowStyle.waitingExecution(run) else { return }
+        for (repeatKey, pass) in WorkflowStyle.passes(in: waiting.key) {
+            guard let id = repeatKey.split(separator: "/").last.map(String.init) else { continue }
+            let shown: Int? = pass == WorkflowStyle.latestPass(ofRepeat: repeatKey, in: run) ? nil : pass
+            if outline.selectedPass[id] != shown { outline.selectedPass[id] = shown }
+        }
+        outline.selectedNodeID = waiting.nodeID
     }
 
     private static func statusWord(_ status: RunStatus) -> String {
@@ -239,6 +256,12 @@ import IDEmCore
                                        questions: questions)
             show(view)
             view.update()
+        } else if case .loop(let loop) = node, let execution, execution.state == .needsUser,
+                  execution.needs == .loopCap {
+            let view = (detailView as? CapDetailView).flatMap { $0.key == key ? $0 : nil }
+                ?? CapDetailView(runner: runner, runID: runID, key: key, node: loop)
+            show(view)
+            view.update(execution: execution)
         } else if case .approval(let gate) = node {
             let view = (detailView as? ApprovalDetailView).flatMap { $0.key == key ? $0 : nil }
                 ?? ApprovalDetailView(runner: runner, runID: runID, key: key, node: gate)

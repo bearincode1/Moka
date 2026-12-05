@@ -25,6 +25,10 @@ import IDEmCore
     ])
 }
 
+/// What a needs-you pane says while its controls wait for the run's walker (a node in a parallel branch waits for its
+/// siblings to settle).
+let waitingForBranchesNote = "Waiting for the other branches to finish."
+
 /// "design-review · pass 2": the node's title and the pass of its innermost repeat.
 @MainActor func executionCaption(_ title: String, key: String) -> String {
     WorkflowStyle.passes(in: key).last.map { "\(title) · pass \($0.pass)" } ?? title

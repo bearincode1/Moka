@@ -55,7 +55,7 @@ import IDEmCore
         case .needsUser? where answerable:
             stateLabel.stringValue = node.message ?? "Review the artifacts, then approve them or request changes."
         case .needsUser? where execution?.needs == .approval:
-            stateLabel.stringValue = "Waiting for the other branches to finish before you can answer."
+            stateLabel.stringValue = waitingForBranchesNote
         case .running? where execution?.pendingFeedback != nil:
             stateLabel.stringValue = "\(node.reviseStep) is revising: \(execution?.pendingFeedback ?? "")"
         case .done?: stateLabel.stringValue = "Approved."

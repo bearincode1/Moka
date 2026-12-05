@@ -304,7 +304,7 @@ final class QuestionsTests: XCTestCase {
         XCTAssertEqual(detail.placeholders, ["Postgres", "one"])
         XCTAssertFalse(detail.sendEnabled, "a sibling still runs")
         XCTAssertFalse(detail.bestGuessesEnabled)
-        XCTAssertEqual(detail.stateText, "Waiting for the other branches to finish before you can answer.")
+        XCTAssertEqual(detail.stateText, "Waiting for the other branches to finish.")
         detail.setAnswer(0, "SQLite")
         detail.tapSend()
         XCTAssertEqual(detail.answers, ["SQLite", ""], "a rejected answer keeps the fields")

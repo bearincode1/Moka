@@ -148,6 +148,10 @@ public final class WorkflowRunner {
 
     public func run(_ id: UUID) -> WorkflowRun? { runs.first { $0.id == id } }
 
+    /// Whether the run's walker is live (walking, or held at a pause). While it is, the user's answers wait (a node in
+    /// a parallel branch waits for its siblings); observers are notified when it ends.
+    public func isWalking(_ id: UUID) -> Bool { walkers[id] != nil }
+
     /// The captured output of an execution.
     public func output(_ id: UUID, key: String) -> String? { store.output(run: id, key: key) }
 
@@ -266,6 +270,10 @@ public final class WorkflowRunner {
         }
         startWalker(id)
     }
+
+    /// Whether the user can choose at the repeat's cap now (`runAnotherPass`, `continueAnyway`): it waits at its cap
+    /// and the run's walker has ended. A repeat in a parallel branch waits for its sibling branches to settle first.
+    public func canChooseAtCap(_ id: UUID, key: String) -> Bool { atCap(id, key: key) != nil }
 
     /// The execution, when it is a repeat waiting at its cap and the run's walker has ended. In a parallel branch the
     /// walker lives on while sibling branches run (the run reads running); the choice is taken once they settle.

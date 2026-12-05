@@ -54,7 +54,7 @@ import IDEmCodeReview
         case .running:
             return ["Running", runningDetail(run)].compactMap { $0 }.joined(separator: " · ")
         case .needsUser:
-            let waiting = run.executions.values.filter { $0.state == .needsUser }.sorted(by: deepestFirst).first
+            let waiting = waitingExecution(run)
             var title = waiting.flatMap { run.recipe.node($0.nodeID)?.displayTitle }
             if waiting?.needs == .questions { title = title.map { "\($0) has questions" } }
             if waiting?.needs == .nothingToReview { title = "Nothing to review" }
@@ -126,6 +126,11 @@ import IDEmCodeReview
     /// "pass 2 of 3" for a repeat's execution, counting the passes the user added after the cap.
     static func passText(_ pass: Int, of node: RepeatNode, execution: NodeExecution?) -> String {
         "pass \(pass) of \(node.maxIterations + (execution?.extraPasses ?? 0))"
+    }
+
+    /// The execution that waits for the user: the deepest one (a step in a repeat rather than the repeat), by key.
+    static func waitingExecution(_ run: WorkflowRun) -> NodeExecution? {
+        run.executions.values.filter { $0.state == .needsUser }.sorted(by: deepestFirst).first
     }
 
     /// The innermost repeat a running execution is in ("code-loop pass 2 of 3"), else the running node's title.
