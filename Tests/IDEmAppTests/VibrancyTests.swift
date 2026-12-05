@@ -23,7 +23,7 @@ final class VibrancyTests: XCTestCase {
         let (w, content, stripe) = window()
         defer { w.close() }
         let v = WindowVibrancy(window: w, content: content, translucent: [content, stripe])
-        v.apply(style("underWindow"), opaqueBackground: .black)
+        v.apply(style("underWindow"), opaqueBackground: .black, roast: nil)
 
         let effect = try XCTUnwrap(w.contentView as? NSVisualEffectView)
         XCTAssertEqual(effect.material, .underWindowBackground)
@@ -37,10 +37,66 @@ final class VibrancyTests: XCTestCase {
 
         // Each material maps to its NSVisualEffectView material; switching keeps the one effect view.
         for (name, m) in [("sidebar", NSVisualEffectView.Material.sidebar), ("headerView", .headerView), ("popover", .popover)] {
-            v.apply(style(name), opaqueBackground: .black)
+            v.apply(style(name), opaqueBackground: .black, roast: nil)
             XCTAssertTrue(w.contentView === effect)
             XCTAssertEqual(effect.material, m)
         }
+    }
+
+    func testRoastInstallsOneBackdropUnderContent() throws {
+        let (w, content, stripe) = window(); defer { w.close() }
+        let v = WindowVibrancy(window: w, content: content, translucent: [content, stripe])
+        let roast = try XCTUnwrap(RoastStyle.for(BuiltInThemes.darkRoast))
+        v.apply(BuiltInThemes.darkRoast.style, opaqueBackground: .black, roast: roast)
+        v.apply(BuiltInThemes.darkRoast.style, opaqueBackground: .black, roast: roast)
+        XCTAssertEqual(content.subviews.filter { $0 is PaintedBackdropView }.count, 1)
+        XCTAssertTrue(content.subviews.first is PaintedBackdropView)
+        XCTAssertEqual(stripe.fillAlpha, 0.55, accuracy: 0.001)
+        XCTAssertEqual(content.fillAlpha, 0)
+        XCTAssertTrue(w.isOpaque)
+        XCTAssertTrue(w.contentView === content)
+    }
+
+    func testMaterialOrNonRoastRemovesBackdrop() throws {
+        let (w, content, stripe) = window(); defer { w.close() }
+        let v = WindowVibrancy(window: w, content: content, translucent: [content, stripe])
+        let roast = try XCTUnwrap(RoastStyle.for(BuiltInThemes.darkRoast))
+        v.apply(BuiltInThemes.darkRoast.style, opaqueBackground: .black, roast: roast)
+        v.apply(style("sidebar"), opaqueBackground: .black, roast: roast)
+        XCTAssertTrue(w.contentView is NSVisualEffectView)
+        XCTAssertTrue(content.subviews.filter { $0 is PaintedBackdropView }.isEmpty)
+        v.apply(BuiltInThemes.darkRoast.style, opaqueBackground: .black, roast: roast)
+        XCTAssertTrue(w.contentView === content)
+        XCTAssertEqual(content.subviews.filter { $0 is PaintedBackdropView }.count, 1)
+        v.apply(style("none"), opaqueBackground: .black, roast: nil)
+        XCTAssertTrue(content.subviews.filter { $0 is PaintedBackdropView }.isEmpty)
+        XCTAssertEqual(stripe.fillAlpha, 1)
+        XCTAssertEqual(content.fillAlpha, 1)
+    }
+
+    func testFirstResponderSurvivesRoastToggle() throws {
+        let (w, content, stripe) = window(); defer { w.close() }
+        let field = NSTextField(frame: NSRect(x: 50, y: 50, width: 100, height: 20))
+        content.addSubview(field)
+        XCTAssertTrue(w.makeFirstResponder(field))
+        let editor = try XCTUnwrap(w.fieldEditor(false, for: field))
+        let v = WindowVibrancy(window: w, content: content, translucent: [content, stripe])
+        let roast = try XCTUnwrap(RoastStyle.for(BuiltInThemes.lightRoast))
+        for r in [roast, nil, roast] as [RoastStyle?] {
+            v.apply(BuiltInThemes.lightRoast.style, opaqueBackground: .black, roast: r)
+            XCTAssertTrue(w.firstResponder === editor || w.firstResponder === field)
+        }
+    }
+
+    func testLightDarkRoastReusesView() throws {
+        let (w, content, stripe) = window(); defer { w.close() }
+        let v = WindowVibrancy(window: w, content: content, translucent: [content, stripe])
+        v.apply(BuiltInThemes.darkRoast.style, opaqueBackground: .black, roast: RoastStyle.for(BuiltInThemes.darkRoast))
+        let first = try XCTUnwrap(content.subviews.first as? PaintedBackdropView)
+        XCTAssertEqual(first.backdrop, .dark)
+        v.apply(BuiltInThemes.lightRoast.style, opaqueBackground: .white, roast: RoastStyle.for(BuiltInThemes.lightRoast))
+        XCTAssertTrue(content.subviews.first === first)
+        XCTAssertEqual(first.backdrop, .light)
     }
 
     func testNestedNavigationListShowsBackdropBehindItsPanelFill() throws {
@@ -63,8 +119,8 @@ final class VibrancyTests: XCTestCase {
         let (w, content, stripe) = window()
         defer { w.close() }
         let v = WindowVibrancy(window: w, content: content, translucent: [content, stripe])
-        v.apply(style("popover", chrome: 0.7), opaqueBackground: .black)
-        v.apply(style("none", chrome: 0.7), opaqueBackground: .red)
+        v.apply(style("popover", chrome: 0.7), opaqueBackground: .black, roast: nil)
+        v.apply(style("none", chrome: 0.7), opaqueBackground: .red, roast: nil)
 
         XCTAssertTrue(w.contentView === content)
         XCTAssertTrue(w.isOpaque)
@@ -72,7 +128,7 @@ final class VibrancyTests: XCTestCase {
         XCTAssertEqual(content.fillAlpha, 1, "opacity only applies over a material")
         XCTAssertTrue(content.isOpaque); XCTAssertTrue(stripe.isOpaque)
         // An unknown material is treated as none.
-        v.apply(style("glitter"), opaqueBackground: .red)
+        v.apply(style("glitter"), opaqueBackground: .red, roast: nil)
         XCTAssertTrue(w.contentView === content)
         XCTAssertTrue(w.isOpaque)
     }
@@ -87,12 +143,12 @@ final class VibrancyTests: XCTestCase {
         v.cacheDisplay(in: v.bounds, to: rep)
         XCTAssertEqual(try XCTUnwrap(rep.colorAt(x: 1, y: 1)).alphaComponent, 0.6, accuracy: 0.02)
 
-        // Resolution: overrides win and are clamped to 0.6–1.0; unknown materials resolve to none.
+        // Resolution: overrides win and are clamped to 0.5–1.0; unknown materials resolve to none.
         let r = ThemeRegistry()
         var s = AppSettings()
         s.materialOverride = "sidebar"; s.chromeOpacityOverride = 0.2; s.editorOpacityOverride = 1.5
         let st = r.resolvedStyle(dark: true, settings: s)
-        XCTAssertEqual(st.material, "sidebar"); XCTAssertEqual(st.chromeOpacity, 0.6); XCTAssertEqual(st.editorOpacity, 1.0)
+        XCTAssertEqual(st.material, "sidebar"); XCTAssertEqual(st.chromeOpacity, 0.5); XCTAssertEqual(st.editorOpacity, 1.0)
         s.materialOverride = "glitter"
         XCTAssertEqual(r.resolvedStyle(dark: true, settings: s).material, "none")
         let old = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))

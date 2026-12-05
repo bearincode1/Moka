@@ -348,7 +348,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         reviewBanner.bottomBorder = !style.islands
         updateReviewBannerGap()
         let opaque = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
-        vibrancy?.apply(style, opaqueBackground: opaque)
+        vibrancy?.apply(style, opaqueBackground: opaque, roast: style.islands ? RoastStyle.for(theme) : nil)
     }
 
     private var didInitialLayout = false

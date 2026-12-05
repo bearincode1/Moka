@@ -84,4 +84,62 @@ final class ProjectWindowTests: XCTestCase {
         controller.applyIslands()
         XCTAssertEqual(review.cornerRadius, radius)
     }
+
+    private func backdropCount(_ c: ProjectWindowController) -> Int {
+        (c.window?.contentView?.subviews ?? []).filter { $0 is PaintedBackdropView }.count
+    }
+
+    /// Roast extras are built-in only and need islands: islands off, or a user theme shadowing the id, gets no backdrop.
+    func testRoastBackdropNeedsIslandsAndBuiltInSource() throws {
+        let root = NSTemporaryDirectory() + "idem-window-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        let record = ProjectRecord(name: "scratch", rootPath: root)
+        let registry = ThemeRegistry.shared
+        let savedUser = registry.userThemes
+        let env = AppEnvironment.shared
+        let savedSettings = env.settings
+        // `update` also writes settings.json; put the original bytes back so the test leaves no trace on disk.
+        let settingsFile = env.store.baseURL.appendingPathComponent("settings.json")
+        let savedFile = try? Data(contentsOf: settingsFile)
+        defer {
+            env.update { $0 = savedSettings }
+            if let savedFile { try? savedFile.write(to: settingsFile) }
+            registry.userThemes = savedUser
+            registry.apply(settings: env.settings)
+            try? FileManager.default.removeItem(atPath: root)
+            let projects = env.store.baseURL.appendingPathComponent("projects")
+            for suffix in [".json", "-agents", "-tasks"] {
+                try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
+            }
+        }
+        let controller = ProjectWindowController(project: record)
+        defer { controller.close() }
+        let window = try XCTUnwrap(controller.window)
+        window.appearance = NSAppearance(named: .darkAqua)
+        // Select Dark Roast with no appearance overrides (restored in the defer above).
+        env.update {
+            $0.darkThemeID = BuiltInThemes.darkRoastID
+            $0.islandsOverride = nil; $0.materialOverride = nil
+        }
+
+        controller.applyIslands()
+        XCTAssertEqual(backdropCount(controller), 1, "built-in Dark Roast with islands paints the backdrop")
+
+        // The Settings overrides win: islands off, or a material, means no painted backdrop.
+        env.update { $0.islandsOverride = false }
+        controller.applyIslands()
+        XCTAssertEqual(backdropCount(controller), 0, "islands off removes the backdrop")
+        env.update { $0.islandsOverride = nil; $0.materialOverride = "sidebar" }
+        controller.applyIslands()
+        XCTAssertEqual(backdropCount(controller), 0, "a material removes the backdrop")
+        env.update { $0.materialOverride = nil }
+        controller.applyIslands()
+        XCTAssertEqual(backdropCount(controller), 1)
+
+        // A user theme shadowing the built-in id has no source, so it gets no backdrop.
+        var style = ThemeStyle(); style.islands = true
+        registry.userThemes = [Theme(id: BuiltInThemes.darkRoastID, name: "Mine", isDark: true, style: style)]
+        controller.applyIslands()
+        XCTAssertEqual(backdropCount(controller), 0, "a user theme with the roast id is not a roast")
+    }
 }
