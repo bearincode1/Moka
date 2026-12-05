@@ -106,7 +106,7 @@ public final class PaintedBackdropView: NSView {
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let centre = CGPoint(x: CGFloat(backdrop.arcCenter.x) * k, y: CGFloat(backdrop.arcCenter.y) * k)
         let band = CGFloat(backdrop.arcBandWidth) * k
-        let inner = CGFloat(backdrop.arcInnerRadius) * CGFloat(height)   // fraction of the bitmap height
+        let inner = CGFloat(backdrop.arcInnerRadius) * CGFloat(height)
         layer.setLineWidth(band)
         for (i, hex) in backdrop.arcBands.enumerated() {
             let r = inner + band * (CGFloat(i) + 0.5)

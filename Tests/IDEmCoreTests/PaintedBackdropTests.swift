@@ -28,8 +28,8 @@ final class PaintedBackdropTests: XCTestCase {
 
     func testArcTintsLowerLeftNotUpperRight() {
         let img = PaintedBackdropView(backdrop: dark).renderedImage(for: CGSize(width: 1280, height: 800), scale: 1)
-        // (200, 400 from top) lies inside the arc bands (radius 480...660 from the centre); (1200, 80) is the far upper right.
-        XCTAssertGreaterThan(saturation(img, x: 200, y: 400), saturation(img, x: 1200, y: 80) + 0.03)
+        // Mid-band point at radius ~390 pt from the arc centre (190, 60 y-up), 45 degrees: (466, 464 from top); (1200, 80) is the far upper right.
+        XCTAssertGreaterThan(saturation(img, x: 466, y: 464), saturation(img, x: 1200, y: 80) + 0.03)
     }
 
     func testChangingBackdropDropsCache() {

@@ -24,13 +24,13 @@ public struct RoastBackdrop: Equatable, Sendable {
     /// Arc band colours, inner to outer.
     public var arcBands: [String]
     public var arcOpacity: Double
-    /// Inner radius as a fraction of window height (0.375 * 1.6 = 0.6, i.e. 300 pt at 800).
-    public var arcInnerRadius: Double = 0.375 * 1.6
+    /// Inner radius as a fraction of window height: 0.375 = 300 pt at 800 pt height.
+    public var arcInnerRadius: Double = 0.375
     /// Band width in points at 800 pt window height.
     public var arcBandWidth: Double = 30
     /// Arc centre offset from the window's bottom-left corner, in points at 1280x800, y UP (AppKit/unflipped):
-    /// x = -160 is 160 left of the left edge, y = -70 is 70 below the bottom edge. Scale with height / 800.
-    public var arcCenter: (x: Double, y: Double) = (-160, -70)
+    /// x = 190 is 190 right of the left edge, y = 60 is 60 above the bottom edge. Scale with height / 800.
+    public var arcCenter: (x: Double, y: Double) = (190, 60)
     /// Gaussian blur radius in points at 800 pt window height.
     public var arcBlur: Double = 26
 

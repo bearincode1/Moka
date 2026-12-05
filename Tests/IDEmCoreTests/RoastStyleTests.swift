@@ -30,9 +30,9 @@ final class RoastStyleTests: XCTestCase {
         XCTAssertEqual(d.gradient.map(\.location), [0, 0.55, 1])
         for b in [d, l] {
             XCTAssertEqual(b.gradientAngle, 165)
-            XCTAssertEqual(b.arcInnerRadius, 0.6, accuracy: 0.0001)
+            XCTAssertEqual(b.arcInnerRadius, 0.375, accuracy: 0.0001)
             XCTAssertEqual(b.arcBandWidth, 30)
-            XCTAssertEqual(b.arcCenter.x, -160); XCTAssertEqual(b.arcCenter.y, -70)
+            XCTAssertEqual(b.arcCenter.x, 190); XCTAssertEqual(b.arcCenter.y, 60)
             XCTAssertEqual(b.arcBlur, 26)
         }
     }
