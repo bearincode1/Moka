@@ -45,6 +45,24 @@ import IDEmTasks
     func isDirty() async -> Bool { false }
 }
 
+@MainActor private final class CountingJiraProvider: TaskProvider {
+    let source: TaskSource = .jira
+    let displayName = "Jira"
+    let task: TaskRecord
+    private(set) var refreshCount = 0
+
+    init(task: TaskRecord) { self.task = task }
+    func listTasks() async throws -> [TaskRecord] { [task] }
+    func refresh() async throws -> [TaskRecord] {
+        refreshCount += 1
+        return [task]
+    }
+    func create(title: String, description: String) async throws -> TaskRecord { throw TaskProviderError.notFound }
+    func update(_ task: TaskRecord) async throws -> TaskRecord { throw TaskProviderError.notFound }
+    func delete(_ task: TaskRecord) async throws { throw TaskProviderError.notFound }
+    func move(_ task: TaskRecord, to status: TaskStatus) async throws -> TaskRecord { throw TaskProviderError.notFound }
+}
+
 // MARK: - Tests
 
 @MainActor
@@ -70,7 +88,7 @@ final class FlowsIntegrationTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: root)
         try? FileManager.default.removeItem(at: storeDir)
         let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
-        for suffix in [".json", "-flows", "-agents"] {
+        for suffix in [".json", "-flows", "-agents", "-tasks"] {
             try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
         }
     }
@@ -238,6 +256,65 @@ final class FlowsIntegrationTests: XCTestCase {
         let sheet = try XCTUnwrap(c.flowsPanel?.newFlowSheet)
         XCTAssertEqual(sheet.titleText, "Fix the cart")
         XCTAssertEqual(sheet.taskText, "The cart total ignores discounts.")
+    }
+
+    func testTaskBoardReopensWithFlowActivityAndOpensTheMatchingRun() async throws {
+        let c = controller()
+        c.showTool(.taskManager)
+        let board = try XCTUnwrap(c.taskManagerController)
+        let task = try board.localStore.insert(TaskRecord(title: "Fix the cart"))
+        var waiting = passedFlow(coder: UUID())
+        waiting.taskOrigin = task.origin
+        waiting.status = .needsUser(.specApproval)
+        let other = passedFlow(coder: UUID())
+        let restored = try orchestrator([other, waiting])
+        c.installFlows(restored, host: nil)
+        await board.refresh()
+
+        c.showTool(.flows)
+        c.flowsPanel?.select(other.id)
+        c.showTool(.taskManager)
+        let activity = try XCTUnwrap(board.panel.activity(for: task).first)
+        XCTAssertEqual(activity.label, "Flow · Needs approval")
+        board.panel.openActivity(activity)
+        XCTAssertEqual(c.flowsPanel?.selectedFlowID, waiting.id)
+
+        c.showTool(.taskManager)
+        await board.refresh()
+        // The live flow notification updates the currently displayed card synchronously.
+        restored.markFinished(waiting.id, outcome: "Merged")
+        XCTAssertTrue(board.panel.activity(for: task).isEmpty)
+    }
+
+    func testJiraFlowActivityUpdatesWithoutRefreshingTheProvider() async throws {
+        let c = controller()
+        c.showTool(.taskManager)
+        let board = try XCTUnwrap(c.taskManagerController)
+        await Task.yield()
+        let task = TaskRecord(key: "TEST-1", title: "Jira task", source: .jira)
+        let provider = CountingJiraProvider(task: task)
+        board.configureJira(provider: provider, enabled: true)
+        board.panel.onSourceChange?(.jira)
+        await board.refresh()
+        await Task.yield()
+        let refreshCount = provider.refreshCount
+
+        var waiting = passedFlow(coder: UUID())
+        waiting.taskOrigin = task.origin
+        waiting.status = .needsUser(.specApproval)
+        let restored = try orchestrator([waiting])
+        c.installFlows(restored, host: nil)
+        XCTAssertEqual(board.panel.activity(for: task).first?.id, waiting.id)
+        let coder = UUID()
+        restored.update(waiting.id) {
+            $0.status = .coding
+            $0.update(.code) { $0.sessionID = coder }
+        }
+        XCTAssertEqual(board.panel.activity(for: task).first?.label, "Flow · Coding")
+        restored.markFinished(waiting.id, outcome: "Merged")
+        await Task.yield()
+        XCTAssertTrue(board.panel.activity(for: task).isEmpty)
+        XCTAssertEqual(provider.refreshCount, refreshCount)
     }
 
     func testFinishOpensTheCoderSessionFinishSheet() throws {

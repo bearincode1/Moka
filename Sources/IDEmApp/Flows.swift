@@ -100,6 +100,7 @@ extension ProjectWindowController {
                 if let coder = flow.stage(.code)?.sessionID { flowSessionChanged(coder) }
             }
         }
+        taskManagerController?.updateActivity()
         taskManagerController?.flowsAvailable = true
         updateFlowsStripe()
     }
@@ -122,6 +123,7 @@ extension ProjectWindowController {
         if visibleTool(at: .left) == .flows { hideDock(.left) }
         flowsPanel?.removeFromSuperview()
         flowsPanel = nil
+        taskManagerController?.updateActivity()
         taskManagerController?.flowsAvailable = false
         updateFlowsStripe()
     }
@@ -153,6 +155,7 @@ extension ProjectWindowController {
         } else if let gone = flowSessionIDs.removeValue(forKey: id) {
             flowHost?.forget(sessionIDs: gone)
         }
+        taskManagerController?.updateActivity()
         updateFlowsStripe()
     }
 
@@ -220,6 +223,12 @@ extension ProjectWindowController {
         flowsPanel = panel
         applyIslands()   // the panel is styled as it is created, not on the next theme change
         return panel
+    }
+
+    func focusFlow(_ id: UUID) {
+        guard flowOrchestrator?.flows.contains(where: { $0.id == id }) == true else { return }
+        showTool(.flows)
+        flowsPanel?.select(id)
     }
 
     /// "Start Flow" from a Task Manager task: the Flows tool with the New Flow sheet prefilled from the task.

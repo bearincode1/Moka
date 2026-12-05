@@ -1,6 +1,61 @@
 import AppKit
+import IDEmAgents
 import IDEmCore
+import IDEmFlows
 import IDEmTasks
+
+struct TaskActivity: Equatable, Identifiable {
+    enum Kind: String { case flow = "Flow", session = "Session" }
+
+    let id: UUID
+    let kind: Kind
+    let title: String
+    let state: String
+    let needsUser: Bool
+
+    var label: String { "\(kind.rawValue) · \(state)" }
+
+    static func summary(for task: TaskRecord, flows: [Flow], sessions: [AgentSessionRecord],
+                        currentSession: (UUID) -> UUID = { $0 }) -> [Self] {
+        func matches(_ origin: TaskOrigin) -> Bool {
+            origin.source == task.source && origin.key == task.key
+        }
+
+        let stageSessions = flows.flatMap { $0.stages.compactMap(\.sessionID) }
+        let flowSessions = Set(stageSessions + stageSessions.map(currentSession))
+        let flowActivity: [Self] = flows.compactMap { flow in
+            guard let origin = flow.taskOrigin, matches(origin) else { return nil }
+            let state: String
+            let needsUser: Bool
+            switch flow.status {
+            case .planning: (state, needsUser) = ("Planning", false)
+            case .coding: (state, needsUser) = ("Coding", false)
+            case .reviewing: (state, needsUser) = ("Reviewing", false)
+            case .paused: (state, needsUser) = ("Paused", true)
+            case .needsUser(.specApproval): (state, needsUser) = ("Needs approval", true)
+            case .needsUser(.questions): (state, needsUser) = ("Needs answers", true)
+            case .needsUser: (state, needsUser) = ("Needs attention", true)
+            case .passed, .finished, .stopped, .failed: return nil
+            }
+            return Self(id: flow.id, kind: .flow, title: flow.title, state: state, needsUser: needsUser)
+        }
+        let sessionActivity: [Self] = sessions.compactMap { session in
+            guard session.finish == .none, !flowSessions.contains(session.id),
+                  session.taskOrigin.map(matches) ?? (session.id == task.linkedSessionID) else { return nil }
+            let state: String
+            switch session.status {
+            case .starting: state = "Starting"
+            case .working: state = "Working"
+            case .needsApproval: state = "Needs approval"
+            case .needsInput: state = "Needs input"
+            case .idle, .doneUnreviewed, .done, .failed: return nil
+            }
+            return Self(id: session.id, kind: .session, title: session.title, state: state,
+                        needsUser: session.status.needsUser)
+        }
+        return flowActivity + sessionActivity
+    }
+}
 
 @MainActor
 final class TaskManagerController {
@@ -14,6 +69,8 @@ final class TaskManagerController {
     private var isLoading = false
     var onStartSession: ((TaskRecord, @escaping (UUID) -> Void) -> Void)?
     var onOpenSession: ((UUID) -> Void)?
+    var activityForTask: ((TaskRecord) -> [TaskActivity])?
+    var onOpenFlow: ((UUID) -> Void)?
     var onStartFlow: ((TaskRecord) -> Void)?
     /// Whether the board offers "Start Flow…".
     var flowsAvailable: Bool {
@@ -75,15 +132,12 @@ final class TaskManagerController {
     func linkSession(_ sessionID: UUID, to task: TaskRecord) {
         if task.source == .local {
             do {
-                _ = try localStore.setLinkedSession(sessionID, for: task.id)
-                Task { await refresh() }
+                let linked = try localStore.setLinkedSession(sessionID, for: task.id)
+                updateLinkedTask(linked.origin, sessionID: sessionID)
             } catch { showError(error) }
         } else {
             // Jira associations are stored in the user's IDEm data and never written back to Jira.
-            var links = loadJiraLinks()
-            links[task.key] = sessionID.uuidString
-            saveJiraLinks(links)
-            Task { await refresh() }
+            linkJiraSession(sessionID, origin: task.origin)
         }
     }
 
@@ -91,15 +145,34 @@ final class TaskManagerController {
     func linkSession(_ sessionID: UUID, origin: TaskOrigin) {
         if origin.source == .local {
             Task {
-                guard let rec = try? await localStore.refresh().first(where: { $0.key == origin.key }) else { return }
+                guard let rec = try? await localStore.listTasks().first(where: { $0.key == origin.key }) else { return }
                 linkSession(sessionID, to: rec)
             }
         } else {
+            linkJiraSession(sessionID, origin: origin)
+        }
+    }
+
+    private func linkJiraSession(_ sessionID: UUID, origin: TaskOrigin) {
+        do {
             var links = loadJiraLinks()
             links[origin.key] = sessionID.uuidString
-            saveJiraLinks(links)
-            Task { await refresh() }
+            try saveJiraLinks(links)
+            updateLinkedTask(origin, sessionID: sessionID)
+        } catch { showError(error) }
+    }
+
+    private func updateLinkedTask(_ origin: TaskOrigin, sessionID: UUID) {
+        guard let index = tasks.firstIndex(where: { $0.source == origin.source && $0.key == origin.key }) else { return }
+        tasks[index].linkedSessionID = sessionID
+        render()
+    }
+
+    func updateActivity() {
+        let activity = tasks.reduce(into: [UUID: [TaskActivity]]()) { result, task in
+            if let runs = activityForTask?(task), !runs.isEmpty { result[task.id] = runs }
         }
+        panel.configureActivity(activity)
     }
 
     private func wirePanel() {
@@ -131,10 +204,12 @@ final class TaskManagerController {
             self.onStartSession?(task, { id in self.linkSession(id, to: task) })
         }
         panel.onOpenSession = { [weak self] id in self?.onOpenSession?(id) }
+        panel.onOpenFlow = { [weak self] id in self?.onOpenFlow?(id) }
         panel.onStartFlow = { [weak self] task in self?.onStartFlow?(task) }
     }
 
     private func render() {
+        updateActivity()
         panel.configure(tasks: tasks, source: source, jiraEnabled: jiraEnabled,
                         status: errorText ?? (isLoading ? "Loading…" : ""))
     }
@@ -204,12 +279,11 @@ final class TaskManagerController {
         guard let data = try? Data(contentsOf: linksURL) else { return [:] }
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
     }
-    private func saveJiraLinks(_ links: [String: String]) {
-        do {
-            try FileManager.default.createDirectory(at: linksURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(links).write(to: linksURL, options: .atomic)
-        } catch { showError(error) }
+    private func saveJiraLinks(_ links: [String: String]) throws {
+        try FileManager.default.createDirectory(at: linksURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(links).write(to: linksURL, options: .atomic)
     }
+
 }
 
 extension ProjectWindowController {
