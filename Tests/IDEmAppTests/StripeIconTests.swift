@@ -64,13 +64,30 @@ final class StripeIconTests: XCTestCase {
         }
     }
 
+    func testRoastRailButtonsAreFullSizeAndDoNotOverlap() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            let top: [StatusBar.Tool] = [.agents, .project, .git, .review, .structure, .taskManager, .flows]
+            let bottom: [StatusBar.Tool] = [.terminal, .find, .problems, .tests, .debug]
+            let stripe = ToolStripe(top: top, bottom: bottom, edge: .minX)
+            stripe.frame = NSRect(x: 0, y: 0, width: 48, height: 560)
+            stripe.layoutSubtreeIfNeeded()
+            let buttons = stripe.subviews.flatMap { ($0 as? NSStackView)?.arrangedSubviews ?? [] }.compactMap { $0 as? StripeButton }
+            XCTAssertEqual(buttons.count, top.count + bottom.count)
+            for b in buttons { XCTAssertEqual(b.frame.size, NSSize(width: 34, height: 34), "\(b.tool)") }
+            let frames = buttons.map { stripe.convert($0.frame, from: $0.superview) }
+            for i in frames.indices { for j in frames.indices where j > i {
+                XCTAssertFalse(frames[i].intersects(frames[j]), "\(buttons[i].tool) overlaps \(buttons[j].tool)")
+            } }
+        }
+    }
+
     func testSnapshots() {
         func rail(_ dark: Bool, _ roast: Bool, _ name: String) {
             RoastTestTheme.with(dark: dark, roast: roast) {
                 let stripe = ToolStripe(top: [.agents, .project, .git, .review, .structure, .taskManager, .flows],
                                         bottom: [.terminal, .find, .problems, .tests, .debug], edge: .minX)
                 stripe.setActive([.git]); stripe.setBadge(.agents, 3)
-                ViewSnapshot.write(stripe, size: NSSize(width: 48, height: 420), dark: dark, name: name)
+                ViewSnapshot.write(stripe, size: NSSize(width: 48, height: 560), dark: dark, name: name)
             }
         }
         rail(true, true, "rail-left-dark-roast")
