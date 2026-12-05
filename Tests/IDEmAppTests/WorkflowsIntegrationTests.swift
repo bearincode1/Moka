@@ -20,6 +20,7 @@ import IDEmTasks
     func send(_ id: UUID, prompt: String) async {}
     func status(_ id: UUID) -> SessionStatus? { nil }
     func agentReplies(_ id: UUID) -> [String] { [] }
+    func queuedTurns(_ id: UUID) -> Int { 0 }
     func lastError(_ id: UUID) -> String? { nil }
     func cancel(_ id: UUID) {}
     func close(_ id: UUID) {}

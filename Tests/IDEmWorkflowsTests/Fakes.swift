@@ -29,6 +29,8 @@ final class FakeSessionHost: WorkflowSessionHost {
     /// Each session's error, as its transcript reports it.
     var errors: [UUID: String] = [:]
     var cancelled: [UUID] = []
+    /// User turns queued in each session. When a turn ends, the next queued one starts right away, as Agents does.
+    var queued: [UUID: Int] = [:]
     /// A cancelled session keeps its status (the agent has not ended the turn yet) until the test ends the turn.
     var holdCancel = false
     var closed: [UUID] = []
@@ -78,6 +80,7 @@ final class FakeSessionHost: WorkflowSessionHost {
 
     func status(_ id: UUID) -> SessionStatus? { statuses[id] }
     func agentReplies(_ id: UUID) -> [String] { replies[id].map { [$0] } ?? [] }
+    func queuedTurns(_ id: UUID) -> Int { queued[id] ?? 0 }
     func lastError(_ id: UUID) -> String? { errors[id] }
     func cancel(_ id: UUID) {
         cancelled.append(id)
@@ -87,10 +90,14 @@ final class FakeSessionHost: WorkflowSessionHost {
     func isXal(_ profileID: String) -> Bool { xalProfiles.contains(profileID) }
     func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }
 
-    /// Ends the session's current turn with `reply`.
+    /// Ends the session's current turn with `reply`; a queued turn then starts in the same synchronous run.
     func complete(_ id: UUID, _ reply: String) {
         replies[id] = reply
         set(id, .idle)
+        if let n = queued[id], n > 0 {
+            queued[id] = n - 1
+            set(id, .working)
+        }
     }
 
     func set(_ id: UUID, _ status: SessionStatus) {

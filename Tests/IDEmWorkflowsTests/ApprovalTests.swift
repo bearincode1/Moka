@@ -351,6 +351,40 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
     }
 
+    func testReviseWaitsForUserTurnsStartedOneAfterAnother() async throws {
+        let (runner, host, _, store, id) = try await atGate()
+        let s0 = host.starts[0].id
+        host.set(s0, .working) // the user's turn, with another message queued behind it
+        host.queued[s0] = 1
+        runner.requestChanges(id, key: gate, feedback: "More detail")
+        await settle()
+        host.complete(s0, "first user answer"); await settle()
+        XCTAssertEqual(host.statuses[s0], .working, "the queued turn started as the first ended")
+        XCTAssertTrue(host.sends.isEmpty, "waits for the queued turn too")
+        host.complete(s0, "second user answer"); await settle()
+        XCTAssertEqual(host.sends.count, 1)
+        XCTAssertEqual(runner.run(id)?.revisions["requirements"], 1)
+        host.complete(s0, "# Req v2"); await settle()
+        XCTAssertEqual(store.revision(run: id, artifact: "requirements", revision: 2), "# Req v2")
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+    }
+
+    func testReviseWaitsForAQueuedTurnOfAnIdleSession() async throws {
+        let (runner, host, _, store, id) = try await atGate()
+        let s0 = host.starts[0].id
+        host.queued[s0] = 1 // idle, its queued turn waiting for an agent slot
+        runner.requestChanges(id, key: gate, feedback: "More detail")
+        await settle()
+        XCTAssertTrue(host.sends.isEmpty, "waits for the queued turn to start")
+        host.queued[s0] = 0
+        host.set(s0, .working); await settle()
+        XCTAssertTrue(host.sends.isEmpty, "and to end")
+        host.complete(s0, "queued answer"); await settle()
+        XCTAssertEqual(host.sends.count, 1)
+        host.complete(s0, "# Req v2"); await settle()
+        XCTAssertEqual(store.revision(run: id, artifact: "requirements", revision: 2), "# Req v2")
+    }
+
     func testSessionGoneWhileSettlingStartsNewSession() async throws {
         let (runner, host, _, _, id) = try await atGate()
         let s0 = host.starts[0]

@@ -26,6 +26,8 @@ public protocol WorkflowSessionHost: AnyObject {
     func status(_ id: UUID) -> SessionStatus?
     /// The agent messages of the session's last turn.
     func agentReplies(_ id: UUID) -> [String]
+    /// The user turns queued in the session behind the current one (or waiting for an agent slot).
+    func queuedTurns(_ id: UUID) -> Int
     func lastError(_ id: UUID) -> String?
     func cancel(_ id: UUID)
     func close(_ id: UUID)

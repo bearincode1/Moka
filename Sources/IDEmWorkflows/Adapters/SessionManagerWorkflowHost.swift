@@ -96,6 +96,8 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
 
     public func agentReplies(_ id: UUID) -> [String] { manager.agentReplies(resolve(id)) }
 
+    public func queuedTurns(_ id: UUID) -> Int { manager.queuedCount(resolve(id)) }
+
     public func lastError(_ id: UUID) -> String? {
         if failures.contains(id), let e = sendErrors[id] { return e }
         return manager.lastError(resolve(id))

@@ -422,22 +422,31 @@ extension WorkflowRunner {
         }
     }
 
-    /// The revise step's session once no turn is in flight in it: right away when it is settled, else when its current
-    /// turn ends (the reply is not taken). Nil when there is none, or it is gone or failed, also while waiting.
-    /// Cancelling the walker, or a stop or retry superseding `token`, ends the wait with `CancellationError`.
+    /// The revise step's session once it is settled: idle with no user turn queued. A turn in flight is waited on
+    /// until it ends, a queued one until it starts and ends (their replies are not taken), and the state is read again
+    /// after every wake, as the session may start a queued turn as soon as one ends. Nil when there is none, or it is
+    /// gone or failed, also while waiting. Cancelling the walker, or a stop or retry superseding `token`, ends the wait
+    /// with `CancellationError`. The caller sends with no suspension after this returns.
     private func settledSession(_ sid: UUID?, ref: ExecutionRef, token: UUID, nodeID: String) async throws -> UUID? {
-        guard let sid, let status = sessions.status(sid), status != .failed else { return nil }
-        switch status {
-        case .starting, .working, .needsApproval, .needsInput:
+        guard let sid else { return nil }
+        while true {
+            guard let status = sessions.status(sid) else { return nil }
+            let begun: Bool
+            switch status {
+            case .failed:
+                return nil
+            case .starting, .working, .needsApproval, .needsInput:
+                begun = true // ends when this turn does
+            case .idle, .doneUnreviewed, .done:
+                guard sessions.queuedTurns(sid) > 0 else { return sid }
+                begun = false // ends once the queued turn has started and ended
+            }
             do {
-                _ = try await awaitTurn(sid, ref: ref, token: token, nodeID: nodeID, begun: true)
+                _ = try await awaitTurn(sid, ref: ref, token: token, nodeID: nodeID, begun: begun)
             } catch is SessionFailure {
                 return nil
             }
             guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
-            return sid
-        case .idle, .doneUnreviewed, .done, .failed:
-            return sid
         }
     }
 
