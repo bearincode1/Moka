@@ -8,18 +8,40 @@ public enum UI {
     /// Type scale: caption 11 / body 12 / base 13 / title 15.
     public enum Font {
         public static let caption: CGFloat = 11, body: CGFloat = 12, base: CGFloat = 13, title: CGFloat = 15
-        public static func caption(_ w: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: caption, weight: w) }
-        public static func body(_ w: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: body, weight: w) }
-        public static func base(_ w: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: base, weight: w) }
-        public static func title(_ w: NSFont.Weight = .semibold) -> NSFont { .systemFont(ofSize: title, weight: w) }
-        public static func mono(_ size: CGFloat = body, _ w: NSFont.Weight = .regular) -> NSFont { .monospacedSystemFont(ofSize: size, weight: w) }
+        public static func caption(_ w: NSFont.Weight = .regular) -> NSFont { make(family: UITokens.current.uiFamily, size: caption, weight: w) }
+        public static func body(_ w: NSFont.Weight = .regular) -> NSFont { make(family: UITokens.current.uiFamily, size: body, weight: w) }
+        public static func base(_ w: NSFont.Weight = .regular) -> NSFont { make(family: UITokens.current.uiFamily, size: base, weight: w) }
+        public static func title(_ w: NSFont.Weight = .semibold) -> NSFont { make(family: UITokens.current.uiFamily, size: title, weight: w) }
+        public static func mono(_ size: CGFloat = body, _ w: NSFont.Weight = .regular) -> NSFont {
+            make(family: UITokens.current.monoFamily, size: size, weight: w, monospacedFallback: true)
+        }
+        /// Heading font: the theme's heading family at regular weight, else system semibold.
+        public static func heading(_ size: CGFloat = 18) -> NSFont {
+            if let family = UITokens.current.headingFamily { return make(family: family, size: size, weight: .regular) }
+            return .systemFont(ofSize: size, weight: .semibold)
+        }
+
+        /// A font of `family` at `size` and `weight`; the system font (monospaced when asked) when the family is nil,
+        /// not installed, or resolves to a different family.
+        static func make(family: String?, size: CGFloat, weight: NSFont.Weight, monospacedFallback: Bool = false) -> NSFont {
+            let fallback: NSFont = monospacedFallback ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
+            guard let family else { return fallback }
+            let descriptor = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight]])
+            guard let font = NSFont(descriptor: descriptor, size: size), font.familyName == family else { return fallback }
+            return font
+        }
     }
     /// Spacing scale 4 / 8 / 12 / 16 / 24.
     public enum Space { public static let xs: CGFloat = 4, s: CGFloat = 8, m: CGFloat = 12, l: CGFloat = 16, xl: CGFloat = 24 }
     /// Control heights: 24 small (toolbars, strips), 28 regular (dialogs, inputs); rows are 24, section headers 32.
     public enum Control { public static let small: CGFloat = 24, regular: CGFloat = 28, row: CGFloat = 24, header: CGFloat = 32 }
-    /// Corner radii: 4 small (rows, pills), 6 medium (buttons, inputs), 10 large (cards, composer).
-    public enum Radius { public static let small: CGFloat = 4, medium: CGFloat = 6, large: CGFloat = 10 }
+    /// Corner radii from the active theme: 4 small (rows, pills), 6 medium (buttons, inputs), 10 large (cards, composer);
+    /// the Roast themes use 6 / 10 / 16.
+    public enum Radius {
+        public static var small: CGFloat { UITokens.current.radiusSmall }
+        public static var medium: CGFloat { UITokens.current.radiusMedium }
+        public static var large: CGFloat { UITokens.current.radiusLarge }
+    }
     /// SF Symbol point sizes: 14 in toolbars/rows, 16 in headers and empty states.
     public enum Icon { public static let small: CGFloat = 14, regular: CGFloat = 16 }
 
