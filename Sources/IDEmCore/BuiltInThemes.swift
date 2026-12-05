@@ -128,11 +128,44 @@ public enum BuiltInThemes {
                      "number": "#FFD319", "comment": "#6F68A8", "operator": "#FF7EDB", "tag": "#01CDFE", "attribute": "#B967FF",
                      "punctuation": "#A79FE0", "constant": "#FFD319", "annotation": "#FF7EDB", "escape": "#FF2A6D",
                      "heading": "#01CDFE", "link": "#05D9E8", "plain": "#ECE8FF"],
-            style: style, source: "IDEm original")
+            style: style, source: roastSource)
     }()
 
+    public static let roastSource = "IDEm original"
+    public static let lightRoastID = "light-roast"
+    public static let darkRoastID = "dark-roast"
+
+    private static func roast(id: String, name: String, isDark d: Bool) -> Theme {
+        func v(_ dark: String, _ light: String) -> String { d ? dark : light }
+        let meadow = v("#94BC80", "#4A7A3A"), marigold = v("#D7B670", "#8C6A1E"), tangerine = v("#DDA078", "#A65A26")
+        let poppy = v("#D88E84", "#A2443C"), plum = v("#C29BBB", "#7E4B78"), lagoon = v("#88B5D6", "#33668F")
+        let text = v("#EDE5D8", "#2A231D"), secondary = v("#ADA192", "#5F554A"), muted = v("#8C8073", "#76695C")
+        var style = ThemeStyle()
+        style.islands = true; style.cornerRadius = 22; style.gap = 8; style.material = "none"
+        style.chromeOpacity = d ? 0.55 : 0.58; style.editorOpacity = d ? 0.82 : 0.86
+        style.windowBackground = v("#171411", "#ECE2D4")
+        let selected = v("#FFF0DC12", "#FFFFFFB3")
+        return Theme(
+            id: id, name: name, isDark: d,
+            chrome: ["panel": v("#2B2621", "#FDFBF7"), "editor": v("#2C2722", "#FFFDF9"), "border": v("#2B2621", "#E4D9C6"),
+                     "hover": v("#FFF0DC0F", "#5A3C1E0E"), "selected": selected, "treeSelection": selected,
+                     "accent": plum, "text": text, "secondaryText": secondary],
+            editor: ["background": v("#2C2722", "#FFFDF9"), "foreground": text, "currentLine": v("#FFF0DC0F", "#5A3C1E0E"),
+                     "selection": v("#C29BBB40", "#7E4B7830"), "gutterText": muted, "gutterCurrentText": secondary,
+                     "errorColor": poppy, "warningColor": marigold, "infoColor": lagoon,
+                     "addedColor": meadow, "modifiedColor": lagoon, "deletedColor": poppy],
+            tokens: ["keyword": plum, "type": marigold, "function": lagoon, "variable": text, "string": meadow,
+                     "number": tangerine, "comment": muted, "operator": secondary, "tag": poppy, "attribute": marigold,
+                     "punctuation": secondary, "constant": tangerine, "annotation": marigold, "escape": poppy,
+                     "heading": lagoon, "link": lagoon, "plain": text],
+            style: style, source: roastSource)
+    }
+
+    public static let lightRoast = roast(id: lightRoastID, name: "Light Roast", isDark: false)
+    public static let darkRoast = roast(id: darkRoastID, name: "Dark Roast", isDark: true)
+
     public static let all: [Theme] = [phpstormDark, phpstormLight, islandsDark, islandsLight, catppuccinMocha, catppuccinLatte,
-                                      dracula, monokaiClassic, cyberpunkNeon]
+                                      dracula, monokaiClassic, cyberpunkNeon, lightRoast, darkRoast]
 }
 
 public extension Theme {
