@@ -274,6 +274,7 @@ extension ProjectWindowController {
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
         p.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
         p.onNewSession = { [weak self] in self?.presentNewSession() }
+        p.flowSessionIDs = { [weak self] in Set((self?.flowSessionIDs ?? [:]).values.flatMap { $0 }) }
         p.onActivateExternal = { [weak self] _ in self?.displayConversation(true) }
         p.onResumeExternal = { [weak self] session in self?.resumeInTerminal(session) }
         p.onReview = { [weak self] id in self?.showAgentReview(id) }

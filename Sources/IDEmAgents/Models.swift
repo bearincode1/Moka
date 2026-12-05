@@ -10,6 +10,12 @@ public enum SessionStatus: String, Codable, Sendable {
     public var isActive: Bool { self == .starting || self == .working || needsUser }
 }
 
+/// Which part of IDEm started a session: the Agents tool itself, or a stage of a flow.
+public enum SessionOrigin: String, Codable, Hashable, Sendable, CaseIterable {
+    case agents
+    case flow
+}
+
 public enum FinishState: Codable, Hashable, Sendable {
     case none, mrOpened(String), merged, discarded
 }
@@ -41,6 +47,10 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var interrupted: Bool
     public var diffStat: DiffStat?
     public var taskOrigin: TaskOrigin?
+    /// Where the session was started from. nil on records from before this was stored: treated as an Agents session.
+    public var startedFrom: SessionOrigin?
+    /// The part of IDEm that started the session (`.agents` for records stored before `startedFrom` existed).
+    public var origin: SessionOrigin { startedFrom ?? .agents }
     /// A read-only session (flow planner): the client refuses writes and auto-answers permissions. nil = false.
     public var readOnly: Bool?
     /// Spend reported by the agent (`usage_update` cost, USD); nil when the agent reports none.

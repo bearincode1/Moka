@@ -69,6 +69,41 @@ final class NewSessionSheetTests: XCTestCase {
         XCTAssertTrue(sheet.isStartEnabled)
     }
 
+    func testAgentPickerShowsEveryAgentWithItsIconAndInstallState() throws {
+        let xal = AgentProfile(id: "xal", name: "Xal", icon: "xmark", command: "xal", runner: .xalHeadless)
+        let sheet = NewSessionSheet(profiles: [claude, codex, xal], defaultProfileID: "codex", initialAttachments: [])
+        sheet.isInstalled = { $0.id != "codex" }
+        XCTAssertEqual(sheet.agentNames, ["Claude Code", "Codex", "Xal"])
+        XCTAssertEqual(sheet.installedStates, [true, false, true])
+        XCTAssertEqual(sheet.selectedAgentName, "Codex")
+        XCTAssertFalse(sheet.isStartEnabled)
+        sheet.selectProfile("xal")
+        XCTAssertEqual(sheet.request?.profileID, "xal")
+        XCTAssertTrue(sheet.isStartEnabled)
+
+        // Every agent is a tile with its provider icon, laid out inside the sheet without overlapping.
+        let root = sheet.snapshotView
+        for _ in 0..<3 { root.layoutSubtreeIfNeeded() }
+        let tiles = allViews(root).compactMap { $0 as? AgentTileView }
+        XCTAssertEqual(tiles.map(\.profile.id), ["claude", "codex", "xal"])
+        XCTAssertTrue(tiles.allSatisfy { allViews($0).contains { $0 is ProviderBadge } }, "each tile shows the agent's icon")
+        let picker = try XCTUnwrap(allViews(root).compactMap { $0 as? AgentPickerView }.first)
+        XCTAssertEqual(picker.frame.width, 520, "the picker spans the sheet")
+        let frames = tiles.map { $0.convert($0.bounds, to: root) }
+        for (i, f) in frames.enumerated() {
+            XCTAssertTrue(root.bounds.contains(f), "tile \(i) is inside the sheet: \(f)")
+            for g in frames.dropFirst(i + 1) { XCTAssertFalse(f.intersects(g), "tiles do not overlap") }
+        }
+        // The sheet grew to fit the picker: the buttons below it are still inside.
+        let start = try XCTUnwrap(allViews(root).compactMap { $0 as? FlatButton }.first { $0.title == "Start" })
+        XCTAssertTrue(root.bounds.contains(start.convert(start.bounds, to: root)), "the Start button is not clipped")
+        // Clicking a tile picks that agent.
+        tiles[0].mouseDown(with: NSEvent())
+        XCTAssertEqual(sheet.selectedAgentName, "Claude Code")
+    }
+
+    private func allViews(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(allViews) }
+
     func testSheetSurvivesDroppedReference() {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false

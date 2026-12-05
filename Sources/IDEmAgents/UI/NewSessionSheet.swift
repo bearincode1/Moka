@@ -97,7 +97,7 @@ public final class NewSessionSheet: NSObject {
     private let branchTitle: String?
     private let taskOrigin: TaskOrigin?
     private let panel: NSPanel
-    private let agentPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
+    private let agentPicker: AgentPickerView
     private let warning = NSTextField(wrappingLabelWithString: "")
     private let newRadio = FlatToggleButton(title: "New worktree — branch agent/<slug>", radio: true, target: nil, action: nil)
     private let currentRadio = FlatToggleButton(title: "Current worktree", radio: true, target: nil, action: nil)
@@ -117,11 +117,11 @@ public final class NewSessionSheet: NSObject {
         self.taskOrigin = taskOrigin
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         startButton = FlatButton(title: "Start", style: .primary, target: nil, action: nil)
+        agentPicker = AgentPickerView(profiles: profiles)
         super.init()
         panel.isReleasedWhenClosed = false
         panel.title = "New Agent Session"
-        for p in profiles { agentPopup.addItem(withTitle: p.name); agentPopup.lastItem?.representedObject = p.id }
-        if let i = profiles.firstIndex(where: { $0.id == defaultProfileID }) { agentPopup.selectItem(at: i) }
+        if let i = profiles.firstIndex(where: { $0.id == defaultProfileID }) { agentPicker.select(i, notify: false) }
         nameField.stringValue = initialTitle ?? ""
         build()
         refreshAgent()
@@ -130,8 +130,8 @@ public final class NewSessionSheet: NSObject {
     // MARK: Pure logic
 
     public var selectedProfile: AgentProfile? {
-        guard let id = agentPopup.selectedItem?.representedObject as? String else { return nil }
-        return profiles.first { $0.id == id }
+        guard let i = agentPicker.selectedIndex, profiles.indices.contains(i) else { return nil }
+        return profiles[i]
     }
 
     /// The request the sheet would start right now.
@@ -152,10 +152,7 @@ public final class NewSessionSheet: NSObject {
 
         let heading = label("New Agent Session", size: 15, weight: .semibold)
 
-        agentPopup.target = self
-        agentPopup.action = #selector(agentChanged)
-        let agentRow = NSStackView(views: [label("Agent", size: 13, weight: .regular), agentPopup])
-        agentRow.spacing = 8
+        agentPicker.onSelect = { [weak self] _ in self?.refreshAgent() }
         nameField.placeholderString = "Session name (optional)"
         warning.font = .systemFont(ofSize: UI.Font.body)
         warning.maximumNumberOfLines = 3
@@ -179,7 +176,7 @@ public final class NewSessionSheet: NSObject {
         let buttons = NSStackView(views: [NSView(), cancel, startButton])
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [heading, agentRow, warning, nameField, newRadio, currentRadio, isolationCaption, isolationWarning, buttons])
+        let stack = NSStackView(views: [heading, label("Agent", size: 13, weight: .regular), agentPicker, warning, nameField, newRadio, currentRadio, isolationCaption, isolationWarning, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -191,11 +188,17 @@ public final class NewSessionSheet: NSObject {
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
             stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
             root.widthAnchor.constraint(equalToConstant: 560),
+            agentPicker.widthAnchor.constraint(equalTo: stack.widthAnchor),
             nameField.widthAnchor.constraint(equalTo: stack.widthAnchor),
             buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
             warning.widthAnchor.constraint(equalTo: stack.widthAnchor),
             isolationWarning.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
+        // The sheet sizes itself to its content: the picker wraps at the sheet's width and reports its height as it lays out.
+        for _ in 0..<2 {
+            root.layoutSubtreeIfNeeded()
+            panel.setContentSize(root.fittingSize)
+        }
     }
 
     private func label(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSTextField {
@@ -205,6 +208,7 @@ public final class NewSessionSheet: NSObject {
     }
 
     private func refreshAgent() {
+        agentPicker.setInstalled(isInstalled)
         guard let p = selectedProfile else { warning.stringValue = ""; updateStart(); return }
         if isInstalled(p) {
             warning.textColor = .secondaryLabelColor
@@ -223,9 +227,6 @@ public final class NewSessionSheet: NSObject {
     }
 
     // MARK: Actions
-
-    @objc private func agentChanged() { refreshAgent() }
-
 
     static let newWorktreeCaption = "The agent works on its own branch in a new Git worktree; your checkout stays untouched."
     static let currentWorktreeCaption = "The agent works on your current branch in this worktree folder, not in any other checkout of the repository."
@@ -272,8 +273,14 @@ public final class NewSessionSheet: NSObject {
         set { nameField.stringValue = newValue }
     }
     func selectProfile(_ id: String) {
-        if let i = profiles.firstIndex(where: { $0.id == id }) { agentPopup.selectItem(at: i); refreshAgent() }
+        guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
+        agentPicker.select(i, notify: false)
+        refreshAgent()
     }
+    /// The agents offered, in the order they are shown.
+    var agentNames: [String] { agentPicker.tileNames }
+    var selectedAgentName: String? { selectedProfile?.name }
+    var installedStates: [Bool] { agentPicker.installedStates }
     func chooseCurrentWorktree(_ current: Bool) { isolationChanged(current ? currentRadio : newRadio) }
     var isolationWarningVisible: Bool { !isolationWarning.isHidden }
     var isolationWarningText: String { isolationWarning.stringValue }
