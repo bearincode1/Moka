@@ -380,9 +380,14 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     // MARK: Main toolbar (PhpStorm New UI: project · VCS · … · run configuration ▶ 🐞 ■ · search · settings)
 
+    static let newTaskItemID = NSToolbarItem.Identifier("newTask")
+
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.init("project"), .init("vcs"), .flexibleSpace, .init("runConfig"), .init("run"), .init("debug"), .init("stop"), .space, .init("search"), .init("settings")]
+        var items: [NSToolbarItem.Identifier] = [.init("project"), .init("vcs"), .flexibleSpace, .init("runConfig"), .init("run"),
+                                                 .init("debug"), .init("stop"), .space, .init("search")]
+        if taskManagerEnabled { items.append(Self.newTaskItemID) }
+        return items + [.init("settings")]
     }
 
     private func toolbarButton(_ symbol: String, _ tip: String, _ action: Selector, tint: NSColor? = nil) -> NSButton {
@@ -428,6 +433,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case "debug": item.view = toolbarButton("ladybug.fill", "Debug (⌃D)", #selector(debugCurrentFile(_:)), tint: ChromeTheme.hex(0x5FB865))
         case "stop": item.view = toolbarButton("stop.fill", "Stop", #selector(stopRunning(_:)), tint: ChromeTheme.hex(0xE55765))
         case "search": item.view = toolbarButton("magnifyingglass", "Search Everywhere (⇧⇧)", #selector(searchEverywhere(_:)))
+        case "newTask":
+            let button = toolbarButton("square.and.pencil", "New Task", #selector(newTask(_:)))
+            button.setAccessibilityLabel("New Task")
+            item.view = button
         case "settings": item.view = toolbarButton("gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
         default: return nil
         }
@@ -481,6 +490,70 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if let p = testProcess { p.terminate(); return }
         debugSession?.stop()
         terminalPanel.send("\u{3}")
+    }
+
+    /// Adds or removes the toolbar's New Task button, which is shown only while the Task Manager plugin is on.
+    func syncNewTaskToolbarItem() {
+        // Before the toolbar has built its items the default identifiers decide; there is nothing to add or remove yet.
+        guard let toolbar = window?.toolbar, !toolbar.items.isEmpty else { return }
+        let index = toolbar.items.firstIndex { $0.itemIdentifier == Self.newTaskItemID }
+        if taskManagerEnabled {
+            guard index == nil else { return }
+            let settings = toolbar.items.firstIndex { $0.itemIdentifier == .init("settings") } ?? toolbar.items.count
+            toolbar.insertItem(withItemIdentifier: Self.newTaskItemID, at: settings)
+        } else if let index {
+            toolbar.removeItem(at: index)
+        }
+    }
+
+    /// Opens the task creation sheet over the current view; the draft is saved to this project's Local board.
+    @objc func newTask(_ sender: Any?) {
+        guard let window, let controller = ensureTaskManagerController() else { return }
+        controller.editTask(nil, in: window)
+    }
+
+    /// The project's task board controller, created on first use by the board or by the toolbar's New Task button.
+    /// nil while the Task Manager plugin is off.
+    @discardableResult
+    func ensureTaskManagerController() -> TaskManagerController? {
+        guard taskManagerEnabled else { return nil }
+        if taskManagerController == nil {
+            let controller = TaskManagerController(projectID: project.id, baseURL: AppEnvironment.shared.store.baseURL,
+                                                  jiraEnabled: settings.isEnabled(.jiraIntegration))
+            controller.onStartSession = { [weak self] task, created in
+                let context = "Task: \(task.title)\nSource: \(task.source == .jira ? "Jira" : "Local")\(task.source == .jira ? " (\(task.key))" : "")\n\n\(task.description)"
+                guard let self else { return }
+                guard self.agentsEnabled else {
+                    let alert = NSAlert()
+                    alert.messageText = "Enable AI Agent Sessions to start work on a task"
+                    alert.informativeText = "Turn on the AI Agent Sessions plugin in Settings › Plugins."
+                    if let window = self.window { alert.beginSheetModal(for: window) { _ in } }
+                    else { alert.runModal() }
+                    return
+                }
+                let linked = task.sourceURL.map { "\nTask URL: \($0.absoluteString)" } ?? ""
+                let branchTitle = task.source == .jira ? "\(task.key)-\(task.title)" : task.title
+                self.presentNewSession(prompt: context + linked, initialTitle: task.title, branchTitle: branchTitle,
+                                       taskOrigin: task.origin, onCreated: created)
+            }
+            controller.onOpenSession = { [weak self] in self?.focusAgentSession($0) }
+            controller.onOpenFlow = { [weak self] in self?.focusFlow($0) }
+            controller.activityForTask = { [weak self] task in
+                guard let self else { return [] }
+                let orchestrator = self.flowOrchestrator
+                return TaskActivity.summary(for: task, flows: orchestrator?.flows ?? [],
+                                            sessions: self.agentManager?.sessions ?? [],
+                                            currentSession: { orchestrator?.currentSession($0) ?? $0 })
+            }
+            controller.onStartFlow = { [weak self] task in self?.startFlow(from: task) }
+            controller.flowsAvailable = flowOrchestrator != nil
+            self.taskManagerController = controller
+            applyIslands()   // the board is created with the controller, so it is styled now, not on the next theme change
+        }
+        taskManagerController?.updateActivity()
+        taskManagerController?.configureJira(provider: jiraTaskProvider,
+                                             enabled: settings.isEnabled(.jiraIntegration) && !projectSettings.disabledPlugins.contains(.jiraIntegration))
+        return taskManagerController
     }
 
     // MARK: Bootstrap
@@ -852,45 +925,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             panel?.refreshExternalInBackground()
             return panel?.listPane ?? NSView()
         case .taskManager:
-            guard taskManagerEnabled else { return NSView() }
-            if taskManagerController == nil {
-                let controller = TaskManagerController(projectID: project.id, baseURL: AppEnvironment.shared.store.baseURL,
-                                                      jiraEnabled: settings.isEnabled(.jiraIntegration))
-                controller.onStartSession = { [weak self] task, created in
-                    let context = "Task: \(task.title)\nSource: \(task.source == .jira ? "Jira" : "Local")\(task.source == .jira ? " (\(task.key))" : "")\n\n\(task.description)"
-                    guard let self else { return }
-                    guard self.agentsEnabled else {
-                        let alert = NSAlert()
-                        alert.messageText = "Enable AI Agent Sessions to start work on a task"
-                        alert.informativeText = "Turn on the AI Agent Sessions plugin in Settings › Plugins."
-                        if let window = self.window { alert.beginSheetModal(for: window) { _ in } }
-                        else { alert.runModal() }
-                        return
-                    }
-                    let linked = task.sourceURL.map { "\nTask URL: \($0.absoluteString)" } ?? ""
-                    let branchTitle = task.source == .jira ? "\(task.key)-\(task.title)" : task.title
-                    self.presentNewSession(prompt: context + linked, initialTitle: task.title, branchTitle: branchTitle,
-                                           taskOrigin: task.origin, onCreated: created)
-                }
-                controller.onOpenSession = { [weak self] in self?.focusAgentSession($0) }
-                controller.onOpenFlow = { [weak self] in self?.focusFlow($0) }
-                controller.activityForTask = { [weak self] task in
-                    guard let self else { return [] }
-                    let orchestrator = self.flowOrchestrator
-                    return TaskActivity.summary(for: task, flows: orchestrator?.flows ?? [],
-                                                sessions: self.agentManager?.sessions ?? [],
-                                                currentSession: { orchestrator?.currentSession($0) ?? $0 })
-                }
-                controller.onStartFlow = { [weak self] task in self?.startFlow(from: task) }
-                controller.flowsAvailable = flowOrchestrator != nil
-                self.taskManagerController = controller
-                applyIslands()   // the board is created with the controller, so it is styled now, not on the next theme change
-            }
+            guard let controller = ensureTaskManagerController() else { return NSView() }
             _ = ensureAgentManager()
-            taskManagerController?.updateActivity()
-            taskManagerController?.configureJira(provider: jiraTaskProvider,
-                                                  enabled: settings.isEnabled(.jiraIntegration) && !projectSettings.disabledPlugins.contains(.jiraIntegration))
-            return taskManagerController?.panel ?? NSView()
+            return controller.panel
         case .debug:
             _ = ensureDebugSession()
             return debugPanel ?? NSView()
