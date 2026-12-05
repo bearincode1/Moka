@@ -194,4 +194,17 @@ final class VibrancyTests: XCTestCase {
         editor.backgroundOpacity = 1
         XCTAssertEqual(editor.editorTextView.backgroundColor.alphaComponent, 1, accuracy: 0.01)
     }
+
+    func testOpacityAppliesOverMaterialOrRoastBackdrop() {
+        var none = ThemeStyle(); none.material = "none"; none.islands = true
+        var mat = none; mat.material = "sidebar"
+        var noIslands = none; noIslands.islands = false
+        let plain = BuiltInThemes.phpstormDark
+        XCTAssertFalse(AppearanceModel.opacityApplies(style: none, theme: plain))
+        XCTAssertTrue(AppearanceModel.opacityApplies(style: mat, theme: plain))
+        for t in [BuiltInThemes.darkRoast, BuiltInThemes.lightRoast] {
+            XCTAssertTrue(AppearanceModel.opacityApplies(style: none, theme: t))
+            XCTAssertFalse(AppearanceModel.opacityApplies(style: noIslands, theme: t), "no islands, no backdrop")
+        }
+    }
 }
