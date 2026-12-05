@@ -81,6 +81,11 @@ public final class WorkflowRunner {
     var launches: [ExecutionRef: UUID] = [:]
     /// The turn each session's step is waiting for, by session id.
     var waiters: [UUID: TurnWaiter] = [:]
+    /// Whether each run's worktree is writable, as last set; nil (no entry) when unknown, as after a relaunch or a
+    /// failed change.
+    var worktreeWritable: [UUID: Bool] = [:]
+    /// The permission changes waiting for their turn, by run. A run has an entry while one is under way.
+    var permissionQueues: [UUID: [CheckedContinuation<Void, Never>]] = [:]
 
     public init(store: WorkflowStore, sessions: WorkflowSessionHost, reviewer: WorkflowReviewer, git: WorkflowGit,
                 commands: WorkflowCommandRunner, roles: @escaping (String) -> WorkflowRole?,
@@ -96,8 +101,14 @@ public final class WorkflowRunner {
         sessions.onSessionChange { [weak self] id in
             MainActor.assumeIsolated { self?.sessionChanged(id) }
         }
+        // A run that was not active may have been left with an unwritable worktree. An active one is resumed by the
+        // user, and its walker sets the worktree as its next node needs.
+        let idle = runs.filter { !$0.status.isActive }.compactMap { run in run.worktree.map { (run.id, $0) } }
         // Whatever was running when the app quit is interrupted; the user resumes it.
         for run in runs { interrupt(run.id) }
+        for (id, worktree) in idle where FileManager.default.fileExists(atPath: worktree) {
+            Task { await self.restoreWritable(id, worktree: worktree) }
+        }
     }
 
     // MARK: - Public API
@@ -110,7 +121,8 @@ public final class WorkflowRunner {
 
     public func removeObserver(_ t: ObserverToken) { observers[ObjectIdentifier(t)] = nil }
 
-    /// Creates the run's worktree and branch from HEAD, saves the run and starts walking it in the background.
+    /// Creates the run's worktree and branch from HEAD, and the run's folder (`{{run.dir}}`) in it while it is still
+    /// writable, saves the run and starts walking it in the background.
     public func launch(_ r: LaunchRequest) async throws -> UUID {
         let base = try await git.headCommit()
         let workspace = try await sessions.createWorkspace(title: r.title, baseCommit: base, taskOrigin: r.taskOrigin)
@@ -120,6 +132,11 @@ public final class WorkflowRunner {
             recipeScope: r.scope, inputs: r.inputs, agents: r.agents, baseCommit: base, branch: workspace.branch,
             worktree: workspace.worktree, anchorSession: workspace.anchorSession, taskOrigin: r.taskOrigin,
             createdAt: t, updatedAt: t, status: .running)
+        let runDir = URL(fileURLWithPath: workspace.worktree).appendingPathComponent(Self.runDir(run.slug))
+        do { try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true) } catch {
+            log.error("Could not create the run's folder: \(error.localizedDescription)")
+        }
+        worktreeWritable[run.id] = true // a new worktree is writable
         runs.insert(run, at: 0)
         persist(run)
         notify(run.id)
@@ -165,12 +182,19 @@ public final class WorkflowRunner {
         startWalker(id)
     }
 
-    /// Cancels the run's walker and its running sessions; running executions become cancelled, the run stopped.
+    /// Cancels the run's walker and its running sessions; running executions become cancelled, the run stopped, and
+    /// its worktree writable again.
     public func stop(_ id: UUID) {
-        guard let run = run(id) else { return }
+        guard halt(id), let worktree = run(id)?.worktree else { return }
+        Task { await restoreWritable(id, worktree: worktree) }
+    }
+
+    /// `stop` without restoring write permission. Returns whether the run was stopped.
+    private func halt(_ id: UUID) -> Bool {
+        guard let run = run(id) else { return false }
         switch run.status {
         case .running, .needsUser, .paused: break
-        default: return
+        default: return false
         }
         cancelWalker(id)
         for e in run.executions.values where Self.busy.contains(e.state) {
@@ -181,6 +205,7 @@ public final class WorkflowRunner {
             Self.settleBusyExecutions(&r, as: .cancelled, at: t)
             r.status = .stopped
         }
+        return true
     }
 
     /// Resets a failed, cancelled or interrupted execution, and its enclosing containers, to pending and resumes.
@@ -248,20 +273,17 @@ public final class WorkflowRunner {
     /// Removing the worktree and branch is up to the app.
     public func delete(_ id: UUID) async {
         guard let run = run(id) else { return }
-        stop(id)
+        _ = halt(id)
         reviewer.removeReviews(runID: id)
-        if let worktree = run.worktree {
-            do { try await git.setWritable(worktree, true) } catch {
-                log.error("Could not make the worktree writable: \(error.localizedDescription)")
-            }
-        }
+        if let worktree = run.worktree { await restoreWritable(id, worktree: worktree) }
         do { try store.delete(id) } catch { log.error("Could not delete run: \(error.localizedDescription)") }
         runs.removeAll { $0.id == id }
+        worktreeWritable[id] = nil
         notify(id)
     }
 
     /// Records the outcome of the user's Finish. A walker still running is let go of and its running executions
-    /// become interrupted. Ignored once the run is finished.
+    /// become interrupted, and the worktree is made writable again. Ignored once the run is finished.
     public func markFinished(_ id: UUID, outcome: String) {
         guard let run = run(id) else { return }
         if case .finished = run.status { return }
@@ -271,10 +293,12 @@ public final class WorkflowRunner {
             Self.settleBusyExecutions(&r, as: .interrupted, at: t)
             r.status = .finished(outcome)
         }
+        if let worktree = run.worktree { Task { await restoreWritable(id, worktree: worktree) } }
     }
 
     /// For when the window closes: lets go of every walker without cancelling its sessions, marks running executions
-    /// interrupted and active runs paused ("Interrupted by quit"), and saves them.
+    /// interrupted and active runs paused ("Interrupted by quit"), and saves them. Write permission stays as it is:
+    /// read-only sessions may still be working.
     public func suspend() {
         for id in Array(walkers.keys) { cancelWalker(id) }
         for run in runs { interrupt(run.id) }
@@ -330,6 +354,59 @@ public final class WorkflowRunner {
             if e.needs != .loopCap { r.executions[key]?.needs = nil }
             r.executions[key]?.endedAt = t
         }
+    }
+
+    // MARK: - Write protection
+
+    /// The run's folder, `{{run.dir}}`, relative to its worktree.
+    static func runDir(_ slug: String) -> String { ".idem/specs/\(slug)" }
+
+    /// Makes the run's worktree writable or unwritable for the node about to run, calling the host only when that
+    /// changes the state (or the state is unknown). A step calls it with its role's access; a `review` node calls it
+    /// with `false`, a `command` node and an `approval` gate with `true`. A failure leaves the state unknown and is
+    /// thrown for the node to fail with its message.
+    func ensureWritable(_ id: UUID, _ writable: Bool) async throws {
+        guard let worktree = run(id)?.worktree else { return }
+        try await withPermissions(id) {
+            guard worktreeWritable[id] != writable else { return }
+            worktreeWritable[id] = nil
+            try await git.setWritable(worktree, writable)
+            worktreeWritable[id] = writable
+        }
+    }
+
+    /// Makes the run's worktree writable again, always asking the host, unless the run was deleted meanwhile. A failure
+    /// is logged, never thrown.
+    func restoreWritable(_ id: UUID, worktree: String) async {
+        await withPermissions(id) {
+            guard run(id) != nil else { return }
+            worktreeWritable[id] = nil
+            do {
+                try await git.setWritable(worktree, true)
+                worktreeWritable[id] = true
+            } catch {
+                log.error("Could not make the worktree writable: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Runs `body` once the run's earlier permission changes have ended, so the host's calls for one run never
+    /// overlap (parallel branches, a stop while a step changes them) and take effect in the order they were asked for.
+    func withPermissions<T>(_ id: UUID, _ body: () async throws -> T) async rethrows -> T {
+        if permissionQueues[id] != nil {
+            await withCheckedContinuation { permissionQueues[id, default: []].append($0) }
+        } else {
+            permissionQueues[id] = []
+        }
+        defer {
+            if let next = permissionQueues[id]?.first {
+                permissionQueues[id]?.removeFirst()
+                next.resume()
+            } else {
+                permissionQueues[id] = nil
+            }
+        }
+        return try await body()
     }
 
     // MARK: - State

@@ -113,6 +113,8 @@ final class FakeGit: WorkflowGit {
     /// Holds each `setWritable` until `releaseSetWritable()`.
     var holdSetWritable = false
     var pendingSetWritable: [CheckedContinuation<Void, Never>] = []
+    /// When set, `setWritable` fails with this message (after recording the call).
+    var setWritableFailure: String?
 
     func releaseSetWritable() { pendingSetWritable.removeFirst().resume() }
 
@@ -120,11 +122,17 @@ final class FakeGit: WorkflowGit {
     func isDirty() async -> Bool { dirty }
     func setWritable(_ path: String, _ writable: Bool) async throws {
         setWritableCalls.append((path, writable))
+        if let setWritableFailure { throw FakeGitError(message: setWritableFailure) }
         if holdSetWritable { await withCheckedContinuation { pendingSetWritable.append($0) } }
         self.writable[path] = writable
     }
     func changedFiles(base: String, worktree: String) async -> [WorkflowChangedFile] { changes }
     func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String) { ("old", "new") }
+}
+
+struct FakeGitError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }
 
 @MainActor

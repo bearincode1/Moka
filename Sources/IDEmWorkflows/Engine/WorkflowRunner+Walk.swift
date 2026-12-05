@@ -109,6 +109,7 @@ extension WorkflowRunner {
         case .parallel(let node):
             try await executeParallel(node, key: key, run: id, loop: loop)
         case .approval, .command, .review:
+            // Each calls `ensureWritable` before it runs: a review with false, a command or an approval with true.
             throw RunnerError.unsupportedNode(node.typeName)
         }
     }
@@ -141,6 +142,12 @@ extension WorkflowRunner {
         }
         let prompt = StepText.compose(role: role, prompt: rendered, artifacts: artifacts, allowQuestions: step.allowQuestions)
         let title = "\(run.title) · \(step.title ?? step.id)"
+
+        do { try await ensureWritable(id, role.access == .write) } catch {
+            guard launches[ref] == token else { throw CancellationError() }
+            throw fail(error.localizedDescription)
+        }
+        guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
         let sid: UUID
         if let adopted = adoptSession(ref, nodeID: step.id, title: title) {
@@ -204,14 +211,10 @@ extension WorkflowRunner {
             }
         }
         let root = URL(fileURLWithPath: worktree)
-        if role.access == .readOnly, artifacts.count == 1, let a = artifacts.first {
-            let url = root.appendingPathComponent(a.path)
-            do {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try Data(reply.utf8).write(to: url, options: .atomic)
-            } catch {
-                throw fail("Could not write \(a.name): \(error.localizedDescription)")
-            }
+        if role.access == .readOnly, artifacts.count == 1, let a = artifacts.first,
+           let failure = await writeArtifact(reply, name: a.name, to: root.appendingPathComponent(a.path),
+                                             runDir: root.appendingPathComponent(Self.runDir(run.slug)), run: id) {
+            throw fail(failure)
         }
         if let missing = artifacts.first(where: { !FileManager.default.fileExists(atPath: root.appendingPathComponent($0.path).path) }) {
             throw fail("\(step.id) did not produce \(missing.name)")
@@ -225,6 +228,34 @@ extension WorkflowRunner {
             r.executions[key]?.verdict = verdict
             r.executions[key]?.hasOutput = hasOutput
             r.latest[step.id] = key
+        }
+    }
+
+    /// Writes a read-only step's artifact into its unwritable worktree: makes only the run's folder writable, writes
+    /// and makes the folder unwritable again, all in one turn of the run's permission changes, so a parallel branch
+    /// never writes while another has just closed the folder. Returns the failure's message, if any.
+    private func writeArtifact(_ text: String, name: String, to url: URL, runDir: URL, run id: UUID) async -> String? {
+        await withPermissions(id) {
+            let fm = FileManager.default
+            do { try fm.createDirectory(at: runDir, withIntermediateDirectories: true) } catch {
+                return "Could not write \(name): \(error.localizedDescription)"
+            }
+            do { try await git.setWritable(runDir.path, true) } catch {
+                worktreeWritable[id] = nil
+                return error.localizedDescription
+            }
+            var failure: String?
+            do {
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(text.utf8).write(to: url, options: .atomic)
+            } catch {
+                failure = "Could not write \(name): \(error.localizedDescription)"
+            }
+            do { try await git.setWritable(runDir.path, false) } catch {
+                worktreeWritable[id] = nil
+                return failure ?? error.localizedDescription
+            }
+            return failure
         }
     }
 
@@ -281,7 +312,7 @@ extension WorkflowRunner {
             outputs[nodeID] = store.output(run: run.id, key: key)
             verdicts[nodeID] = run.executions[key]?.verdict
         }
-        let values = ["dir": ".idem/specs/\(run.slug)", "slug": run.slug, "branch": run.branch ?? "",
+        let values = ["dir": Self.runDir(run.slug), "slug": run.slug, "branch": run.branch ?? "",
                       "baseCommit": run.baseCommit]
         let inputs = run.recipe.inputs.compactMapValues(\.defaultValue).merging(run.inputs) { $1 }
         return TemplateContext(inputs: inputs, outputs: outputs, verdicts: verdicts, artifacts: run.artifacts,

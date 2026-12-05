@@ -302,8 +302,10 @@ final class RunViewTests: XCTestCase {
         let run = designRun()
         for r in [run] { try store.save(r) }
         let git = FakeGit()
-        git.holdSetWritable = true
         let runner = makeRunner(store: store, host: FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws")), git: git)
+        await settle() // the relaunched runner restores the finished run's write permission first
+        git.setWritableCalls.removeAll()
+        git.holdSetWritable = true
         let view = RunView(runner: runner, runID: run.id, git: git)
         var confirmations = 0
         var removed: [UUID] = []
