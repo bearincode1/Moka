@@ -41,10 +41,10 @@ public enum RecipeEditing {
     /// `after` names the sibling to insert behind; `inside` names the container to insert into (nil = root).
     /// With neither, the node is appended at the end of the root. Inside a parallel the node becomes a new branch.
     public static func insert(_ n: WorkflowNode, after: String?, inside: String?, in r: inout WorkflowRecipe) throws {
-        let taken = Set(r.allNodes.map(\.id))
+        var taken = Set(r.allNodes.map(\.id))
         for id in n.allNodes().map(\.id) {
             if let problem = RecipeValidator.idProblem(id) { throw RecipeEditError.invalidID(id, message: problem) }
-            if taken.contains(id) { throw RecipeEditError.duplicateID(id) }
+            if !taken.insert(id).inserted { throw RecipeEditError.duplicateID(id) }
         }
         var parent = inside
         if let after {
@@ -101,7 +101,11 @@ public enum RecipeEditing {
             map[old] = candidate
         }
         let copy = original.applying(map)
-        try? withChildren(of: loc.parent, in: &r.steps) { $0.insert(copy, at: loc.index + 1) }
+        do {
+            try withChildren(of: loc.parent, in: &r.steps) { $0.insert(copy, at: loc.index + 1) }
+        } catch {
+            return nil
+        }
         return copy.id
     }
 
@@ -126,6 +130,7 @@ public enum RecipeEditing {
     }
 
     /// Puts a container's children in its place; a parallel contributes its branches in order.
+    /// Unwrapping a loop that is itself a parallel branch turns each of its children into a separate (concurrent) branch.
     public static func unwrap(_ id: String, in r: inout WorkflowRecipe) throws {
         guard let node = r.node(id) else { throw RecipeEditError.unknownID(id) }
         guard node.isContainer, let loc = locate(id, in: r.steps, parent: nil) else { throw RecipeEditError.notAContainer(id) }

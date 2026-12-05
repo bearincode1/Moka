@@ -71,6 +71,12 @@ final class RecipeEditingTests: XCTestCase {
         XCTAssertThrowsError(try RecipeEditing.insert(step("a"), after: nil, inside: nil, in: &r)) {
             XCTAssertEqual($0 as? RecipeEditError, .duplicateID("a"))
         }
+        XCTAssertThrowsError(try RecipeEditing.insert(step("Bad_Id"), after: nil, inside: nil, in: &r)) {
+            guard case .invalidID("Bad_Id", _)? = $0 as? RecipeEditError else { return XCTFail() }
+        }
+        XCTAssertThrowsError(try RecipeEditing.insert(loop("m", step("q"), step("q")), after: nil, inside: nil, in: &r)) {
+            XCTAssertEqual($0 as? RecipeEditError, .duplicateID("q"))
+        }
         XCTAssertEqual(r, before)
     }
 
@@ -112,6 +118,14 @@ final class RecipeEditingTests: XCTestCase {
         XCTAssertEqual(copy.steps[0], step("a-copy", prompt: "{{pre.output}} {{steps.b-copy.output}}"))
         XCTAssertEqual(copy.steps[1], step("b-copy", prompt: "{{a-copy.output}} {{a-copy.verdict}}"))
         XCTAssertEqual(r.node("b"), step("b", prompt: "{{a.output}} {{a.verdict}}"))
+    }
+
+    func testDuplicateInsideParallelMakesNewBranchAndInsideNestedParent() {
+        var r = recipe(parallel("p", step("x"), step("y")), loop("l", loop("inner", step("a"))))
+        XCTAssertEqual(RecipeEditing.duplicate("x", in: &r), "x-copy")
+        XCTAssertEqual(r.steps[0].children.map(\.id), ["x", "x-copy", "y"])
+        XCTAssertEqual(RecipeEditing.duplicate("a", in: &r), "a-copy")
+        XCTAssertEqual(r.node("inner")?.children.map(\.id), ["a", "a-copy"])
     }
 
     // MARK: wrap / unwrap
@@ -156,6 +170,12 @@ final class RecipeEditingTests: XCTestCase {
         }
         XCTAssertThrowsError(try RecipeEditing.unwrap("nope", in: &r))
         XCTAssertEqual(r, before)
+    }
+
+    func testUnwrapLoopInsideParallelBranchMakesSeparateBranches() throws {
+        var r = recipe(parallel("p", step("x"), loop("l", step("b"), step("c"))))
+        try RecipeEditing.unwrap("l", in: &r)
+        XCTAssertEqual(r.steps[0].children.map(\.id), ["x", "b", "c"])
     }
 
     // MARK: move

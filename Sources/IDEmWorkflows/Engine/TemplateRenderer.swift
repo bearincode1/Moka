@@ -54,6 +54,7 @@ public enum TemplateRenderer {
     static func renamingNodes(in text: String, _ map: [String: String]) -> String {
         var result = text
         let whole = NSRange(text.startIndex..., in: text)
+        // Back to front, so replacing a later token never shifts the ranges of earlier ones.
         for m in pattern.matches(in: text, range: whole).reversed() {
             guard let r = Range(m.range(at: 1), in: text) else { continue }
             let token = String(text[r])
