@@ -49,9 +49,17 @@ struct OutlineRowContent: Equatable {
 /// The recipe tree, shared by the run view (`.run`: each node with the state of its execution) and the recipe editor
 /// (`.edit`). Rows: glyph, bold title, role and agent, badges, progress, and on the right the verdict and duration. A
 /// node inside a repeat shows the execution of the pass chosen for that repeat (by default its latest); a repeat that
-/// ran more than once has a pass popup.
+/// ran more than once has a pass popup. An editable outline (`.edit` and `isEditable`) takes keyboard edits of the
+/// selected node and moves nodes by drag and drop.
 @MainActor final class RecipeOutlineView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     enum Mode { case run(WorkflowRun), edit }
+
+    /// ⌥↑ / ⌥↓ move within the parent, ⇥ / ⇧⇥ nest into the previous sibling / move out of the parent, ⌫ delete,
+    /// ⌘D duplicate.
+    enum EditCommand { case moveUp, moveDown, nest, unnest, delete, duplicate }
+
+    /// The pasteboard type of a dragged row: the node's id.
+    static let nodeType = NSPasteboard.PasteboardType("com.idem.workflows.node-id")
 
     /// The user selected a node (its id), or nothing; also called again when the user picks another pass, as the
     /// selected node then shows another execution.
@@ -60,10 +68,21 @@ struct OutlineRowContent: Equatable {
     var issues: [String: [ValidationIssue]] = [:] { didSet { reload() } }
     /// Repeat id → the pass shown; repeats not listed show their latest pass.
     var selectedPass: [String: Int] = [:] { didSet { reload() } }
+    /// Edit mode: keyboard edits and drag and drop are on.
+    var isEditable = false {
+        didSet {
+            if isEditable { outline.registerForDraggedTypes([Self.nodeType]) } else { outline.unregisterDraggedTypes() }
+        }
+    }
+    /// A keyboard edit of the selected node.
+    var onEditCommand: ((EditCommand) -> Void)?
+    /// A node dropped: its id, its new parent (nil = the root) and its index among that parent's children as they are
+    /// before the move (`RecipeEditing.move`).
+    var onMove: ((String, String?, Int) -> Void)?
 
     private(set) var recipe: WorkflowRecipe
     private(set) var mode: Mode
-    private let outline = NSOutlineView()
+    private let outline = KeyedOutlineView()
     private var items: [OutlineItem] = []
     /// Paths of the nodes the user collapsed; every other node is expanded.
     private var collapsed: Set<String> = []
@@ -141,6 +160,63 @@ struct OutlineRowContent: Equatable {
         if expanded { outline.expandItem(item) } else { outline.collapseItem(item) }
     }
     func isExpanded(_ id: String) -> Bool { item(forNode: id).map { outline.isItemExpanded($0) } ?? false }
+
+    /// A key press in the outline, as the user types it.
+    func sendKey(_ event: NSEvent) { outline.keyDown(with: event) }
+
+    /// Drops node `id` into `parent` (nil = the root) at `index`, as dragging it there does; false when refused.
+    func drop(_ id: String, into parent: String?, at index: Int) -> Bool { performDrop(id, into: parent, at: index) }
+
+    // MARK: Editing
+
+    private var canEdit: Bool { if case .edit = mode { return isEditable }; return false }
+
+    /// The edit command a key press stands for, if any.
+    static func editCommand(for event: NSEvent) -> EditCommand? {
+        let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        switch (event.keyCode, flags) {
+        case (126, [.option]): return .moveUp
+        case (125, [.option]): return .moveDown
+        case (48, []): return .nest
+        case (48, [.shift]): return .unnest
+        case (51, []), (117, []): return .delete
+        default: break
+        }
+        if flags == [.command], event.charactersIgnoringModifiers?.lowercased() == "d" { return .duplicate }
+        return nil
+    }
+
+    fileprivate func handleKey(_ event: NSEvent) -> Bool {
+        guard canEdit, let command = Self.editCommand(for: event) else { return false }
+        onEditCommand?(command)
+        return true
+    }
+
+    /// Whether moving `id` there is a valid edit (not into itself or a descendant, not into a non-container).
+    private func canDrop(_ id: String, into parent: String?, at index: Int) -> Bool {
+        guard canEdit else { return false }
+        var copy = recipe
+        return (try? RecipeEditing.move(id, toParent: parent, index: index, in: &copy)) != nil
+    }
+
+    private func performDrop(_ id: String, into parent: String?, at index: Int) -> Bool {
+        guard canDrop(id, into: parent, at: index) else { return false }
+        onMove?(id, parent, index)
+        return true
+    }
+
+    /// Where a drop lands: on a container, at its end; on any other row, right after it; between rows, there.
+    private func dropTarget(_ item: OutlineItem?, _ index: Int) -> (parent: String?, index: Int, retarget: Bool) {
+        guard let item, index == NSOutlineViewDropOnItemIndex else { return (item?.node.id, index, false) }
+        if item.node.isContainer { return (item.node.id, item.children.count, false) }
+        let parent = outline.parent(forItem: item) as? OutlineItem
+        let at = (parent?.children ?? items).firstIndex { $0 === item } ?? 0
+        return (parent?.node.id, at + 1, true)
+    }
+
+    private func draggedID(_ info: NSDraggingInfo) -> String? {
+        info.draggingPasteboard.string(forType: Self.nodeType)
+    }
 
     // MARK: Items
 
@@ -285,6 +361,30 @@ struct OutlineRowContent: Equatable {
 
     private func children(of item: Any?) -> [OutlineItem] { (item as? OutlineItem)?.children ?? (item == nil ? items : []) }
 
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard canEdit, let item = item as? OutlineItem else { return nil }
+        let p = NSPasteboardItem()
+        p.setString(item.node.id, forType: Self.nodeType)
+        return p
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
+                     proposedChildIndex index: Int) -> NSDragOperation {
+        guard let id = draggedID(info) else { return [] }
+        let target = dropTarget(item as? OutlineItem, index)
+        guard canDrop(id, into: target.parent, at: target.index) else { return [] }
+        if target.retarget {
+            outlineView.setDropItem(target.parent.flatMap { self.item(forNode: $0) }, dropChildIndex: target.index)
+        }
+        return .move
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard let id = draggedID(info) else { return false }
+        let target = dropTarget(item as? OutlineItem, index)
+        return performDrop(id, into: target.parent, at: target.index)
+    }
+
     // MARK: NSOutlineViewDelegate
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
@@ -341,6 +441,8 @@ struct OutlineRowContent: Equatable {
         outline.focusRingType = .none
         outline.dataSource = self
         outline.delegate = self
+        outline.owner = self
+        outline.setDraggingSourceOperationMask(.move, forLocal: true)
         let scroll = NSScrollView()
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
@@ -352,6 +454,22 @@ struct OutlineRowContent: Equatable {
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
+    }
+}
+
+/// The outline that hands key presses (⌘D included, before the menu sees it) to its owner first.
+private final class KeyedOutlineView: NSOutlineView {
+    weak var owner: RecipeOutlineView?
+
+    override func keyDown(with event: NSEvent) {
+        if owner?.handleKey(event) != true { super.keyDown(with: event) }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self, event.modifierFlags.contains(.command), owner?.handleKey(event) == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
 

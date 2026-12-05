@@ -2,7 +2,8 @@ import AppKit
 import IDEmCodeReview
 import IDEmCore
 
-/// The Workflows tool window: the sidebar (Runs above Recipes) and, for the selection, the run view or the recipe.
+/// The Workflows tool window: the sidebar (Runs above Recipes) and, for the selection, the run view or the recipe
+/// editor.
 @MainActor public final class WorkflowsPanel: ThemedView, NSSplitViewDelegate {
     /// Open a session in the Agents tab.
     public var onOpenSession: ((UUID) -> Void)?
@@ -14,8 +15,10 @@ import IDEmCore
     public var makeSessionView: ((UUID) -> NSView?)?
     /// Remove a deleted run's worktree and branch: receives its anchor session, after the run is deleted.
     public var onDeleteWorktree: ((UUID) -> Void)?
-    /// ▶ on a recipe row.
+    /// ▶ on a recipe row, or Run… in the recipe editor.
     public var onLaunch: ((RecipeEntry) -> Void)? { didSet { sidebar.onLaunch = onLaunch } }
+    /// Open JSON in the recipe editor: the recipe's file.
+    public var onOpenJSON: ((URL) -> Void)?
 
     private enum Selection: Equatable { case run(UUID), recipe(String) }
 
@@ -26,9 +29,10 @@ import IDEmCore
     let sidebar = WorkflowSidebar()
     private let split = ThemedSplitView()
     private let right = ThemedView()
-    private let preview = RecipePreview()
     /// The selected run's view.
     private(set) var runView: RunView?
+    /// The selected recipe's editor.
+    private(set) var editor: RecipeEditorView?
     private let placeholder = WrapLabel("Select a run, or launch a recipe with ▶.", font: RV.sans(UI.Font.base),
                                         color: RV.secondary)
     private var selection: Selection?
@@ -74,7 +78,7 @@ import IDEmCore
         refreshContent()
     }
 
-    /// Re-reads the library's recipes (after it reloaded them).
+    /// Re-reads the library's recipes (after it reloaded them); the open editor re-reads its file.
     public func reloadRecipes() {
         sidebar.set(recipes: library.recipes)
         if case .recipe(let id) = selection, !library.recipes.contains(where: { $0.id == id }) {
@@ -82,13 +86,14 @@ import IDEmCore
             sidebar.clearSelection()
         }
         refreshContent()
+        editor?.reloadFromDisk()
     }
 
     // MARK: Test hooks
 
-    var contentTitle: String { preview.isHidden ? "" : preview.title.stringValue }
-    var contentSubtitle: String { preview.subtitle.stringValue }
-    var contentRows: [String] { preview.isHidden ? [] : preview.outline?.rowTexts ?? [] }
+    var contentTitle: String { editor?.titleText ?? "" }
+    var contentSubtitle: String { editor?.subtitleText ?? "" }
+    var contentRows: [String] { editor?.outline.rowTexts ?? [] }
 
     // MARK: Changes
 
@@ -101,8 +106,8 @@ import IDEmCore
         refreshContent()
     }
 
-    /// A run: its run view (kept while the same run stays selected; it follows the runner itself). A recipe: its name,
-    /// its error or description, and its node tree (read-only until the recipe editor).
+    /// A run: its run view (kept while the same run stays selected; it follows the runner itself). A recipe: its editor
+    /// (kept while the same recipe stays selected; a pending save is written when it goes).
     private func refreshContent() {
         var run: UUID?
         var recipe: RecipeEntry?
@@ -115,9 +120,27 @@ import IDEmCore
             runView?.removeFromSuperview()
             runView = run.map(makeRunView)
         }
-        if let recipe { preview.show(recipe) }
-        preview.isHidden = recipe == nil
+        if editor?.entry.id != recipe?.id {
+            editor?.flushPendingSave()
+            editor?.removeFromSuperview()
+            editor = recipe.map(makeEditor)
+        }
         placeholder.isHidden = run != nil || recipe != nil
+    }
+
+    private func makeEditor(_ entry: RecipeEntry) -> RecipeEditorView {
+        let library = library
+        let view = RecipeEditorView(entry: entry, library: library, roles: { library.roles })
+        view.onRun = { [weak self] in self?.onLaunch?($0) }
+        view.onOpenJSON = { [weak self] in self?.onOpenJSON?($0) }
+        view.onDuplicated = { [weak self] id in
+            guard let self else { return }
+            self.library.reload()
+            self.reloadRecipes()
+            self.select(recipe: id)
+        }
+        fillRight(with: view)
+        return view
     }
 
     private func makeRunView(_ id: UUID) -> RunView {
@@ -127,13 +150,17 @@ import IDEmCore
         view.onFinish = { [weak self] in self?.onFinish?($0) }
         view.makeSessionView = { [weak self] in self?.makeSessionView?($0) }
         view.onDeleteWorktree = { [weak self] in self?.onDeleteWorktree?($0) }
+        fillRight(with: view)
+        return view
+    }
+
+    private func fillRight(with view: NSView) {
         view.translatesAutoresizingMaskIntoConstraints = false
         right.addSubview(view)
         NSLayoutConstraint.activate([
             view.topAnchor.constraint(equalTo: right.topAnchor), view.bottomAnchor.constraint(equalTo: right.bottomAnchor),
             view.leadingAnchor.constraint(equalTo: right.leadingAnchor), view.trailingAnchor.constraint(equalTo: right.trailingAnchor),
         ])
-        return view
     }
 
     // MARK: New recipes
@@ -173,15 +200,10 @@ import IDEmCore
         }
 
         right.fill = { $0.editor }
-        for v in [preview, placeholder] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            right.addSubview(v)
-        }
+        placeholder.translatesAutoresizingMaskIntoConstraints = false
+        right.addSubview(placeholder)
         placeholder.alignment = .center
         NSLayoutConstraint.activate([
-            preview.topAnchor.constraint(equalTo: right.topAnchor), preview.bottomAnchor.constraint(equalTo: right.bottomAnchor),
-            preview.leadingAnchor.constraint(equalTo: right.leadingAnchor),
-            preview.trailingAnchor.constraint(equalTo: right.trailingAnchor),
             placeholder.centerYAnchor.constraint(equalTo: right.centerYAnchor),
             placeholder.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 24),
             placeholder.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -24),
@@ -206,56 +228,5 @@ import IDEmCore
             split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
             sidebar.widthAnchor.constraint(equalToConstant: 280).withPriority(.init(400)),
         ])
-    }
-}
-
-/// Until the recipe editor exists: the recipe's name, its error or description, and its node tree read-only.
-@MainActor private final class RecipePreview: NSView {
-    let title = lineLabel(font: RV.sans(UI.Font.title, .semibold), color: RV.text)
-    let subtitle = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
-    private(set) var outline: RecipeOutlineView?
-    private let header = NSStackView()
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        header.orientation = .vertical
-        header.alignment = .leading
-        header.spacing = 4
-        header.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 10, right: 16)
-        header.translatesAutoresizingMaskIntoConstraints = false
-        header.setViews([title, subtitle], in: .top)
-        addSubview(header)
-        NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            title.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -32),
-            subtitle.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -32),
-        ])
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func show(_ entry: RecipeEntry) {
-        title.stringValue = entry.name
-        let s = entry.error ?? entry.recipe?.description ?? ""
-        subtitle.stringValue = s
-        subtitle.isHidden = s.isEmpty
-        guard let recipe = entry.recipe else {
-            outline?.isHidden = true
-            return
-        }
-        if let outline {
-            outline.update(recipe: recipe, mode: .edit)
-        } else {
-            let view = RecipeOutlineView(recipe: recipe, mode: .edit)
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-            NSLayoutConstraint.activate([
-                view.topAnchor.constraint(equalTo: header.bottomAnchor), view.bottomAnchor.constraint(equalTo: bottomAnchor),
-                view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-                view.trailingAnchor.constraint(equalTo: trailingAnchor),
-            ])
-            outline = view
-        }
-        outline?.isHidden = false
     }
 }

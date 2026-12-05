@@ -130,10 +130,9 @@ final class RecipeItem {
 
     func set(recipes: [RecipeEntry]) {
         let selected = (selectedItem(recipesOutline) as? RecipeItem)?.entry.id
-        let scopes: [(WorkflowScope, String)] = [(.project, "Project"), (.user, "User"), (.builtIn, "Built-in")]
-        groups = scopes.compactMap { scope, title in
+        groups = [WorkflowScope.project, .user, .builtIn].compactMap { scope in
             let entries = recipes.filter { $0.scope == scope }.map(RecipeItem.init)
-            return entries.isEmpty ? nil : RecipeGroupItem(title: title, entries: entries)
+            return entries.isEmpty ? nil : RecipeGroupItem(title: WorkflowStyle.scopeTitle(scope), entries: entries)
         }
         updating = true
         recipesOutline.reloadData()

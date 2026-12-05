@@ -99,16 +99,26 @@ public final class WorkflowLibrary {
     }
 
     private func makeEntry(name: String, scope: WorkflowScope, url: URL?, text: String) -> RecipeEntry {
-        do {
-            let recipe = try RecipeCoding.decode(Data(text.utf8))
-            if recipe.name != name {
-                return RecipeEntry(name: name, scope: scope, url: url, text: text, recipe: nil,
-                                   error: "Recipe name “\(recipe.name)” does not match its file name “\(name)”")
-            }
+        switch Self.parse(Data(text.utf8), name: name) {
+        case .success(let recipe):
             return RecipeEntry(name: name, scope: scope, url: url, text: text, recipe: recipe, error: nil)
+        case .failure(let error):
+            return RecipeEntry(name: name, scope: scope, url: url, text: text, recipe: nil, error: error.message)
+        }
+    }
+
+    struct ParseError: Error { var message: String }
+
+    /// The recipe in a file named `name`, or why it cannot be loaded (bad JSON, or another name inside).
+    static func parse(_ data: Data, name: String) -> Result<WorkflowRecipe, ParseError> {
+        do {
+            let recipe = try RecipeCoding.decode(data)
+            guard recipe.name == name else {
+                return .failure(ParseError(message: "Recipe name “\(recipe.name)” does not match its file name “\(name)”"))
+            }
+            return .success(recipe)
         } catch {
-            return RecipeEntry(name: name, scope: scope, url: url, text: text, recipe: nil,
-                               error: error.localizedDescription)
+            return .failure(ParseError(message: error.localizedDescription))
         }
     }
 
@@ -136,8 +146,12 @@ public final class WorkflowLibrary {
 
     // MARK: Writing
 
-    public func save(_ r: WorkflowRecipe, to url: URL) throws {
-        try RecipeCoding.encode(r).write(to: url, options: .atomic)
+    /// Writes the recipe atomically, stably formatted, and returns the bytes written.
+    @discardableResult
+    public func save(_ r: WorkflowRecipe, to url: URL) throws -> Data {
+        let data = try RecipeCoding.encode(r)
+        try data.write(to: url, options: .atomic)
+        return data
     }
 
     public func saveRole(_ role: WorkflowRole) throws -> URL {

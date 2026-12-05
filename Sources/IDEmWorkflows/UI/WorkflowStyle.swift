@@ -6,6 +6,15 @@ import IDEmCodeReview
     /// An execution whose session the user talked to after it ended: its output is the run's, not the latest reply.
     static let continuedByUser = "continued by you"
 
+    /// "Project", "User" or "Built-in".
+    static func scopeTitle(_ scope: WorkflowScope) -> String {
+        switch scope {
+        case .project: return "Project"
+        case .user: return "User"
+        case .builtIn: return "Built-in"
+        }
+    }
+
     static func glyph(for state: NodeState) -> String {
         switch state {
         case .pending, .skipped: return "○"

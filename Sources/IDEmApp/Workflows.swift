@@ -256,6 +256,7 @@ extension ProjectWindowController {
         panel.onFinish = { [weak self] anchor in self?.presentFinishSession(anchor) }
         panel.onDeleteWorktree = { [weak self] anchor in self?.deleteWorkflowWorktree(anchor: anchor) }
         panel.onLaunch = { [weak self] entry in self?.presentWorkflowLaunch(entry) }
+        panel.onOpenJSON = { [weak self] url in self?.openFile(url.path) }
         panel.makeSessionView = { [weak self] id in
             guard let manager = self?.agentManager else { return nil }
             return SessionTranscriptPane(manager: manager, sessionID: id)

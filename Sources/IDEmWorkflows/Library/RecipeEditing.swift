@@ -164,7 +164,8 @@ public enum RecipeEditing {
 
     // MARK: - Tree plumbing
 
-    private static func locate(_ id: String, in nodes: [WorkflowNode], parent: String?) -> (parent: String?, index: Int)? {
+    /// The node's parent (nil = root) and its index among the parent's children.
+    static func locate(_ id: String, in nodes: [WorkflowNode], parent: String? = nil) -> (parent: String?, index: Int)? {
         for (i, n) in nodes.enumerated() {
             if n.id == id { return (parent, i) }
             if let found = locate(id, in: n.children, parent: n.id) { return found }
@@ -204,14 +205,17 @@ public enum RecipeEditing {
     }
 }
 
-private extension WorkflowNode {
+extension WorkflowNode {
+    /// Sequence, parallel and repeat nodes hold other nodes.
     var isContainer: Bool {
         switch self {
         case .sequence, .parallel, .loop: return true
         case .step, .approval, .command, .review: return false
         }
     }
+}
 
+private extension WorkflowNode {
     func withChildren(_ kids: [WorkflowNode]) -> WorkflowNode {
         switch self {
         case .sequence(var n): n.steps = kids; return .sequence(n)
