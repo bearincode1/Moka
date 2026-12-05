@@ -43,7 +43,7 @@ import IDEmGit
         case session(AgentSessionRecord, PendingPermission?)
         case externalHeader(Int, Bool)
         case external(ExternalSession)
-        var height: CGFloat {
+        func height(roast: Bool) -> CGFloat {
             switch self {
             case .project: return 36
             case .origin: return 30
@@ -51,7 +51,7 @@ import IDEmGit
             case .externalHeader: return 30
             case .external: return 32
             case .file: return 24
-            case .session(_, let p): return p != nil ? SessionRowView.approvalHeight : SessionRowView.baseHeight
+            case .session(_, let p): return SessionRowView.height(roast: roast, approval: p != nil)
             }
         }
     }
@@ -78,6 +78,10 @@ import IDEmGit
     private var listHeightPref: NSLayoutConstraint!
     private var didPositionSplit = false
     private var rows: [Row] = []
+    /// A session's place among the idle sessions of its group (most recent first); the roast card fades with it.
+    private var idleIndex: [UUID: Int] = [:]
+    private var rowsWereRoast = false
+    private var themeToken: NSObjectProtocol?
     private var selectedID: UUID?
     private var selectedExternalID: String?
     private let scanner: ExternalSessionScanner?
@@ -100,6 +104,9 @@ import IDEmGit
         detail = SessionDetailView(manager: manager, settings: settings)
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 600))
         build()
+        themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadIfRoastChanged() }
+        }
         observer = manager.addObserver { [weak self] id in self?.sessionChanged(id) }
         refreshRows(force: true)
         // Relative times ("2m") age without any session event.
@@ -110,11 +117,21 @@ import IDEmGit
     required init?(coder: NSCoder) { fatalError() }
     deinit {
         ticker?.invalidate()
+        if let themeToken { NotificationCenter.default.removeObserver(themeToken) }
         MainActor.assumeIsolated {
             if let o = observer { manager.removeObserver(o) }
             for d in detachedWindows { NotificationCenter.default.removeObserver(d.closeToken) }
         }
     }
+
+    /// Cards and plain rows have different heights, so a theme or appearance switch across the boundary reloads the table.
+    private func reloadIfRoastChanged() {
+        let roast = IconCatalog.isRoast(for: table)
+        guard roast != rowsWereRoast else { return }
+        rowsWereRoast = roast
+        table.reloadData()
+    }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); reloadIfRoastChanged() }
 
     // MARK: Test / host accessors
 
@@ -356,6 +373,7 @@ import IDEmGit
             ("Ready for review", [.doneUnreviewed]), ("Idle", [.idle]), ("Failed", [.failed]), ("Done", [.done]),
         ]
         var out: [Row] = []
+        idleIndex = [:]
         var projectAdded = false
         let flowIDs = flowSessionIDs?() ?? []
         // The sessions started here come first; a flow's stages follow only when the toggle asks for them.
@@ -374,7 +392,8 @@ import IDEmGit
                     .sorted { $0.lastActivity > $1.lastActivity }
                 if recs.isEmpty { continue }
                 section.append(.header(title, recs.count))
-                for record in recs {
+                for (i, record) in recs.enumerated() {
+                    if title == "Idle" { idleIndex[record.id] = i }
                     section.append(.session(record, pending(record)))
                     count += 1
                     guard expandedIDs.contains(record.id) else { continue }
@@ -499,7 +518,7 @@ import IDEmGit
     // MARK: Table
 
     public func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rows[row].height }
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rows[row].height(roast: IconCatalog.isRoast(for: table)) }
     public func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { if case .header = rows[row] { return true }; return false }
     public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         switch rows[row] {
@@ -554,7 +573,9 @@ import IDEmGit
             let hasFiles = !manager.pendingFiles(r.id).isEmpty
             v.configure(r, agentName: profile?.name ?? r.profileID, iconName: profile?.icon ?? "sparkles",
                         permission: p.map { ($0.id, $0.allow, $0.reject, $0.title) },
-                        expandable: hasFiles, expanded: expandedIDs.contains(r.id), showsCost: manager.sessions.contains { $0.costUSD != nil })
+                        expandable: hasFiles, expanded: expandedIDs.contains(r.id), showsCost: manager.sessions.contains { $0.costUSD != nil },
+                        flowStep: source(of: r, flowIDs: flowSessionIDs?() ?? []) == .flow ? "flow" : nil,
+                        idleIndex: idleIndex[r.id])
             v.onToggle = { [weak self] in
                 guard let self else { return }
                 if self.expandedIDs.contains(r.id) { self.expandedIDs.remove(r.id) } else { self.expandedIDs.insert(r.id) }
@@ -831,9 +852,34 @@ extension SessionOrigin {
 @MainActor final class PillRowView: NSTableRowView {
     private var hovering = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
-    private var pill: NSRect { bounds.insetBy(dx: 8, dy: 1.5) }
+    private var roast: Bool { IconCatalog.isRoast(for: self) }
+    private var pill: NSRect { roast ? bounds.insetBy(dx: 8, dy: 4) : bounds.insetBy(dx: 8, dy: 1.5) }
+    private let card = CALayer()
+    override var isSelected: Bool {
+        didSet {
+            (subviews.compactMap { $0 as? SessionRowView }).forEach { $0.selected = isSelected }
+            updateCard()
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateCard() }
+    override func layout() { super.layout(); updateCard() }
+    /// Roast: the selected card is a continuous-corner layer with the fill and a 1-px rim (the plain pill is not drawn).
+    private func updateCard() {
+        let style = SessionRowView.cardStyle(selected: isSelected && selectionHighlightStyle != .none)
+        guard roast, style.fillsBackground else { card.removeFromSuperlayer(); return }
+        wantsLayer = true
+        if card.superlayer == nil { layer?.insertSublayer(card, at: 0); card.cornerCurve = .continuous }
+        let t = ChromeTheme.current(for: self)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            card.backgroundColor = t.fill.cgColor
+            card.borderColor = t.rim.cgColor
+        }
+        card.borderWidth = style.rimWidth
+        card.cornerRadius = style.radius
+        card.frame = pill
+    }
     override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none else { return }
+        guard selectionHighlightStyle != .none, !roast else { return }
         let t = ChromeTheme.current(for: self)
         let focused = window?.isKeyWindow ?? true
         (focused ? t.selected : t.hover).setFill()

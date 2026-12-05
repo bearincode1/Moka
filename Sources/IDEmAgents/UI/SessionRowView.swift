@@ -117,6 +117,25 @@ final class BadgeView: NSView {
 @MainActor final class SessionRowView: NSView {
     nonisolated static let baseHeight: CGFloat = 44
     nonisolated static let approvalHeight: CGFloat = 92
+    /// Roast cards: a 72-pt card inside 4 pt of air above and below. The approval row adds the Allow / Deny line.
+    nonisolated static let roastBaseHeight: CGFloat = 80
+    nonisolated static let roastApprovalHeight: CGFloat = 114
+    nonisolated static func height(roast: Bool, approval: Bool) -> CGFloat {
+        roast ? (approval ? roastApprovalHeight : roastBaseHeight) : (approval ? approvalHeight : baseHeight)
+    }
+
+    /// The look of a roast card: radius 16, padding 10 (vertical) × 12 (horizontal); only the selected card has a fill and a 1-px rim.
+    struct CardStyle: Equatable {
+        let radius: CGFloat, paddingV: CGFloat, paddingH: CGFloat, fillsBackground: Bool, rimWidth: CGFloat
+    }
+    static func cardStyle(selected: Bool) -> CardStyle {
+        CardStyle(radius: 16, paddingV: 10, paddingH: 12, fillsBackground: selected, rimWidth: selected ? 1 : 0)
+    }
+    /// Idle sessions beyond the 3rd most recent of their group fade to .62, beyond the 6th to .40. Only idle, unselected rows fade.
+    static func fadeAlpha(status: SessionStatus, idleIndex: Int?, selected: Bool) -> CGFloat {
+        guard status == .idle, !selected, let i = idleIndex else { return 1 }
+        return i >= 6 ? 0.40 : (i >= 3 ? 0.62 : 1)
+    }
 
     var onAnswer: ((_ permission: UUID, _ option: String) -> Void)?
     var onToggle: (() -> Void)?
@@ -136,6 +155,25 @@ final class BadgeView: NSView {
     private var permission: (id: UUID, allow: String?, reject: String?, title: String)?
     private var allowButton: FlatButton?
     private var denyButton: FlatButton?
+    // Roast card (built once, shown only under a roast theme; see `setRoast`).
+    private let time = oneLineLabel(size: 11)
+    private let agentLine = oneLineLabel(size: 12)
+    private let activityLine = oneLineLabel(size: 12)
+    private let meta2 = NSStackView()
+    private let meta3 = NSStackView()
+    private var roastBadge: SessionBadgeView?
+    private var legacyConstraints: [NSLayoutConstraint] = []
+    private var roastConstraints: [NSLayoutConstraint] = []
+    private var roastBadgeConstraints: [NSLayoutConstraint] = []
+    private var badgeLeading: NSLayoutConstraint?
+    private var badgeInset: CGFloat = 20
+    private(set) var isRoast = false
+    private var status: SessionStatus = .idle
+    private var idleIndex: Int?
+    private var lastConfigure: (() -> Void)?
+    private var themeObserver: NSObjectProtocol?
+    /// Set by the row view that hosts this cell; a selected card never fades.
+    var selected = false { didSet { if selected != oldValue { applyFade() } } }
 
     init() {
         super.init(frame: .zero)
@@ -165,13 +203,15 @@ final class BadgeView: NSView {
         for v in [chevron, icon, title, branch, subtitle, dot, trailing, buttons] as [NSView] { addSubview(v) }
         let mid = Self.baseHeight / 2
         NSLayoutConstraint.activate([
-            chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12), chevron.widthAnchor.constraint(equalToConstant: 12),
-            chevron.heightAnchor.constraint(equalToConstant: 18), chevron.centerYAnchor.constraint(equalTo: topAnchor, constant: mid),
-            icon.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 4), icon.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
+            chevron.widthAnchor.constraint(equalToConstant: 12), chevron.heightAnchor.constraint(equalToConstant: 18),
             dot.widthAnchor.constraint(equalToConstant: 7), dot.heightAnchor.constraint(equalToConstant: 7),
-            dot.trailingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 2), dot.topAnchor.constraint(equalTo: icon.topAnchor, constant: -2),
             spinner.widthAnchor.constraint(equalToConstant: 14), spinner.heightAnchor.constraint(equalToConstant: 14),
             badge.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        legacyConstraints = [
+            chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12), chevron.centerYAnchor.constraint(equalTo: topAnchor, constant: mid),
+            icon.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 4), icon.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
+            dot.trailingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 2), dot.topAnchor.constraint(equalTo: icon.topAnchor, constant: -2),
             trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16), trailing.centerYAnchor.constraint(equalTo: chevron.centerYAnchor),
             title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10), title.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             title.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -8),
@@ -180,12 +220,23 @@ final class BadgeView: NSView {
             subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor), subtitle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             subtitle.topAnchor.constraint(equalTo: branch.bottomAnchor, constant: 4),
             buttons.leadingAnchor.constraint(equalTo: title.leadingAnchor), buttons.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 6),
-        ])
+        ]
+        NSLayoutConstraint.activate(legacyConstraints)
+        buildRoastCard()
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
 
     func configure(_ r: AgentSessionRecord, agentName: String, iconName: String, permission p: (id: UUID, allow: String?, reject: String?, title: String)?,
-                   expandable: Bool = false, expanded: Bool = false, showsCost: Bool = false) {
+                   expandable: Bool = false, expanded: Bool = false, showsCost: Bool = false,
+                   flowStep: String? = nil, activity: String? = nil, idleIndex: Int? = nil) {
+        lastConfigure = { [weak self] in
+            self?.configure(r, agentName: agentName, iconName: iconName, permission: p, expandable: expandable, expanded: expanded,
+                            showsCost: showsCost, flowStep: flowStep, activity: activity, idleIndex: idleIndex)
+        }
+        status = r.status
+        self.idleIndex = idleIndex
+        setRoast(IconCatalog.isRoast(for: self))
         title.attributedStringValue = NSAttributedString(string: r.title, attributes: [
             .font: NSFont.systemFont(ofSize: UI.Font.base, weight: r.unread ? .semibold : .regular),
             .foregroundColor: r.status == .done ? TX.secondary : TX.text])
@@ -230,8 +281,141 @@ final class BadgeView: NSView {
         }
         buttons.isHidden = permission == nil
         toolTip = "\(r.title)\n\(SessionFormat.subtitle(r, agent: agentName))\n\(r.branch)"
+        cost.font = .systemFont(ofSize: 11); cost.textColor = TX.dim
+        if isRoast { configureRoast(r, agentName: agentName, iconName: iconName, expandable: expandable, flowStep: flowStep, activity: activity) }
+        else { setAccessibilityElement(false); setAccessibilityLabel(nil); icon.isHidden = false }
+        applyFade()
         needsLayout = true
     }
+
+    // MARK: Roast card
+
+    private func buildRoastCard() {
+        for l in [time, agentLine, activityLine] { addSubview(l) }
+        time.alignment = .right
+        time.setContentHuggingPriority(.required, for: .horizontal)
+        time.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for m in [meta2, meta3] {
+            m.orientation = .horizontal; m.spacing = 6; m.alignment = .centerY
+            m.translatesAutoresizingMaskIntoConstraints = false
+            m.setContentCompressionResistancePriority(.required, for: .horizontal)
+            m.setContentHuggingPriority(.required, for: .horizontal)
+            addSubview(m)
+        }
+        for v in [time, agentLine, activityLine, meta2, meta3] as [NSView] { v.isHidden = true }
+        let right = -(8 + Self.cardStyle(selected: false).paddingH)
+        let top = 4 + Self.cardStyle(selected: false).paddingV
+        roastConstraints = [
+            chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), chevron.centerYAnchor.constraint(equalTo: topAnchor, constant: 38),
+            time.trailingAnchor.constraint(equalTo: trailingAnchor, constant: right), time.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: top),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: time.leadingAnchor, constant: -8),
+            agentLine.leadingAnchor.constraint(equalTo: title.leadingAnchor), agentLine.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
+            agentLine.trailingAnchor.constraint(lessThanOrEqualTo: meta2.leadingAnchor, constant: -8),
+            meta2.trailingAnchor.constraint(equalTo: time.trailingAnchor), meta2.centerYAnchor.constraint(equalTo: agentLine.centerYAnchor),
+            activityLine.leadingAnchor.constraint(equalTo: title.leadingAnchor), activityLine.topAnchor.constraint(equalTo: agentLine.bottomAnchor, constant: 2),
+            activityLine.trailingAnchor.constraint(lessThanOrEqualTo: meta3.leadingAnchor, constant: -8),
+            meta3.trailingAnchor.constraint(equalTo: time.trailingAnchor), meta3.centerYAnchor.constraint(equalTo: activityLine.centerYAnchor),
+            buttons.leadingAnchor.constraint(equalTo: title.leadingAnchor), buttons.topAnchor.constraint(equalTo: activityLine.bottomAnchor, constant: 6),
+        ]
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lastConfigure?() }
+        }
+    }
+
+    /// Switches between today's layout and the card. Safe to call repeatedly.
+    private func setRoast(_ roast: Bool) {
+        guard roast != isRoast else { return }
+        isRoast = roast
+        let moved: [NSStackView] = [trailing, meta2, meta3]
+        moved.forEach { s in s.arrangedSubviews.forEach { s.removeArrangedSubview($0); $0.removeFromSuperview() } }
+        if roast {
+            NSLayoutConstraint.deactivate(legacyConstraints)
+            NSLayoutConstraint.activate(roastConstraints)
+            meta2.addArrangedSubview(diff)
+            for v in [spinner, badge, cost] as [NSView] { meta3.addArrangedSubview(v) }
+        } else {
+            NSLayoutConstraint.deactivate(roastBadgeConstraints + roastConstraints)
+            NSLayoutConstraint.activate(legacyConstraints)
+            for v in [spinner, badge, diff, cost, age] as [NSView] { trailing.addArrangedSubview(v) }
+            roastBadge?.removeFromSuperview(); roastBadge = nil; roastBadgeConstraints = []
+            for v in [time, agentLine, activityLine, meta2, meta3] as [NSView] { v.isHidden = true }
+            trailing.isHidden = false
+            alphaValue = 1
+        }
+        needsLayout = true
+    }
+
+    private func configureRoast(_ r: AgentSessionRecord, agentName: String, iconName: String, expandable: Bool, flowStep: String?, activity: String?) {
+        let chrome = ChromeTheme.current(for: self)
+        let working = r.status == .working || r.status == .starting
+        let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
+        title.attributedStringValue = NSAttributedString(string: r.title, attributes: [
+            .font: UI.Font.ui(13, r.unread ? .semibold : .medium), .paragraphStyle: para,
+            .foregroundColor: r.status == .done ? chrome.secondaryText : chrome.text])
+        time.font = UI.Font.monoUI(11); time.textColor = chrome.secondaryText
+        time.stringValue = SessionFormat.relative(r.lastActivity)
+        agentLine.font = UI.Font.ui(12); agentLine.textColor = chrome.secondaryText
+        agentLine.stringValue = agentName + " · " + (flowStep ?? "direct")
+        let label = RoastWording.label(for: r.status, roast: true, today: SessionFormat.statusText(r.status))
+        activityLine.font = UI.Font.ui(12)
+        if permission != nil {
+            activityLine.stringValue = SessionFormat.rowSubtitle(r, agent: agentName, permissionTitle: permission?.title)
+            activityLine.textColor = chrome.secondaryText
+        } else if working {
+            activityLine.stringValue = activity.flatMap { $0.isEmpty ? nil : $0 } ?? label
+            activityLine.textColor = chrome.enamel(.tangerine)
+        } else {
+            activityLine.stringValue = label
+            activityLine.textColor = chrome.secondaryText
+        }
+        cost.font = UI.Font.monoUI(11); cost.textColor = chrome.secondaryText
+        icon.isHidden = true; branch.isHidden = true; subtitle.isHidden = true; age.isHidden = true; trailing.isHidden = true
+        for v in [time, agentLine, activityLine, meta2, meta3] as [NSView] { v.isHidden = false }
+        installBadge(provider: r.profileID, symbol: iconName)
+        roastBadge?.status = r.status
+        badgeInset = expandable ? 26 : 20
+        badgeLeading?.constant = badgeInset
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("\(r.title), \(agentName), \(label)")
+    }
+
+    private func installBadge(provider: String, symbol: String) {
+        if let b = roastBadge, b.provider == provider, b.symbol == symbol { return }
+        NSLayoutConstraint.deactivate(roastBadgeConstraints)
+        roastBadge?.removeFromSuperview()
+        let b = SessionBadgeView(provider: provider, status: status, diameter: 28, symbol: symbol)
+        addSubview(b)
+        roastBadge = b
+        let lead = b.leadingAnchor.constraint(equalTo: leadingAnchor, constant: badgeInset)
+        badgeLeading = lead
+        roastBadgeConstraints = [
+            lead, b.centerYAnchor.constraint(equalTo: topAnchor, constant: 38),
+            title.leadingAnchor.constraint(equalTo: b.trailingAnchor, constant: 10),
+            dot.trailingAnchor.constraint(equalTo: b.trailingAnchor, constant: 2), dot.topAnchor.constraint(equalTo: b.topAnchor, constant: -2),
+        ]
+        NSLayoutConstraint.activate(roastBadgeConstraints)
+    }
+
+    private func applyFade() {
+        alphaValue = isRoast ? Self.fadeAlpha(status: status, idleIndex: idleIndex, selected: selected) : 1
+    }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); lastConfigure?() }
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if let row = superview as? PillRowView { selected = row.isSelected }
+    }
+
+    /// The visible text lines of the row, top to bottom (the card has three, today's row one to three).
+    var lineTexts: [String] {
+        (isRoast ? [title, agentLine, activityLine] : [title, branch, subtitle]).filter { !$0.isHidden }.map(\.stringValue)
+    }
+    var timeText: String { time.stringValue }
+    var titleFrame: NSRect { title.frame }
+    var timeFrame: NSRect { time.frame }
+    var activityTextColor: NSColor? { activityLine.textColor }
 
     /// `agent/fix-login-form` → `fix-login-form`: the agent prefix is the same on every row.
     static func shortBranch(_ b: String) -> String { b.hasPrefix("agent/") ? String(b.dropFirst(6)) : b }
