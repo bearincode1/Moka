@@ -34,6 +34,13 @@ final class PaintedBackdropTests: XCTestCase {
         XCTAssertGreaterThan(saturation(img, x: 466, y: 464), saturation(img, x: 1200, y: 80) + 0.03)
     }
 
+    func testDrawSourceStretchesCacheOnlyDuringLiveResize() {
+        XCTAssertEqual(PaintedBackdropView.drawSource(inLiveResize: true, hasCache: true), .cachedStretched)
+        XCTAssertEqual(PaintedBackdropView.drawSource(inLiveResize: true, hasCache: false), .render)
+        XCTAssertEqual(PaintedBackdropView.drawSource(inLiveResize: false, hasCache: true), .render)
+        XCTAssertEqual(PaintedBackdropView.drawSource(inLiveResize: false, hasCache: false), .render)
+    }
+
     func testChangingBackdropDropsCache() {
         let v = PaintedBackdropView(backdrop: dark)
         let size = CGSize(width: 640, height: 400)

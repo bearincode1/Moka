@@ -31,8 +31,26 @@ public final class PaintedBackdropView: NSView {
 
     public override func draw(_ dirtyRect: NSRect) {
         guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let image = renderedImage(for: bounds.size, scale: window?.backingScaleFactor ?? 2)
+        let image: CGImage
+        switch Self.drawSource(inLiveResize: inLiveResize, hasCache: cache != nil) {
+        case .cachedStretched: image = cache!.image
+        case .render: image = renderedImage(for: bounds.size, scale: window?.backingScaleFactor ?? 2)
+        }
         ctx.draw(image, in: bounds)
+    }
+
+    /// Where `draw(_:)` takes its image from.
+    enum DrawSource: Equatable { case render, cachedStretched }
+
+    /// During a live resize the last image is stretched to the new bounds (a render costs tens of ms); the exact image is
+    /// rendered once when the resize ends. Without any cached image there is nothing to stretch, so it renders.
+    static func drawSource(inLiveResize: Bool, hasCache: Bool) -> DrawSource {
+        inLiveResize && hasCache ? .cachedStretched : .render
+    }
+
+    public override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        needsDisplay = true   // inLiveResize is false now, so this draw renders once at the final size
     }
 
     func renderedImage(for size: CGSize, scale: CGFloat) -> CGImage {
@@ -65,7 +83,7 @@ public final class PaintedBackdropView: NSView {
     }
 
     private func cgColor(_ hex: String, _ space: CGColorSpace) -> CGColor {
-        let c = ThemeColor.parse(hex) ?? NSColor.clear
+        let c = ThemeColor.parse(hex) ?? NSColor.clear.usingColorSpace(.sRGB)!
         return CGColor(colorSpace: space, components: [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent])!
     }
 
