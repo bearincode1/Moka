@@ -118,7 +118,7 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
     public var recipeText: String
     public var recipeScope: WorkflowScope
     public var inputs: [String: String]
-    /// Role id → resolved agent.
+    /// Role id → resolved agent, and `"step:<id>"` → agent for a step with its own profile or model.
     public var agents: [String: ResolvedAgent]
     public var baseCommit: String
     public var branch: String?

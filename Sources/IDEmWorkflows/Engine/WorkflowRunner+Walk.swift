@@ -99,7 +99,9 @@ extension WorkflowRunner {
 
         guard let run = self.run(id) else { throw CancellationError() }
         guard let role = roles(step.role) else { throw fail("Unknown role \(step.role)") }
-        guard let agent = run.agents[step.role] else { throw fail("No agent resolved for role \(step.role)") }
+        guard let agent = run.agents[LaunchPlanner.stepKey(step.id)] ?? run.agents[step.role] else {
+            throw fail("No agent resolved for role \(step.role)")
+        }
         guard let worktree = run.worktree else { throw fail("The run has no worktree") }
 
         let ctx = context(run, previousID: previousID, loop: loop)

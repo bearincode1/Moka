@@ -1,0 +1,395 @@
+import AppKit
+import IDEmCodeReview
+import IDEmCore
+
+/// "Run <recipe>": the recipe's inputs, an optional title, the base commit, the agent for every role (overridable for
+/// this run), and the plan's issues. Start is disabled while the plan has errors.
+@MainActor public final class LaunchSheet: NSObject {
+    /// Plans the launch for the entered inputs and this run's role choices (role id → profile and model).
+    public typealias Planner = (_ inputs: [String: String], _ roleChoices: [String: FlowStageChoice]) -> LaunchPlan
+
+    public var onStart: ((LaunchRequest) -> Void)?
+
+    private let entry: RecipeEntry
+    private let planner: Planner
+    private let role: (String) -> WorkflowRole?
+    private let profiles: [AgentProfile]
+    private let advertisedModels: (String) -> [String]
+    private let baseCommit: String
+    /// The roles the recipe runs, in recipe order (unknown roles have no row; the plan reports them).
+    private let roleIDs: [String]
+    /// Each role's agent before this run's choices.
+    private let plannedAgents: [String: ResolvedAgent]
+    private static let agentDefault = "Agent default"
+
+    private let panel: NSPanel
+    private let titleField = NSTextField()
+    private var inputFields: [String: InputField] = [:]
+    private(set) var popups: [String: FlatPopUpButton] = [:]
+    private(set) var models: [String: NSComboBox] = [:]
+    private let baseLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let warning = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.orange)
+    private let issuesStack = NSStackView()
+    private let startButton = FlatButton(title: "Start", style: .primary, target: nil, action: nil)
+    private static var presented: [LaunchSheet] = []
+
+    public init(entry: RecipeEntry, planner: @escaping Planner, role: @escaping (String) -> WorkflowRole?,
+                profiles: [AgentProfile], advertisedModels: @escaping (String) -> [String],
+                isDirty: @escaping () async -> Bool, baseCommit: String) {
+        self.entry = entry
+        self.planner = planner
+        self.role = role
+        self.profiles = profiles
+        self.advertisedModels = advertisedModels
+        self.baseCommit = baseCommit
+        var ids: [String] = []
+        for node in entry.recipe?.allNodes ?? [] {
+            if let id = LaunchPlanner.roleID(node), !ids.contains(id), role(id) != nil { ids.append(id) }
+        }
+        roleIDs = ids
+        plannedAgents = planner([:], [:]).agents
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 520), styleMask: [.titled], backing: .buffered, defer: false)
+        super.init()
+        panel.isReleasedWhenClosed = false
+        panel.title = "Run \(entry.name)"
+        build()
+        updateStart()
+        Task { [weak self] in
+            let dirty = await isDirty()
+            guard let self else { return }
+            self.warning.stringValue = Self.dirtyWarning
+            self.warning.isHidden = !dirty
+        }
+    }
+
+    static let dirtyWarning = "▲  Your checkout has uncommitted changes. The run starts from the last commit and will not see them."
+
+    // MARK: Pure logic
+
+    private var inputs: [String: String] {
+        var values: [String: String] = [:]
+        for (name, field) in inputFields {
+            let v = field.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !v.isEmpty { values[name] = v }
+        }
+        return values
+    }
+
+    private func selectedProfileID(_ role: String) -> String? { popups[role]?.selectedItem?.representedObject as? String }
+
+    func modelChoices(for role: String) -> [String] { models[role]?.objectValues.dropFirst().compactMap { $0 as? String } ?? [] }
+
+    private func modelText(for role: String) -> String {
+        let text = ((models[role]?.currentEditor()?.string ?? models[role]?.stringValue) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text == Self.agentDefault ? "" : text
+    }
+
+    /// The roles whose row differs from the planned agent: this run's choices.
+    private var roleChoices: [String: FlowStageChoice] {
+        var choices: [String: FlowStageChoice] = [:]
+        for id in roleIDs {
+            guard let profile = selectedProfileID(id) else { continue }
+            let model = modelText(for: id)
+            let planned = plannedAgents[id]
+            if profile != planned?.profileID || model != (planned?.model ?? "") {
+                choices[id] = FlowStageChoice(profileID: profile, model: model.isEmpty ? nil : model)
+            }
+        }
+        return choices
+    }
+
+    private var plan: LaunchPlan { planner(inputs, roleChoices) }
+
+    public var request: LaunchRequest? {
+        guard let recipe = entry.recipe else { return nil }
+        let inputs = self.inputs
+        let plan = planner(inputs, roleChoices)
+        guard plan.canStart else { return nil }
+        return LaunchRequest(recipe: recipe, recipeText: entry.text, scope: entry.scope, title: title(recipe, inputs),
+                             inputs: inputs, agents: plan.agents)
+    }
+
+    /// The title field, else the first line of the first prompt input (at most 60 characters), else the recipe's name.
+    private func title(_ recipe: WorkflowRecipe, _ inputs: [String: String]) -> String {
+        let typed = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty { return typed }
+        let prompt = recipe.inputs.sorted { $0.key < $1.key }.first { $0.value.kind == .prompt }.flatMap { inputs[$0.key] }
+        guard let first = prompt?.components(separatedBy: "\n").first?.trimmingCharacters(in: .whitespaces),
+              !first.isEmpty else { return entry.name }
+        return first.count > 60 ? String(first.prefix(59)) + "…" : first
+    }
+
+    // MARK: Test hooks
+
+    var titleText: String { get { titleField.stringValue } set { titleField.stringValue = newValue; updateStart() } }
+    var isStartEnabled: Bool { startButton.isEnabled }
+    var warningVisible: Bool { !warning.isHidden }
+    var warningText: String { warning.stringValue }
+    var baseText: String { baseLabel.stringValue }
+    var inputNames: [String] { inputFields.keys.sorted() }
+    var issueTexts: [String] { issuesStack.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } }
+    /// `role · access · profile · model` per row.
+    var roleRows: [String] {
+        roleIDs.map { id in
+            let access = role(id)?.access == .write ? "write" : "read-only"
+            let model = modelText(for: id)
+            return "\(id) · \(access) · \(selectedProfileID(id) ?? "") · \(model.isEmpty ? Self.agentDefault : model)"
+        }
+    }
+
+    func setInput(_ name: String, _ value: String) {
+        inputFields[name]?.value = value
+        updateStart()
+    }
+
+    func tapStart() { startTapped() }
+
+    // MARK: UI
+
+    private func build() {
+        let root = ThemedView()
+        root.fill = { $0.panel }
+        panel.contentView = root
+
+        let heading = lineLabel("Run \(entry.name)", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
+        var views: [NSView] = [heading]
+        if let d = entry.recipe?.description, !d.isEmpty {
+            views.append(WrapLabel(d, font: RV.sans(UI.Font.body), color: RV.secondary))
+        }
+
+        titleField.placeholderString = "Title (optional)"
+        titleField.font = RV.sans(UI.Font.base)
+        titleField.bezelStyle = .roundedBezel
+        titleField.delegate = self
+        views.append(titleField)
+
+        for (name, input) in (entry.recipe?.inputs ?? [:]).sorted(by: { $0.key < $1.key }) {
+            let label = caption(name.uppercased() + (input.required ? "" : "  (optional)"))
+            let field = InputField(input, delegate: self, choose: { [weak self] f in self?.chooseFile(for: f) })
+            inputFields[name] = field
+            views += [label, field.view]
+        }
+
+        baseLabel.stringValue = "Starts from \(String(baseCommit.prefix(7)))"
+        warning.isHidden = true
+        views += [baseLabel, warning]
+
+        if !roleIDs.isEmpty { views.append(roleGrid()) }
+
+        issuesStack.orientation = .vertical
+        issuesStack.alignment = .leading
+        issuesStack.spacing = 4
+        views.append(issuesStack)
+
+        let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
+        cancel.keyEquivalent = "\u{1b}"
+        startButton.target = self
+        startButton.action = #selector(startTapped)
+        startButton.keyEquivalent = "\r"
+        startButton.keyEquivalentModifierMask = [.command]
+        let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let buttons = NSStackView(views: [spacer, cancel, startButton])
+        buttons.spacing = 8
+        views.append(buttons)
+
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.setCustomSpacing(14, after: titleField)
+        stack.setCustomSpacing(16, after: warning)
+        stack.setCustomSpacing(16, after: issuesStack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+            root.widthAnchor.constraint(equalToConstant: 640),
+        ])
+        for v in views where v !== heading && v !== baseLabel {
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+    }
+
+    private func roleGrid() -> NSGridView {
+        let grid = NSGridView(numberOfColumns: 4, rows: 0)
+        grid.rowSpacing = 8
+        grid.columnSpacing = 10
+        grid.addRow(with: [caption("ROLE"), caption("ACCESS"), caption("AGENT"), caption("MODEL")])
+        for (i, id) in roleIDs.enumerated() {
+            let planned = plannedAgents[id]
+            let popup = FlatPopUpButton()
+            popup.size = .regular
+            popup.maxTitleWidth = 150
+            for p in profiles { popup.addItem(withTitle: p.name); popup.lastItem?.representedObject = p.id }
+            if let index = profiles.firstIndex(where: { $0.id == planned?.profileID }) { popup.selectItem(at: index) }
+            popup.target = self; popup.action = #selector(profileChanged(_:))
+            popup.tag = i
+            popups[id] = popup
+            let combo = NSComboBox()
+            combo.completes = true
+            combo.font = RV.sans(UI.Font.body)
+            combo.placeholderString = Self.agentDefault
+            combo.delegate = self
+            combo.translatesAutoresizingMaskIntoConstraints = false
+            combo.widthAnchor.constraint(equalToConstant: 180).isActive = true
+            combo.stringValue = planned?.model ?? ""
+            models[id] = combo
+            reloadModels(id)
+            let access = role(id)?.access == .write ? "write" : "read-only"
+            grid.addRow(with: [lineLabel(id, font: RV.sans(UI.Font.base, .medium), color: RV.text),
+                               lineLabel(access, font: RV.sans(UI.Font.body), color: RV.secondary), popup, combo])
+        }
+        grid.column(at: 0).width = 140
+        grid.column(at: 1).width = 70
+        grid.column(at: 2).width = 170
+        for r in 0..<grid.numberOfRows { grid.row(at: r).yPlacement = .center }
+        return grid
+    }
+
+    private func caption(_ s: String) -> NSTextField { lineLabel(s, font: RV.sans(UI.Font.caption, .semibold), color: RV.secondary) }
+
+    private func reloadModels(_ role: String) {
+        guard let combo = models[role] else { return }
+        let ids = selectedProfileID(role).map(advertisedModels) ?? []
+        let text = combo.stringValue
+        combo.removeAllItems()
+        combo.addItems(withObjectValues: [Self.agentDefault] + ids)
+        combo.numberOfVisibleItems = min(10, ids.count + 1)
+        if combo.stringValue != text { combo.stringValue = text }
+    }
+
+    /// Refreshes Start and the issues list from a fresh plan.
+    private func updateStart() {
+        let plan = self.plan
+        var lines: [(String, NSColor)] = []
+        if entry.recipe == nil { lines.append(("✗ " + (entry.error ?? "The recipe could not be loaded"), RV.red)) }
+        for issue in plan.issues {
+            lines.append(issue.severity == .error ? ("✗ " + issue.message, RV.red) : ("▲ " + issue.message, RV.orange))
+        }
+        lines += plan.warnings.map { ("▲ " + $0, RV.orange) }
+        issuesStack.setViews(lines.map { WrapLabel($0.0, font: RV.sans(UI.Font.body), color: $0.1) }, in: .top)
+        for v in issuesStack.arrangedSubviews { v.widthAnchor.constraint(equalTo: issuesStack.widthAnchor).isActive = true }
+        issuesStack.isHidden = lines.isEmpty
+        startButton.isEnabled = entry.recipe != nil && plan.canStart
+        startButton.needsDisplay = true
+    }
+
+    // MARK: Actions
+
+    @objc private func profileChanged(_ sender: NSPopUpButton) {
+        let id = roleIDs[sender.tag]
+        // Model ids belong to a profile.
+        models[id]?.stringValue = ""
+        reloadModels(id)
+        updateStart()
+    }
+
+    private func chooseFile(for field: InputField) {
+        let open = NSOpenPanel()
+        open.canChooseFiles = true
+        open.canChooseDirectories = false
+        open.allowsMultipleSelection = false
+        open.beginSheetModal(for: panel) { [weak self] response in
+            guard response == .OK, let url = open.url else { return }
+            field.value = url.path
+            self?.updateStart()
+        }
+    }
+
+    @objc private func cancelTapped() { close() }
+
+    @objc private func startTapped() {
+        guard let r = request else { return }
+        let handler = onStart
+        close()
+        handler?(r)
+    }
+
+    public func present(in window: NSWindow) {
+        Self.presented.append(self)
+        window.beginSheet(panel) { [weak self] _ in
+            guard let self else { return }
+            Self.presented.removeAll { $0 === self }
+        }
+        let first = inputFields.keys.sorted().first.flatMap { inputFields[$0]?.firstResponder }
+        panel.makeFirstResponder(first ?? titleField)
+    }
+
+    private func close() { panel.sheetParent?.endSheet(panel) }
+}
+
+extension LaunchSheet: NSTextViewDelegate, NSTextFieldDelegate, NSComboBoxDelegate {
+    public func textDidChange(_ notification: Notification) { updateStart() }
+    public func controlTextDidChange(_ obj: Notification) { updateStart() }
+    public func comboBoxSelectionDidChange(_ notification: Notification) {
+        // The combo's text changes after this notification.
+        DispatchQueue.main.async { [weak self] in self?.updateStart() }
+    }
+}
+
+/// One input's editor: a multi-line text for `prompt`, a field for `string`, a field and Choose… for `file`.
+@MainActor private final class InputField: NSObject {
+    let view: NSView
+    let firstResponder: NSView
+    private let text: NSTextView?
+    private let field: NSTextField?
+    private let choose: (InputField) -> Void
+
+    var value: String {
+        get { text?.string ?? field?.stringValue ?? "" }
+        set { if let text { text.string = newValue } else { field?.stringValue = newValue } }
+    }
+
+    init(_ input: WorkflowInput, delegate: NSTextViewDelegate & NSTextFieldDelegate, choose: @escaping (InputField) -> Void) {
+        self.choose = choose
+        let button = FlatButton(title: "Choose…", style: .secondary, target: nil, action: nil)
+        switch input.kind {
+        case .prompt:
+            let t = NSTextView()
+            t.isRichText = false
+            t.font = RV.sans(UI.Font.base)
+            t.textColor = RV.text
+            t.drawsBackground = false
+            t.isAutomaticQuoteSubstitutionEnabled = false
+            t.isAutomaticDashSubstitutionEnabled = false
+            t.textContainerInset = NSSize(width: 6, height: 6)
+            t.isVerticallyResizable = true
+            t.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            t.autoresizingMask = [.width]
+            t.textContainer?.widthTracksTextView = true
+            t.string = ""
+            t.delegate = delegate
+            let scroll = FlatScrollView()
+            scroll.documentView = t
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            scroll.heightAnchor.constraint(equalToConstant: 110).isActive = true
+            text = t; field = nil; view = scroll; firstResponder = t
+        case .string, .file:
+            let f = NSTextField()
+            f.font = RV.sans(UI.Font.base)
+            f.bezelStyle = .roundedBezel
+            f.placeholderString = input.defaultValue
+            f.delegate = delegate
+            text = nil; field = f; firstResponder = f
+            if input.kind == .file {
+                let row = NSStackView(views: [f, button])
+                row.orientation = .horizontal
+                row.spacing = 8
+                view = row
+            } else {
+                view = f
+            }
+        }
+        super.init()
+        button.target = self
+        button.action = #selector(chooseTapped)
+    }
+
+    @objc private func chooseTapped() { choose(self) }
+}

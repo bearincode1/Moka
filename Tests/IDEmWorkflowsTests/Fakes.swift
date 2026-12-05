@@ -242,3 +242,16 @@ func request(_ recipe: WorkflowRecipe, inputs: [String: String] = [:], title: St
     let text = (try? RecipeCoding.encode(recipe)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     return LaunchRequest(recipe: recipe, recipeText: text, scope: .project, title: title, inputs: inputs, agents: agents)
 }
+
+struct MissingBuiltIn: Error { let name: String }
+
+/// A bundled recipe, decoded from `Resources/recipes/<name>.workflow.json`.
+func builtInRecipe(_ name: String) throws -> WorkflowRecipe {
+    guard let item = try BuiltInResources.recipes().first(where: { $0.name == name }) else { throw MissingBuiltIn(name: name) }
+    return try RecipeCoding.decode(Data(item.text.utf8))
+}
+
+/// A bundled role by id.
+func builtInRole(_ id: String) -> WorkflowRole? {
+    ((try? BuiltInResources.roles()) ?? []).first { $0.id == id }
+}

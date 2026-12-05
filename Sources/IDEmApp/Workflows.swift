@@ -50,9 +50,7 @@ extension ProjectWindowController {
             if workflowRunner == nil, let manager = ensureAgentManager() {
                 let root = project.rootPath
                 let host = SessionManagerWorkflowHost(manager: manager, defaultProfile: {
-                    let s = AppEnvironment.shared.settings
-                    let profiles = s.effectiveAgentProfiles
-                    return profiles.contains { $0.id == s.defaultAgentProfileID } ? s.defaultAgentProfileID : (profiles.first?.id ?? "")
+                    Self.workflowDefaultProfile(AppEnvironment.shared.settings)
                 })
                 let excluding = Self.workflowCopiedFiles(host: host, manager: manager)
                 let reviewer = EngineWorkflowReviewer(projectRoot: root, projectID: project.id.uuidString,
@@ -70,6 +68,12 @@ extension ProjectWindowController {
             removeWorkflows()
         }
         updateWorkflowsStripe()
+    }
+
+    /// The app's default agent profile, or the first profile when that one is gone.
+    static func workflowDefaultProfile(_ s: AppSettings) -> String {
+        let profiles = s.effectiveAgentProfiles
+        return profiles.contains { $0.id == s.defaultAgentProfileID } ? s.defaultAgentProfileID : (profiles.first?.id ?? "")
     }
 
     /// The credential files IDEm copied into a worktree, kept out of review diffs and the changed files.
@@ -173,6 +177,7 @@ extension ProjectWindowController {
         // The sheet's outcome comes back through the anchor session's `finish` (see `mirrorFinish`).
         panel.onFinish = { [weak self] anchor in self?.presentFinishSession(anchor) }
         panel.onDeleteWorktree = { [weak self] anchor in self?.deleteWorkflowWorktree(anchor: anchor) }
+        panel.onLaunch = { [weak self] entry in self?.presentWorkflowLaunch(entry) }
         panel.makeSessionView = { [weak self] id in
             guard let manager = self?.agentManager else { return nil }
             return SessionTranscriptPane(manager: manager, sessionID: id)
@@ -180,6 +185,43 @@ extension ProjectWindowController {
         workflowsPanel = panel
         applyIslands()   // the panel is styled as it is created, not on the next theme change
         return panel
+    }
+
+    /// ▶ on a recipe: the launch sheet, planned with this project's role settings; Start launches the run and selects it.
+    private func presentWorkflowLaunch(_ entry: RecipeEntry) {
+        guard let recipe = entry.recipe, let library = workflowLibrary, let git = workflowGit else { return }
+        let profiles = settings.effectiveAgentProfiles
+        let defaultProfile = Self.workflowDefaultProfile(settings)
+        let roleSettings = projectSettings.workflowRoleAgents
+        let role: (String) -> WorkflowRole? = { [weak library] id in library?.role(id) }
+        let advertisedModels: (String) -> [String] = { [weak manager = agentManager] profileID in
+            manager?.advertisedModels(profileID: profileID).map(\.value) ?? []
+        }
+        Task { @MainActor [weak self] in
+            let base = (try? await git.headCommit()) ?? ""
+            guard let self, let window = self.window else { return }
+            let sheet = LaunchSheet(entry: entry, planner: { inputs, choices in
+                LaunchPlanner.plan(recipe: recipe, inputs: inputs, role: role,
+                                   projectSettings: roleSettings.merging(choices) { $1 }, defaultProfile: defaultProfile,
+                                   profileExists: { id in profiles.contains { $0.id == id } },
+                                   profileName: { id in profiles.first { $0.id == id }?.name ?? id })
+            }, role: role, profiles: profiles, advertisedModels: advertisedModels, isDirty: { await git.isDirty() },
+               baseCommit: base)
+            sheet.onStart = { [weak self] request in self?.launchWorkflow(request) }
+            sheet.present(in: window)
+        }
+    }
+
+    private func launchWorkflow(_ request: LaunchRequest) {
+        guard let runner = workflowRunner else { return }
+        Task { @MainActor [weak self] in
+            do {
+                let id = try await runner.launch(request)
+                self?.focusWorkflowRun(id)
+            } catch {
+                self?.presentWorkflowAlert(NSAlert(error: error))
+            }
+        }
     }
 
     func focusWorkflowRun(_ id: UUID) {

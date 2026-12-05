@@ -155,6 +155,16 @@ final class RunnerCoreTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.status, .failed("a: No agent resolved for role coder"))
     }
 
+    func testStepAgentOverridesRoleAgent() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        var r = request(recipe(step("a"), step("b")))
+        r.agents["step:b"] = ResolvedAgent(profileID: "codex", model: "gpt", warning: nil)
+        _ = try await runner.launch(r)
+        await settle(); host.complete(host.starts[0].id, "A"); await settle()
+        XCTAssertEqual(host.starts.map(\.agent), [ResolvedAgent(profileID: "p", model: nil, warning: nil),
+                                                  ResolvedAgent(profileID: "codex", model: "gpt", warning: nil)])
+    }
+
     func testUnsupportedNodeFailsRun() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(.command(CommandNode(id: "c", run: "true")))))
