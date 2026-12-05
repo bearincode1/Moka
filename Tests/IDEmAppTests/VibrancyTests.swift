@@ -43,6 +43,22 @@ final class VibrancyTests: XCTestCase {
         }
     }
 
+    func testNestedNavigationListShowsBackdropBehindItsPanelFill() throws {
+        let (window, backdrop, rail) = window()
+        defer { window.close() }
+        backdrop.fill = { _ in .red }
+        rail.usesWindowBackdrop = true
+        let list = ThemedView(frame: rail.bounds)
+        rail.addSubview(list)
+
+        XCTAssertFalse(list.isOpaque)
+        let bitmap = try XCTUnwrap(backdrop.bitmapImageRepForCachingDisplay(in: backdrop.bounds))
+        backdrop.cacheDisplay(in: backdrop.bounds, to: bitmap)
+        let listPixel = try XCTUnwrap(bitmap.colorAt(x: 10, y: 10))
+        let backdropPixel = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 10))
+        XCTAssertEqual(listPixel, backdropPixel)
+    }
+
     func testNoneRestoresOpaqueWindow() throws {
         let (w, content, stripe) = window()
         defer { w.close() }

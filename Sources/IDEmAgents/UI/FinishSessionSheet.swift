@@ -7,6 +7,8 @@ import IDEmReview
 /// "Finish session" sheet: push and open a PR/MR, merge locally, or discard.
 @MainActor
 public final class FinishSessionSheet: NSObject {
+    private final class FormDocument: NSView { override var isFlipped: Bool { true } }
+
     private static var presented: [FinishSessionSheet] = []
     static var presentedSheets: [FinishSessionSheet] { presented }
     public var onFinished: ((FinishState) -> Void)?
@@ -22,6 +24,9 @@ public final class FinishSessionSheet: NSObject {
     private let mergeRadio = FlatToggleButton(title: "Merge locally", radio: true, target: nil, action: nil)
     private let discardRadio = FlatToggleButton(title: "Discard (delete worktree and branch)", radio: true, target: nil, action: nil)
     private let strategyPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
+    private let requestFields = NSStackView()
+    private let strategyFields = NSStackView()
+    private let sessionLabel = NSTextField(labelWithString: "")
     private let titleField = NSTextField()
     private let bodyView = NSTextView()
     private let commitField = NSTextField()
@@ -53,7 +58,7 @@ public final class FinishSessionSheet: NSObject {
                 defaultAction: String = "mr") {
         self.manager = manager; self.sessionID = sessionID; self.defaultAction = defaultAction
         finisher = Finisher(manager: manager, mainWorktree: mainWorktree, backend: backend)
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 540), styleMask: [.titled], backing: .buffered, defer: false)
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 580), styleMask: [.titled], backing: .buffered, defer: false)
         finishButton = FlatButton(title: "Finish", style: .primary, target: nil, action: nil)
         cancelButton = FlatButton(title: "Cancel", style: .secondary, target: nil, action: nil)
         super.init()
@@ -113,7 +118,10 @@ public final class FinishSessionSheet: NSObject {
     private func build() {
         let root = ThemedView(); root.fill = { $0.panel }
         panel.contentView = root
-        let heading = label("Finish Session", size: 15, weight: .semibold)
+        let heading = label("Finish Session", size: 21, weight: .semibold)
+        sessionLabel.font = .systemFont(ofSize: UI.Font.body)
+        sessionLabel.textColor = .secondaryLabelColor
+        sessionLabel.lineBreakMode = .byTruncatingTail
         for (r, a) in [(requestRadio, #selector(optionChanged)), (mergeRadio, #selector(optionChanged)), (discardRadio, #selector(optionChanged))] {
             r.target = self; r.action = a
         }
@@ -123,10 +131,12 @@ public final class FinishSessionSheet: NSObject {
         bodyView.isRichText = false; bodyView.font = .systemFont(ofSize: UI.Font.body); bodyView.textColor = .labelColor
         bodyView.isVerticallyResizable = true; bodyView.autoresizingMask = [.width]; bodyView.textContainerInset = NSSize(width: 4, height: 4)
         let bodyScroll = FlatScrollView(); bodyScroll.documentView = bodyView; bodyScroll.hasVerticalScroller = true
-        bodyScroll.borderType = .noBorder
+        bodyScroll.borderType = .bezelBorder
+        bodyScroll.autohidesScrollers = true
+        bodyView.setAccessibilityLabel("Request description")
         bodyView.drawsBackground = false
         bodyScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
-        commitLabel.font = .systemFont(ofSize: UI.Font.caption); commitLabel.textColor = .secondaryLabelColor
+        commitLabel.font = .systemFont(ofSize: UI.Font.body, weight: .semibold)
         filesLabel.font = .systemFont(ofSize: UI.Font.caption); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
         filesLabel.isSelectable = true
         note.font = .systemFont(ofSize: UI.Font.caption); note.textColor = .secondaryLabelColor
@@ -139,26 +149,80 @@ public final class FinishSessionSheet: NSObject {
         cancelButton.keyEquivalent = "\u{1b}"
 
         let buttons = NSStackView(views: [NSView(), cancelButton, finishButton]); buttons.orientation = .horizontal; buttons.spacing = 8
-        let strategyRow = NSStackView(views: [mergeRadio, strategyPopup]); strategyRow.orientation = .horizontal; strategyRow.spacing = 8
-        let stack = NSStackView(views: [heading, commitLabel, commitField, filesLabel, requestRadio, titleField, bodyScroll, note,
-                                        strategyRow, discardRadio, removeCheck, errorLabel, buttons])
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
-        stack.setCustomSpacing(14, after: commitField); stack.setCustomSpacing(14, after: note)
+        let titleLabel = label("Request title", size: UI.Font.body, weight: .semibold)
+        let descriptionLabel = label("Request description", size: UI.Font.body, weight: .semibold)
+        for view in [titleLabel, titleField, descriptionLabel, bodyScroll] as [NSView] {
+            requestFields.addArrangedSubview(view)
+        }
+        requestFields.orientation = .vertical
+        requestFields.alignment = .leading
+        requestFields.spacing = 6
+
+        strategyFields.orientation = .horizontal
+        strategyFields.spacing = 10
+        strategyFields.addArrangedSubview(label("Merge strategy", size: UI.Font.body, weight: .semibold))
+        strategyFields.addArrangedSubview(strategyPopup)
+
+        let choices = NSStackView(views: [requestRadio, mergeRadio, discardRadio])
+        choices.orientation = .vertical
+        choices.alignment = .leading
+        choices.spacing = 6
+        let actionBox = NSBox()
+        actionBox.title = "How to finish"
+        actionBox.contentViewMargins = NSSize(width: 12, height: 8)
+        if let content = actionBox.contentView {
+            choices.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(choices)
+            NSLayoutConstraint.activate([
+                choices.topAnchor.constraint(equalTo: content.topAnchor),
+                choices.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                choices.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                choices.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            ])
+        }
+
+        let stack = NSStackView(views: [actionBox, note, requestFields, strategyFields,
+                                        removeCheck, commitLabel, commitField, filesLabel, errorLabel])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(stack)
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let document = FormDocument()
+        scroll.documentView = document
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        let layout = NSStackView(views: [heading, sessionLabel, scroll, separator, buttons])
+        layout.orientation = .vertical
+        layout.alignment = .leading
+        layout.spacing = 12
+        layout.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(layout)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
-            bodyScroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            titleField.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            commitField.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            errorLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            note.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            filesLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            layout.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
+            layout.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 22),
+            layout.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -22),
+            layout.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -18),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 2),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            titleField.widthAnchor.constraint(equalTo: requestFields.widthAnchor),
+            bodyScroll.widthAnchor.constraint(equalTo: requestFields.widthAnchor),
         ])
+        for view in [sessionLabel, scroll, separator, buttons] {
+            view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
+        }
+        for view in [actionBox, requestFields, commitField, filesLabel, note, errorLabel] {
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
     }
 
     private func label(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSTextField {
@@ -168,6 +232,7 @@ public final class FinishSessionSheet: NSObject {
     private func refresh() {
         guard let rec = record else { return }
         let agent = manager.profile(rec.profileID)?.name ?? rec.profileID
+        sessionLabel.stringValue = rec.title
         titleField.stringValue = rec.title
         var last: String?
         for item in manager.transcript(sessionID).items.reversed() { if case .agent(_, let t) = item { last = t; break } }
@@ -225,6 +290,8 @@ public final class FinishSessionSheet: NSObject {
 
     private func applyOption(resetRemove: Bool) {
         let req = requestRadio.state == .on
+        requestFields.isHidden = !req
+        strategyFields.isHidden = mergeRadio.state != .on
         titleField.isEnabled = req; bodyView.isEditable = req
         strategyPopup.isEnabled = mergeRadio.state == .on
         if discardRadio.state == .on { removeCheck.state = .on }

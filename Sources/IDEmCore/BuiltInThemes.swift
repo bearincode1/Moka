@@ -9,6 +9,13 @@ public enum BuiltInThemes {
 
     public static func defaultID(dark: Bool) -> String { dark ? darkID : lightID }
 
+    private static let desktopStyle: ThemeStyle = {
+        var style = ThemeStyle()
+        style.material = "sidebar"
+        style.chromeOpacity = 0.6
+        return style
+    }()
+
     public static let phpstormDark = Theme(
         id: darkID, name: "IDEm Dark", isDark: true,
         chrome: ChromeTheme.dark.dictionary,
@@ -21,7 +28,7 @@ public enum BuiltInThemes {
             "keyword": "#CF8E6D", "type": "#BCBEC4", "function": "#56A8F5", "variable": "#C77DBB", "string": "#6AAB73",
             "number": "#2AACB8", "comment": "#7A7E85", "operator": "#BCBEC4", "tag": "#D5B778", "attribute": "#BABABA",
             "punctuation": "#BCBEC4", "constant": "#C77DBB", "annotation": "#B3AE60", "escape": "#CF8E6D",
-            "heading": "#56A8F5", "link": "#548AF7", "plain": "#BCBEC4"])
+            "heading": "#56A8F5", "link": "#548AF7", "plain": "#BCBEC4"], style: desktopStyle)
 
     public static let phpstormLight = Theme(
         id: lightID, name: "IDEm Light", isDark: false,
@@ -35,7 +42,7 @@ public enum BuiltInThemes {
             "keyword": "#0033B3", "type": "#080808", "function": "#00627A", "variable": "#871094", "string": "#067D17",
             "number": "#1750EB", "comment": "#8C8C8C", "operator": "#080808", "tag": "#0033B3", "attribute": "#174AD4",
             "punctuation": "#080808", "constant": "#871094", "annotation": "#9E880D", "escape": "#0037A6",
-            "heading": "#0033B3", "link": "#2A5DB0", "plain": "#080808"])
+            "heading": "#0033B3", "link": "#2A5DB0", "plain": "#080808"], style: desktopStyle)
 
     public static let islandsDark = withIslands(phpstormDark, id: "islands-dark", name: "IDEm Islands Dark")
     public static let islandsLight = withIslands(phpstormLight, id: "islands-light", name: "IDEm Islands Light")
