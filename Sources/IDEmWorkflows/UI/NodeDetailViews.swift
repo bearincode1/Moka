@@ -704,7 +704,7 @@ import IDEmCore
         let finished = execution?.state == .done && execution?.exitCode != nil
         exitLabel.stringValue = finished ? "exit \(execution?.exitCode ?? 0)" : ""
         exitLabel.textColor = execution?.exitCode == 0 ? RV.green : RV.red
-        timedOutTag.isHidden = !(finished && output?.hasPrefix("(timed out after ") == true)
+        timedOutTag.isHidden = !(finished && execution?.timedOut == true)
         let message: String?
         switch execution?.state {
         case .running?: message = "The command is running…"
@@ -772,8 +772,8 @@ import IDEmCore
     private let stateLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
     private let overview = ReviewOverviewView(frame: .zero)
     private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
-    private let messageLabel = WrapLabel("The coder changed no files, so there is nothing to review. Ask the coder to "
-                                         + "make the change, then review again, or skip.",
+    private let messageLabel = WrapLabel("There are no reviewable changes yet. Ask the coder to make the change, then "
+                                         + "review again, or skip.",
                                          font: RV.sans(UI.Font.base), color: RV.text)
     private let askButton = FlatButton(title: "Ask the coder", style: .secondary, size: .small, target: nil, action: nil)
     private let againButton = FlatButton(title: "Review Again", style: .secondary, size: .small, target: nil, action: nil)
@@ -809,7 +809,7 @@ import IDEmCore
             stateLabel.stringValue = "waiting for the other branches to finish"
             stateLabel.textColor = RV.secondary
         } else if nothing {
-            stateLabel.stringValue = "the coder changed no files"
+            stateLabel.stringValue = "no reviewable changes"
             stateLabel.textColor = RV.orange
         } else {
             switch execution?.state {
@@ -839,6 +839,11 @@ import IDEmCore
     var skipEnabled: Bool { skipButton.isEnabled }
     /// Whether the stored review's brief is shown.
     var showsReview: Bool { !overview.isHidden }
+    /// The titles of the buttons in the brief (the finding cards' included).
+    var briefButtonTitles: [String] {
+        func buttons(_ v: NSView) -> [FlatButton] { ((v as? FlatButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons) }
+        return buttons(overview).map(\.title)
+    }
     func tapAskCoder() { askTapped() }
     func tapReviewAgain() { againTapped() }
     func tapSkip() { skipTapped() }
@@ -874,6 +879,7 @@ import IDEmCore
 
     private func build() {
         overview.showsActions = false
+        overview.showsFindingActions = false // no one records the decisions on a workflow's review
         overview.onSelectFinding = { [weak self] f in
             guard let worktree = self?.run?.worktree else { return }
             self?.onOpenFile?((worktree as NSString).appendingPathComponent(f.file), max(1, f.line))

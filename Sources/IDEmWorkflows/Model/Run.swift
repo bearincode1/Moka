@@ -68,7 +68,9 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     public var hasOutput = false
     public var error: String?
     public var reviewKey: String?
+    /// Command executions: the exit code, and whether the command was killed at its timeout.
     public var exitCode: Int32?
+    public var timedOut = false
     /// Repeat executions: the current pass and the passes the user added after the cap.
     public var pass: Int?
     public var extraPasses = 0
@@ -87,15 +89,42 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     public init(key: String, nodeID: String, state: NodeState = .pending, needs: NeedsUserReason? = nil,
                 sessionID: UUID? = nil, launchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
                 verdict: Verdict? = nil, hasOutput: Bool = false, error: String? = nil, reviewKey: String? = nil,
-                exitCode: Int32? = nil, pass: Int? = nil, extraPasses: Int = 0,
+                exitCode: Int32? = nil, timedOut: Bool = false, pass: Int? = nil, extraPasses: Int = 0,
                 questions: [WorkflowQuestion]? = nil, answered: Bool = false, answersSent: Bool = false,
                 continuedByUser: Bool = false, asked: Bool = false, pendingFeedback: String? = nil) {
         self.key = key; self.nodeID = nodeID; self.state = state; self.needs = needs; self.sessionID = sessionID
         self.launchedAt = launchedAt; self.startedAt = startedAt; self.endedAt = endedAt; self.verdict = verdict
         self.hasOutput = hasOutput; self.error = error; self.reviewKey = reviewKey; self.exitCode = exitCode
-        self.pass = pass; self.extraPasses = extraPasses; self.questions = questions
+        self.timedOut = timedOut; self.pass = pass; self.extraPasses = extraPasses; self.questions = questions
         self.answered = answered; self.answersSent = answersSent
         self.continuedByUser = continuedByUser; self.asked = asked; self.pendingFeedback = pendingFeedback
+    }
+
+    /// Fields with a default may be missing (a run saved before they existed).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        nodeID = try c.decode(String.self, forKey: .nodeID)
+        state = try c.decodeIfPresent(NodeState.self, forKey: .state) ?? .pending
+        needs = try c.decodeIfPresent(NeedsUserReason.self, forKey: .needs)
+        sessionID = try c.decodeIfPresent(UUID.self, forKey: .sessionID)
+        launchedAt = try c.decodeIfPresent(Date.self, forKey: .launchedAt)
+        startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
+        endedAt = try c.decodeIfPresent(Date.self, forKey: .endedAt)
+        verdict = try c.decodeIfPresent(Verdict.self, forKey: .verdict)
+        hasOutput = try c.decodeIfPresent(Bool.self, forKey: .hasOutput) ?? false
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        reviewKey = try c.decodeIfPresent(String.self, forKey: .reviewKey)
+        exitCode = try c.decodeIfPresent(Int32.self, forKey: .exitCode)
+        timedOut = try c.decodeIfPresent(Bool.self, forKey: .timedOut) ?? false
+        pass = try c.decodeIfPresent(Int.self, forKey: .pass)
+        extraPasses = try c.decodeIfPresent(Int.self, forKey: .extraPasses) ?? 0
+        questions = try c.decodeIfPresent([WorkflowQuestion].self, forKey: .questions)
+        answered = try c.decodeIfPresent(Bool.self, forKey: .answered) ?? false
+        answersSent = try c.decodeIfPresent(Bool.self, forKey: .answersSent) ?? false
+        continuedByUser = try c.decodeIfPresent(Bool.self, forKey: .continuedByUser) ?? false
+        asked = try c.decodeIfPresent(Bool.self, forKey: .asked) ?? false
+        pendingFeedback = try c.decodeIfPresent(String.self, forKey: .pendingFeedback)
     }
 }
 

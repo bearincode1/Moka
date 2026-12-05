@@ -70,7 +70,20 @@ final class CommandReviewTests: XCTestCase {
         XCTAssertEqual(store.output(run: id, key: "slow"), "(timed out after 30 s)\ncompiling…")
         XCTAssertEqual(runner.run(id)?.executions["slow"]?.verdict, .failed)
         XCTAssertEqual(runner.run(id)?.executions["slow"]?.exitCode, -1)
+        XCTAssertEqual(runner.run(id)?.executions["slow"]?.timedOut, true)
         XCTAssertEqual(runner.run(id)?.executions["slow"]?.state, .done)
+    }
+
+    func testExecutionSavedBeforeTimedOutDecodesAsNotTimedOut() throws {
+        let json = #"{"key":"c","nodeID":"c","state":"done","exitCode":1,"hasOutput":true,"extraPasses":0,"#
+            + #""answered":false,"answersSent":false,"continuedByUser":false,"asked":false}"#
+        let e = try JSONDecoder().decode(NodeExecution.self, from: Data(json.utf8))
+        XCTAssertFalse(e.timedOut)
+        XCTAssertEqual(e.exitCode, 1)
+        var timedOut = e
+        timedOut.timedOut = true
+        let again = try JSONDecoder().decode(NodeExecution.self, from: try JSONEncoder().encode(timedOut))
+        XCTAssertEqual(again, timedOut)
     }
 
     func testCommandCancelledByStopLeavesNoLateWrite() async throws {
@@ -323,8 +336,8 @@ final class CommandReviewTests: XCTestCase {
         view.select(node: "rev")
         let detail = try XCTUnwrap(view.detailView as? ReviewDetailView)
         XCTAssertTrue(detail.nothingToReviewShown)
-        XCTAssertEqual(detail.messageText, "The coder changed no files, so there is nothing to review. Ask the coder to "
-                       + "make the change, then review again, or skip.")
+        XCTAssertEqual(detail.messageText, "There are no reviewable changes yet. Ask the coder to make the change, then "
+                       + "review again, or skip.")
         XCTAssertTrue(detail.askCoderEnabled)
         XCTAssertTrue(detail.reviewAgainEnabled)
         XCTAssertTrue(detail.skipEnabled)
@@ -351,6 +364,22 @@ final class CommandReviewTests: XCTestCase {
         XCTAssertEqual(runner.run(other)?.executions["rev"]?.state, .done)
         XCTAssertFalse(otherDetail.skipEnabled)
         XCTAssertFalse(otherDetail.nothingToReviewShown)
+    }
+
+    func testReviewDetailBriefHasNoFindingDecisions() async throws {
+        let (runner, _, _, reviewer, _, _) = makeRunner()
+        reviewer.results = [.success([finding("a.swift", 12, .high, "Null deref")])]
+        let id = try await runner.launch(request(recipe(review())))
+        await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.select(node: "rev")
+        let detail = try XCTUnwrap(view.detailView as? ReviewDetailView)
+        XCTAssertTrue(detail.showsReview)
+        XCTAssertFalse(detail.nothingToReviewShown)
+        let titles = detail.briefButtonTitles
+        for decision in ["Accept", "Restore", "Edit…", "Dismiss"] {
+            XCTAssertFalse(titles.contains(decision), "\(decision) in \(titles)")
+        }
     }
 
     func testCommandDetailShowsTheCommandAndItsResult() async throws {

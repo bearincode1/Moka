@@ -211,6 +211,32 @@ final class PanelTests: XCTestCase {
         XCTAssertGreaterThan(discussion.frame.height, 100, "the Discussion tab collapsed")
     }
 
+    func testFindingDecisionsShowByDefaultAndCanBeHidden() {
+        let blocker = ReviewFinding(id: "a", file: "a.php", line: 1, title: "T", comment: "c", rationale: "",
+                                    nextAction: "", severity: .high, category: .correctness, anchored: true)
+        let review = StoredReview(
+            key: "k", provider: "local", number: 0, headSHA: "h", baseSHA: "b", summary: ReviewSummary(), risk: 1,
+            riskRationale: "", findings: [blocker], coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
+            stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
+            run: ReviewRunMetadata(runID: "r", profileID: "p", profileName: "P", startedAt: Date(), completedAt: Date(),
+                                   batchCount: 1, contextMode: "x", inputCharacters: 1),
+            ciStatus: nil)
+        func titles(_ overview: ReviewOverviewView) -> [String] {
+            func buttons(_ v: NSView) -> [FlatButton] { ((v as? FlatButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons) }
+            return overview.findingCards.flatMap(buttons).map(\.title)
+        }
+        let overview = ReviewOverviewView(frame: .zero)
+        overview.update(review: review, scorecard: nil, stale: false, busy: false, postable: 0)
+        XCTAssertEqual(overview.findingCards.count, 1)
+        XCTAssertTrue(titles(overview).contains("Accept"), "\(titles(overview))")
+        XCTAssertTrue(titles(overview).contains("Dismiss"))
+
+        overview.showsFindingActions = false
+        XCTAssertEqual(overview.findingCards.count, 1)
+        XCTAssertFalse(titles(overview).contains("Accept"))
+        XCTAssertFalse(titles(overview).contains("Dismiss"))
+    }
+
     func testCardHeightGrowsWithText() {
         let short = ReviewFinding(id: "a", file: "a.php", line: 1, title: "T", comment: "Short", rationale: "",
                                   nextAction: "", severity: .low, category: .correctness, anchored: true)

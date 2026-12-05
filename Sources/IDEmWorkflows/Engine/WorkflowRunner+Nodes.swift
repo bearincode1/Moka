@@ -508,6 +508,7 @@ extension WorkflowRunner {
         launches[ref] = nil
         update(id, event: ("└ \(node.id) \(verdict.rawValue) · \(outcome)", verdict == .passed ? "ok" : "warn")) { r in
             r.executions[key]?.exitCode = result.exitCode
+            r.executions[key]?.timedOut = result.timedOut
             Self.finish(&r, key: key, nodeID: node.id, verdict: verdict, hasOutput: hasOutput, at: now())
         }
     }
@@ -516,10 +517,11 @@ extension WorkflowRunner {
     /// run's folder left out, under review key `workflow|<run id>|<execution key>`. Records the findings as the output
     /// (`reviewOutput`) and the verdict: `approved` when none is blocking (`isBlocking`), else `changesRequested`.
     ///
-    /// Nothing to review (the coder changed no files): the run waits for the user, who skips the review (`skip`) or
-    /// asks the coder and reviews again (`reviewAgain`). The marker survives interruption and stop, so a re-walk waits
-    /// again without reviewing. A stop or a cancelled parallel branch ignores the review's late result. Replay: a review
-    /// interrupted (or cancelled) before it ended runs again from scratch.
+    /// Nothing to review (no reviewable changes against the base: none yet, or only in the run's folder or in files the
+    /// engine skips): the run waits for the user, who skips the review (`skip`) or asks the coder and reviews again
+    /// (`reviewAgain`). The marker survives interruption and stop, so a re-walk waits again without reviewing. A stop or
+    /// a cancelled parallel branch ignores the review's late result. Replay: a review interrupted (or cancelled) before
+    /// it ended runs again from scratch.
     func executeReview(_ node: ReviewNode, key: String, run id: UUID) async throws {
         let ref = ExecutionRef(run: id, key: key)
         let token = UUID()
@@ -616,6 +618,7 @@ extension WorkflowRunner {
         e.hasOutput = false
         e.error = nil
         e.exitCode = nil
+        e.timedOut = false
         e.reviewKey = nil
         r.executions[key] = e
     }
