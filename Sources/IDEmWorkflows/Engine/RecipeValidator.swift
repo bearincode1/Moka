@@ -1,0 +1,288 @@
+import Foundation
+
+public struct ValidationIssue: Equatable, Sendable {
+    public enum Severity: Sendable { case error, warning }
+    public var nodeID: String?
+    public var message: String
+    public var severity: Severity
+
+    public init(nodeID: String?, message: String, severity: Severity = .error) {
+        self.nodeID = nodeID
+        self.message = message
+        self.severity = severity
+    }
+}
+
+public enum RecipeValidator {
+    public static let maxRunnableNodes = 50
+    public static let maxDepth = 8
+    public static let reservedIDs: Set<String> = ["previous", "artifacts", "run", "loop", "steps"]
+    public static let runKeys: Set<String> = ["dir", "slug", "branch", "baseCommit"]
+    public static let loopKeys: Set<String> = ["iteration", "max"]
+
+    public static func validate(_ r: WorkflowRecipe, role: (String) -> WorkflowRole?) -> [ValidationIssue] {
+        let tree = Tree(r)
+        var issues: [ValidationIssue] = []
+        func error(_ id: String?, _ message: String) {
+            issues.append(ValidationIssue(nodeID: id, message: message, severity: .error))
+        }
+
+        if r.version != 1 { error(nil, "Unsupported recipe version \(r.version) (expected 1).") }
+        let runnable = tree.entries.filter { $0.node.isRunnable }.count
+        if runnable > maxRunnableNodes {
+            error(nil, "The recipe has \(runnable) step/command/review nodes; the limit is \(maxRunnableNodes).")
+        }
+
+        // Artifact names must be unique across the recipe.
+        var artifactOwner: [String: Int] = [:]
+        for e in tree.entries {
+            guard case .step(let s) = e.node else { continue }
+            for key in s.artifacts.keys.sorted() {
+                if artifactOwner[key] != nil {
+                    error(s.id, "Artifact \"\(key)\" declared by step \"\(s.id)\" is already declared by another node.")
+                } else {
+                    artifactOwner[key] = e.index
+                }
+            }
+        }
+
+        var seen: Set<String> = []
+        for e in tree.entries {
+            let node = e.node
+            let id = node.id
+            if !seen.insert(id).inserted { error(id, "Duplicate node id \"\(id)\".") }
+            if id.range(of: "^[a-z0-9-]+$", options: .regularExpression) == nil {
+                error(id, "Node id \"\(id)\" is invalid; use lowercase letters, digits and hyphens.")
+            } else if reservedIDs.contains(id) {
+                error(id, "Node id \"\(id)\" is reserved.")
+            }
+            if e.depth == maxDepth + 1 {
+                error(id, "Node \"\(id)\" is nested deeper than \(maxDepth) levels.")
+            }
+
+            switch node {
+            case .step(let s):
+                let resolved = role(s.role)
+                if resolved == nil { error(id, "Step \"\(id)\" uses unknown role \"\(s.role)\".") }
+                if let resolved, tree.insideParallel(e.index), resolved.access == .write {
+                    error(id, "Step \"\(id)\" uses write role \"\(s.role)\" inside a parallel; only read-only steps may run in parallel.")
+                }
+                if let resolved, resolved.access == .readOnly, s.artifacts.count > 1 {
+                    error(id, "Read-only step \"\(id)\" declares \(s.artifacts.count) artifacts; at most one is allowed.")
+                }
+                checkText(s.prompt, allowed: .all, at: e, tree, artifactOwner, r, error)
+                for key in s.artifacts.keys.sorted() {
+                    checkText(s.artifacts[key] ?? "", allowed: .pathOnly, at: e, tree, artifactOwner, r, error)
+                }
+            case .command(let c):
+                if tree.insideParallel(e.index) {
+                    error(id, "Command \"\(id)\" cannot run inside a parallel.")
+                }
+                checkText(c.run, allowed: .all, at: e, tree, artifactOwner, r, error)
+            case .review(let rv):
+                if role(rv.role) == nil { error(id, "Review \"\(id)\" uses unknown role \"\(rv.role)\".") }
+            case .loop(let l):
+                if !(1...50).contains(l.maxIterations) {
+                    error(id, "Repeat \"\(id)\" has maxIterations \(l.maxIterations); it must be between 1 and 50.")
+                }
+                let of: String?
+                switch l.stopCondition {
+                case .verdict(_, let o)?, .containsText(_, let o)?: of = o
+                default: of = nil
+                }
+                if let of {
+                    let inBody = tree.firstIndex[of].map { $0 > e.index && $0 < e.subtreeEnd } ?? false
+                    if !inBody { error(id, "Repeat \"\(id)\" stop condition names \"\(of)\", which is not a node in its body.") }
+                }
+            case .approval(let a):
+                checkApproval(a, at: e, tree, error)
+            case .sequence, .parallel:
+                break
+            }
+        }
+        return issues
+    }
+
+    public static func visibleReferences(in r: WorkflowRecipe, at nodeID: String,
+                                         role: (String) -> WorkflowRole?) -> [TemplateRef] {
+        let tree = Tree(r)
+        guard let at = tree.firstIndex[nodeID] else { return [] }
+        var refs: [TemplateRef] = r.inputs.keys.sorted().map { .input($0) }
+        if tree.previousOutputIsMeaningful(at) { refs.append(.previousOutput) }
+        for e in tree.entries where tree.isVisible(e.index, from: at) {
+            switch e.node {
+            case .step(let s):
+                refs.append(.output(s.id)); refs.append(.verdict(s.id))
+                refs.append(contentsOf: s.artifacts.keys.sorted().map { .artifact($0) })
+            case .command(let c): refs.append(.output(c.id)); refs.append(.verdict(c.id))
+            case .review(let v): refs.append(.output(v.id)); refs.append(.verdict(v.id))
+            default: break
+            }
+        }
+        refs.append(contentsOf: runKeys.sorted().map { .run($0) })
+        if tree.insideLoop(at) { refs.append(contentsOf: loopKeys.sorted().map { .loop($0) }) }
+        return refs
+    }
+
+    // MARK: - Checks
+
+    private enum Allowed { case all, pathOnly }
+
+    private static func checkText(_ text: String, allowed: Allowed, at e: Tree.Entry, _ tree: Tree,
+                                  _ artifactOwner: [String: Int], _ r: WorkflowRecipe,
+                                  _ error: (String?, String) -> Void) {
+        let id = e.node.id
+        for ref in TemplateRenderer.references(in: text) {
+            if allowed == .pathOnly {
+                switch ref {
+                case .run, .input: break
+                default:
+                    error(id, "Artifact path of \"\(id)\" may only use run and input references.")
+                    continue
+                }
+            }
+            switch ref {
+            case .input(let name):
+                if r.inputs[name] == nil { error(id, "\"\(id)\" references undeclared input \"\(name)\".") }
+            case .previousOutput:
+                if !tree.previousOutputIsMeaningful(e.index) {
+                    error(id, "\"\(id)\" uses {{previous.output}}, but there is no previous node to read from.")
+                }
+            case .output(let target), .verdict(let target):
+                guard let t = tree.firstIndex[target] else {
+                    error(id, "\"\(id)\" references unknown node \"\(target)\".")
+                    continue
+                }
+                if !tree.entries[t].node.isRunnable {
+                    error(id, "\"\(id)\" references \"\(target)\", which produces no output or verdict.")
+                } else if !tree.isVisible(t, from: e.index) {
+                    error(id, "\"\(id)\" references \"\(target)\", which does not run before it.")
+                }
+            case .artifact(let key):
+                guard let owner = artifactOwner[key] else {
+                    error(id, "\"\(id)\" references undeclared artifact \"\(key)\".")
+                    continue
+                }
+                if !tree.isVisible(owner, from: e.index) {
+                    error(id, "\"\(id)\" references artifact \"\(key)\", which is not declared by a node that runs before it.")
+                }
+            case .run(let key):
+                if !runKeys.contains(key) { error(id, "\"\(id)\" references unknown run value \"\(key)\".") }
+            case .loop(let key):
+                if !loopKeys.contains(key) {
+                    error(id, "\"\(id)\" references unknown loop value \"\(key)\".")
+                } else if !tree.insideLoop(e.index) {
+                    error(id, "\"\(id)\" uses loop.\(key) outside a repeat.")
+                }
+            }
+        }
+    }
+
+    private static func checkApproval(_ a: ApprovalNode, at e: Tree.Entry, _ tree: Tree,
+                                      _ error: (String?, String) -> Void) {
+        var declared: Set<String> = []
+        for other in tree.entries where tree.isStrictlyEarlier(other.index, than: e.index) {
+            if case .step(let s) = other.node { declared.formUnion(s.artifacts.keys) }
+        }
+        for name in a.artifacts where !declared.contains(name) {
+            error(a.id, "Approval \"\(a.id)\" lists artifact \"\(name)\", which is not declared by an earlier step.")
+        }
+        guard let t = tree.firstIndex[a.reviseStep], case .step(let s) = tree.entries[t].node else {
+            error(a.id, "Approval \"\(a.id)\" reviseStep \"\(a.reviseStep)\" is not a step.")
+            return
+        }
+        if !tree.isStrictlyEarlier(t, than: e.index) {
+            error(a.id, "Approval \"\(a.id)\" reviseStep \"\(a.reviseStep)\" does not run before the approval.")
+        } else if Set(s.artifacts.keys).isDisjoint(with: a.artifacts) {
+            error(a.id, "Approval \"\(a.id)\" reviseStep \"\(a.reviseStep)\" declares none of the approved artifacts.")
+        }
+    }
+
+    // MARK: - Tree
+
+    /// Pre-order flattening of the recipe with the structural queries the checks need.
+    private struct Tree {
+        struct Entry {
+            var index: Int
+            var node: WorkflowNode
+            var parent: Int?        // flat index of the parent, nil at the root
+            var position: Int       // index among its siblings
+            var depth: Int          // root children are 1
+            var subtreeEnd: Int     // exclusive flat end of this node's subtree
+        }
+
+        var entries: [Entry] = []
+        var firstIndex: [String: Int] = [:]
+
+        init(_ r: WorkflowRecipe) {
+            func walk(_ nodes: [WorkflowNode], parent: Int?, depth: Int) {
+                for (pos, n) in nodes.enumerated() {
+                    let i = entries.count
+                    entries.append(Entry(index: i, node: n, parent: parent, position: pos, depth: depth, subtreeEnd: i + 1))
+                    if firstIndex[n.id] == nil { firstIndex[n.id] = i }
+                    walk(n.children, parent: i, depth: depth + 1)
+                    entries[i].subtreeEnd = entries.count
+                }
+            }
+            walk(r.steps, parent: nil, depth: 1)
+        }
+
+        func ancestors(_ i: Int) -> [Int] {
+            var out: [Int] = []
+            var p = entries[i].parent
+            while let q = p { out.append(q); p = entries[q].parent }
+            return out.reversed()
+        }
+
+        func isAncestor(_ a: Int, of b: Int) -> Bool { a < b && b < entries[a].subtreeEnd }
+
+        func insideParallel(_ i: Int) -> Bool {
+            ancestors(i).contains { if case .parallel = entries[$0].node { return true } else { return false } }
+        }
+
+        func insideLoop(_ i: Int) -> Bool {
+            ancestors(i).contains { if case .loop = entries[$0].node { return true } else { return false } }
+        }
+
+        /// True when the two nodes sit in different branches of the same parallel.
+        func inDifferentBranches(_ a: Int, _ b: Int) -> Bool {
+            let ca = ancestors(a) + [a], cb = ancestors(b) + [b]
+            var k = 0
+            while k < ca.count, k < cb.count, ca[k] == cb[k] { k += 1 }
+            guard k > 0, k < ca.count, k < cb.count else { return false }
+            if case .parallel = entries[ca[k - 1]].node { return true }
+            return false
+        }
+
+        /// Whether `target` has run (or, inside a repeat body, ran in the previous pass) when `from` starts.
+        func isVisible(_ target: Int, from: Int) -> Bool {
+            if target == from || isAncestor(target, of: from) || inDifferentBranches(target, from) { return false }
+            if target < from { return true }
+            return ancestors(from).contains { a in
+                if case .loop = entries[a].node { return isAncestor(a, of: target) }
+                return false
+            }
+        }
+
+        /// Strictly earlier in run order; loop-body "later" nodes do not count.
+        func isStrictlyEarlier(_ target: Int, than from: Int) -> Bool {
+            target < from && !isAncestor(target, of: from) && !inDifferentBranches(target, from)
+        }
+
+        func previousOutputIsMeaningful(_ i: Int) -> Bool {
+            let e = entries[i]
+            if e.position == 0 { return false }
+            if let p = e.parent, case .parallel = entries[p].node { return false }
+            return true
+        }
+    }
+}
+
+private extension WorkflowNode {
+    var isRunnable: Bool {
+        switch self {
+        case .step, .command, .review: return true
+        default: return false
+        }
+    }
+}
