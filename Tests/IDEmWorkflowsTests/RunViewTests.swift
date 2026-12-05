@@ -298,6 +298,33 @@ final class RunViewTests: XCTestCase {
         XCTAssertEqual(removed.first?.1, true, "the run is deleted before its worktree")
     }
 
+    func testDeleteRunsOnceWhileItIsUnderWay() async throws {
+        let run = designRun()
+        for r in [run] { try store.save(r) }
+        let git = FakeGit()
+        git.holdSetWritable = true
+        let runner = makeRunner(store: store, host: FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws")), git: git)
+        let view = RunView(runner: runner, runID: run.id, git: git)
+        var confirmations = 0
+        var removed: [UUID] = []
+        view.confirmDelete = { confirmations += 1; $0(true) }
+        view.onDeleteWorktree = { removed.append($0) }
+
+        view.tapDelete()
+        for _ in 0..<50 where git.pendingSetWritable.isEmpty { await settle() }
+        XCTAssertEqual(git.pendingSetWritable.count, 1, "the deletion waits on making the worktree writable")
+        XCTAssertFalse(view.canDelete, "delete is disabled while the run is being deleted")
+        view.tapDelete()
+        await settle()
+        XCTAssertEqual(confirmations, 1, "a second tap asks nothing")
+
+        git.releaseSetWritable()
+        for _ in 0..<50 where removed.isEmpty { await settle() }
+        XCTAssertNil(runner.run(run.id))
+        XCTAssertEqual(removed, [anchor])
+        XCTAssertEqual(git.setWritableCalls.count, 1, "the run is deleted once")
+    }
+
     func testActivityShowsEventsInFlowsStyle() throws {
         var run = designRun()
         let t = Date(timeIntervalSince1970: 1_700_000_000)

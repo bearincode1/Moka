@@ -83,7 +83,7 @@ import IDEmCore
     var headerDetail: String { detailLabel.stringValue }
     var statusPill: String { pill.text }
     var headerButtonTitles: [String] { Control.allCases.filter { buttons[$0]?.isHidden == false }.map(\.rawValue) }
-    var canDelete: Bool { !deleteButton.isHidden }
+    var canDelete: Bool { !deleteButton.isHidden && deleteButton.isEnabled }
     var specStripHidden: Bool { specStrip.isHidden }
     var activityText: String { activity.plainText }
     private(set) var shownExecutionKey: String?
@@ -275,15 +275,23 @@ import IDEmCore
         }
     }
 
+    /// Deleting the run drops this view (the panel lets go of a deleted run's view), so everything the deletion needs
+    /// afterwards is captured strongly. The button stays disabled from the confirmation on, so the run is deleted once.
     @objc private func deleteTapped() {
-        guard let run = runner.run(runID) else { return }
+        guard !deleting, let anchor = runner.run(runID).map({ $0.anchorSession }) else { return }
         confirmDelete { [weak self, runner, runID] removeWorktree in
+            guard let self, !self.deleting else { return }
+            self.deleting = true
+            let onDeleteWorktree = self.onDeleteWorktree
             Task { @MainActor in
                 await runner.delete(runID)
-                if removeWorktree, let anchor = run.anchorSession { self?.onDeleteWorktree?(anchor) }
+                if removeWorktree, let anchor { onDeleteWorktree?(anchor) }
             }
         }
     }
+
+    /// Set from the delete confirmation on.
+    private var deleting = false { didSet { deleteButton.isEnabled = !deleting } }
 
     private func deleteAlert(_ done: @escaping (Bool) -> Void) {
         guard let run = runner.run(runID) else { return }

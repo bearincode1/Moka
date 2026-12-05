@@ -226,6 +226,41 @@ final class WorkflowsPanelTests: XCTestCase {
         XCTAssertTrue(panel.sidebar.isNodeExpanded(run: active.id, path: "code-loop"))
     }
 
+    func testDeletingARunRemovesItsWorktreeAfterItsViewIsGone() async throws {
+        let anchor = UUID()
+        var doomed = run("Doomed", minutesAgo: 1)
+        doomed.anchorSession = anchor
+        doomed.worktree = projectRoot.appendingPathComponent("wt").path
+        let store = WorkflowStore(directory: projectRoot.appendingPathComponent("store"))
+        try store.save(doomed)
+        let git = FakeGit()
+        git.holdSetWritable = true // the deletion waits here until released
+        let runner = makeRunner(store: store, host: FakeSessionHost(workspaceRoot: projectRoot.appendingPathComponent("ws")),
+                                git: git)
+        let panel = WorkflowsPanel(runner: runner, library: library(), git: git)
+        var removed: [UUID] = []
+        panel.onDeleteWorktree = { removed.append($0) }
+        panel.select(run: doomed.id)
+        weak var shown: RunView?
+        autoreleasepool {
+            shown = panel.runView
+            shown?.confirmDelete = { $0(true) }
+            shown?.tapDelete()
+        }
+        for _ in 0..<50 where git.pendingSetWritable.isEmpty { await settle() }
+        XCTAssertEqual(git.pendingSetWritable.count, 1)
+
+        // The run view goes away while the deletion is under way.
+        autoreleasepool { panel.select(recipe: "builtIn/investigate") }
+        XCTAssertNil(panel.runView)
+        XCTAssertNil(shown, "nothing else holds the run's view")
+
+        git.releaseSetWritable()
+        for _ in 0..<50 where removed.isEmpty { await settle() }
+        XCTAssertNil(runner.run(doomed.id))
+        XCTAssertEqual(removed, [anchor], "the worktree is removed even though the run's view is gone")
+    }
+
     func testStatusTextFormats() {
         let start = Date(timeIntervalSince1970: 1_000_000)
         let loop = WorkflowNode.loop(RepeatNode(id: "code-loop", steps: [step("implement")], maxIterations: 3))

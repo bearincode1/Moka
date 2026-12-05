@@ -110,11 +110,17 @@ final class FakeGit: WorkflowGit {
     var writable: [String: Bool] = [:]
     var setWritableCalls: [(path: String, writable: Bool)] = []
     var changes: [WorkflowChangedFile] = []
+    /// Holds each `setWritable` until `releaseSetWritable()`.
+    var holdSetWritable = false
+    var pendingSetWritable: [CheckedContinuation<Void, Never>] = []
+
+    func releaseSetWritable() { pendingSetWritable.removeFirst().resume() }
 
     func headCommit() async throws -> String { head }
     func isDirty() async -> Bool { dirty }
     func setWritable(_ path: String, _ writable: Bool) async throws {
         setWritableCalls.append((path, writable))
+        if holdSetWritable { await withCheckedContinuation { pendingSetWritable.append($0) } }
         self.writable[path] = writable
     }
     func changedFiles(base: String, worktree: String) async -> [WorkflowChangedFile] { changes }
