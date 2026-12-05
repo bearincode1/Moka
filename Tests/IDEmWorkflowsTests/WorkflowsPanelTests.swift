@@ -153,6 +153,66 @@ final class WorkflowsPanelTests: XCTestCase {
         XCTAssertEqual(panel.selectedRunID, cart.id)
     }
 
+    func testRunUpdatesKeepTheOutlineItemsAndScrollPosition() throws {
+        let runs = (0..<30).map { run("Run \($0)", minutesAgo: Double($0)) }
+        let runner = try runner(runs)
+        let panel = WorkflowsPanel(runner: runner, library: library(), git: FakeGit())
+        panel.frame = NSRect(x: 0, y: 0, width: 900, height: 400)
+        panel.layoutSubtreeIfNeeded()
+        let selected = runs[0]
+        panel.select(run: selected.id)
+        XCTAssertEqual(panel.sidebar.selectedRunRow, 0)
+        panel.sidebar.scrollRunsToBottom()
+        panel.layoutSubtreeIfNeeded()
+        let origin = panel.sidebar.runsScrollOrigin
+        XCTAssertGreaterThan(origin.y, 0, "the runs list is scrolled down")
+        let item = try XCTUnwrap(panel.sidebar.outlineItem(forRun: selected.id))
+
+        // A step of another run moves on: only that run changes.
+        runner.update(runs[20].id) { $0.executions["a"] = NodeExecution(key: "a", nodeID: "a", state: .done) }
+        panel.layoutSubtreeIfNeeded()
+        XCTAssertTrue(panel.sidebar.outlineItem(forRun: selected.id) === item)
+        XCTAssertEqual(panel.sidebar.runsScrollOrigin, origin, "the selected run is not scrolled back into view")
+        XCTAssertEqual(panel.sidebar.selectedRunRow, 0)
+        XCTAssertEqual(panel.sidebar.nodeRowTexts(runs[20].id), ["✓ a"])
+
+        // A run that needs the user moves to the top: the list is reloaded but stays where it was.
+        runner.update(runs[25].id) { $0.status = .needsUser(.approval) }
+        panel.layoutSubtreeIfNeeded()
+        XCTAssertEqual(panel.sidebar.listedRunIDs.first, runs[25].id)
+        XCTAssertTrue(panel.sidebar.outlineItem(forRun: selected.id) === item)
+        XCTAssertEqual(panel.sidebar.runsScrollOrigin, origin)
+        XCTAssertEqual(panel.sidebar.selectedRunRow, 2, "the selection follows its run (below the expanded waiting run)")
+        XCTAssertEqual(panel.selectedRunID, selected.id)
+    }
+
+    func testCollapsedNodeStaysCollapsedAfterAnUpdate() throws {
+        let active = run("Active", minutesAgo: 1)
+        let runner = try runner([active])
+        let loop = WorkflowNode.loop(RepeatNode(id: "code-loop", steps: [step("implement")], maxIterations: 3))
+        runner.update(active.id) { r in
+            r.recipe = recipe(step("plan"), loop)
+            r.status = .running
+            r.executions = ["plan": NodeExecution(key: "plan", nodeID: "plan", state: .running)]
+        }
+        let panel = WorkflowsPanel(runner: runner, library: library(), git: FakeGit())
+        XCTAssertTrue(panel.sidebar.isNodeExpanded(run: active.id, path: "code-loop"), "an active run starts expanded")
+
+        panel.sidebar.setNodeExpanded(run: active.id, path: "code-loop", false)
+        runner.update(active.id) { r in
+            r.executions["plan"]?.state = .done
+            r.executions["code-loop"] = NodeExecution(key: "code-loop", nodeID: "code-loop", state: .running, pass: 1)
+            r.executions["code-loop[1]/implement"] = NodeExecution(key: "code-loop[1]/implement", nodeID: "implement",
+                                                                  state: .running)
+        }
+        XCTAssertFalse(panel.sidebar.isNodeExpanded(run: active.id, path: "code-loop"), "the user's collapse is kept")
+        XCTAssertEqual(panel.sidebar.nodeRowTexts(active.id), ["✓ plan", "◐ code-loop  pass 1 of 3", "  ◐ implement"])
+
+        panel.sidebar.setNodeExpanded(run: active.id, path: "code-loop", true)
+        runner.update(active.id) { $0.executions["code-loop[1]/implement"]?.state = .done }
+        XCTAssertTrue(panel.sidebar.isNodeExpanded(run: active.id, path: "code-loop"))
+    }
+
     func testStatusTextFormats() {
         let start = Date(timeIntervalSince1970: 1_000_000)
         let loop = WorkflowNode.loop(RepeatNode(id: "code-loop", steps: [step("implement")], maxIterations: 3))

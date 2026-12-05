@@ -4,33 +4,47 @@ import IDEmCore
 
 // MARK: - Items
 
-/// A run in the Runs outline. Items are classes so the outline keeps their identity (expansion, selection).
+/// A run in the Runs outline. Items are classes the sidebar keeps from one update to the next, so the outline keeps
+/// their identity (expansion, selection) and only changed runs are reloaded.
 @MainActor final class RunItem {
-    let run: WorkflowRun
-    let children: [NodeItem]
+    private(set) var run: WorkflowRun
+    private(set) var children: [NodeItem] = []
 
     init(_ run: WorkflowRun) {
         self.run = run
-        children = NodeItem.items(run.recipe.steps, prefix: nil, run: run)
+        children = NodeItem.items(run.recipe.steps, parentPath: nil, prefix: nil, run: run, reusing: [:])
+    }
+
+    /// Takes the run's new state, keeping the node items by path; false when nothing changed.
+    func update(_ new: WorkflowRun) -> Bool {
+        guard new != run else { return false }
+        run = new
+        let existing = Dictionary(NodeItem.flatten(children).map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        children = NodeItem.items(new.recipe.steps, parentPath: nil, prefix: nil, run: new, reusing: existing)
+        return true
     }
 }
 
-/// A node of a run's recipe with the state of its execution; a repeat shows its latest pass.
+/// A node of a run's recipe with the state of its execution; a repeat shows its latest pass. Identified by its path
+/// (node ids from the root, without pass numbers), which stays the same from one pass to the next.
 @MainActor final class NodeItem {
     let runID: UUID
-    let node: WorkflowNode
-    let key: String
-    let state: NodeState
-    let detail: String
-    let children: [NodeItem]
+    let path: String
+    private(set) var node: WorkflowNode
+    /// The execution key shown: the path with the passes of the enclosing repeats.
+    private(set) var key = ""
+    private(set) var state = NodeState.pending
+    private(set) var detail = ""
+    private(set) var children: [NodeItem] = []
 
-    private init(runID: UUID, node: WorkflowNode, key: String, state: NodeState, detail: String, children: [NodeItem]) {
-        self.runID = runID; self.node = node; self.key = key; self.state = state; self.detail = detail
-        self.children = children
+    private init(runID: UUID, path: String, node: WorkflowNode) {
+        self.runID = runID; self.path = path; self.node = node
     }
 
-    static func items(_ nodes: [WorkflowNode], prefix: String?, run: WorkflowRun) -> [NodeItem] {
+    static func items(_ nodes: [WorkflowNode], parentPath: String?, prefix: String?, run: WorkflowRun,
+                      reusing existing: [String: NodeItem]) -> [NodeItem] {
         nodes.map { node in
+            let path = parentPath.map { "\($0)/\(node.id)" } ?? node.id
             let key = prefix.map { "\($0)/\(node.id)" } ?? node.id
             let execution = run.executions[key]
             var childPrefix = key
@@ -42,10 +56,17 @@ import IDEmCore
                 childPrefix = "\(key)[\(pass ?? 1)]"
                 if let pass { detail = WorkflowStyle.passText(pass, of: loop, execution: execution) }
             }
-            return NodeItem(runID: run.id, node: node, key: key, state: execution?.state ?? .pending, detail: detail,
-                            children: items(node.children, prefix: childPrefix, run: run))
+            let item = existing[path] ?? NodeItem(runID: run.id, path: path, node: node)
+            item.node = node
+            item.key = key
+            item.state = execution?.state ?? .pending
+            item.detail = detail
+            item.children = items(node.children, parentPath: path, prefix: childPrefix, run: run, reusing: existing)
+            return item
         }
     }
+
+    static func flatten(_ items: [NodeItem]) -> [NodeItem] { items.flatMap { [$0] + flatten($0.children) } }
 }
 
 /// "Project", "User" or "Built-in" and its recipes.
@@ -81,10 +102,15 @@ final class RecipeItem {
     private let emptyRuns = WrapLabel("No runs yet. Launch a recipe with ▶.", font: RV.sans(UI.Font.body), color: RV.secondary)
 
     private var allRuns: [WorkflowRun] = []
+    /// The runs shown, in order.
     private var runItems: [RunItem] = []
+    /// Every run's item, kept across updates (and searches) so the outline keeps their identity.
+    private var runItemsByID: [UUID: RunItem] = [:]
     private var groups: [RecipeGroupItem] = []
     /// Runs the user expanded or collapsed; the others are expanded while active.
     private var expanded: [UUID: Bool] = [:]
+    /// Nodes the user collapsed, as `<run id>/<node path>`; every other node is expanded.
+    private var collapsedNodes: Set<String> = []
     /// Set while the sidebar changes the outlines itself, so their notifications are not taken for the user's.
     private var updating = false
     /// The run the panel shows, selected again when its row comes back (after a reload or a search).
@@ -126,7 +152,7 @@ final class RecipeItem {
         recipesOutline.deselectAll(nil)
         if runID(of: selectedItem(runsOutline)) == id { return }
         guard let item = runItems.first(where: { $0.run.id == id }) else { runsOutline.deselectAll(nil); return }
-        selectRow(runsOutline.row(forItem: item), in: runsOutline)
+        selectRow(runsOutline.row(forItem: item), in: runsOutline, scroll: true)
     }
 
     func select(recipe id: String) {
@@ -135,7 +161,7 @@ final class RecipeItem {
         defer { updating = false }
         runsOutline.deselectAll(nil)
         guard let item = groups.lazy.flatMap(\.entries).first(where: { $0.entry.id == id }) else { return }
-        selectRow(recipesOutline.row(forItem: item), in: recipesOutline)
+        selectRow(recipesOutline.row(forItem: item), in: recipesOutline, scroll: true)
     }
 
     func clearSelection() {
@@ -157,6 +183,24 @@ final class RecipeItem {
     var listedRunIDs: [UUID] { runItems.map(\.run.id) }
     var runRowTexts: [String] { runItems.map { "\(WorkflowStyle.glyph(for: $0.run.status)) \($0.run.title)" } }
     var selectedRunRow: Int { runsOutline.selectedRow }
+    /// The outline's item on the run's row.
+    func outlineItem(forRun id: UUID) -> AnyObject? {
+        (0..<runsOutline.numberOfRows).lazy.compactMap { self.runsOutline.item(atRow: $0) as? RunItem }
+            .first { $0.run.id == id }
+    }
+    var runsScrollOrigin: NSPoint { runsOutline.enclosingScrollView?.contentView.bounds.origin ?? .zero }
+    func scrollRunsToBottom() { runsOutline.scrollRowToVisible(runsOutline.numberOfRows - 1) }
+    private func nodeItem(run id: UUID, path: String) -> NodeItem? {
+        runItemsByID[id].flatMap { NodeItem.flatten($0.children).first { $0.path == path } }
+    }
+    /// Collapses or expands a node as a click on its disclosure triangle would.
+    func setNodeExpanded(run id: UUID, path: String, _ value: Bool) {
+        guard let node = nodeItem(run: id, path: path) else { return }
+        if value { runsOutline.expandItem(node) } else { runsOutline.collapseItem(node) }
+    }
+    func isNodeExpanded(run id: UUID, path: String) -> Bool {
+        nodeItem(run: id, path: path).map { runsOutline.isItemExpanded($0) } ?? false
+    }
     /// The node rows of a run: indented `glyph title  detail`.
     func nodeRowTexts(_ id: UUID) -> [String] {
         func texts(_ items: [NodeItem], _ depth: Int) -> [String] {
@@ -208,30 +252,81 @@ final class RecipeItem {
         }
     }
 
+    /// Brings the outline up to date with `allRuns` and the search. Runs keep their items; when the runs shown and their
+    /// order are the same, only the runs that changed are reloaded. Otherwise the whole outline is, keeping its scroll
+    /// position. Either way expansion and selection are restored without scrolling.
     private func reloadRuns() {
         let query = searchField.stringValue.trimmingCharacters(in: .whitespaces)
         let shown = query.isEmpty ? allRuns : allRuns.filter {
             $0.title.localizedCaseInsensitiveContains(query) || $0.recipe.name.localizedCaseInsensitiveContains(query)
         }
         let selected = selectedItem(runsOutline)
-        let selectedKey = (selected as? NodeItem)?.key
-        runItems = Self.ordered(shown).map(RunItem.init)
+        let selectedPath = (selected as? NodeItem)?.path
+        let before = runItems.map(\.run.id)
+        var changed: [RunItem] = []
+        let items = Self.ordered(shown).map { run -> RunItem in
+            if let item = runItemsByID[run.id] {
+                if item.update(run) { changed.append(item) }
+                return item
+            }
+            return RunItem(run)
+        }
+        let ids = Set(allRuns.map(\.id))
+        runItemsByID = runItemsByID.filter { ids.contains($0.key) }
+        for item in items { runItemsByID[item.run.id] = item }
+        runItems = items
+
         updating = true
         defer { updating = false }
-        runsOutline.reloadData()
-        for item in runItems where expanded[item.run.id] ?? item.run.status.isActive {
-            runsOutline.expandItem(item, expandChildren: true)
+        if items.map(\.run.id) == before {
+            for item in changed {
+                runsOutline.reloadItem(item, reloadChildren: true)
+                restoreExpansion(of: item)
+            }
+        } else {
+            let clip = runsOutline.enclosingScrollView?.contentView
+            let origin = clip?.bounds.origin
+            runsOutline.reloadData()
+            for item in runItems { restoreExpansion(of: item) }
+            if let clip, let origin {
+                clip.scroll(to: origin)
+                runsOutline.enclosingScrollView?.reflectScrolledClipView(clip)
+            }
         }
-        if let selectedRun, let run = runItems.first(where: { $0.run.id == selectedRun }) {
-            let node = selectedKey.flatMap { key in Self.flatten(run.children).first { $0.key == key } }
-            let row = runsOutline.row(forItem: node.map { $0 as AnyObject } ?? run)
-            selectRow(row >= 0 ? row : runsOutline.row(forItem: run), in: runsOutline)
+        if let selectedRun, let run = runItemsByID[selectedRun], runsOutline.row(forItem: run) >= 0 {
+            let node = selectedPath.flatMap { path in NodeItem.flatten(run.children).first { $0.path == path } }
+            let nodeRow = node.map { runsOutline.row(forItem: $0) } ?? -1
+            let row = nodeRow >= 0 ? nodeRow : runsOutline.row(forItem: run)
+            if runsOutline.selectedRow != row { selectRow(row, in: runsOutline, scroll: false) }
+        } else if runsOutline.selectedRow >= 0 {
+            runsOutline.deselectAll(nil)   // a reload keeps the row index, which may now be another run's
         }
         emptyRuns.stringValue = allRuns.isEmpty ? "No runs yet. Launch a recipe with ▶." : "No matching runs."
         emptyRuns.isHidden = !runItems.isEmpty
     }
 
-    private static func flatten(_ items: [NodeItem]) -> [NodeItem] { items.flatMap { [$0] + flatten($0.children) } }
+    /// Expands the run as the user left it (active runs by default) and its nodes unless the user collapsed them.
+    private func restoreExpansion(of item: RunItem) {
+        guard expanded[item.run.id] ?? item.run.status.isActive else {
+            if runsOutline.isItemExpanded(item) { runsOutline.collapseItem(item) }
+            return
+        }
+        if !runsOutline.isItemExpanded(item) { runsOutline.expandItem(item) }
+        restoreExpansion(of: item.children)
+    }
+
+    private func restoreExpansion(of nodes: [NodeItem]) {
+        for node in nodes where !node.children.isEmpty {
+            if collapsedNodes.contains(nodeKey(node)) {
+                if runsOutline.isItemExpanded(node) { runsOutline.collapseItem(node) }
+            } else {
+                if !runsOutline.isItemExpanded(node) { runsOutline.expandItem(node) }
+                restoreExpansion(of: node.children)
+            }
+        }
+    }
+
+    private func nodeKey(_ node: NodeItem) -> String { "\(node.runID.uuidString)/\(node.path)" }
 
     private func runID(of item: Any?) -> UUID? {
         (item as? RunItem)?.run.id ?? (item as? NodeItem)?.runID
@@ -241,10 +336,11 @@ final class RecipeItem {
         outline.selectedRow >= 0 ? outline.item(atRow: outline.selectedRow) : nil
     }
 
-    private func selectRow(_ row: Int, in outline: NSOutlineView) {
+    /// Only an explicit selection scrolls; restoring one after an update leaves the list where the user put it.
+    private func selectRow(_ row: Int, in outline: NSOutlineView, scroll: Bool) {
         guard row >= 0 else { outline.deselectAll(nil); return }
         outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        outline.scrollRowToVisible(row)
+        if scroll { outline.scrollRowToVisible(row) }
     }
 
     // MARK: Actions
@@ -337,8 +433,20 @@ final class RecipeItem {
     func outlineViewItemDidCollapse(_ notification: Notification) { remember(notification, expanded: false) }
 
     private func remember(_ notification: Notification, expanded value: Bool) {
-        guard !updating, let run = notification.userInfo?["NSObject"] as? RunItem else { return }
-        expanded[run.run.id] = value
+        guard !updating else { return }
+        updating = true
+        defer { updating = false }
+        // An item the user expands shows its nodes as they were left (expanded unless collapsed).
+        switch notification.userInfo?["NSObject"] {
+        case let run as RunItem:
+            expanded[run.run.id] = value
+            if value { restoreExpansion(of: run.children) }
+        case let node as NodeItem:
+            if value { collapsedNodes.remove(nodeKey(node)) } else { collapsedNodes.insert(nodeKey(node)) }
+            if value { restoreExpansion(of: node.children) }
+        default:
+            break
+        }
     }
 
     private func reuse<T: NSTableCellView>(_ outline: NSOutlineView, _ make: () -> T) -> T {
