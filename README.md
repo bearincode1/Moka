@@ -52,9 +52,9 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
   Files dropped there load without a restart; a file named like a built-in replaces it. Deleting the theme in use
   switches that appearance back to IDEm Light / Dark.
 - **Islands layout:** tool windows and the editor as rounded, separated surfaces over a window backdrop (like JetBrains
-  Islands). Theme default / On / Off, with corner radius (0–16 pt) and gap (0–12 pt) sliders.
+  Islands). Theme default / On / Off, with corner radius (0–24 pt) and gap (0–12 pt) sliders.
 - **Transparency:** a background material (Sidebar, Under window, Header, Popover) lets the desktop show through the
-  chrome; *Chrome opacity* and *Editor opacity* run from 60% to 100%. The editor stays opaque unless you lower it, and
+  chrome; *Chrome opacity* and *Editor opacity* run from 50% to 100%. The editor stays opaque unless you lower it, and
   IDEm warns below 85%. Applies to project windows.
 
 ## Projects and worktrees

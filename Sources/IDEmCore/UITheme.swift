@@ -17,8 +17,22 @@ public enum UI {
         }
         /// Heading font: the theme's heading family at regular weight, else system semibold.
         public static func heading(_ size: CGFloat = 18) -> NSFont {
-            if let family = UITokens.current.headingFamily { return make(family: family, size: size, weight: .regular) }
-            return .systemFont(ofSize: size, weight: .semibold)
+            headingFont(family: UITokens.current.headingFamily, size: size)
+        }
+
+        static func headingFont(family: String?, size: CGFloat) -> NSFont {
+            guard let family else { return .systemFont(ofSize: size, weight: .semibold) }
+            let font = make(family: family, size: size, weight: .regular)
+            return family == "Fraunces" && font.familyName == family ? soft(font) : font
+        }
+
+        /// Fraunces' SOFT axis ('SOFT') at 100: the rounded, "wonky-soft" cut the Roast headings use.
+        private static func soft(_ font: NSFont) -> NSFont {
+            let tag = 0x534F4654   // 'SOFT'
+            let descriptor = font.fontDescriptor.addingAttributes([
+                NSFontDescriptor.AttributeName(kCTFontVariationAttribute as String): [tag: 100],
+            ])
+            return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
         }
 
         /// A font of `family` at `size` and `weight`; the system font (monospaced when asked) when the family is nil,

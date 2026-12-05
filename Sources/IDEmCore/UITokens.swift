@@ -9,6 +9,7 @@ public struct UITokens: Equatable, Sendable {
     public var radiusSmall: CGFloat
     public var radiusMedium: CGFloat
     public var radiusLarge: CGFloat
+    /// The theme's default island radius, before Settings overrides.
     public var radiusIsland: CGFloat
 
     public static func tokens(for theme: Theme) -> UITokens {

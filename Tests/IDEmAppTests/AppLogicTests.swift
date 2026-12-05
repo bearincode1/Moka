@@ -211,4 +211,14 @@ final class GeneratorTests: XCTestCase {
             XCTAssertEqual(UI.Font.make(family: family, size: 13, weight: .regular).familyName, family, family)
         }
     }
+
+    @MainActor func testRoastHeadingUsesFrauncesSoftAxis() throws {
+        BundledFonts.register()
+        let font = UI.Font.headingFont(family: "Fraunces", size: 18)
+        XCTAssertEqual(font.familyName, "Fraunces")
+        let variation = try XCTUnwrap(CTFontCopyVariation(font) as? [Int: Double])
+        XCTAssertEqual(variation[0x534F4654], 100)   // 'SOFT'
+        // The system fallback is unchanged.
+        XCTAssertEqual(UI.Font.headingFont(family: nil, size: 18), .systemFont(ofSize: 18, weight: .semibold))
+    }
 }
