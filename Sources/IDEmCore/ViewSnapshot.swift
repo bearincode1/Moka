@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 
 /// Renders a view to a PNG (2x) so a look can be reviewed without running the app.
 public enum ViewSnapshot {
@@ -15,18 +16,42 @@ public enum ViewSnapshot {
         return rep.representation(using: .png, properties: [:]) ?? Data()
     }
 
-    /// Saves `<IDEM_SNAPSHOT_DIR>/<name>.png`; does nothing when the variable is unset.
+    /// Saves `<IDEM_SNAPSHOT_DIR>/<name>.png`; does nothing when the variable is unset. Failures go to stderr.
     @MainActor public static func write(_ view: NSView, size: NSSize, dark: Bool, name: String) {
         guard let dir = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"], !dir.isEmpty else { return }
         let url = URL(fileURLWithPath: dir, isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        try? png(view, size: size, dark: dark).write(to: url.appendingPathComponent("\(name).png"))
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            let data = png(view, size: size, dark: dark)
+            guard !data.isEmpty else { warn("snapshot '\(name)' rendered no image"); return }
+            try data.write(to: url.appendingPathComponent("\(name).png"))
+        } catch {
+            warn("snapshot '\(name)' failed: \(error)")
+        }
+    }
+
+    static func warn(_ message: String) {
+        FileHandle.standardError.write(Data("ViewSnapshot: \(message)\n".utf8))
     }
 }
 
 /// Selects a Roast (or PhpStorm) theme in memory for a test body, then restores the previous selection and appearance.
-/// Never reads or writes any file.
+/// Initialises `NSApplication.shared`. Never writes any file; for Roast it only reads the repo's bundled fonts.
 public enum RoastTestTheme {
+    private static let fontsRegistered: Void = {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources/Fonts")
+        let fonts = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension.lowercased() == "ttf" }
+        // The result is ignored on purpose: a font already registered (by the app or an earlier call) reports an error,
+        // which is harmless. Missing fonts are caught by the family guard in `with`.
+        CTFontManagerRegisterFontURLs(fonts as CFArray, .process, true, nil)
+    }()
+
+    /// Registers every .ttf in the repo's Resources/Fonts for this process (once). The app registers them at launch,
+    /// so test processes need this to get the Roast families instead of the system font.
+    public static func registerRepoFonts() { _ = fontsRegistered }
+
     @MainActor public static func with(dark: Bool, roast: Bool, _ body: () throws -> Void) rethrows {
         let app = NSApplication.shared
         let savedAppearance = app.appearance
@@ -41,6 +66,13 @@ public enum RoastTestTheme {
         s.darkThemeID = roast ? BuiltInThemes.darkRoastID : BuiltInThemes.darkID
         ThemeRegistry.shared.apply(settings: s)
         app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        if roast {
+            registerRepoFonts()
+            let want = UITokens.current.uiFamily
+            if UI.Font.ui(12).familyName != want {
+                ViewSnapshot.warn("WARNING: Roast font family '\(want ?? "nil")' is not available; snapshots will use the system font")
+            }
+        }
         try body()
     }
 }

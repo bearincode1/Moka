@@ -1,6 +1,5 @@
 import XCTest
 import AppKit
-import CoreText
 @testable import IDEmCore
 
 final class UITokensTests: XCTestCase {
@@ -40,17 +39,7 @@ final class UITokensTests: XCTestCase {
         XCTAssertEqual(UI.Radius.large, UITokens.current.radiusLarge)
     }
 
-    /// The bundled fonts are registered by the app at launch; register them from the repo for this test process.
-    private func registerBundledFonts() {
-        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Resources/Fonts")
-        let fonts = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension.lowercased() == "ttf" }
-        CTFontManagerRegisterFontURLs(fonts as CFArray, .process, true, nil)
-    }
-
     @MainActor func testUIFontFollowsRoast() {
-        registerBundledFonts()
         RoastTestTheme.with(dark: true, roast: true) {
             let f = UI.Font.ui(14, .medium)
             XCTAssertEqual(f.familyName, "Instrument Sans"); XCTAssertEqual(f.pointSize, 14)
@@ -61,13 +50,18 @@ final class UITokensTests: XCTestCase {
     }
 
     @MainActor func testMonoUIFollowsRoast() {
-        registerBundledFonts()
         RoastTestTheme.with(dark: false, roast: true) {
             let f = UI.Font.monoUI(11)
             XCTAssertEqual(f.familyName, "IBM Plex Mono"); XCTAssertEqual(f.pointSize, 11)
         }
         RoastTestTheme.with(dark: false, roast: false) {
             XCTAssertEqual(UI.Font.monoUI(11, .semibold), NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold))
+        }
+    }
+
+    @MainActor func testRoastTestThemeRegistersRepoFonts() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            XCTAssertEqual(UI.Font.ui(12).familyName, "Instrument Sans")
         }
     }
 
