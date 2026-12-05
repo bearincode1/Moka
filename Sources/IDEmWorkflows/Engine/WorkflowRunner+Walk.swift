@@ -13,7 +13,7 @@ struct TurnWaiter {
 }
 
 /// A session turn that ended without a reply: the agent failed or the session is gone.
-private struct SessionFailure: Error {
+struct SessionFailure: Error {
     let message: String
 }
 
@@ -108,8 +108,10 @@ extension WorkflowRunner {
             try await executeRepeat(node, key: key, run: id)
         case .parallel(let node):
             try await executeParallel(node, key: key, run: id, loop: loop)
-        case .approval, .command, .review:
-            // Each calls `ensureWritable` before it runs: a review with false, a command or an approval with true.
+        case .approval(let node):
+            try await executeApproval(node, key: key, run: id)
+        case .command, .review:
+            // Each calls `ensureWritable` before it runs: a review with false, a command with true.
             throw RunnerError.unsupportedNode(node.typeName)
         }
     }
@@ -234,7 +236,7 @@ extension WorkflowRunner {
     /// Writes a read-only step's artifact into its unwritable worktree: makes only the run's folder writable, writes
     /// and makes the folder unwritable again, all in one turn of the run's permission changes, so a parallel branch
     /// never writes while another has just closed the folder. Returns the failure's message, if any.
-    private func writeArtifact(_ text: String, name: String, to url: URL, runDir: URL, run id: UUID) async -> String? {
+    func writeArtifact(_ text: String, name: String, to url: URL, runDir: URL, run id: UUID) async -> String? {
         await withPermissions(id) {
             let fm = FileManager.default
             do { try fm.createDirectory(at: runDir, withIntermediateDirectories: true) } catch {
@@ -271,13 +273,7 @@ extension WorkflowRunner {
             }
         }
         guard let sid = candidate else { return nil }
-        let usable: Bool
-        switch sessions.status(sid) {
-        case .starting?, .working?, .needsApproval?, .needsInput?: usable = true
-        case .idle?, .doneUnreviewed?, .done?: usable = !sessions.agentReplies(sid).isEmpty
-        case .failed?, nil: usable = false
-        }
-        guard usable else {
+        guard canAdopt(sid) else {
             sessions.close(sid)
             return nil
         }
@@ -290,6 +286,16 @@ extension WorkflowRunner {
             e.error = nil
         }
         return sid
+    }
+
+    /// Whether a turn that outlived its walker can be waited on: the session works or waits, or it ended the turn with
+    /// a reply.
+    func canAdopt(_ sid: UUID) -> Bool {
+        switch sessions.status(sid) {
+        case .starting?, .working?, .needsApproval?, .needsInput?: return true
+        case .idle?, .doneUnreviewed?, .done?: return !sessions.agentReplies(sid).isEmpty
+        case .failed?, nil: return false
+        }
     }
 
     /// Marks the execution failed and returns the error that fails the walk.
@@ -330,7 +336,7 @@ extension WorkflowRunner {
 
     /// Waits for the session's turn to end and returns its last agent reply. `begun`: see `TurnWaiter`. Cancelling
     /// the walker ends the wait with `CancellationError`.
-    private func awaitTurn(_ sid: UUID, ref: ExecutionRef, token: UUID, nodeID: String, begun: Bool) async throws -> String {
+    func awaitTurn(_ sid: UUID, ref: ExecutionRef, token: UUID, nodeID: String, begun: Bool) async throws -> String {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { c in
                 if Task.isCancelled { return c.resume(throwing: CancellationError()) }

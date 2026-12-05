@@ -1,10 +1,9 @@
 import AppKit
-import CryptoKit
 import IDEmCodeReview
 import IDEmCore
 
 /// A run: the header (recipe and title, status, base and branch, controls), the spec strip (artifacts and their
-/// approval marks), and two tabs: Steps (the outline with live state above the selected node's detail) and Activity
+/// approval marks; clicking one opens it), and two tabs: Steps (the outline with live state above the selected node's detail) and Activity
 /// (the event log). Follows the runner and updates in place, keeping the outline's selection, scroll and passes.
 @MainActor final class RunView: ThemedView {
     var onOpenSession: ((UUID) -> Void)?
@@ -39,6 +38,7 @@ import IDEmCore
     private let activity = RunActivityView(frame: .zero)
     private(set) var detailView: NSView?
     private(set) var specStripTexts: [String] = []
+    private var artifactPopover: NSPopover?
 
     private enum Control: String, CaseIterable {
         case pause = "Pause", resume = "Resume", stop = "Stop", retry = "Retry", finish = "Finish…"
@@ -95,6 +95,10 @@ import IDEmCore
 
     func tapDelete() { deleteTapped() }
 
+    /// The artifact last shown in a preview, for an artifact no approval gate lists.
+    private(set) var previewedArtifact: String?
+    func tapArtifact(_ name: String) { openArtifact(name) }
+
     // MARK: Refresh
 
     private func refresh() {
@@ -142,7 +146,7 @@ import IDEmCore
     // MARK: Spec strip
 
     private func refreshSpecStrip(_ run: WorkflowRun) {
-        let marks = Self.artifactMarks(run)
+        let marks = artifactMarks(run)
         let texts = marks.map { m in m.approved ? (m.changed ? "\(m.name) ✓ changed since approval" : "\(m.name) ✓") : m.name }
         guard texts != specStripTexts || specStrip.views.isEmpty else { return }
         specStripTexts = texts
@@ -154,53 +158,54 @@ import IDEmCore
                 let label = lineLabel()
                 label.attributedStringValue = text
                 label.toolTip = m.path
+                label.identifier = NSUserInterfaceItemIdentifier(m.name)
+                label.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(artifactClicked(_:))))
                 return label
             }
         specStrip.setViews(views, in: .leading)
         specStrip.isHidden = marks.isEmpty
     }
 
-    /// The recipe's declared artifacts in recipe order: approved when an approval's latest revision exists and the
-    /// file is still there, changed when the file's SHA-256 no longer matches that approval.
-    static func artifactMarks(_ run: WorkflowRun) -> [(name: String, path: String?, approved: Bool, changed: Bool)] {
-        let root = run.worktree.map { URL(fileURLWithPath: $0) }
-        return declaredArtifacts(run).map { name, path in
-            guard let approval = run.approvals.filter({ $0.artifact == name }).max(by: { $0.revision < $1.revision }),
-                  let root, let path, let data = FileManager.default.contents(atPath: root.appendingPathComponent(path).path)
-            else { return (name, path, false, false) }
-            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            return (name, path, true, hash != approval.sha256.lowercased())
+    /// The recipe's declared artifacts in recipe order: approved when an approval records it, changed when the runner
+    /// finds its file no longer matches the latest approval (or missing).
+    private func artifactMarks(_ run: WorkflowRun) -> [(name: String, path: String?, approved: Bool, changed: Bool)] {
+        WorkflowRunner.declaredArtifacts(run).map { a in
+            let approved = run.approvals.contains { $0.artifact == a.name }
+            return (a.name, a.path, approved, approved && runner.artifactChangedSinceApproval(run.id, artifact: a.name))
         }
     }
 
-    /// Each artifact a step declares, with its path: as the runner rendered it, else its template rendered with the
-    /// run's inputs and values (and, inside a repeat, the repeat's latest pass); nil when it cannot be rendered.
-    private static func declaredArtifacts(_ run: WorkflowRun) -> [(String, String?)] {
-        var seen: Set<String> = []
-        var result: [(String, String?)] = []
-        let inputs = run.recipe.inputs.compactMapValues(\.defaultValue).merging(run.inputs) { $1 }
-        let values = ["dir": ".idem/specs/\(run.slug)", "slug": run.slug, "branch": run.branch ?? "",
-                      "baseCommit": run.baseCommit]
-        func visit(_ nodes: [WorkflowNode], prefix: String?, loop: (iteration: Int, max: Int)?) {
-            for node in nodes {
-                let key = prefix.map { "\($0)/\(node.id)" } ?? node.id
-                switch node {
-                case .step(let step):
-                    for (name, template) in step.artifacts.sorted(by: { $0.key < $1.key }) where seen.insert(name).inserted {
-                        let ctx = TemplateContext(inputs: inputs, outputs: [:], verdicts: [:], artifacts: run.artifacts,
-                                                  run: values, loop: loop, previousID: nil)
-                        result.append((name, run.artifacts[name] ?? (try? TemplateRenderer.render(template, ctx))))
-                    }
-                case .loop(let repeatNode):
-                    let pass = WorkflowStyle.latestPass(ofRepeat: key, in: run) ?? 1
-                    visit(repeatNode.steps, prefix: "\(key)[\(pass)]", loop: (pass, repeatNode.maxIterations))
-                default:
-                    visit(node.children, prefix: key, loop: loop)
-                }
-            }
+    @objc private func artifactClicked(_ sender: NSClickGestureRecognizer) {
+        if let name = sender.view?.identifier?.rawValue { openArtifact(name) }
+    }
+
+    /// Shows the approval gate that lists the artifact, else a preview of it below its place in the strip.
+    private func openArtifact(_ name: String) {
+        guard let run = runner.run(runID) else { return }
+        let gate = run.recipe.allNodes.lazy.compactMap { node -> ApprovalNode? in
+            if case .approval(let a) = node, a.artifacts.contains(name) { return a }
+            return nil
+        }.first
+        if let gate {
+            tabBar.select(0)
+            select(node: gate.id)
+            (detailView as? ApprovalDetailView)?.selectArtifact(name)
+            return
         }
-        visit(run.recipe.steps, prefix: nil, loop: nil)
-        return result
+        previewedArtifact = name
+        let preview = ArtifactPreviewView(name: name, url: WorkflowRunner.artifactURL(run, name))
+        preview.onOpenFile = { [weak self] path, line in
+            self?.artifactPopover?.close()
+            self?.onOpenFile?(path, line)
+        }
+        guard let anchor = specStrip.views.first(where: { $0.identifier?.rawValue == name }), anchor.window != nil else { return }
+        let controller = NSViewController()
+        controller.view = preview
+        let popover = NSPopover()
+        popover.contentViewController = controller
+        popover.behavior = .transient
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        artifactPopover = popover
     }
 
     // MARK: Detail
@@ -222,6 +227,12 @@ import IDEmCore
             view.onOpenSession = { [weak self] sid in self?.onOpenSession?(sid) }
             view.update(sessionID: execution?.sessionID)
             show(view)
+        } else if case .approval(let gate) = node {
+            let view = (detailView as? ApprovalDetailView).flatMap { $0.key == key ? $0 : nil }
+                ?? ApprovalDetailView(runner: runner, runID: runID, key: key, node: gate)
+            view.onOpenFile = { [weak self] path, line in self?.onOpenFile?(path, line) }
+            show(view)
+            view.update(run: run, execution: execution)
         } else if case .step = node {
             let previous = detailView as? StepDetailView
             let view = previous.flatMap { $0.key == key ? $0 : nil } ?? {

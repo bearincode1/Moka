@@ -180,7 +180,7 @@ final class RunViewTests: XCTestCase {
         let view = RunView(runner: runner, runID: run.id, git: FakeGit())
 
         XCTAssertEqual(view.specStripTexts, [
-            "notes",                                  // approved, but the file is gone
+            "notes ✓ changed since approval",         // approved, but the file is gone
             "requirements ✓",                         // the latest revision matches the file
             "tasks",                                  // not approved
             "design ✓ changed since approval",        // design-2.md differs from what was approved
@@ -196,6 +196,86 @@ final class RunViewTests: XCTestCase {
         let other = RunView(runner: try self.runner([plain]), runID: plain.id, git: FakeGit())
         XCTAssertEqual(other.specStripTexts, [])
         XCTAssertTrue(other.specStripHidden)
+    }
+
+    func testSpecStripUsesTheRunnersCheck() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(
+            step("requirements", role: "spec-writer", artifacts: ["requirements": "{{run.dir}}/requirements.md"]),
+            .approval(ApprovalNode(id: "approve-spec", artifacts: ["requirements"], reviseStep: "requirements")))))
+        await settle()
+        host.complete(host.starts[0].id, "# Req"); await settle()
+        runner.approve(id, key: "approve-spec"); await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        XCTAssertEqual(view.specStripTexts, ["requirements ✓"])
+        let file = try XCTUnwrap(runner.run(id)?.worktree) + "/.idem/specs/my-run/requirements.md"
+        try FileManager.default.removeItem(atPath: file)
+        XCTAssertTrue(runner.artifactChangedSinceApproval(id, artifact: "requirements"))
+        runner.update(id) { $0.events.append(RunEvent(at: Date(), text: "x", level: "info")) }
+        XCTAssertEqual(view.specStripTexts, ["requirements ✓ changed since approval"], "a missing approved file has changed")
+    }
+
+    func testApprovalDetailAndSpecStripOpenTheGate() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(
+            step("requirements", role: "spec-writer", artifacts: ["requirements": "{{run.dir}}/requirements.md"]),
+            step("notes", role: "spec-writer", artifacts: ["notes": "{{run.dir}}/notes.md"]),
+            .approval(ApprovalNode(id: "approve-spec", artifacts: ["requirements"], reviseStep: "requirements")))))
+        await settle()
+        host.complete(host.starts[0].id, "# Req v1"); await settle()
+        host.complete(host.starts[1].id, "# Notes"); await settle()
+        let dir = try XCTUnwrap(runner.run(id)?.worktree) + "/.idem/specs/my-run"
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        var opened: [String] = []
+        view.onOpenFile = { path, line in opened.append("\(path):\(line)") }
+
+        // An artifact a gate lists opens the gate.
+        view.tapArtifact("requirements")
+        XCTAssertEqual(view.outline.selectedNodeID, "approve-spec")
+        let detail = try XCTUnwrap(view.detailView as? ApprovalDetailView)
+        XCTAssertEqual(detail.selectedArtifact, "requirements")
+        XCTAssertTrue(detail.shownText.contains("Req v1"))
+        XCTAssertEqual(detail.revisionTitles, ["Current file", "r1"])
+        XCTAssertTrue(detail.approveEnabled)
+        XCTAssertFalse(detail.requestChangesEnabled, "no comment yet")
+        detail.setComment("  ")
+        XCTAssertFalse(detail.requestChangesEnabled)
+        detail.tapOpenInEditor()
+        XCTAssertEqual(opened, ["\(dir)/requirements.md:1"])
+
+        // The current file and the stored revision.
+        try "# Req edited".write(toFile: dir + "/requirements.md", atomically: true, encoding: .utf8)
+        detail.selectRevision("r1")
+        XCTAssertTrue(detail.shownText.contains("Req v1"))
+        detail.selectRevision("Current file")
+        XCTAssertTrue(detail.shownText.contains("Req edited"))
+
+        detail.setComment("Add error cases")
+        XCTAssertTrue(detail.requestChangesEnabled)
+        detail.tapRequestChanges()
+        XCTAssertEqual(runner.run(id)?.executions["approve-spec"]?.pendingFeedback, "Add error cases")
+        XCTAssertFalse(detail.approveEnabled, "not while revising")
+        XCTAssertFalse(detail.requestChangesEnabled)
+        await settle()
+        host.complete(host.starts[0].id, "# Req v2"); await settle()
+        XCTAssertTrue(view.detailView === detail)
+        XCTAssertEqual(detail.revisionTitles, ["Current file", "r2", "r1"])
+        XCTAssertTrue(detail.shownText.contains("Req v2"))
+        XCTAssertTrue(detail.approveEnabled)
+        detail.tapApprove()
+        XCTAssertEqual(runner.run(id)?.executions["approve-spec"]?.state, .done)
+        XCTAssertFalse(detail.approveEnabled)
+        XCTAssertEqual(view.specStripTexts, ["requirements ✓", "notes"])
+
+        // An artifact no gate lists is previewed.
+        view.tapArtifact("notes")
+        XCTAssertEqual(view.previewedArtifact, "notes")
+        XCTAssertEqual(view.outline.selectedNodeID, "approve-spec")
+        let preview = ArtifactPreviewView(name: "notes", url: URL(fileURLWithPath: dir + "/notes.md"))
+        preview.onOpenFile = { path, line in opened.append("\(path):\(line)") }
+        XCTAssertTrue(preview.shownText.contains("Notes"))
+        preview.tapOpenInEditor()
+        XCTAssertEqual(opened.last, "\(dir)/notes.md:1")
     }
 
     func testStepDetailShowsOutputAndPromptFromStore() async throws {

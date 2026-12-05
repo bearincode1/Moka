@@ -181,6 +181,15 @@ extension WorkflowRunner {
             }
             throw RunnerError.nodeFailed(nodeID: node.id, message: message)
         case .awaitingUser(let reason):
+            // A gate in a branch left write protection to the branches still working; none is now.
+            let gateWaits = run(id)?.executions.values.contains {
+                $0.key.hasPrefix("\(key)/") && $0.state == .needsUser && $0.needs == .approval
+            } == true
+            if gateWaits, !ParallelBranch.active {
+                do { try await ensureWritable(id, true) } catch is CancellationError { throw CancellationError() } catch {
+                    log.error("Could not make the worktree writable: \(error.localizedDescription)")
+                }
+            }
             update(id) { Self.setNeedsUser(&$0, reason) }
             throw WalkStop.awaitingUser(reason)
         }
@@ -265,6 +274,178 @@ extension WorkflowRunner {
 
     private static func message(_ error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+
+    // MARK: - Approval
+
+    /// Asks the user to approve the gate's artifacts: stores revision `r<N>` of each (N = its revision count + 1),
+    /// makes the worktree writable (the user may edit them; in a parallel branch the parallel does once its other
+    /// branches settle) and leaves the run waiting. Changes the user requested are made first (`revise`).
+    ///
+    /// Replay: `asked` records that the revisions are stored, so a gate asked again after an interruption or a stop
+    /// stores none. `approve` and `requestChanges` answer the gate and start a new walker.
+    func executeApproval(_ node: ApprovalNode, key: String, run id: UUID) async throws {
+        let ref = ExecutionRef(run: id, key: key)
+        if let feedback = run(id)?.executions[key]?.pendingFeedback {
+            try await revise(node, key: key, feedback: feedback, run: id)
+        }
+        if !ParallelBranch.active {
+            do { try await ensureWritable(id, true) } catch {
+                if error is CancellationError { throw error }
+                throw failNode(ref, nodeID: node.id, error.localizedDescription)
+            }
+        }
+        try Task.checkCancellation()
+        guard let run = run(id) else { throw CancellationError() }
+        let asked = run.executions[key]?.asked == true
+        var stored: [(name: String, revision: Int)] = []
+        if !asked {
+            for name in node.artifacts {
+                guard let url = Self.artifactURL(run, name), let text = try? String(contentsOf: url, encoding: .utf8) else {
+                    throw failNode(ref, nodeID: node.id, "\(name) is missing")
+                }
+                let n = (run.revisions[name] ?? 0) + 1
+                do { try store.writeRevision(text, run: id, artifact: name, revision: n) } catch {
+                    throw failNode(ref, nodeID: node.id, "Could not save \(name) r\(n): \(error.localizedDescription)")
+                }
+                stored.append((name, n))
+            }
+        }
+        let detail = stored.isEmpty ? "" : " · " + stored.map { "\($0.name) r\($0.revision)" }.joined(separator: ", ")
+        update(id, event: ("\(node.id) is waiting for approval\(detail)", "warn")) { r in
+            for s in stored { r.revisions[s.name] = s.revision }
+            var e = r.executions[key] ?? NodeExecution(key: key, nodeID: node.id)
+            e.state = .needsUser
+            e.needs = .approval
+            e.asked = true
+            e.error = nil
+            e.endedAt = nil
+            if e.startedAt == nil { e.startedAt = now() }
+            r.executions[key] = e
+            Self.setNeedsUser(&r, .approval)
+        }
+        throw WalkStop.awaitingUser(.approval)
+    }
+
+    /// Has the revise step make the changes the user requested: sends `StepText.revise` to the step's latest session,
+    /// or, when that session is gone or failed, starts a new one with the step's prompt as sent plus that text. The
+    /// worktree is protected by the step's role meanwhile. When the turn ends, a read-only step's reply replaces its
+    /// artifact and its output; a write step's artifacts must exist. The gate records the session while the turn runs
+    /// (a stop cancels it), and a new session becomes the step's.
+    ///
+    /// Replay: a turn interrupted with its session recorded is waited on while the session works or waits, and its
+    /// reply is taken when it ended with one; a gone or failed session is replaced as above. A turn interrupted before
+    /// its session was recorded is sent again.
+    private func revise(_ node: ApprovalNode, key: String, feedback: String, run id: UUID) async throws {
+        let ref = ExecutionRef(run: id, key: key)
+        let token = UUID()
+        launches[ref] = token
+        let fail = { (message: String) in self.failNode(ref, nodeID: node.id, message) }
+
+        guard let run = run(id) else { throw CancellationError() }
+        guard case .step(let step)? = run.recipe.node(node.reviseStep), let stepKey = run.latest[step.id],
+              let stepExecution = run.executions[stepKey] else { throw fail("\(node.reviseStep) has not run") }
+        guard let role = roles(step.role) else { throw fail("Unknown role \(step.role)") }
+        guard let agent = run.agents[LaunchPlanner.stepKey(step.id)] ?? run.agents[step.role] else {
+            throw fail("No agent resolved for role \(step.role)")
+        }
+        guard let worktree = run.worktree else { throw fail("The run has no worktree") }
+        let text = StepText.revise(artifacts: node.artifacts, feedback: feedback)
+
+        do { try await ensureWritable(id, role.access == .write) } catch {
+            guard launches[ref] == token, !(error is CancellationError) else { throw CancellationError() }
+            throw fail(error.localizedDescription)
+        }
+        guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+
+        let recorded = self.run(id)?.executions[key]?.sessionID
+        updateExecution(id, key: key, nodeID: node.id, event: ("● \(step.id) revising for \(node.id)", "info")) { e in
+            e.state = .running
+            e.needs = nil
+            e.error = nil
+            e.endedAt = nil
+        }
+        // After a session was started or sent to: whether this launch still owns the gate. Superseded by a suspend,
+        // it records the session for resume to reconcile; otherwise (stopped, retried) it cancels the turn.
+        let owns = { (sid: UUID, isNew: Bool) -> Bool in
+            let record = { self.recordRevise(sid, isNew: isNew, gate: key, step: step.id, stepKey: stepKey, run: id) }
+            if self.launches[ref] == token {
+                record()
+                return true
+            }
+            if let current = self.run(id), case .paused = current.status, current.executions[key]?.state == .interrupted {
+                record()
+            } else {
+                self.sessions.cancel(sid)
+            }
+            return false
+        }
+        let sid: UUID
+        let begun: Bool
+        if let recorded, canAdopt(recorded) {
+            (sid, begun) = (recorded, true) // sent before an interruption: its turn is under way or over
+        } else if let existing = stepExecution.sessionID, let status = sessions.status(existing), status != .failed {
+            await sessions.send(existing, prompt: text)
+            guard owns(existing, false) else { throw CancellationError() }
+            (sid, begun) = (existing, false)
+        } else {
+            let prompt = (store.prompt(run: id, key: stepKey) ?? "") + "\n\n" + text
+            do {
+                sid = try await sessions.startSession(
+                    title: "\(run.title) · \(step.title ?? step.id)", prompt: prompt, agent: agent, worktree: worktree,
+                    readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin)
+            } catch {
+                guard launches[ref] == token else { throw CancellationError() }
+                throw fail(error.localizedDescription)
+            }
+            guard owns(sid, true) else { throw CancellationError() }
+            begun = true
+        }
+
+        let reply: String
+        do {
+            reply = try await awaitTurn(sid, ref: ref, token: token, nodeID: step.id, begun: begun)
+        } catch let e as SessionFailure {
+            throw fail(e.message)
+        }
+        guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+
+        let root = URL(fileURLWithPath: worktree)
+        let artifacts = step.artifacts.keys.sorted().compactMap { name in run.artifacts[name].map { (name: name, path: $0) } }
+        if role.access == .readOnly {
+            if step.captureOutput {
+                do {
+                    try store.writeOutput(reply, run: id, key: stepKey)
+                    updateExecution(id, key: stepKey, nodeID: step.id) { $0.hasOutput = true }
+                } catch {
+                    log.error("Could not save output: \(error.localizedDescription)")
+                }
+            }
+            if artifacts.count == 1, let a = artifacts.first,
+               let failure = await writeArtifact(reply, name: a.name, to: root.appendingPathComponent(a.path),
+                                                 runDir: root.appendingPathComponent(Self.runDir(run.slug)), run: id) {
+                throw fail(failure)
+            }
+            guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+        }
+        if let missing = artifacts.first(where: { !FileManager.default.fileExists(atPath: root.appendingPathComponent($0.path).path) }) {
+            throw fail("\(step.id) did not produce \(missing.name)")
+        }
+        launches[ref] = nil
+        updateExecution(id, key: key, nodeID: node.id, event: ("└ \(step.id) revised", "ok")) { e in
+            e.pendingFeedback = nil
+            e.sessionID = nil
+        }
+    }
+
+    /// Records the session of a revise turn on the gate; a new session also becomes the revise step's.
+    private func recordRevise(_ sid: UUID, isNew: Bool, gate key: String, step stepID: String, stepKey: String, run id: UUID) {
+        update(id) { r in
+            r.executions[key]?.sessionID = sid
+            guard isNew else { return }
+            r.executions[stepKey]?.sessionID = sid
+            r.stepSessions[stepID] = sid
+        }
     }
 }
 

@@ -77,6 +77,11 @@ public enum StepText {
         return p
     }
 
+    /// What an approval gate sends the revise step: its artifact names joined with ", ", then the user's feedback.
+    public static func revise(artifacts: [String], feedback: String) -> String {
+        "Revise \(artifacts.joined(separator: ", ")) based on this feedback:\n\n\(feedback)"
+    }
+
     /// Lowercase, `[a-z0-9-]`, at most 40 characters; "run" when nothing is left.
     public static func slug(_ title: String) -> String {
         let dash = CharacterSet(charactersIn: "-")

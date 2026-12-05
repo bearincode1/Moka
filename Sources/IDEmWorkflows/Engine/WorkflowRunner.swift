@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import IDEmAgents
 import os
@@ -19,9 +20,9 @@ public enum RunnerError: Error, LocalizedError, Equatable {
     }
 }
 
-/// Ends a walker without failing anything: a node left the run waiting for the user (a repeat at its cap), its state
-/// already saved. Containers pass it through untouched, a parallel once its other branches settle; `drive` ends the
-/// walk without changing the run's status. The user's answer starts a new walker.
+/// Ends a walker without failing anything: a node left the run waiting for the user (a repeat at its cap, an approval
+/// gate), its state already saved. Containers pass it through untouched, a parallel once its other branches settle;
+/// `drive` ends the walk without changing the run's status. The user's answer starts a new walker.
 enum WalkStop: Error {
     case awaitingUser(NeedsUserReason)
 }
@@ -272,6 +273,67 @@ public final class WorkflowRunner {
         return e
     }
 
+    /// At a waiting approval gate: records the SHA-256 of each artifact's current file with its current revision,
+    /// marks the gate done and goes on. A missing artifact file blocks the approval (the gate keeps waiting).
+    public func approve(_ id: UUID, key: String) {
+        guard let node = waitingGate(id, key: key), let run = run(id) else { return }
+        let t = now()
+        var records: [ApprovalRecord] = []
+        for name in node.artifacts {
+            guard let data = Self.artifactURL(run, name).flatMap({ FileManager.default.contents(atPath: $0.path) }) else {
+                return update(id, event: ("\(node.id) not approved · \(name) is missing", "warn")) { _ in }
+            }
+            records.append(ApprovalRecord(artifact: name, sha256: Self.sha256(data), revision: run.revisions[name] ?? 0,
+                                          approvedAt: t))
+        }
+        update(id, event: ("✓ \(node.id) approved", "ok")) { r in
+            r.approvals += records
+            r.executions[key]?.state = .done
+            r.executions[key]?.needs = nil
+            r.executions[key]?.endedAt = t
+            r.latest[node.id] = key
+            r.status = .running
+        }
+        startWalker(id)
+    }
+
+    /// At a waiting approval gate: saves the feedback on the gate and continues the run, whose walker has the revise
+    /// step make the changes and then asks again. Empty feedback does nothing.
+    public func requestChanges(_ id: UUID, key: String, feedback: String) {
+        let feedback = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !feedback.isEmpty, let node = waitingGate(id, key: key) else { return }
+        update(id, event: ("↻ \(node.id) changes requested", "info")) { r in
+            r.executions[key]?.pendingFeedback = feedback
+            r.executions[key]?.asked = false // the revision will be new
+            r.executions[key]?.state = .running
+            r.executions[key]?.needs = nil
+            r.status = .running
+        }
+        startWalker(id)
+    }
+
+    /// The approval gate whose execution this is, when it waits for the user and the run's walker has ended (in a
+    /// parallel branch the user answers once the other branches settle).
+    private func waitingGate(_ id: UUID, key: String) -> ApprovalNode? {
+        guard walkers[id] == nil, let run = run(id), let e = run.executions[key], e.state == .needsUser,
+              e.needs == .approval, case .approval(let node)? = run.recipe.node(e.nodeID) else { return nil }
+        return node
+    }
+
+    /// Whether the artifact's file no longer matches its latest approval: its SHA-256 differs, or the file is missing.
+    /// False when the artifact was never approved.
+    public func artifactChangedSinceApproval(_ id: UUID, artifact: String) -> Bool {
+        guard let run = run(id), let approval = run.approvals.last(where: { $0.artifact == artifact }) else { return false }
+        guard let data = Self.artifactURL(run, artifact).flatMap({ FileManager.default.contents(atPath: $0.path) })
+        else { return true }
+        return Self.sha256(data) != approval.sha256.lowercased()
+    }
+
+    /// The content of an artifact's approval revision `r<revision>`.
+    public func revision(_ id: UUID, artifact: String, revision: Int) -> String? {
+        store.revision(run: id, artifact: artifact, revision: revision)
+    }
+
     /// Stops the run if it is active, removes its reviews, makes its worktree writable again and deletes its record.
     /// Removing the worktree and branch is up to the app.
     public func delete(_ id: UUID) async {
@@ -412,6 +474,51 @@ public final class WorkflowRunner {
             }
         }
         return try await body()
+    }
+
+    // MARK: - Artifacts
+
+    /// Each artifact a step declares, in recipe order, with its path relative to the worktree: as a step rendered it
+    /// when it started, else its template rendered with the run's inputs and values (and, inside a repeat, the
+    /// repeat's latest pass); nil when it cannot be rendered.
+    static func declaredArtifacts(_ run: WorkflowRun) -> [(name: String, path: String?)] {
+        var seen: Set<String> = []
+        var result: [(name: String, path: String?)] = []
+        let inputs = run.recipe.inputs.compactMapValues(\.defaultValue).merging(run.inputs) { $1 }
+        let values = ["dir": runDir(run.slug), "slug": run.slug, "branch": run.branch ?? "", "baseCommit": run.baseCommit]
+        func visit(_ nodes: [WorkflowNode], prefix: String?, loop: (iteration: Int, max: Int)?) {
+            for node in nodes {
+                let key = prefix.map { "\($0)/\(node.id)" } ?? node.id
+                switch node {
+                case .step(let step):
+                    for (name, template) in step.artifacts.sorted(by: { $0.key < $1.key }) where seen.insert(name).inserted {
+                        let ctx = TemplateContext(inputs: inputs, outputs: [:], verdicts: [:], artifacts: run.artifacts,
+                                                  run: values, loop: loop, previousID: nil)
+                        result.append((name, run.artifacts[name] ?? (try? TemplateRenderer.render(template, ctx))))
+                    }
+                case .loop(let repeatNode):
+                    let pass = WorkflowStyle.latestPass(ofRepeat: key, in: run) ?? 1
+                    visit(repeatNode.steps, prefix: "\(key)[\(pass)]", loop: (pass, repeatNode.maxIterations))
+                default:
+                    visit(node.children, prefix: key, loop: loop)
+                }
+            }
+        }
+        visit(run.recipe.steps, prefix: nil, loop: nil)
+        return result
+    }
+
+    /// The artifact's file in the run's worktree, at its path as `declaredArtifacts` gives it.
+    static func artifactURL(_ run: WorkflowRun, _ name: String) -> URL? {
+        guard let worktree = run.worktree,
+              let path = run.artifacts[name] ?? declaredArtifacts(run).first(where: { $0.name == name })?.path
+        else { return nil }
+        return URL(fileURLWithPath: worktree).appendingPathComponent(path)
+    }
+
+    /// Lowercase hex SHA-256.
+    static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - State
