@@ -70,6 +70,10 @@ final class RecipeValidatorTests: XCTestCase {
     }
     func testDuplicateIDs() { XCTAssertEqual(errors(recipe(step("a"), step("a"))).first?.nodeID, "a") }
     func testBadIDFormat() { XCTAssertEqual(errors(recipe(step("A b"))).first?.nodeID, "A b") }
+    func testIDHyphenRules() {
+        for bad in ["a--b", "-a", "a-"] { XCTAssertEqual(errors(recipe(step(bad))).first?.nodeID, bad, bad) }
+        for good in ["code-loop", "step-3"] { XCTAssertTrue(errors(recipe(step(good))).isEmpty, good) }
+    }
     func testReservedIDs() {
         for id in ["previous", "artifacts", "run", "loop", "steps"] {
             XCTAssertEqual(errors(recipe(step(id))).first?.nodeID, id)

@@ -95,6 +95,11 @@ final class WorkflowStoreTests: XCTestCase {
         XCTAssertFalse(names.contains("run.json"))
     }
 
+    func testDistinctValidKeysGetDistinctFileNames() {
+        XCTAssertNotEqual(WorkflowStore.fileName(for: "a/b"), WorkflowStore.fileName(for: "a-b"))
+        XCTAssertNotEqual(WorkflowStore.fileName(for: "l[1]/x"), WorkflowStore.fileName(for: "l[1]-x"))
+    }
+
     func testDeleteRemovesFolder() throws {
         let dir = tempDir()
         let store = WorkflowStore(directory: dir)

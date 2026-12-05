@@ -51,8 +51,8 @@ public enum RecipeValidator {
             let node = e.node
             let id = node.id
             if !seen.insert(id).inserted { error(id, "Duplicate node id \"\(id)\".") }
-            if id.range(of: "^[a-z0-9-]+$", options: .regularExpression) == nil {
-                error(id, "Node id \"\(id)\" is invalid; use lowercase letters, digits and hyphens.")
+            if id.range(of: "^[a-z0-9]+(-[a-z0-9]+)*$", options: .regularExpression) == nil {
+                error(id, "Node id \"\(id)\" is invalid; use lowercase letters and digits, with single hyphens between them.")
             } else if reservedIDs.contains(id) {
                 error(id, "Node id \"\(id)\" is reserved.")
             }
