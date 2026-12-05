@@ -31,6 +31,19 @@ final class ScorecardTests: XCTestCase {
         XCTAssertEqual(MonitorKind.allCases.reduce(0) { $0 + $1.weight }, 100)
     }
 
+    func testLargeDiffWithATestGapShowsReviewWarnings() {
+        let card = ReviewScorecardBuilder.build(
+            findings: [], summary: ReviewSummary(verdict: .incomplete, testGaps: ["Tests were not run"]),
+            coverage: coverage(total: 40, reviewed: 40),
+            stats: stats(files: 40, additions: 1510, deletions: 154, testFiles: 1), ciStatus: nil)
+
+        XCTAssertEqual(card.monitor(.risk)?.level, .low)
+        XCTAssertEqual(card.monitor(.size)?.level, .high)
+        XCTAssertEqual(card.monitor(.tests)?.level, .medium)
+        XCTAssertEqual(card.score, 79)
+        XCTAssertEqual(card.readiness.displayName, "Review warnings")
+    }
+
     func testHighFindingCostsItsWeight() {
         let card = ReviewScorecardBuilder.build(findings: [finding(.high)], summary: ReviewSummary(),
                                                coverage: coverage(), stats: stats(), ciStatus: "success")

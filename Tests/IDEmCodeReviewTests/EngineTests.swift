@@ -266,7 +266,7 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(card.monitor(.tests)?.level, .high)      // gaps and no test files
         XCTAssertEqual(card.monitor(.ci)?.level, .low)
         XCTAssertEqual(card.score, 70)                           // 100 − 15 (risk) − 15 (tests)
-        XCTAssertEqual(card.readiness, .needsChanges)
+        XCTAssertEqual(card.readiness, .needsAttention)
     }
 
     func testFailedBatchIsRecordedAsALimitation() async throws {
@@ -280,6 +280,7 @@ final class EngineTests: XCTestCase {
         let card = ReviewScorecardBuilder.build(findings: stored.findings, summary: stored.summary,
                                                 coverage: stored.coverage, stats: stored.stats, ciStatus: stored.ciStatus)
         XCTAssertEqual(card.monitor(.coverage)?.level, .high)
+        XCTAssertEqual(card.readiness, .warnings)
     }
 
     func testAgentThatCannotStartFailsTheRun() async {

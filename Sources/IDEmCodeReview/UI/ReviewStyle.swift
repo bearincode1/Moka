@@ -56,7 +56,7 @@ public enum RV {
         switch r {
         case .ready: return green
         case .waiting: return yellow
-        case .needsAttention: return orange
+        case .warnings, .needsAttention: return orange
         case .needsChanges: return red
         case .unavailable: return secondary
         }
@@ -328,7 +328,7 @@ final class ScoreRingView: NSView {
         let size = (number as NSString).size(withAttributes: attrs)
         (number as NSString).draw(at: NSPoint(x: center.x - size.width / 2, y: center.y - size.height / 2 + side * 0.04),
                                   withAttributes: attrs)
-        let caption = score == nil ? "" : "/100"
+        let caption = score == nil ? "" : "score /100"
         let cattrs: [NSAttributedString.Key: Any] = [.font: RV.mono(side * 0.12), .foregroundColor: RV.dim]
         let csize = (caption as NSString).size(withAttributes: cattrs)
         (caption as NSString).draw(at: NSPoint(x: center.x - csize.width / 2, y: center.y - size.height / 2 - csize.height * 0.55),

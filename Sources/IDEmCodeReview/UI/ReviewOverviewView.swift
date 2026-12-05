@@ -140,7 +140,7 @@ import IDEmCore
             let when = RelativeDateTimeFormatter().localizedString(for: review.run.completedAt, relativeTo: Date())
             let model = review.run.model.map { "\($0) · " } ?? ""
             lines.append(lineLabel("\(review.run.profileName) · \(model)\(when)", font: RV.mono(11), color: RV.dim))
-            ring.toolTip = "Advisory score from the six signals below; not calibrated against real outcomes."
+            ring.toolTip = "Advisory score calculated from the signals below. More severe concerns carry a larger penalty."
         } else {
             lines.append(WrapLabel(busy ? "Reviewing…" : "Run an AI review to get a score, the findings that need your attention and a walkthrough of the change.",
                                    font: RV.sans(UI.Font.base), color: RV.secondary))
@@ -241,9 +241,7 @@ import IDEmCore
         switch r {
         case .ready: return "Looks good"
         case .waiting: return "Waiting for checks"
-        case .needsAttention: return "Needs attention"
-        case .needsChanges: return "Needs changes"
-        case .unavailable: return "Not scored"
+        case .warnings, .needsAttention, .needsChanges, .unavailable: return r.displayName
         }
     }
 
@@ -324,9 +322,9 @@ import IDEmCore
 
         let band = NSMutableAttributedString()
         band.append(RV.attributed("Risk \(review.riskLabel.lowercased())", RV.sans(UI.Font.base, .semibold), Self.riskColor(review.risk)))
-        band.append(RV.attributed("  \(review.risk)/100 · the agent's own estimate, separate from the score", RV.mono(11), RV.dim))
+        band.append(RV.attributed("  \(review.risk)/100 · higher means greater estimated risk", RV.mono(11), RV.dim))
         let bandLabel = lineLabel(); bandLabel.attributedStringValue = band
-        let assessment = FoldSection(title: "Agent's assessment", count: review.riskLabel.lowercased(), color: Self.riskColor(review.risk),
+        let assessment = FoldSection(title: "Agent risk estimate", count: review.riskLabel.lowercased(), color: Self.riskColor(review.risk),
                                      expanded: folds["assessment"] ?? false,
                                      views: [bandLabel] + (review.riskRationale.isEmpty ? [] :
                                         review.riskRationale.components(separatedBy: "\n\n").map { WrapLabel($0, font: RV.sans(UI.Font.base), color: RV.secondary) }))
