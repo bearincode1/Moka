@@ -28,7 +28,8 @@ public struct RoastBackdrop: Equatable, Sendable {
     public var arcInnerRadius: Double = 0.375 * 1.6
     /// Band width in points at 800 pt window height.
     public var arcBandWidth: Double = 30
-    /// Arc centre offset in points at 1280x800: 160 left of the left edge, 70 below the bottom edge.
+    /// Arc centre offset from the window's bottom-left corner, in points at 1280x800, y UP (AppKit/unflipped):
+    /// x = -160 is 160 left of the left edge, y = -70 is 70 below the bottom edge. Scale with height / 800.
     public var arcCenter: (x: Double, y: Double) = (-160, -70)
     /// Gaussian blur radius in points at 800 pt window height.
     public var arcBlur: Double = 26
@@ -51,7 +52,7 @@ public struct RoastBackdrop: Equatable, Sendable {
     static let light = RoastBackdrop(
         gradient: [.init(color: "#F2E9DC", location: 0), .init(color: "#ECE2D4", location: 0.55),
                    .init(color: "#EBE2E4", location: 1)],
-        glows: [.init(color: "#50789024", centerX: 1.0, centerY: 1.0, radiusX: 0.60, radiusY: 0.55),
+        glows: [.init(color: "#5078A024", centerX: 1.0, centerY: 1.0, radiusX: 0.60, radiusY: 0.55),
                 .init(color: "#965F8C1F", centerX: 0.65, centerY: 0.0, radiusX: 0.55, radiusY: 0.60)],
         arcBands: bands, arcOpacity: 0.38)
 }
