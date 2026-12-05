@@ -78,7 +78,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     private let flowEditorPane = NSView()
     private var flowFiles: Set<String> = []
     private var previousFlowContext: (worktree: String, document: String?)?
+    /// The review panel while it takes the place of the whole split.
+    private var reviewWorkspaceView: NSView?
+    private var workspaceDockSizes: (left: CGFloat, right: CGFloat, bottom: CGFloat)?
     private var workspaceTool: StatusBar.Tool? {
+        if reviewWorkspaceView != nil { return .review }
         if flowSplit.superview != nil { return .flows }
         return boardVisible ? .taskManager : nil
     }
@@ -883,7 +887,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             if reviewPanel == nil, let current, codeReviewEnabled {
                 let r = CodeReviewPanel(worktreePath: current.path, projectID: project.id.uuidString,
                                         settings: settings, storeDirectory: reviewStoreDirectory)
-                r.onOpenFile = { [weak self] p, l in self?.openFile(p, line: l) }
+                r.onOpenFile = { [weak self] p, l in self?.openReviewLinkedFile(p, line: l) }
                 r.onCheckoutInWorktree = { [weak self] branch, remoteRef in self?.checkoutReviewBranch(branch, remoteRef: remoteRef) }
                 r.onOpenReviewFile = { [weak self] path, line, base in self?.openReviewFile(path, line: line, baseSHA: base) }
                 r.onContextChanged = { [weak self] in
@@ -909,27 +913,32 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if tool == .review && !codeReviewEnabled { return }
         if tool == .taskManager && !taskManagerEnabled { return }
         if tool == .flows && flowOrchestrator == nil { return }
-        if (tool == .taskManager || tool == .flows), let container = mainSplit.superview {
+        if tool == .review || tool == .taskManager || tool == .flows {
+            guard let container = mainSplit.superview, tool != .review || current != nil else { return }
             if workspaceTool != tool {
-                dismissWorkspaceTool()
-                let board: NSView
+                if workspaceTool == nil {
+                    workspaceDockSizes = (leftDock.frame.width, rightDock.frame.width, bottomDock.frame.height)
+                }
+                dismissWorkspaceTool(restoreDocks: false)
+                let panel: NSView
                 if tool == .flows {
                     previousFlowContext = current.map { ($0.path, $0.activeDocument?.path) }
                     flowSplit.addArrangedSubview(view(for: tool))
-                    board = flowSplit
+                    panel = flowSplit
                 } else {
-                    board = view(for: tool)
+                    panel = view(for: tool)
+                    if tool == .review { reviewWorkspaceView = panel }
                 }
-                board.translatesAutoresizingMaskIntoConstraints = false
-                container.addSubview(board)
+                panel.translatesAutoresizingMaskIntoConstraints = false
+                container.addSubview(panel)
                 NSLayoutConstraint.activate([
-                    board.leadingAnchor.constraint(equalTo: mainSplit.leadingAnchor),
-                    board.trailingAnchor.constraint(equalTo: mainSplit.trailingAnchor),
-                    board.topAnchor.constraint(equalTo: mainSplit.topAnchor),
-                    board.bottomAnchor.constraint(equalTo: mainSplit.bottomAnchor),
+                    panel.leadingAnchor.constraint(equalTo: mainSplit.leadingAnchor),
+                    panel.trailingAnchor.constraint(equalTo: mainSplit.trailingAnchor),
+                    panel.topAnchor.constraint(equalTo: mainSplit.topAnchor),
+                    panel.bottomAnchor.constraint(equalTo: mainSplit.bottomAnchor),
                 ])
                 mainSplit.isHidden = true
-                window?.makeFirstResponder(board)
+                window?.makeFirstResponder(panel)
             }
             updateStripes()
             if tool == .taskManager { Task { await taskManagerController?.refresh() } }
@@ -996,7 +1005,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         flowSplit.adjustSubviews()
     }
 
-    private func dismissWorkspaceTool() {
+    /// Removes the workspace tool (review, task board, flows) and shows the split again. The dock sizes are brought back
+    /// unless `restoreDocks` is false, which is the case when another workspace tool takes its place.
+    func dismissWorkspaceTool(restoreDocks: Bool = true) {
         guard let tool = workspaceTool else { return }
         if tool == .flows {
             closeFlowEditor()
@@ -1010,16 +1021,35 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             }
             previousFlowContext = nil
             if current != nil { refreshEditorArea() }
+        } else if tool == .review {
+            reviewWorkspaceView?.removeFromSuperview()
+            reviewWorkspaceView = nil
         } else {
             taskManagerController?.panel.removeFromSuperview()
         }
         mainSplit.isHidden = false
+        if let sizes = workspaceDockSizes, restoreDocks {
+            mainSplit.superview?.layoutSubtreeIfNeeded()
+            if !leftDock.isHidden {
+                mainSplit.setPosition(sizes.left, ofDividerAt: 0)
+            }
+            if !rightDock.isHidden {
+                let position = mainSplit.bounds.width - sizes.right - mainSplit.dividerThickness
+                mainSplit.setPosition(position, ofDividerAt: leftDock.isHidden ? 0 : 1)
+            }
+            if !bottomDock.isHidden {
+                let position = rightSplit.bounds.height - sizes.bottom - rightSplit.dividerThickness
+                rightSplit.setPosition(position, ofDividerAt: 0)
+            }
+            workspaceDockSizes = nil
+        }
         updateStripes()
     }
 
     func hideDock(_ anchor: ToolAnchor) {
         if workspaceTool != nil && anchor == .left {
             dismissWorkspaceTool()
+            current?.activeDocument?.editor.focus()
             return
         }
         let d = dock(for: anchor)

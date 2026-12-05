@@ -607,7 +607,7 @@ import IDEmReview
         return out
     }
 
-    /// The score pill in the request list: the score in its readiness colour, or nothing when there is no review.
+    /// The score pill in the request list: the score coloured by its numeric value, or nothing when there is no review.
     static func scoreCell(scorecard: ReviewScorecard?, running: Bool = false) -> NSAttributedString {
         if running {
             return NSAttributedString(string: "  …  ", attributes: [
@@ -616,9 +616,9 @@ import IDEmReview
         guard let scorecard else { return NSAttributedString(string: "") }
         guard let score = scorecard.score else {
             return NSAttributedString(string: "–", attributes: [
-                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.tertiaryLabelColor])
+                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: RV.score(nil)])
         }
-        let color = ReviewOverviewView.color(for: scorecard.readiness)
+        let color = RV.score(score)
         let out = NSMutableAttributedString(string: "  \(score)  ", attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .bold),
             .foregroundColor: color,
@@ -626,12 +626,12 @@ import IDEmReview
         return out
     }
 
-    /// The score badge in the request list: the score in its readiness colour, "…" while a review runs.
+    /// The score badge in the request list: the score coloured by its numeric value, "…" while a review runs.
     static func scoreBadge(scorecard: ReviewScorecard?, running: Bool) -> NSView? {
         if running { return TagView("…", color: RV.accent, font: RV.mono(11, bold: true)) }
         guard let scorecard else { return nil }
-        guard let score = scorecard.score else { return TagView("–", color: RV.dim, filled: false, font: RV.mono(11)) }
-        let tag = TagView("\(score)", color: RV.readiness(scorecard.readiness), font: RV.mono(11, bold: true))
+        guard let score = scorecard.score else { return TagView("–", color: RV.score(nil), filled: false, font: RV.mono(11)) }
+        let tag = TagView("\(score)", color: RV.score(score), font: RV.mono(11, bold: true))
         tag.toolTip = ReviewOverviewView.readinessWord(scorecard.readiness)
         return tag
     }

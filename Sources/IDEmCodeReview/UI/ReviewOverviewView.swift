@@ -112,7 +112,7 @@ import IDEmCore
         let color = review == nil ? RV.secondary : RV.readiness(readiness)
         let ring = ScoreRingView(side: 76)
         ring.score = review == nil ? nil : scorecard?.score
-        ring.color = color
+        ring.color = RV.score(ring.score)
 
         let word = lineLabel(review == nil ? "No AI review yet" : Self.readinessWord(readiness),
                              font: RV.sans(UI.Font.title + 3, .bold), color: review == nil ? RV.text : color)
