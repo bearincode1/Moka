@@ -50,9 +50,7 @@ import IDEmCore
             var childPrefix = key
             var detail = ""
             if case .loop(let loop) = node {
-                let pass = run.executions.keys.compactMap { k in
-                    WorkflowStyle.passes(in: k).first { $0.repeatKey == key }?.pass
-                }.max() ?? execution?.pass
+                let pass = WorkflowStyle.latestPass(ofRepeat: key, in: run)
                 childPrefix = "\(key)[\(pass ?? 1)]"
                 if let pass { detail = WorkflowStyle.passText(pass, of: loop, execution: execution) }
             }

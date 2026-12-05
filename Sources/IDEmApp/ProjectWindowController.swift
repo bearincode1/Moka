@@ -150,6 +150,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var workflowGit: WorkflowGit?
     var workflowsPanel: WorkflowsPanel?
     var workflowObserver: IDEmWorkflows.ObserverToken?
+    /// Mirrors a run's anchor session finish (merged, merge request, discarded) into the run.
+    var workflowSessionObserver: SessionManager.ObserverToken?
     var testProcess: Process?
     var lastTestRun: (file: String?, filter: String?, python: Bool)?
     var autoSaveObserver: Any?

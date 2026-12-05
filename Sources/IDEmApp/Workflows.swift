@@ -86,8 +86,50 @@ extension ProjectWindowController {
         workflowLibrary = library
         workflowGit = git
         workflowObserver = runner.addObserver { [weak self] _ in self?.updateWorkflowsStripe() }
+        if let manager = agentManager {
+            workflowSessionObserver = manager.addObserver { [weak self] id in self?.workflowSessionChanged(id) }
+            // An anchor session finished while the plugin was off.
+            for run in runner.runs { if let anchor = run.anchorSession { workflowSessionChanged(anchor) } }
+        }
         library.startWatching { [weak self] in self?.workflowsPanel?.reloadRecipes() }
         updateWorkflowsStripe()
+    }
+
+    private func workflowSessionChanged(_ id: UUID) {
+        guard let runner = workflowRunner,
+              let record = agentManager?.sessions.first(where: { $0.id == id }) else { return }
+        Self.mirrorFinish(of: id, finish: record.finish, into: runner)
+    }
+
+    /// Finishes the runs anchored by `session` once that session is finished (merged, merge request, discarded).
+    static func mirrorFinish(of session: UUID, finish: FinishState, into runner: WorkflowRunner) {
+        guard let outcome = flowOutcome(finish) else { return }
+        for run in runner.runs where run.anchorSession == session {
+            if case .finished = run.status { continue }
+            runner.markFinished(run.id, outcome: outcome)
+        }
+    }
+
+    /// After a run is deleted: removes its worktree and branch by deleting its anchor session, as the Agents tab does.
+    private func deleteWorkflowWorktree(anchor: UUID) {
+        guard let manager = agentManager, manager.sessions.contains(where: { $0.id == anchor }) else { return }
+        Task { @MainActor [weak self] in
+            do {
+                let warnings = try await manager.delete(anchor, removeWorktree: true)
+                if !warnings.isEmpty {
+                    let alert = NSAlert()
+                    alert.messageText = "Run deleted with warnings"
+                    alert.informativeText = warnings.joined(separator: "\n")
+                    self?.presentWorkflowAlert(alert)
+                }
+            } catch {
+                self?.presentWorkflowAlert(NSAlert(error: error))
+            }
+        }
+    }
+
+    private func presentWorkflowAlert(_ alert: NSAlert) {
+        if let window { alert.beginSheetModal(for: window, completionHandler: nil) } else { alert.runModal() }
     }
 
     /// Drops the workflows. The runner is suspended: walkers let go and running steps become interrupted (their
@@ -96,8 +138,10 @@ extension ProjectWindowController {
         guard let runner = workflowRunner else { return }
         runner.suspend()
         if let token = workflowObserver { runner.removeObserver(token) }
+        if let token = workflowSessionObserver { agentManager?.removeObserver(token) }
         workflowLibrary?.stopWatching()
         workflowObserver = nil
+        workflowSessionObserver = nil
         workflowRunner = nil
         workflowLibrary = nil
         workflowGit = nil
@@ -126,7 +170,9 @@ extension ProjectWindowController {
         let panel = WorkflowsPanel(runner: runner, library: library, git: git)
         panel.onOpenSession = { [weak self] id in self?.focusAgentSession(id) }
         panel.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
+        // The sheet's outcome comes back through the anchor session's `finish` (see `mirrorFinish`).
         panel.onFinish = { [weak self] anchor in self?.presentFinishSession(anchor) }
+        panel.onDeleteWorktree = { [weak self] anchor in self?.deleteWorkflowWorktree(anchor: anchor) }
         panel.makeSessionView = { [weak self] id in
             guard let manager = self?.agentManager else { return nil }
             return SessionTranscriptPane(manager: manager, sessionID: id)

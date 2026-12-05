@@ -113,6 +113,13 @@ import IDEmCodeReview
         return result
     }
 
+    /// The latest pass a repeat (by its execution key) has run: the highest pass any execution under it records, else
+    /// the repeat's own `pass`; nil before its first pass.
+    static func latestPass(ofRepeat key: String, in run: WorkflowRun) -> Int? {
+        run.executions.keys.compactMap { k in passes(in: k).first { $0.repeatKey == key }?.pass }.max()
+            ?? run.executions[key]?.pass
+    }
+
     /// "pass 2 of 3" for a repeat's execution, counting the passes the user added after the cap.
     static func passText(_ pass: Int, of node: RepeatNode, execution: NodeExecution?) -> String {
         "pass \(pass) of \(node.maxIterations + (execution?.extraPasses ?? 0))"

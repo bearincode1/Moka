@@ -65,11 +65,24 @@ final class WorkflowsPanelTests: XCTestCase {
         XCTAssertEqual(panel.selectedRunID, middle.id)
         XCTAssertEqual(panel.sidebar.selectedRunRow, 0)
 
+        // The selected run's view, kept across updates, with the panel's callbacks.
+        let runView = try XCTUnwrap(panel.runView)
+        XCTAssertEqual(runView.runID, middle.id)
+        XCTAssertEqual(panel.contentTitle, "")
+        runner.update(middle.id) { $0.status = .completed }
+        XCTAssertTrue(panel.runView === runView)
+        var finished: [UUID] = []
+        panel.onFinish = { finished.append($0) }
+        runner.update(middle.id) { $0.anchorSession = middle.id }
+        runView.tapHeaderButton("Finish…")
+        XCTAssertEqual(finished, [middle.id])
+
         // Selecting a recipe leaves the runs.
         panel.select(recipe: "builtIn/investigate")
         XCTAssertNil(panel.selectedRunID)
         XCTAssertEqual(panel.contentTitle, "investigate")
-        XCTAssertEqual(panel.contentRows, ["Investigate  step"])
+        XCTAssertEqual(panel.contentRows, ["• Investigate  researcher"], "the recipe tree, read-only")
+        XCTAssertNil(panel.runView)
 
         // Each run expands to its node tree with the state of each execution; a repeat shows its latest pass.
         let loop = WorkflowNode.loop(RepeatNode(id: "code-loop", steps: [step("implement"), step("review")], maxIterations: 3))

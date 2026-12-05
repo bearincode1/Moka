@@ -2,7 +2,7 @@ import AppKit
 import IDEmCodeReview
 import IDEmCore
 
-/// The Workflows tool window: the sidebar (Runs above Recipes) and, for the selection, the run or the recipe.
+/// The Workflows tool window: the sidebar (Runs above Recipes) and, for the selection, the run view or the recipe.
 @MainActor public final class WorkflowsPanel: ThemedView, NSSplitViewDelegate {
     /// Open a session in the Agents tab.
     public var onOpenSession: ((UUID) -> Void)?
@@ -12,6 +12,8 @@ import IDEmCore
     public var onFinish: ((UUID) -> Void)?
     /// Builds the live transcript of a session (the app supplies `SessionTranscriptPane`).
     public var makeSessionView: ((UUID) -> NSView?)?
+    /// Remove a deleted run's worktree and branch: receives its anchor session, after the run is deleted.
+    public var onDeleteWorktree: ((UUID) -> Void)?
     /// ▶ on a recipe row.
     public var onLaunch: ((RecipeEntry) -> Void)? { didSet { sidebar.onLaunch = onLaunch } }
 
@@ -23,7 +25,10 @@ import IDEmCore
     private let git: WorkflowGit
     let sidebar = WorkflowSidebar()
     private let split = ThemedSplitView()
-    private let preview = ContentPreview()
+    private let right = ThemedView()
+    private let preview = RecipePreview()
+    /// The selected run's view.
+    private(set) var runView: RunView?
     private let placeholder = WrapLabel("Select a run, or launch a recipe with ▶.", font: RV.sans(UI.Font.base),
                                         color: RV.secondary)
     private var selection: Selection?
@@ -83,7 +88,7 @@ import IDEmCore
 
     var contentTitle: String { preview.isHidden ? "" : preview.title.stringValue }
     var contentSubtitle: String { preview.subtitle.stringValue }
-    var contentRows: [String] { preview.rows }
+    var contentRows: [String] { preview.isHidden ? [] : preview.outline?.rowTexts ?? [] }
 
     // MARK: Changes
 
@@ -96,34 +101,39 @@ import IDEmCore
         refreshContent()
     }
 
+    /// A run: its run view (kept while the same run stays selected; it follows the runner itself). A recipe: its name,
+    /// its error or description, and its node tree (read-only until the recipe editor).
     private func refreshContent() {
-        let content = selectedContent()
-        if let content { preview.show(title: content.title, subtitle: content.subtitle, rows: content.rows) }
-        preview.isHidden = content == nil
-        placeholder.isHidden = content != nil
-    }
-
-    /// A run: its title and status. A recipe: its name, its error or description, and its node tree.
-    private func selectedContent() -> (title: String, subtitle: String, rows: [String])? {
+        var run: UUID?
+        var recipe: RecipeEntry?
         switch selection {
-        case .run(let id):
-            return runner.run(id).map { ($0.title, WorkflowStyle.statusText($0), []) }
-        case .recipe(let id):
-            return library.recipes.first { $0.id == id }.map { entry in
-                (entry.name, entry.error ?? entry.recipe?.description ?? "",
-                 entry.recipe.map { Self.outline($0.steps, depth: 0) } ?? [])
-            }
-        case nil:
-            return nil
+        case .run(let id): run = runner.run(id) != nil ? id : nil
+        case .recipe(let id): recipe = library.recipes.first { $0.id == id }
+        case nil: break
         }
+        if runView?.runID != run {
+            runView?.removeFromSuperview()
+            runView = run.map(makeRunView)
+        }
+        if let recipe { preview.show(recipe) }
+        preview.isHidden = recipe == nil
+        placeholder.isHidden = run != nil || recipe != nil
     }
 
-    /// The recipe's node tree as indented `title  type` rows.
-    static func outline(_ nodes: [WorkflowNode], depth: Int) -> [String] {
-        nodes.flatMap { node in
-            [String(repeating: "    ", count: depth) + "\(node.displayTitle)  \(node.typeName)"]
-                + outline(node.children, depth: depth + 1)
-        }
+    private func makeRunView(_ id: UUID) -> RunView {
+        let view = RunView(runner: runner, runID: id, git: git)
+        view.onOpenSession = { [weak self] in self?.onOpenSession?($0) }
+        view.onOpenFile = { [weak self] path, line in self?.onOpenFile?(path, line) }
+        view.onFinish = { [weak self] in self?.onFinish?($0) }
+        view.makeSessionView = { [weak self] in self?.makeSessionView?($0) }
+        view.onDeleteWorktree = { [weak self] in self?.onDeleteWorktree?($0) }
+        view.translatesAutoresizingMaskIntoConstraints = false
+        right.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: right.topAnchor), view.bottomAnchor.constraint(equalTo: right.bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: right.leadingAnchor), view.trailingAnchor.constraint(equalTo: right.trailingAnchor),
+        ])
+        return view
     }
 
     // MARK: New recipes
@@ -162,7 +172,6 @@ import IDEmCore
             self.createRecipe(named: entry.name) { try self.library.duplicateToProject(entry, as: $0) }
         }
 
-        let right = ThemedView()
         right.fill = { $0.editor }
         for v in [preview, placeholder] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -200,59 +209,53 @@ import IDEmCore
     }
 }
 
-/// Until the run view and the recipe editor exist: a title, a status or description line, and indented text rows.
-@MainActor private final class ContentPreview: NSView {
+/// Until the recipe editor exists: the recipe's name, its error or description, and its node tree read-only.
+@MainActor private final class RecipePreview: NSView {
     let title = lineLabel(font: RV.sans(UI.Font.title, .semibold), color: RV.text)
     let subtitle = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
-    private let stack = NSStackView()
-    private(set) var rows: [String] = []
+    private(set) var outline: RecipeOutlineView?
+    private let header = NSStackView()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 4
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.setViews([title, subtitle], in: .top)
-        let document = FlippedView()
-        document.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(stack)
-        let scroll = NSScrollView()
-        scroll.documentView = document
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scroll)
+        header.orientation = .vertical
+        header.alignment = .leading
+        header.spacing = 4
+        header.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 10, right: 16)
+        header.translatesAutoresizingMaskIntoConstraints = false
+        header.setViews([title, subtitle], in: .top)
+        addSubview(header)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.topAnchor.constraint(equalTo: document.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
-            title.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor, constant: -32),
-            subtitle.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
+            header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            title.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -32),
+            subtitle.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -32),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(title t: String, subtitle s: String, rows r: [String]) {
-        title.stringValue = t
+    func show(_ entry: RecipeEntry) {
+        title.stringValue = entry.name
+        let s = entry.error ?? entry.recipe?.description ?? ""
         subtitle.stringValue = s
         subtitle.isHidden = s.isEmpty
-        rows = r
-        let labels = r.map { lineLabel($0, font: RV.mono(12), color: RV.text) }
-        stack.setViews([title, subtitle] + labels, in: .top)
-        stack.setCustomSpacing(12, after: subtitle)
-        for v in labels {
-            v.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor, constant: -32).isActive = true
+        guard let recipe = entry.recipe else {
+            outline?.isHidden = true
+            return
         }
+        if let outline {
+            outline.update(recipe: recipe, mode: .edit)
+        } else {
+            let view = RecipeOutlineView(recipe: recipe, mode: .edit)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+            NSLayoutConstraint.activate([
+                view.topAnchor.constraint(equalTo: header.bottomAnchor), view.bottomAnchor.constraint(equalTo: bottomAnchor),
+                view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+                view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            ])
+            outline = view
+        }
+        outline?.isHidden = false
     }
 }
-
-private final class FlippedView: NSView { override var isFlipped: Bool { true } }

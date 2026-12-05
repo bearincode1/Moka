@@ -190,6 +190,29 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertNil(split.superview)
     }
 
+    func testFinishingTheAnchorSessionFinishesTheRun() throws {
+        let anchor = UUID()
+        var done = run("Done")
+        done.anchorSession = anchor
+        let other = run("Other")
+        let r = try runner([done, other])
+        ProjectWindowController.mirrorFinish(of: anchor, finish: .none, into: r)
+        XCTAssertEqual(r.run(done.id)?.status, .completed, "not finished yet")
+        ProjectWindowController.mirrorFinish(of: anchor, finish: .merged, into: r)
+        XCTAssertEqual(r.run(done.id)?.status, .finished("Merged"))
+        XCTAssertEqual(r.run(other.id)?.status, .completed, "another run's anchor")
+        // A second notification changes nothing.
+        ProjectWindowController.mirrorFinish(of: anchor, finish: .discarded, into: r)
+        XCTAssertEqual(r.run(done.id)?.status, .finished("Merged"))
+
+        // The panel's Finish… and delete go through the app.
+        let c = controller()
+        install(r, in: c)
+        let panel = try XCTUnwrap(c.makeWorkflowsPanel())
+        XCTAssertNotNil(panel.onFinish)
+        XCTAssertNotNil(panel.onDeleteWorktree)
+    }
+
     func testDisablingPluginSuspendsRuns() throws {
         let c = controller()
         let active = run("Active")
