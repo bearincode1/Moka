@@ -1,0 +1,220 @@
+import Foundation
+import os
+
+public struct RecipeEntry: Identifiable, Equatable {
+    public var id: String { "\(scope.rawValue)/\(name)" }
+    public var name: String
+    public var scope: WorkflowScope
+    public var url: URL?
+    public var text: String
+    public var recipe: WorkflowRecipe?
+    public var error: String?
+    public var isShadowed: Bool
+
+    public init(name: String, scope: WorkflowScope, url: URL?, text: String, recipe: WorkflowRecipe?,
+                error: String?, isShadowed: Bool = false) {
+        self.name = name; self.scope = scope; self.url = url; self.text = text
+        self.recipe = recipe; self.error = error; self.isShadowed = isShadowed
+    }
+}
+
+public enum WorkflowLibraryError: Error, LocalizedError {
+    case alreadyExists(URL)
+    case invalidRecipe(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .alreadyExists(let url): return "\(url.lastPathComponent) already exists"
+        case .invalidRecipe(let name): return "Recipe “\(name)” could not be loaded"
+        }
+    }
+}
+
+/// Recipes and roles from the project, the user directory and the app bundle.
+@MainActor
+public final class WorkflowLibrary {
+    private static let recipeSuffix = ".workflow.json"
+    private static let roleSuffix = ".role.json"
+    private static let log = Logger(subsystem: "IDEm", category: "WorkflowLibrary")
+
+    private let userDirectory: URL
+    public let projectRecipesDirectory: URL
+    private var projectRolesDirectory: URL { projectRecipesDirectory.appendingPathComponent("roles", isDirectory: true) }
+    private var userRolesDirectory: URL { userDirectory.appendingPathComponent("roles", isDirectory: true) }
+
+    public private(set) var recipes: [RecipeEntry] = []
+    private var rolesByID: [String: (role: WorkflowRole, scope: WorkflowScope)] = [:]
+
+    private var sources: [DispatchSourceFileSystemObject] = []
+    private var debounce: DispatchWorkItem?
+    private var onChange: (() -> Void)?
+
+    public init(projectRoot: String, userDirectory: URL) {
+        self.userDirectory = userDirectory
+        self.projectRecipesDirectory = URL(fileURLWithPath: projectRoot, isDirectory: true)
+            .appendingPathComponent(".idem/workflows", isDirectory: true)
+        reload()
+    }
+
+    // MARK: Queries
+
+    public var roles: [WorkflowRole] { rolesByID.values.map(\.role).sorted { $0.id < $1.id } }
+    public func role(_ id: String) -> WorkflowRole? { rolesByID[id]?.role }
+    public func roleScope(_ id: String) -> WorkflowScope? { rolesByID[id]?.scope }
+
+    public func effective(named name: String) -> RecipeEntry? {
+        recipes.first { $0.name == name && $0.recipe != nil }
+    }
+
+    // MARK: Loading
+
+    public func reload() {
+        var entries: [RecipeEntry] = []
+        entries += loadRecipes(in: projectRecipesDirectory, scope: .project)
+        entries += loadRecipes(in: userDirectory, scope: .user)
+        for item in (try? BuiltInResources.recipes()) ?? [] {
+            entries.append(makeEntry(name: item.name, scope: .builtIn, url: nil, text: item.text))
+        }
+        entries.sort { ($0.scope, $0.name) < ($1.scope, $1.name) }
+        var seen = Set<String>()
+        for i in entries.indices where entries[i].recipe != nil {
+            entries[i].isShadowed = !seen.insert(entries[i].name).inserted
+        }
+        recipes = entries
+
+        var roles: [String: (role: WorkflowRole, scope: WorkflowScope)] = [:]
+        for role in (try? BuiltInResources.roles()) ?? [] { roles[role.id] = (role, .builtIn) }
+        for (dir, scope) in [(userRolesDirectory, WorkflowScope.user), (projectRolesDirectory, .project)] {
+            for role in loadRoles(in: dir) { roles[role.id] = (role, scope) }
+        }
+        rolesByID = roles
+    }
+
+    private func loadRecipes(in dir: URL, scope: WorkflowScope) -> [RecipeEntry] {
+        files(in: dir, suffix: Self.recipeSuffix).map { url in
+            let stem = String(url.lastPathComponent.dropLast(Self.recipeSuffix.count))
+            let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            return makeEntry(name: stem, scope: scope, url: url, text: text)
+        }
+    }
+
+    private func makeEntry(name: String, scope: WorkflowScope, url: URL?, text: String) -> RecipeEntry {
+        do {
+            let recipe = try RecipeCoding.decode(Data(text.utf8))
+            if recipe.name != name {
+                return RecipeEntry(name: name, scope: scope, url: url, text: text, recipe: nil,
+                                   error: "Recipe name “\(recipe.name)” does not match its file name “\(name)”")
+            }
+            return RecipeEntry(name: name, scope: scope, url: url, text: text, recipe: recipe, error: nil)
+        } catch {
+            return RecipeEntry(name: name, scope: scope, url: url, text: text, recipe: nil,
+                               error: error.localizedDescription)
+        }
+    }
+
+    private func loadRoles(in dir: URL) -> [WorkflowRole] {
+        files(in: dir, suffix: Self.roleSuffix).compactMap { url in
+            let stem = String(url.lastPathComponent.dropLast(Self.roleSuffix.count))
+            do {
+                let role = try JSONDecoder().decode(WorkflowRole.self, from: Data(contentsOf: url))
+                guard role.id == stem else {
+                    Self.log.error("Skipping role \(url.path, privacy: .public): id does not match file name")
+                    return nil
+                }
+                return role
+            } catch {
+                Self.log.error("Skipping role \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                return nil
+            }
+        }
+    }
+
+    private func files(in dir: URL, suffix: String) -> [URL] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.filter { $0.hasSuffix(suffix) }.sorted().map { dir.appendingPathComponent($0) }
+    }
+
+    // MARK: Writing
+
+    public func save(_ r: WorkflowRecipe, to url: URL) throws {
+        try RecipeCoding.encode(r).write(to: url, options: .atomic)
+    }
+
+    public func saveRole(_ role: WorkflowRole) throws -> URL {
+        try FileManager.default.createDirectory(at: projectRolesDirectory, withIntermediateDirectories: true)
+        let url = projectRolesDirectory.appendingPathComponent("\(role.id)\(Self.roleSuffix)")
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        var data = try e.encode(role)
+        data.append(0x0A)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    public func duplicateToProject(_ entry: RecipeEntry, as name: String) throws -> URL {
+        guard var recipe = entry.recipe else { throw WorkflowLibraryError.invalidRecipe(entry.name) }
+        let url = try newProjectURL(name)
+        recipe.name = name
+        try save(recipe, to: url)
+        return url
+    }
+
+    public func newProjectRecipe(name: String) throws -> URL {
+        let url = try newProjectURL(name)
+        try save(WorkflowRecipe(version: 1, name: name, description: nil, inputs: [:], steps: []), to: url)
+        return url
+    }
+
+    private func newProjectURL(_ name: String) throws -> URL {
+        try FileManager.default.createDirectory(at: projectRecipesDirectory, withIntermediateDirectories: true)
+        let url = projectRecipesDirectory.appendingPathComponent("\(name)\(Self.recipeSuffix)")
+        if FileManager.default.fileExists(atPath: url.path) { throw WorkflowLibraryError.alreadyExists(url) }
+        return url
+    }
+
+    // MARK: Watching
+
+    public func startWatching(_ onChange: @escaping () -> Void) {
+        stopWatching()
+        self.onChange = onChange
+        armSources()
+    }
+
+    public func stopWatching() {
+        debounce?.cancel()
+        debounce = nil
+        sources.forEach { $0.cancel() }
+        sources = []
+        onChange = nil
+    }
+
+    private func armSources() {
+        sources.forEach { $0.cancel() }
+        sources = [projectRecipesDirectory, projectRolesDirectory, userDirectory, userRolesDirectory].compactMap { dir in
+            let fd = open(dir.path, O_EVTONLY)
+            guard fd >= 0 else { return nil }
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd, eventMask: [.write, .delete, .rename, .extend], queue: .main)
+            source.setEventHandler { [weak self] in
+                MainActor.assumeIsolated { self?.scheduleReload() }
+            }
+            source.setCancelHandler { close(fd) }
+            source.resume()
+            return source
+        }
+    }
+
+    private func scheduleReload() {
+        debounce?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let onChange = self.onChange else { return }
+                self.reload()
+                self.armSources()
+                onChange()
+            }
+        }
+        debounce = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200), execute: item)
+    }
+}
