@@ -90,6 +90,8 @@ final class RecipeItem {
     var onLaunch: ((RecipeEntry) -> Void)?
     var onNewBlank: (() -> Void)?
     var onNewFromBuiltIn: ((RecipeEntry) -> Void)?
+    /// Roles… under the recipes.
+    var onEditRoles: (() -> Void)?
 
     let runsSection = NSView()
     let recipesSection = ThemedView()
@@ -97,6 +99,7 @@ final class RecipeItem {
     private let recipesOutline = WorkflowSidebar.makeOutline()
     private let searchField = NSSearchField()
     private let plusButton: ToolbarIconButton
+    private let rolesButton = FlatButton(title: "Roles…", style: .secondary, size: .small, target: nil, action: nil)
     private let emptyRuns = WrapLabel("No runs yet. Launch a recipe with ▶.", font: RV.sans(UI.Font.body), color: RV.secondary)
 
     private var allRuns: [WorkflowRun] = []
@@ -209,6 +212,8 @@ final class RecipeItem {
         return texts(runItems.first { $0.run.id == id }?.children ?? [], 0)
     }
     var recipeGroups: [(group: String, names: [String])] { groups.map { ($0.title, $0.entries.map(\.entry.name)) } }
+
+    func tapRoles() { rolesButton.sendAction(rolesButton.action, to: rolesButton.target) }
 
     func recipeCell(for id: String) -> RecipeCell? {
         guard let item = groups.lazy.flatMap(\.entries).first(where: { $0.entry.id == id }) else { return nil }
@@ -350,6 +355,8 @@ final class RecipeItem {
 
     @objc private func newBlankTapped() { onNewBlank?() }
 
+    @objc private func rolesTapped() { onEditRoles?() }
+
     @objc private func newFromBuiltInTapped(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String,
               let entry = groups.lazy.flatMap(\.entries).first(where: { $0.entry.id == id })?.entry else { return }
@@ -487,9 +494,14 @@ final class RecipeItem {
         searchField.action = #selector(searchChanged)
         plusButton.target = self
         plusButton.action = #selector(plusTapped)
+        rolesButton.target = self
+        rolesButton.action = #selector(rolesTapped)
+        let rolesRow = NSStackView(views: [rolesButton])
+        rolesRow.orientation = .horizontal
+        rolesRow.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 8, right: 8)
 
         layoutSection(runsSection, title: "RUNS", accessory: searchField, outline: runsOutline)
-        layoutSection(recipesSection, title: "RECIPES", accessory: plusButton, outline: recipesOutline)
+        layoutSection(recipesSection, title: "RECIPES", accessory: plusButton, outline: recipesOutline, footer: rolesRow)
         runsSection.addSubview(emptyRuns)
         NSLayoutConstraint.activate([
             emptyRuns.topAnchor.constraint(equalTo: runsSection.topAnchor, constant: 40),
@@ -518,7 +530,9 @@ final class RecipeItem {
         ])
     }
 
-    private func layoutSection(_ section: NSView, title: String, accessory: NSView, outline: NSOutlineView) {
+    /// The section's header (title and accessory), its outline, and the `footer` under the outline when given.
+    private func layoutSection(_ section: NSView, title: String, accessory: NSView, outline: NSOutlineView,
+                               footer: NSView? = nil) {
         let label = lineLabel(title, font: RV.sans(UI.Font.caption, .semibold), color: RV.secondary)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -532,7 +546,7 @@ final class RecipeItem {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
-        for v in [header, scroll] as [NSView] {
+        for v in [header, scroll] + [footer].compactMap({ $0 }) as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             section.addSubview(v)
         }
@@ -543,8 +557,17 @@ final class RecipeItem {
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: section.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: section.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: section.bottomAnchor),
         ])
+        if let footer {
+            NSLayoutConstraint.activate([
+                footer.topAnchor.constraint(equalTo: scroll.bottomAnchor),
+                footer.leadingAnchor.constraint(equalTo: section.leadingAnchor),
+                footer.trailingAnchor.constraint(lessThanOrEqualTo: section.trailingAnchor),
+                footer.bottomAnchor.constraint(equalTo: section.bottomAnchor),
+            ])
+        } else {
+            scroll.bottomAnchor.constraint(equalTo: section.bottomAnchor).isActive = true
+        }
     }
 }
 

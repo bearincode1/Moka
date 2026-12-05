@@ -2,8 +2,12 @@ import AppKit
 import IDEmCodeReview
 import IDEmCore
 
+/// The role picker's last item: opens the roles sheet.
+let editRolesTitle = "Edit roles…"
+private let editRolesTag = 1
+
 /// Fills a role picker: every role with its access and, when it can be told, the agent it runs in this project
-/// ("coder · write → Claude Code · opus"); a role no file declares is listed as unknown.
+/// ("coder · write → Claude Code · opus"); a role no file declares is listed as unknown. "Edit roles…" comes last.
 @MainActor func fillRolePopup(_ popup: NSPopUpButton, selected: String, _ ctx: InspectorContext) {
     popup.removeAllItems()
     for role in ctx.roles.sorted(by: { $0.id < $1.id }) {
@@ -19,7 +23,29 @@ import IDEmCore
         popup.addItem(withTitle: "\(selected) (unknown)")
         popup.lastItem?.representedObject = selected
     }
-    popup.selectItem(at: popup.itemArray.firstIndex { $0.representedObject as? String == selected } ?? -1)
+    popup.menu?.addItem(.separator())
+    popup.addItem(withTitle: editRolesTitle)
+    popup.lastItem?.tag = editRolesTag
+    selectRole(selected, in: popup)
+}
+
+@MainActor private func selectRole(_ id: String?, in popup: NSPopUpButton) {
+    popup.selectItem(at: popup.itemArray.firstIndex { $0.representedObject as? String == id } ?? -1)
+}
+
+/// The role picker's action: a role is handed to `set`; "Edit roles…" opens the roles sheet and puts the node's role
+/// (`current`) back in the picker, the node unchanged.
+@MainActor func rolePicked(_ form: InspectorForm, current: @escaping () -> String?,
+                           set: @escaping (String) -> Void) -> (FlatPopUpButton) -> Void {
+    { popup in
+        if popup.selectedItem?.tag == editRolesTag {
+            selectRole(current(), in: popup)
+            form.onEditRoles()
+            return
+        }
+        guard let id = popup.selectedItem?.representedObject as? String else { return }
+        set(id)
+    }
 }
 
 // MARK: - Step
@@ -42,10 +68,10 @@ import IDEmCore
 
     init(_ form: InspectorForm) {
         self.form = form
-        role = form.popup("role") { popup in
-            guard let id = popup.selectedItem?.representedObject as? String else { return }
-            form.step { $0.role = id }
-        }
+        role = form.popup("role", action: rolePicked(form, current: {
+            if case .step(let s)? = form.node { return s.role }
+            return nil
+        }, set: { id in form.step { $0.role = id } }))
         // Another profile: its own models, so the model goes.
         profile = form.popup("profile") { popup in
             let id = popup.selectedItem?.representedObject as? String
@@ -209,10 +235,10 @@ import IDEmCore
 
     init(_ form: InspectorForm) {
         self.form = form
-        role = form.popup("role") { popup in
-            guard let id = popup.selectedItem?.representedObject as? String else { return }
-            form.review { $0.role = id }
-        }
+        role = form.popup("role", action: rolePicked(form, current: {
+            if case .review(let r)? = form.node { return r.role }
+            return nil
+        }, set: { id in form.review { $0.role = id } }))
         for severity in Self.severities {
             toggles[severity] = form.toggle("blocking.\(severity)", title: severity) { on in
                 form.review { r in

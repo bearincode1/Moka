@@ -23,6 +23,8 @@ import IDEmCore
     var onRenameRecipe: ((String) -> String?)?
     /// Esc: back to the outline.
     var onExit: (() -> Void)?
+    /// "Edit roles…" in the role picker (the node's role stays as it is).
+    var onEditRoles: (() -> Void)? { didSet { form.onEditRoles = { [weak self] in self?.onEditRoles?() } } }
     var agents = InspectorAgents()
     var isEditable = true { didSet { form.isEditable = isEditable; form.applyEditable() } }
 

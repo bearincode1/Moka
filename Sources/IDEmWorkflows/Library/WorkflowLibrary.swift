@@ -23,6 +23,8 @@ public enum WorkflowLibraryError: Error, LocalizedError {
     case invalidRecipe(String)
     case invalidName(String)
     case notRenamable(String)
+    case invalidRoleID(String)
+    case readOnlyRole(String)
 
     public var errorDescription: String? {
         switch self {
@@ -31,6 +33,9 @@ public enum WorkflowLibraryError: Error, LocalizedError {
         case .invalidName(let name):
             return "Recipe name “\(name)” is invalid; use lowercase letters and digits, with single hyphens between them."
         case .notRenamable(let name): return "Recipe “\(name)” cannot be renamed"
+        case .invalidRoleID(let id):
+            return "Role id “\(id)” is invalid; use lowercase letters and digits, with single hyphens between them."
+        case .readOnlyRole(let id): return "Built-in role “\(id)” cannot be changed"
         }
     }
 }
@@ -49,6 +54,8 @@ public final class WorkflowLibrary {
 
     public private(set) var recipes: [RecipeEntry] = []
     private var rolesByID: [String: (role: WorkflowRole, scope: WorkflowScope)] = [:]
+    /// Every role read, by scope (shadowed ones included).
+    private var rolesByScope: [WorkflowScope: [String: WorkflowRole]] = [:]
 
     private var sources: [DispatchSourceFileSystemObject] = []
     private var debounce: DispatchWorkItem?
@@ -66,6 +73,8 @@ public final class WorkflowLibrary {
     public var roles: [WorkflowRole] { rolesByID.values.map(\.role).sorted { $0.id < $1.id } }
     public func role(_ id: String) -> WorkflowRole? { rolesByID[id]?.role }
     public func roleScope(_ id: String) -> WorkflowScope? { rolesByID[id]?.scope }
+    /// The role `id` as `scope` declares it, shadowed or not.
+    public func role(_ id: String, in scope: WorkflowScope) -> WorkflowRole? { rolesByScope[scope]?[id] }
 
     public func effective(named name: String) -> RecipeEntry? {
         recipes.first { $0.name == name && $0.recipe != nil }
@@ -87,12 +96,20 @@ public final class WorkflowLibrary {
         }
         recipes = entries
 
+        // Lowest precedence first: a later scope's role replaces an earlier one's.
+        let found: [(WorkflowScope, [WorkflowRole])] = [(.builtIn, (try? BuiltInResources.roles()) ?? []),
+                                                       (.user, loadRoles(in: userRolesDirectory)),
+                                                       (.project, loadRoles(in: projectRolesDirectory))]
         var roles: [String: (role: WorkflowRole, scope: WorkflowScope)] = [:]
-        for role in (try? BuiltInResources.roles()) ?? [] { roles[role.id] = (role, .builtIn) }
-        for (dir, scope) in [(userRolesDirectory, WorkflowScope.user), (projectRolesDirectory, .project)] {
-            for role in loadRoles(in: dir) { roles[role.id] = (role, scope) }
+        var byScope: [WorkflowScope: [String: WorkflowRole]] = [:]
+        for (scope, list) in found {
+            for role in list {
+                roles[role.id] = (role, scope)
+                byScope[scope, default: [:]][role.id] = role
+            }
         }
         rolesByID = roles
+        rolesByScope = byScope
     }
 
     private func loadRecipes(in dir: URL, scope: WorkflowScope) -> [RecipeEntry] {
@@ -159,15 +176,36 @@ public final class WorkflowLibrary {
         return data
     }
 
-    public func saveRole(_ role: WorkflowRole) throws -> URL {
-        try FileManager.default.createDirectory(at: projectRolesDirectory, withIntermediateDirectories: true)
-        let url = projectRolesDirectory.appendingPathComponent("\(role.id)\(Self.roleSuffix)")
+    /// Writes the role to `<id>.role.json` in the scope's roles folder (the project's by default), atomically and stably
+    /// formatted. Built-in roles are not written. The roles are not reloaded.
+    @discardableResult
+    public func saveRole(_ role: WorkflowRole, scope: WorkflowScope = .project) throws -> URL {
+        let dir = try rolesDirectory(scope, id: role.id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("\(role.id)\(Self.roleSuffix)")
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         var data = try e.encode(role)
         data.append(0x0A)
         try data.write(to: url, options: .atomic)
         return url
+    }
+
+    /// Deletes the scope's file of role `id`; a role with that id in a lower scope then applies. The roles are not
+    /// reloaded.
+    public func deleteRole(_ id: String, scope: WorkflowScope) throws {
+        let dir = try rolesDirectory(scope, id: id)
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("\(id)\(Self.roleSuffix)"))
+    }
+
+    /// The folder of the scope's role files; refused for built-in roles and for an id that is no file name.
+    private func rolesDirectory(_ scope: WorkflowScope, id: String) throws -> URL {
+        guard RecipeValidator.isValidID(id) else { throw WorkflowLibraryError.invalidRoleID(id) }
+        switch scope {
+        case .project: return projectRolesDirectory
+        case .user: return userRolesDirectory
+        case .builtIn: throw WorkflowLibraryError.readOnlyRole(id)
+        }
     }
 
     public func duplicateToProject(_ entry: RecipeEntry, as name: String) throws -> URL {
@@ -185,7 +223,7 @@ public final class WorkflowLibrary {
     @discardableResult
     public func rename(_ entry: RecipeEntry, to name: String) throws -> RecipeEntry {
         guard entry.scope != .builtIn, let url = entry.url else { throw WorkflowLibraryError.notRenamable(entry.name) }
-        guard name.range(of: "^[a-z0-9]+(-[a-z0-9]+)*$", options: .regularExpression) != nil else {
+        guard RecipeValidator.isValidID(name) else {
             throw WorkflowLibraryError.invalidName(name)
         }
         guard case .success(var recipe) = Self.parse(try Data(contentsOf: url), name: entry.name) else {

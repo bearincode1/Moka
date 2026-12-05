@@ -257,6 +257,7 @@ extension ProjectWindowController {
         panel.onDeleteWorktree = { [weak self] anchor in self?.deleteWorkflowWorktree(anchor: anchor) }
         panel.onLaunch = { [weak self] entry in self?.presentWorkflowLaunch(entry) }
         panel.onOpenJSON = { [weak self] url in self?.openFile(url.path) }
+        panel.onEditRoles = { [weak self] in self?.presentWorkflowRoles() }
         panel.agents = workflowInspectorAgents(library: library)
         panel.makeSessionView = { [weak self] id in
             guard let manager = self?.agentManager else { return nil }
@@ -282,6 +283,19 @@ extension ProjectWindowController {
                                             profileExists: { p in profiles.contains { $0.id == p } },
                                             profileName: { p in profiles.first { $0.id == p }?.name ?? p })
             })
+    }
+
+    /// Roles… : the roles sheet, with this project's role settings for its override note. The panel follows its writes
+    /// as it does the panel's own (a folder that did not exist yet when the watcher started is not watched).
+    private func presentWorkflowRoles() {
+        guard let library = workflowLibrary, let window else { return }
+        let sheet = RolesSheet(library: library, profiles: settings.effectiveAgentProfiles,
+                               advertisedModels: { [weak manager = agentManager] id in
+                                   manager?.advertisedModels(profileID: id).map(\.value) ?? []
+                               },
+                               roleSetting: { [weak self] id in self?.projectSettings.workflowRoleAgents[id] })
+        sheet.onChange = { [weak self] in self?.workflowsPanel?.reloadRecipes() }
+        sheet.present(in: window)
     }
 
     /// ▶ on a recipe: the launch sheet, planned with this project's role settings; Start launches the run and selects it.

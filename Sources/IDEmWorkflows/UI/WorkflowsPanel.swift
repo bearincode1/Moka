@@ -19,6 +19,9 @@ import IDEmCore
     public var onLaunch: ((RecipeEntry) -> Void)? { didSet { sidebar.onLaunch = onLaunch } }
     /// Open JSON in the recipe editor: the recipe's file.
     public var onOpenJSON: ((URL) -> Void)?
+    /// Roles… under Recipes, or "Edit roles…" in the inspector's role picker: the roles sheet. Its changes come back
+    /// through the library (`reloadRecipes`).
+    public var onEditRoles: (() -> Void)?
     /// The recipe editor's inspector: profiles, their models, and the agent each role runs in this project.
     public var agents = InspectorAgents()
 
@@ -135,6 +138,7 @@ import IDEmCore
         let view = RecipeEditorView(entry: entry, library: library, roles: { library.roles }, agents: agents)
         view.onRun = { [weak self] in self?.onLaunch?($0) }
         view.onOpenJSON = { [weak self] in self?.onOpenJSON?($0) }
+        view.onEditRoles = { [weak self] in self?.onEditRoles?() }
         // A copy was written, or the recipe's file renamed: the library reads it, and the panel shows it.
         let show: (String) -> Void = { [weak self] id in
             guard let self else { return }
@@ -195,6 +199,7 @@ import IDEmCore
         fill = { _ in .clear }
         sidebar.onSelectRun = { [weak self] id in self?.select(run: id) }
         sidebar.onSelectRecipe = { [weak self] id in self?.select(recipe: id) }
+        sidebar.onEditRoles = { [weak self] in self?.onEditRoles?() }
         sidebar.onNewBlank = { [weak self] in
             guard let self else { return }
             self.createRecipe(named: "new-recipe") { try self.library.newProjectRecipe(name: $0) }

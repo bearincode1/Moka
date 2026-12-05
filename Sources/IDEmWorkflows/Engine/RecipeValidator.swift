@@ -100,9 +100,14 @@ public enum RecipeValidator {
         return issues
     }
 
+    /// The shape of node ids, recipe names and role ids: lowercase letters and digits, with single hyphens between them.
+    public static func isValidID(_ id: String) -> Bool {
+        id.range(of: "^[a-z0-9]+(-[a-z0-9]+)*$", options: .regularExpression) != nil
+    }
+
     /// Why `id` cannot name a node (bad shape or reserved), or nil when it can. Uniqueness is checked separately.
     public static func idProblem(_ id: String) -> String? {
-        if id.range(of: "^[a-z0-9]+(-[a-z0-9]+)*$", options: .regularExpression) == nil {
+        if !isValidID(id) {
             return "Node id \"\(id)\" is invalid; use lowercase letters and digits, with single hyphens between them."
         }
         if reservedIDs.contains(id) { return "Node id \"\(id)\" is reserved." }

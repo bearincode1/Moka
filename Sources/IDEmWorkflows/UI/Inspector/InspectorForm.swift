@@ -38,6 +38,8 @@ struct InspectorContext {
     var onChange: (WorkflowNode) -> Void = { _ in }
     var onRecipeChange: (WorkflowRecipe) -> Void = { _ in }
     var onEscape: () -> Void = {}
+    /// "Edit roles…" in a role picker.
+    var onEditRoles: () -> Void = {}
 
     /// Forgets every control (the form is built again for another kind of node).
     func reset() {

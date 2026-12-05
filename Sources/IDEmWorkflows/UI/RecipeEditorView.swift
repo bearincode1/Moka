@@ -19,6 +19,8 @@ import IDEmCore
     var onDuplicated: ((String) -> Void)?
     /// The recipe's file was renamed (its name changed in the inspector): the new entry id.
     var onRenamed: ((String) -> Void)?
+    /// "Edit roles…" in the inspector's role picker.
+    var onEditRoles: (() -> Void)?
     /// Asks which version to keep when the file changed on disk while edits were not saved yet. Tests replace it.
     var resolveConflict: (@escaping (ConflictChoice) -> Void) -> Void = { _ in }
 
@@ -572,6 +574,7 @@ import IDEmCore
         inspector.onRename = { [weak self] old, new in self?.renameNode(old, to: new) }
         inspector.onRenameRecipe = { [weak self] name in self?.renameRecipe(to: name) }
         inspector.onExit = { [weak self] in self?.outline.focus() }
+        inspector.onEditRoles = { [weak self] in self?.onEditRoles?() }
         outline.onMove = { [weak self] id, parent, index in self?.move(id, into: parent, at: index) }
         footer.onSelect = { [weak self] in self?.selectIssue($0) }
         scopeTag.text = WorkflowStyle.scopeTitle(entry.scope)
