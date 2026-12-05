@@ -134,6 +134,7 @@ import IDEmCore
             let shown: Int? = pass == WorkflowStyle.latestPass(ofRepeat: repeatKey, in: run) ? nil : pass
             if outline.selectedPass[id] != shown { outline.selectedPass[id] = shown }
         }
+        outline.reveal(node: waiting.nodeID)
         outline.selectedNodeID = waiting.nodeID
     }
 

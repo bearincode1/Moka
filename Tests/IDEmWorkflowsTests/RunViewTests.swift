@@ -537,7 +537,9 @@ final class RunViewTests: XCTestCase {
                        "code-loop reached 1 pass without meeting its stop condition")
     }
 
-    func testNeedsUserAutoSelectsNode() async throws {
+    /// Launches loop l (draft, the approve gate on its notes, check; until check approves) and opens its run view
+    /// while draft works on pass 1.
+    private func gateInLoop() async throws -> (WorkflowRunner, FakeSessionHost, UUID, RunView) {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(.loop(RepeatNode(
             id: "l", steps: [step("draft", role: "spec-writer", artifacts: notes),
@@ -545,7 +547,11 @@ final class RunViewTests: XCTestCase {
                              step("check", role: "reviewer")],
             maxIterations: 2, stopCondition: .verdict(.approved, of: "check"))))))
         await settle()
-        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        return (runner, host, id, RunView(runner: runner, runID: id, git: FakeGit()))
+    }
+
+    func testNeedsUserAutoSelectsNode() async throws {
+        let (runner, host, id, view) = try await gateInLoop()
         XCTAssertNil(view.outline.selectedNodeID)
 
         host.complete(host.starts[0].id, "# Notes v1"); await settle()
@@ -565,6 +571,65 @@ final class RunViewTests: XCTestCase {
         XCTAssertEqual(view.outline.selectedNodeID, "approve")
         XCTAssertEqual(view.shownExecutionKey, "l[2]/approve", "the pass that needs the user")
         XCTAssertEqual((view.detailView as? ApprovalDetailView)?.key, "l[2]/approve")
+
+        // A pass the user picks afterwards stays through later updates.
+        view.outline.choosePass(1, forRepeat: "l")
+        XCTAssertEqual(view.shownExecutionKey, "l[1]/approve")
+        runner.update(id) { $0.events.append(RunEvent(at: Date(), text: "x", level: "info")) }
+        XCTAssertEqual(view.shownExecutionKey, "l[1]/approve")
+        XCTAssertEqual(view.outline.selectedNodeID, "approve")
+    }
+
+    func testAutoSelectRevealsANodeInACollapsedContainer() async throws {
+        let (runner, host, id, view) = try await gateInLoop()
+        view.select(node: "l")
+        view.outline.setExpanded("l", false)
+        XCTAssertFalse(view.outline.isExpanded("l"))
+
+        host.complete(host.starts[0].id, "# Notes v1"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+        XCTAssertTrue(view.outline.isExpanded("l"), "the loop opens to show the gate")
+        XCTAssertEqual(view.outline.selectedNodeID, "approve")
+        XCTAssertEqual((view.detailView as? ApprovalDetailView)?.key, "l[1]/approve")
+        runner.update(id) { $0.events.append(RunEvent(at: Date(), text: "x", level: "info")) }
+        XCTAssertTrue(view.outline.isExpanded("l"), "and stays open")
+    }
+
+    func testAutoSelectTakesTheWaitingNodesInTurn() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        func asking(_ id: String) -> WorkflowNode {
+            .step(StepNode(id: id, role: "spec-writer", prompt: "Write \(id)", artifacts: [id: "{{run.dir}}/\(id).md"],
+                           allowQuestions: true))
+        }
+        let id = try await runner.launch(request(recipe(
+            .parallel(ParallelNode(id: "p", branches: [asking("ask2"), asking("ask1")])))))
+        await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        let questions = "## Questions\n1. Which database? — Guess: Postgres"
+        for start in host.starts { host.complete(start.id, questions); await settle() }
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.questions))
+        XCTAssertEqual(view.outline.selectedNodeID, "ask1", "the same depth: the first by key")
+        let first = try XCTUnwrap(view.detailView as? QuestionsDetailView)
+        first.tapSend(); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .running)
+
+        let ask1 = try XCTUnwrap(host.starts.first { $0.title == "My run · ask1" }).id
+        host.complete(ask1, "# One"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.questions))
+        XCTAssertEqual(view.outline.selectedNodeID, "ask2", "then the one still waiting")
+        XCTAssertEqual((view.detailView as? QuestionsDetailView)?.key, "p/ask2")
+    }
+
+    func testWaitingExecutionPrefersTheRunsReason() {
+        var run = storedRun(step("s"))
+        run.status = .needsUser(.sessionWaiting)
+        run.executions = [
+            "p/q/gate": NodeExecution(key: "p/q/gate", nodeID: "gate", state: .needsUser, needs: .approval),
+            "p/s": NodeExecution(key: "p/s", nodeID: "s", state: .needsUser, needs: .sessionWaiting),
+        ]
+        XCTAssertEqual(WorkflowStyle.waitingExecution(run)?.key, "p/s", "the session waiting, not the deeper gate")
+        run.status = .needsUser(.approval)
+        XCTAssertEqual(WorkflowStyle.waitingExecution(run)?.key, "p/q/gate")
     }
 
     func testAutoSelectKeepsALaterUserSelection() async throws {

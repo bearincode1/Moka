@@ -83,18 +83,32 @@ struct OutlineRowContent: Equatable {
         reload()
     }
 
-    /// The selected node's id. Setting it selects the node's row without calling `onSelect`.
+    /// The selected node's id. Setting it selects the node's row without calling `onSelect`; nil deselects. A node
+    /// without a row (not in the recipe, or inside a collapsed node: see `reveal`) leaves the selection as it is.
     var selectedNodeID: String? {
         get { selectedItem?.node.id }
         set {
             updating = true
             defer { updating = false }
-            guard let id = newValue, let item = item(forNode: id) else { outline.deselectAll(nil); return }
+            guard let id = newValue else { outline.deselectAll(nil); return }
+            guard let item = item(forNode: id) else { return }
             let row = outline.row(forItem: item)
-            guard row >= 0 else { outline.deselectAll(nil); return }
+            guard row >= 0 else { return }
             outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             outline.scrollRowToVisible(row)
         }
+    }
+
+    /// Expands the nodes around a node, forgetting that the user collapsed them, so its row shows.
+    func reveal(node id: String) {
+        guard let item = item(forNode: id) else { return }
+        let parts = item.path.split(separator: "/")
+        let ancestors = parts.indices.dropFirst().map { parts[..<$0].joined(separator: "/") }
+        guard ancestors.contains(where: collapsed.contains) else { return }
+        collapsed.subtract(ancestors)
+        updating = true
+        defer { updating = false }
+        restoreExpansion(of: items)
     }
 
     /// The execution key a node shows, with the pass shown of each repeat around it.
@@ -118,6 +132,13 @@ struct OutlineRowContent: Equatable {
         }
         return texts(items, 0)
     }
+
+    /// Expands or collapses a node's row as the user does.
+    func setExpanded(_ id: String, _ expanded: Bool) {
+        guard let item = item(forNode: id) else { return }
+        if expanded { outline.expandItem(item) } else { outline.collapseItem(item) }
+    }
+    func isExpanded(_ id: String) -> Bool { item(forNode: id).map { outline.isItemExpanded($0) } ?? false }
 
     // MARK: Items
 

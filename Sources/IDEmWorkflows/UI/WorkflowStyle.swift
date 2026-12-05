@@ -128,9 +128,14 @@ import IDEmCodeReview
         "pass \(pass) of \(node.maxIterations + (execution?.extraPasses ?? 0))"
     }
 
-    /// The execution that waits for the user: the deepest one (a step in a repeat rather than the repeat), by key.
+    /// The execution that waits for the user: one waiting for the run's reason first (a session waiting rather than a
+    /// gate that cannot be answered yet), then the deepest (a step in a repeat rather than the repeat), then by key.
     static func waitingExecution(_ run: WorkflowRun) -> NodeExecution? {
-        run.executions.values.filter { $0.state == .needsUser }.sorted(by: deepestFirst).first
+        let waiting = run.executions.values.filter { $0.state == .needsUser }
+        guard case .needsUser(let reason) = run.status else { return waiting.sorted(by: deepestFirst).first }
+        return waiting.sorted { a, b in
+            (a.needs == reason) != (b.needs == reason) ? a.needs == reason : deepestFirst(a, b)
+        }.first
     }
 
     /// The innermost repeat a running execution is in ("code-loop pass 2 of 3"), else the running node's title.
