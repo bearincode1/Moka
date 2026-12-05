@@ -100,11 +100,11 @@ import IDEmTasks
     /// The flow shown in the detail pane.
     public var selectedFlowID: UUID? { selectedID }
 
-    public func select(_ flowID: UUID) {
+    public func select(_ flowID: UUID, showCurrentStage: Bool = false) {
         guard flow(flowID) != nil else { return }
         let changed = flowID != selectedID
         selectedID = flowID
-        if changed, let f = flow(flowID) { showTab(Self.naturalTab(f)) }
+        if changed || showCurrentStage, let f = flow(flowID) { showTab(Self.naturalTab(f)) }
         reload()
     }
 
@@ -147,7 +147,8 @@ import IDEmTasks
     static func naturalTab(_ f: Flow) -> Int {
         switch f.status {
         case .planning, .needsUser(.questions), .needsUser(.specApproval): return 0
-        case .coding, .needsUser(.agentWaiting): return 1
+        case .coding: return 1
+        case .needsUser(.agentWaiting): return f.stage(.plan)?.state == .running ? 0 : 1
         case .paused: return f.stage(.code)?.state == .done ? 2 : 0
         case .reviewing, .needsUser(.roundLimit), .needsUser(.nothingToReview), .passed, .finished: return 2
         case .stopped, .failed: return 3

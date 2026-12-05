@@ -2,6 +2,7 @@ import AppKit
 import UserNotifications
 import IDEmCore
 import IDEmAgents
+import IDEmFlows
 import IDEmGit
 import IDEmGitUI
 import IDEmIndex
@@ -36,7 +37,7 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Notification text. A pending approval always names the tool call; without a title the banner has no Allow/Deny actions.
+    /// Name the tool call when the permission request supplies a title.
     static func notificationBody(status: SessionStatus, permissionTitle: String?) -> String {
         switch status {
         case .needsApproval:
@@ -95,23 +96,47 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func notify(project: ProjectWindowController, session: AgentSessionRecord, approval: (id: UUID, allow: String?, reject: String?, title: String)?) {
-        whenAuthorized {
-            let content = UNMutableNotificationContent()
-            content.title = session.title
-            content.body = Self.notificationBody(status: session.status, permissionTitle: approval?.title)
-            content.sound = .default
-            var info: [String: String] = ["project": project.project.id.uuidString, "session": session.id.uuidString]
-            if session.status == .needsApproval, let a = approval {
-                content.categoryIdentifier = Self.approvalCategory
-                info["permission"] = a.id.uuidString
-                if let x = a.allow { info["allow"] = x }
-                if let x = a.reject { info["reject"] = x }
-            }
-            content.userInfo = info
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "agent-\(session.id.uuidString)-\(session.status.rawValue)",
-                                                                         content: content, trigger: nil))
+    /// Receives requests before OS authorization and delivery in integration tests.
+    private let submitRequest: ((UNNotificationRequest) -> Void)?
+
+    init(submitRequest: ((UNNotificationRequest) -> Void)? = nil) {
+        self.submitRequest = submitRequest
+        super.init()
+    }
+
+    private func deliver(_ content: UNMutableNotificationContent, identifier: String) {
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        if let submitRequest { submitRequest(request) }
+        else { whenAuthorized { UNUserNotificationCenter.current().add(request) } }
+    }
+
+    func notify(project: ProjectWindowController, flow: Flow, body: String, session: UUID?) {
+        let content = UNMutableNotificationContent()
+        content.title = flow.title
+        content.body = body
+        var info = ["project": project.project.id.uuidString, "flow": flow.id.uuidString]
+        if let session { info["session"] = session.uuidString }
+        content.userInfo = info
+        deliver(content, identifier: UUID().uuidString)
+    }
+
+    typealias Approval = (id: UUID, allow: String?, reject: String?, title: String)
+
+    func notify(project: ProjectWindowController, session: AgentSessionRecord, approval: Approval?, flow: Flow? = nil) {
+        let content = UNMutableNotificationContent()
+        content.title = flow?.title ?? session.title
+        content.body = Self.notificationBody(status: session.status, permissionTitle: approval?.title)
+        var info = ["project": project.project.id.uuidString, "session": session.id.uuidString]
+        if let flow { info["flow"] = flow.id.uuidString }
+        if session.status == .needsApproval, let a = approval {
+            content.categoryIdentifier = Self.approvalCategory
+            info["permission"] = a.id.uuidString
+            info["allow"] = a.allow
+            info["reject"] = a.reject
         }
+        content.userInfo = info
+        deliver(content, identifier: approval?.id.uuidString ?? UUID().uuidString)
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -130,16 +155,34 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func handle(info: [String: String], action: String) {
-        guard let pid = info["project"].flatMap(UUID.init(uuidString:)), let c = controllers[pid]?.value,
-              let sid = info["session"].flatMap(UUID.init(uuidString:)) else { return }
+        guard let pid = info["project"].flatMap(UUID.init(uuidString:)), let c = controllers[pid]?.value else { return }
+        let sid = info["session"].flatMap(UUID.init(uuidString:))
+        let permission = info["permission"].flatMap(UUID.init(uuidString:))
+        let manager = c.agentManager
+        if info["permission"] != nil {
+            guard let sid, let permission, manager?.transcript(sid).items.contains(where: {
+                if case .permission(let id, _, nil) = $0 { return id == permission }
+                return false
+            }) == true else { return }
+        }
         if action == Self.allowAction || action == Self.denyAction {
+            if let rawFlow = info["flow"] {
+                guard let id = UUID(uuidString: rawFlow),
+                      let flow = c.flowOrchestrator?.flows.first(where: { $0.id == id }),
+                      let sid, c.requestingSession(in: flow) == sid else { return }
+            }
             let opt = action == Self.allowAction ? info["allow"] : info["reject"]
-            if let perm = info["permission"].flatMap(UUID.init(uuidString:)) {
-                c.agentManager?.answer(sid, permission: perm, optionId: opt)
+            if let sid, let permission {
+                manager?.answer(sid, permission: permission, optionId: opt)
             }
             return
         }
-        c.focusAgentSession(sid)
+        guard action == UNNotificationDefaultActionIdentifier else { return }
+        if let flow = info["flow"].flatMap(UUID.init(uuidString:)) {
+            c.focusFlow(flow, session: sid)
+        } else if let sid, c.agentManager?.sessions.contains(where: { $0.id == sid }) == true {
+            c.focusAgentSession(sid)
+        }
     }
 }
 
@@ -185,7 +228,7 @@ extension ProjectWindowController {
         m.fileWritten = { [weak self] path in self?.agentWrote(path) }
         agentObserver = m.addObserver { [weak self] id in self?.agentSessionChanged(id) }
         agentManager = m
-        AgentCenter.shared.register(self)
+        agentCenter.register(self)
         for r in m.sessions { agentStatuses[r.id] = r.status }
         if settings.resumeAgentsOnOpen {
             for r in m.sessions where r.interrupted && !r.worktreeRemoved { Task { try? await m.resume(r.id) } }
@@ -329,7 +372,7 @@ extension ProjectWindowController {
         if let o = agentObserver { agentManager?.removeObserver(o) }
         agentObserver = nil
         agentManager?.shutdown()
-        AgentCenter.shared.forget(project: project.id)
+        agentCenter.forget(project: project.id)
     }
 
     /// Plugin toggled or profiles edited in Settings.
@@ -341,6 +384,7 @@ extension ProjectWindowController {
             agentManager = nil
             agentsPanel = nil
             agentStatuses = [:]
+            notifiedAgentPermissions = [:]
         } else if agentsEnabled {
             agentManager?.updateConfiguration(settings: settings, profiles: settings.effectiveAgentProfiles)
         }
@@ -351,7 +395,7 @@ extension ProjectWindowController {
         leftStripe.setHidden(.agents, !agentsEnabled)
         let n = agentManager?.counts.needsUser ?? 0
         leftStripe.setBadge(.agents, n)
-        AgentCenter.shared.report(project: project.id, needsUser: n)
+        agentCenter.report(project: project.id, needsUser: n)
     }
 
     // MARK: Editor bridging
@@ -406,25 +450,41 @@ extension ProjectWindowController {
     func agentSessionChanged(_ id: UUID) {
         guard let m = agentManager else { return }
         updateAgentsStripe()
-        guard let rec = m.sessions.first(where: { $0.id == id }) else { agentStatuses[id] = nil; return }
+        guard let rec = m.sessions.first(where: { $0.id == id }) else {
+            agentStatuses[id] = nil
+            notifiedAgentPermissions[id] = nil
+            return
+        }
         if let i = sessionInspector, i.superview != nil, i.sessionID == id { i.update() }
-        let previous = agentStatuses[id]
-        agentStatuses[id] = rec.status
-        guard previous != rec.status else { return }
-        let showing = leftTool == .agents && editorSplit.isHidden && (window?.isKeyWindow ?? false) && agentsPanel?.selectedSessionID == id
-        guard AgentCenter.shouldNotify(rec.status, appActive: NSApp.isActive, showingSession: showing, enabled: settings.agentNotifications) else { return }
-        var approval: (id: UUID, allow: String?, reject: String?, title: String)?
+        let previous = agentStatuses.updateValue(rec.status, forKey: id)
+        guard previous != rec.status || rec.status == .needsApproval else { return }
+        let flow = flowOrchestrator?.flows.first(where: { requestingSession(in: $0) == id })
+        // A completed stage advances the Flow. Its decision or outcome has its own banner.
+        if flow != nil && rec.status == .doneUnreviewed { return }
+        let showingAgent = leftTool == .agents && editorSplit.isHidden && !mainSplit.isHidden
+            && window?.isKeyWindow == true && agentsPanel?.selectedSessionID == id
+        let showingFlow = flow.map { window?.isKeyWindow == true && displayedFlowID == $0.id } ?? false
+        let showing = showingAgent || showingFlow
+        let deliver = AgentCenter.shouldNotify(rec.status, appActive: NSApp.isActive, showingSession: showing,
+                                               enabled: settings.agentNotifications)
         if rec.status == .needsApproval {
-            for item in m.transcript(id).items.reversed() {
-                if case .permission(let pid, let req, nil) = item {
-                    if let t = SessionFormat.permissionTitle(req.toolCall.title) {
-                        approval = (pid, AgentCenter.option(in: req.options, allow: true), AgentCenter.option(in: req.options, allow: false), t)
-                    }
-                    break
-                }
+            var pending: Set<UUID> = []
+            for case .permission(let pid, let req, nil) in m.transcript(id).items {
+                pending.insert(pid)
+                guard deliver, notifiedAgentPermissions[id]?.contains(pid) != true else { continue }
+                let approval: AgentCenter.Approval = (
+                    pid, AgentCenter.option(in: req.options, allow: true),
+                    AgentCenter.option(in: req.options, allow: false), req.toolCall.title
+                )
+                agentCenter.notify(project: self, session: rec, approval: approval, flow: flow)
+            }
+            notifiedAgentPermissions[id] = pending
+        } else {
+            notifiedAgentPermissions[id] = nil
+            if deliver {
+                agentCenter.notify(project: self, session: rec, approval: nil, flow: rec.status.needsUser ? flow : nil)
             }
         }
-        AgentCenter.shared.notify(project: self, session: rec, approval: approval)
     }
 
     // MARK: New session sheet
