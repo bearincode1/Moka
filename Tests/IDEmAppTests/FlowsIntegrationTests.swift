@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import UserNotifications
 @testable import IDEmApp
 import IDEmCore
 import IDEmAgents
@@ -116,6 +117,79 @@ final class FlowsIntegrationTests: XCTestCase {
 
     private func buttons(in view: NSView) -> [NSButton] {
         ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap { buttons(in: $0) }
+    }
+
+    func testFlowNotificationsTrackTransitionsAndSeedRestoredStatuses() throws {
+        let c = controller()
+        var restored = passedFlow(coder: UUID())
+        restored.status = .needsUser(.specApproval)
+        let o = try orchestrator([restored])
+        let projectID = record.id.uuidString
+        var delivered: [FlowStatus] = []
+        c.agentCenter = AgentCenter { request in
+            XCTAssertFalse(request.content.body.isEmpty)
+            XCTAssertEqual(request.content.title, restored.title)
+            XCTAssertEqual(request.content.userInfo["flow"] as? String, restored.id.uuidString)
+            XCTAssertEqual(request.content.userInfo["project"] as? String, projectID)
+            if let status = o.flows.first?.status { delivered.append(status) }
+        }
+        c.installFlows(o, host: nil)
+        o.notify(restored.id)
+        XCTAssertTrue(delivered.isEmpty)
+
+        let triggers: [FlowStatus] = [
+            .needsUser(.questions), .needsUser(.specApproval), .paused,
+            .needsUser(.roundLimit), .needsUser(.nothingToReview), .needsUser(.agentWaiting),
+            .passed, .finished("Merged")
+        ]
+        for trigger in triggers {
+            o.update(restored.id) { $0.status = trigger }
+            o.notify(restored.id)
+        }
+        o.update(restored.id) { $0.status = .coding }
+        o.update(restored.id) { $0.status = .needsUser(.agentWaiting) }
+        XCTAssertEqual(delivered, triggers + [.needsUser(.agentWaiting)])
+
+        c.removeFlows(stopRunning: false)
+        XCTAssertTrue(c.flowStatuses.isEmpty)
+    }
+
+    func testClickSelectsWaitingFlowAndRestoresItsStage() async throws {
+        let c = controller()
+        let other = passedFlow(coder: UUID())
+        var waiting = passedFlow(coder: UUID())
+        waiting.status = .needsUser(.specApproval)
+        let o = try orchestrator([other, waiting])
+        c.agentCenter = AgentCenter { _ in }
+        c.installFlows(o, host: nil)
+        c.showTool(.flows)
+        c.flowsPanel?.select(other.id)
+        c.showTool(.project)
+        let info = ["project": record.id.uuidString, "flow": waiting.id.uuidString]
+        c.agentCenter.handle(info: info, action: UNNotificationDefaultActionIdentifier)
+        XCTAssertEqual(c.visibleTool(at: .left), .flows)
+        XCTAssertEqual(c.flowsPanel?.selectedFlowID, waiting.id)
+        XCTAssertEqual(c.flowsPanel?.specView.isHidden, false)
+        c.flowsPanel?.showTab(3)
+        c.agentCenter.handle(info: info, action: UNNotificationDefaultActionIdentifier)
+        XCTAssertEqual(c.flowsPanel?.specView.isHidden, false)
+
+        await o.delete(waiting.id)
+        XCTAssertNil(c.flowStatuses[waiting.id])
+        c.showTool(.project)
+        c.agentCenter.handle(info: info, action: UNNotificationDefaultActionIdentifier)
+        XCTAssertEqual(c.visibleTool(at: .left), .project)
+    }
+
+    func testFlowNotificationPreferenceAndForegroundSelection() {
+        let flow = UUID()
+        let other = UUID()
+        let shouldNotify = ProjectWindowController.shouldNotifyFlow
+        XCTAssertFalse(shouldNotify(false, false, false, nil, flow))
+        XCTAssertFalse(shouldNotify(true, true, true, flow, flow))
+        XCTAssertTrue(shouldNotify(true, true, true, other, flow))
+        XCTAssertTrue(shouldNotify(true, true, false, flow, flow))
+        XCTAssertTrue(shouldNotify(true, false, true, flow, flow))
     }
 
     func testFlowsToolHiddenWhenPluginOff() throws {

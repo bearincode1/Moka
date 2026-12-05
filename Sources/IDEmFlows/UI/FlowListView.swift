@@ -74,7 +74,13 @@ import IDEmCore
 /// One flow in the list: status glyph, title, and one status line. Hover and selection fills follow the theme.
 @MainActor final class FlowListRow: NSView {
     let flowID: UUID
-    let statusText: String
+    var statusText: String { status.stringValue }
+    private let title = lineLabel(font: RV.sans(UI.Font.base, .medium), color: RV.text)
+    private let status = lineLabel(font: RV.mono(10.5), color: RV.secondary)
+    let icon = NSImageView()
+    let spinner = NSProgressIndicator()
+    private var flowStatus: FlowStatus
+    private var spinning = false
     var onClick: (() -> Void)?
     var menuProvider: (() -> NSMenu?)?
     var isSelected = false { didSet { needsDisplay = true } }
@@ -82,23 +88,35 @@ import IDEmCore
 
     init(flow: Flow) {
         flowID = flow.id
-        statusText = FlowFormat.statusLine(flow)
+        flowStatus = flow.status
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let (glyph, color) = FlowFormat.statusGlyph(flow)
-        let dot = lineLabel(glyph, font: RV.mono(11, bold: true), color: color)
-        dot.setContentHuggingPriority(.required, for: .horizontal)
-        dot.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let title = lineLabel(flow.title, font: RV.sans(UI.Font.base, .medium), color: RV.text)
-        let status = lineLabel(statusText, font: RV.mono(10.5), color: FlowFormat.needsUser(flow) ? RV.orange : RV.secondary)
+        let slot = NSView()
+        spinner.style = .spinning
+        spinner.isIndeterminate = true
+        spinner.controlSize = .small
+        for view in [spinner, icon] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            slot.addSubview(view)
+            NSLayoutConstraint.activate([
+                view.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+                view.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
+                view.widthAnchor.constraint(equalToConstant: 16),
+                view.heightAnchor.constraint(equalToConstant: 16),
+            ])
+        }
+        NSLayoutConstraint.activate([
+            slot.widthAnchor.constraint(equalToConstant: 16),
+            slot.heightAnchor.constraint(equalToConstant: 16),
+        ])
         let text = NSStackView(views: [title, status])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 3
         text.setHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [dot, text])
+        let row = NSStackView(views: [slot, text])
         row.orientation = .horizontal
-        row.alignment = .firstBaseline
+        row.alignment = .centerY
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 7, left: 12, bottom: 7, right: 8)
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -107,10 +125,51 @@ import IDEmCore
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        toolTip = flow.title
+        update(flow)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(displayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
+        )
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ flow: Flow) {
+        title.stringValue = flow.title
+        status.stringValue = FlowFormat.statusLine(flow)
+        status.textColor = FlowFormat.needsUser(flow) ? RV.orange : RV.secondary
+        toolTip = flow.title
+        flowStatus = flow.status
+        displayOptionsChanged()
+    }
+
+    @objc private func displayOptionsChanged() {
+        updateIndicator(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    func updateIndicator(reduceMotion: Bool) {
+        let animate = !reduceMotion && [.planning, .coding, .reviewing].contains(flowStatus)
+        spinner.isHidden = !animate
+        icon.isHidden = animate
+        if spinning != animate {
+            spinning = animate
+            if animate { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        }
+        guard !animate else { return }
+        let symbol: String
+        let tint: NSColor
+        switch flowStatus {
+        case .planning, .coding, .reviewing: (symbol, tint) = ("gearshape", RV.accent)
+        case .needsUser: (symbol, tint) = ("exclamationmark.triangle", RV.orange)
+        case .paused: (symbol, tint) = ("pause.circle", RV.yellow)
+        case .passed: (symbol, tint) = ("checkmark.circle", RV.green)
+        case .finished: (symbol, tint) = ("flag.checkered", RV.green)
+        case .stopped: (symbol, tint) = ("stop.circle", RV.dim)
+        case .failed: (symbol, tint) = ("xmark.circle", RV.red)
+        }
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        icon.contentTintColor = tint
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
@@ -175,14 +234,23 @@ import IDEmCore
     required init?(coder: NSCoder) { fatalError() }
 
     func set(_ flows: [Flow], selected: UUID?) {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        rows = flows.map { f in
-            let row = FlowListRow(flow: f)
-            row.isSelected = f.id == selected
-            row.onClick = { [weak self] in self?.onSelect?(f.id) }
-            row.menuProvider = { [weak self] in self?.menuFor?(f.id) }
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let existing = Dictionary(uniqueKeysWithValues: rows.map { ($0.flowID, $0) })
+        let ids = Set(flows.map(\.id))
+        for row in rows where !ids.contains(row.flowID) { row.removeFromSuperview() }
+        rows = flows.enumerated().map { index, flow in
+            let id = flow.id
+            let row = existing[id] ?? FlowListRow(flow: flow)
+            if existing[id] != nil { row.update(flow) }
+            row.isSelected = id == selected
+            row.onClick = { [weak self] in self?.onSelect?(id) }
+            row.menuProvider = { [weak self] in self?.menuFor?(id) }
+            if row.superview == nil {
+                stack.insertArrangedSubview(row, at: index)
+                row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            } else if stack.arrangedSubviews[index] !== row {
+                stack.removeArrangedSubview(row)
+                stack.insertArrangedSubview(row, at: index)
+            }
             return row
         }
         empty.isHidden = !flows.isEmpty

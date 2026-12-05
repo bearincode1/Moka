@@ -130,6 +130,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var flowObserver: UUID?
     var flowSessionObserver: SessionManager.ObserverToken?
     /// The session ids of each flow, kept to forget their aliases once the flow is deleted.
+    var flowStatuses: [UUID: FlowStatus] = [:]
+    var agentCenter = AgentCenter.shared
+    var notifiedAgentPermissions: [UUID: Set<UUID>] = [:]
     var flowSessionIDs: [UUID: [UUID]] = [:]
     /// Replaces the finish sheet (tests).
     var flowFinishPresenter: ((UUID) -> Void)?

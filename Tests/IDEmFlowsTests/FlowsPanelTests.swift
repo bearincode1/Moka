@@ -57,6 +57,42 @@ final class FlowsPanelTests: XCTestCase {
         return p
     }
 
+    func testRunningRowsKeepIndependentIndicatorsAcrossRefreshes() {
+        let list = FlowListView()
+        var first = flow("First", .coding, code: .running)
+        let second = flow("Second", .reviewing, code: .done, review: .running)
+        list.set([first, second], selected: second.id)
+        let firstRow = list.rows[0]
+        let secondRow = list.rows[1]
+        XCTAssertFalse(firstRow.spinner === secondRow.spinner)
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        XCTAssertEqual(firstRow.spinner.isHidden, reduceMotion)
+        XCTAssertEqual(secondRow.spinner.isHidden, reduceMotion)
+
+        list.set([first, second], selected: first.id)
+        XCTAssertTrue(list.rows[0] === firstRow)
+        XCTAssertTrue(list.rows[1] === secondRow)
+        XCTAssertEqual(firstRow.spinner.isHidden, reduceMotion)
+        XCTAssertEqual(secondRow.spinner.isHidden, reduceMotion)
+
+        first.status = .needsUser(.agentWaiting)
+        list.set([first, second], selected: first.id)
+        XCTAssertTrue(list.rows[0] === firstRow)
+        XCTAssertTrue(firstRow.spinner.isHidden)
+        XCTAssertTrue(list.rows[1] === secondRow)
+        XCTAssertEqual(secondRow.spinner.isHidden, reduceMotion)
+        for status in [FlowStatus.planning, .coding, .reviewing] {
+            let row = FlowListRow(flow: flow("Working", status))
+            row.updateIndicator(reduceMotion: false)
+            XCTAssertFalse(row.spinner.isHidden)
+            XCTAssertTrue(row.icon.isHidden)
+            row.updateIndicator(reduceMotion: true)
+            XCTAssertTrue(row.spinner.isHidden)
+            XCTAssertFalse(row.icon.isHidden)
+            XCTAssertNotNil(row.icon.image)
+        }
+    }
+
     func testRailShowsEachStageState() {
         let f = flow("CSV export", .stopped, code: .done, review: .pending,
                      rounds: [FlowReviewRound(key: "k1", blocking: 2, advisory: 1, sentBack: true)], specVersions: 1)

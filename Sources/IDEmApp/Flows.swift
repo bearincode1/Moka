@@ -92,6 +92,8 @@ extension ProjectWindowController {
         flowHost = host
         flowReviews = reviews
         flowSessionIDs = Dictionary(uniqueKeysWithValues: orchestrator.flows.map { ($0.id, Self.sessionIDs(of: $0)) })
+        flowStatuses = Dictionary(uniqueKeysWithValues: orchestrator.flows.map { ($0.id, $0.status) })
+        agentCenter.register(self)
         flowObserver = orchestrator.addObserver { [weak self] id in self?.flowChanged(id) }
         if let manager = agentManager {
             flowSessionObserver = manager.addObserver { [weak self] id in self?.flowSessionChanged(id) }
@@ -120,6 +122,7 @@ extension ProjectWindowController {
         flowHost = nil
         flowReviews = nil
         flowSessionIDs = [:]
+        flowStatuses = [:]
         if visibleTool(at: .left) == .flows { hideDock(.left) }
         flowsPanel?.removeFromSuperview()
         flowsPanel = nil
@@ -146,17 +149,77 @@ extension ProjectWindowController {
     private func flowChanged(_ id: UUID) {
         guard let orchestrator = flowOrchestrator else { return }
         if let flow = orchestrator.flows.first(where: { $0.id == id }) {
+            let previousStatus = flowStatuses.updateValue(flow.status, forKey: id)
+            if previousStatus != flow.status { notifyFlowTransition(flow) }
             let before = flowSessionIDs[id]
             flowSessionIDs[id] = Self.sessionIDs(of: flow)
             // The coder's session just started: link it to the task the flow came from.
             if before != nil, let origin = flow.taskOrigin, let coder = flow.stage(.code)?.sessionID, before?.contains(coder) == false {
                 taskManagerController?.linkSession(coder, origin: origin)
             }
-        } else if let gone = flowSessionIDs.removeValue(forKey: id) {
-            flowHost?.forget(sessionIDs: gone)
+        } else {
+            flowStatuses[id] = nil
+            if let gone = flowSessionIDs.removeValue(forKey: id) { flowHost?.forget(sessionIDs: gone) }
         }
         taskManagerController?.updateActivity()
         updateFlowsStripe()
+    }
+
+    static func flowNotificationBody(_ flow: Flow) -> String? {
+        switch flow.status {
+        case .needsUser(.questions): return "Answer the planner’s questions"
+        case .needsUser(.specApproval): return "Review and approve the spec"
+        case .needsUser(.roundLimit): return "Review reached its round limit. Decide how to proceed."
+        case .needsUser(.nothingToReview): return "No changes to review. Check the coder’s work."
+        case .needsUser(.agentWaiting): return "The agent is waiting for input or permission"
+        case .paused:
+            return flow.stage(.code)?.state == .done ? "Continue to Review" : "Continue to Code"
+        case .passed: return "Review passed. Ready to finish."
+        case .finished(let outcome): return outcome
+        default: return nil
+        }
+    }
+
+    static func shouldNotifyFlow(enabled: Bool, appActive: Bool, windowActive: Bool, selected: UUID?, flow: UUID) -> Bool {
+        enabled && !(appActive && windowActive && selected == flow)
+    }
+
+    var displayedFlowID: UUID? {
+        guard visibleTool(at: .left) == .flows else { return nil }
+        return flowsPanel?.selectedFlowID
+    }
+
+    func requestingSession(in flow: Flow) -> UUID? {
+        guard let id = flow.stages.first(where: { $0.state == .running && $0.sessionID != nil })?.sessionID else { return nil }
+        return flowOrchestrator?.currentSession(id)
+    }
+
+    private func notifyFlowTransition(_ flow: Flow) {
+        guard let body = Self.flowNotificationBody(flow),
+              Self.shouldNotifyFlow(enabled: settings.agentNotifications, appActive: NSApp.isActive,
+                                    windowActive: window?.isKeyWindow == true, selected: displayedFlowID,
+                                    flow: flow.id) else { return }
+        let session = flow.status == .needsUser(.agentWaiting) ? requestingSession(in: flow) : nil
+        if let session, let status = agentManager?.sessions.first(where: { $0.id == session })?.status,
+           status.needsUser {
+            // The session observer supplies the same Flow destination and any permission actions.
+            return
+        }
+        agentCenter.notify(project: self, flow: flow, body: body, session: session)
+    }
+
+    func focusFlow(_ id: UUID, session: UUID?) {
+        guard let flow = flowOrchestrator?.flows.first(where: { $0.id == id }), let window else { return }
+        if let session {
+            guard requestingSession(in: flow) == session,
+                  let record = agentManager?.sessions.first(where: { $0.id == session }),
+                  record.status.needsUser else { return }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        showTool(.flows)
+        flowsPanel?.select(id, showCurrentStage: true)
+        if let session { focusAgentSession(session) }
     }
 
     private func flowSessionChanged(_ id: UUID) {
