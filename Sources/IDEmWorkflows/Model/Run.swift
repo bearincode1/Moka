@@ -1,0 +1,173 @@
+import Foundation
+import IDEmTasks
+
+public enum NodeState: String, Codable, Sendable { case pending, running, needsUser, done, failed, skipped, interrupted, cancelled }
+
+public enum NeedsUserReason: String, Codable, Sendable { case sessionWaiting, approval, questions, loopCap, nothingToReview }
+
+public enum RunStatus: Codable, Equatable, Sendable {
+    case running
+    case needsUser(NeedsUserReason)
+    case paused(String?)
+    case completed
+    case failed(String)
+    case stopped
+    case finished(String)
+
+    private enum CodingKeys: String, CodingKey { case kind, value }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "running": self = .running
+        case "needsUser": self = .needsUser(try c.decode(NeedsUserReason.self, forKey: .value))
+        case "paused": self = .paused(try c.decodeIfPresent(String.self, forKey: .value))
+        case "completed": self = .completed
+        case "failed": self = .failed(try c.decode(String.self, forKey: .value))
+        case "stopped": self = .stopped
+        case "finished": self = .finished(try c.decode(String.self, forKey: .value))
+        case let other:
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "Unknown run status \(other)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .running: try c.encode("running", forKey: .kind)
+        case .needsUser(let n): try c.encode("needsUser", forKey: .kind); try c.encode(n, forKey: .value)
+        case .paused(let s): try c.encode("paused", forKey: .kind); try c.encodeIfPresent(s, forKey: .value)
+        case .completed: try c.encode("completed", forKey: .kind)
+        case .failed(let s): try c.encode("failed", forKey: .kind); try c.encode(s, forKey: .value)
+        case .stopped: try c.encode("stopped", forKey: .kind)
+        case .finished(let s): try c.encode("finished", forKey: .kind); try c.encode(s, forKey: .value)
+        }
+    }
+}
+
+public struct WorkflowQuestion: Codable, Equatable, Sendable {
+    public var text: String
+    public var guess: String
+    public var answer: String?
+
+    public init(text: String, guess: String, answer: String? = nil) {
+        self.text = text; self.guess = guess; self.answer = answer
+    }
+}
+
+public struct NodeExecution: Codable, Equatable, Sendable {
+    public var key: String
+    public var nodeID: String
+    public var state: NodeState = .pending
+    public var needs: NeedsUserReason?
+    public var sessionID: UUID?
+    public var launchedAt: Date?
+    public var startedAt: Date?
+    public var endedAt: Date?
+    public var verdict: Verdict?
+    public var hasOutput = false
+    public var error: String?
+    public var reviewKey: String?
+    public var exitCode: Int32?
+    /// Repeat executions: the current pass and the passes the user added after the cap.
+    public var pass: Int?
+    public var extraPasses = 0
+    public var questions: [WorkflowQuestion]?
+    public var continuedByUser = false
+
+    public init(key: String, nodeID: String, state: NodeState = .pending, needs: NeedsUserReason? = nil,
+                sessionID: UUID? = nil, launchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
+                verdict: Verdict? = nil, hasOutput: Bool = false, error: String? = nil, reviewKey: String? = nil,
+                exitCode: Int32? = nil, pass: Int? = nil, extraPasses: Int = 0,
+                questions: [WorkflowQuestion]? = nil, continuedByUser: Bool = false) {
+        self.key = key; self.nodeID = nodeID; self.state = state; self.needs = needs; self.sessionID = sessionID
+        self.launchedAt = launchedAt; self.startedAt = startedAt; self.endedAt = endedAt; self.verdict = verdict
+        self.hasOutput = hasOutput; self.error = error; self.reviewKey = reviewKey; self.exitCode = exitCode
+        self.pass = pass; self.extraPasses = extraPasses; self.questions = questions
+        self.continuedByUser = continuedByUser
+    }
+}
+
+public struct ApprovalRecord: Codable, Equatable, Sendable {
+    public var artifact: String
+    public var sha256: String
+    public var revision: Int
+    public var approvedAt: Date
+
+    public init(artifact: String, sha256: String, revision: Int, approvedAt: Date) {
+        self.artifact = artifact; self.sha256 = sha256; self.revision = revision; self.approvedAt = approvedAt
+    }
+}
+
+public struct RunEvent: Codable, Equatable, Sendable {
+    public var at: Date
+    public var text: String
+    /// info | ok | warn | error
+    public var level: String
+
+    public init(at: Date, text: String, level: String) {
+        self.at = at; self.text = text; self.level = level
+    }
+}
+
+public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
+    public var id: UUID
+    public var title: String
+    public var slug: String
+    public var recipe: WorkflowRecipe
+    public var recipeText: String
+    public var recipeScope: WorkflowScope
+    public var inputs: [String: String]
+    /// Role id → resolved agent.
+    public var agents: [String: ResolvedAgent]
+    public var baseCommit: String
+    public var branch: String?
+    public var worktree: String?
+    public var anchorSession: UUID?
+    public var taskOrigin: TaskOrigin?
+    public var createdAt: Date
+    public var updatedAt: Date
+    public var status: RunStatus
+    public var executions: [String: NodeExecution]
+    /// Node id → key of its latest completed execution.
+    public var latest: [String: String]
+    /// Artifact name → rendered path.
+    public var artifacts: [String: String]
+    public var approvals: [ApprovalRecord]
+    /// Step id → session, for `continueSession`.
+    public var stepSessions: [String: UUID]
+    /// Artifact → number of approval revisions.
+    public var revisions: [String: Int]
+    public var events: [RunEvent]
+
+    public init(id: UUID = UUID(), title: String, slug: String, recipe: WorkflowRecipe, recipeText: String,
+                recipeScope: WorkflowScope, inputs: [String: String], agents: [String: ResolvedAgent],
+                baseCommit: String, branch: String? = nil, worktree: String? = nil, anchorSession: UUID? = nil,
+                taskOrigin: TaskOrigin? = nil, createdAt: Date, updatedAt: Date, status: RunStatus,
+                executions: [String: NodeExecution] = [:], latest: [String: String] = [:],
+                artifacts: [String: String] = [:], approvals: [ApprovalRecord] = [],
+                stepSessions: [String: UUID] = [:], revisions: [String: Int] = [:], events: [RunEvent] = []) {
+        self.id = id; self.title = title; self.slug = slug; self.recipe = recipe; self.recipeText = recipeText
+        self.recipeScope = recipeScope; self.inputs = inputs; self.agents = agents; self.baseCommit = baseCommit
+        self.branch = branch; self.worktree = worktree; self.anchorSession = anchorSession
+        self.taskOrigin = taskOrigin; self.createdAt = createdAt; self.updatedAt = updatedAt; self.status = status
+        self.executions = executions; self.latest = latest; self.artifacts = artifacts; self.approvals = approvals
+        self.stepSessions = stepSessions; self.revisions = revisions; self.events = events
+    }
+}
+
+public struct LaunchRequest: Sendable {
+    public var recipe: WorkflowRecipe
+    public var recipeText: String
+    public var scope: WorkflowScope
+    public var title: String
+    public var inputs: [String: String]
+    public var agents: [String: ResolvedAgent]
+    public var taskOrigin: TaskOrigin?
+
+    public init(recipe: WorkflowRecipe, recipeText: String, scope: WorkflowScope, title: String,
+                inputs: [String: String], agents: [String: ResolvedAgent], taskOrigin: TaskOrigin? = nil) {
+        self.recipe = recipe; self.recipeText = recipeText; self.scope = scope; self.title = title
+        self.inputs = inputs; self.agents = agents; self.taskOrigin = taskOrigin
+    }
+}
