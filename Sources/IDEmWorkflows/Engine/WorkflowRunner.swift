@@ -27,6 +27,22 @@ struct ExecutionRef: Hashable {
     let key: String
 }
 
+/// A run's walker task. `generation` tells it apart from a walker that later replaced it.
+struct Walker {
+    let generation: UUID
+    let task: Task<Void, Never>
+}
+
+extension RunStatus {
+    /// Running, or waiting for the user while its walker runs.
+    var isActive: Bool {
+        switch self {
+        case .running, .needsUser: return true
+        default: return false
+        }
+    }
+}
+
 /// Runs workflow recipes: walks each run's node tree in the background and talks to agents, git, the review engine
 /// and commands only through the host protocols. Every transition is saved before dependent work starts.
 @MainActor
@@ -43,8 +59,12 @@ public final class WorkflowRunner {
     let log = Logger(subsystem: "IDEm", category: "WorkflowRunner")
 
     private var observers: [ObjectIdentifier: (UUID) -> Void] = [:]
-    /// The walker task of each run that is executing.
-    var walkers: [UUID: Task<Void, Never>] = [:]
+    /// The walker of each run that is executing (or waiting at a pause).
+    var walkers: [UUID: Walker] = [:]
+    /// Runs asked to pause at their walker's next node boundary.
+    var pauseRequests: Set<UUID> = []
+    /// Walkers paused at a node boundary, released by `resume`.
+    var pauseGates: [UUID: CheckedContinuation<Void, Never>] = [:]
     /// The current launch per execution. A session start or callback for an older launch is ignored.
     var launches: [ExecutionRef: UUID] = [:]
     /// The turn each session's step is waiting for, by session id.
@@ -64,6 +84,8 @@ public final class WorkflowRunner {
         sessions.onSessionChange { [weak self] id in
             MainActor.assumeIsolated { self?.sessionChanged(id) }
         }
+        // Whatever was running when the app quit is interrupted; the user resumes it.
+        for run in runs { interrupt(run.id) }
     }
 
     // MARK: - Public API
@@ -89,7 +111,7 @@ public final class WorkflowRunner {
         runs.insert(run, at: 0)
         persist(run)
         notify(run.id)
-        walkers[run.id] = Task { await self.drive(run.id) }
+        startWalker(run.id)
         return run.id
     }
 
@@ -100,6 +122,163 @@ public final class WorkflowRunner {
 
     /// The prompt an execution's session was started with.
     public func prompt(_ id: UUID, key: String) -> String? { store.prompt(run: id, key: key) }
+
+    // MARK: - Controls
+
+    /// Pauses an active run at its walker's next node boundary; a running step finishes its turn first.
+    public func pause(_ id: UUID) {
+        guard let run = run(id), run.status.isActive, walkers[id] != nil else { return }
+        pauseRequests.insert(id)
+    }
+
+    /// Continues a paused, stopped or failed run: a walker waiting at a pause goes on; otherwise a new walker walks
+    /// from the root, passing over finished nodes and restarting interrupted, failed and cancelled ones.
+    public func resume(_ id: UUID) {
+        guard let run = run(id) else { return }
+        if run.status.isActive {
+            pauseRequests.remove(id) // withdraws a pause that has not taken effect yet
+            return
+        }
+        if let gate = pauseGates.removeValue(forKey: id) {
+            update(id, event: ("▶ Resumed", "info")) { $0.status = .running }
+            gate.resume()
+            return
+        }
+        guard canRestart(run) else { return }
+        update(id, event: ("▶ Resumed", "info")) { $0.status = .running }
+        startWalker(id)
+    }
+
+    /// Cancels the run's walker and its running sessions; running executions become cancelled, the run stopped.
+    public func stop(_ id: UUID) {
+        guard let run = run(id) else { return }
+        switch run.status {
+        case .running, .needsUser, .paused: break
+        default: return
+        }
+        cancelWalker(id)
+        for e in run.executions.values where Self.busy.contains(e.state) {
+            if let sid = e.sessionID { sessions.cancel(sid) }
+        }
+        let t = now()
+        update(id, event: ("■ Stopped", "warn")) { r in
+            Self.settleBusyExecutions(&r, as: .cancelled, at: t)
+            r.status = .stopped
+        }
+    }
+
+    /// Resets a failed, cancelled or interrupted execution, and its enclosing containers, to pending and resumes.
+    public func retry(_ id: UUID, key: String) {
+        let retryable: Set<NodeState> = [.failed, .cancelled, .interrupted]
+        guard let run = run(id), canRestart(run), let state = run.executions[key]?.state, retryable.contains(state)
+        else { return }
+        launches[ExecutionRef(run: id, key: key)] = nil
+        let parts = key.split(separator: "/")
+        let ancestors = parts.indices.dropFirst().map { parts[..<$0].joined(separator: "/") }
+        update(id, event: ("↻ Retrying \(key)", "info")) { r in
+            for k in ancestors where r.executions[k].map({ retryable.contains($0.state) }) == true {
+                r.executions[k]?.state = .pending
+                r.executions[k]?.endedAt = nil
+            }
+            guard var e = r.executions[key] else { return }
+            e.state = .pending
+            e.needs = nil
+            e.error = nil
+            e.sessionID = nil
+            e.launchedAt = nil
+            e.startedAt = nil
+            e.endedAt = nil
+            e.verdict = nil
+            e.hasOutput = false
+            r.executions[key] = e
+        }
+        resume(id)
+    }
+
+    /// Stops the run if it is active, removes its reviews, makes its worktree writable again and deletes its record.
+    /// Removing the worktree and branch is up to the app.
+    public func delete(_ id: UUID) async {
+        guard let run = run(id) else { return }
+        stop(id)
+        reviewer.removeReviews(runID: id)
+        if let worktree = run.worktree {
+            do { try await git.setWritable(worktree, true) } catch {
+                log.error("Could not make the worktree writable: \(error.localizedDescription)")
+            }
+        }
+        do { try store.delete(id) } catch { log.error("Could not delete run: \(error.localizedDescription)") }
+        runs.removeAll { $0.id == id }
+        notify(id)
+    }
+
+    /// Records the outcome of the user's Finish. A walker still running is let go of and its running executions
+    /// become interrupted. Ignored once the run is finished.
+    public func markFinished(_ id: UUID, outcome: String) {
+        guard let run = run(id) else { return }
+        if case .finished = run.status { return }
+        cancelWalker(id)
+        let t = now()
+        update(id, event: ("✓ Finished · \(outcome)", "ok")) { r in
+            Self.settleBusyExecutions(&r, as: .interrupted, at: t)
+            r.status = .finished(outcome)
+        }
+    }
+
+    /// For when the window closes: lets go of every walker without cancelling its sessions, marks running executions
+    /// interrupted and active runs paused ("Interrupted by quit"), and saves them.
+    public func suspend() {
+        for id in Array(walkers.keys) { cancelWalker(id) }
+        for run in runs { interrupt(run.id) }
+    }
+
+    // MARK: - Walkers
+
+    /// Execution states that have work in flight.
+    static let busy: Set<NodeState> = [.running, .needsUser]
+
+    /// A paused, stopped or failed run with no walker: one a new walker can continue.
+    private func canRestart(_ run: WorkflowRun) -> Bool {
+        switch run.status {
+        case .paused, .stopped, .failed: return walkers[run.id] == nil
+        default: return false
+        }
+    }
+
+    /// Starts walking the run from its root.
+    func startWalker(_ id: UUID) {
+        let generation = UUID()
+        walkers[id] = Walker(generation: generation, task: Task { await self.drive(id, generation: generation) })
+    }
+
+    /// Cancels the run's walker and lets go of everything it waits on (its pause, its session turns) and of its
+    /// launch tokens, so no late session callback reaches the run.
+    func cancelWalker(_ id: UUID) {
+        walkers.removeValue(forKey: id)?.task.cancel()
+        pauseRequests.remove(id)
+        pauseGates.removeValue(forKey: id)?.resume()
+        launches = launches.filter { $0.key.run != id }
+        for (sid, w) in waiters where w.ref.run == id { endTurn(sid, .failure(CancellationError())) }
+    }
+
+    /// Marks busy executions interrupted and an active run paused, as when the app quit while it ran.
+    private func interrupt(_ id: UUID) {
+        guard let run = run(id) else { return }
+        let active = run.status.isActive
+        guard active || run.executions.values.contains(where: { Self.busy.contains($0.state) }) else { return }
+        let t = now()
+        update(id, event: active ? ("Interrupted by quit", "warn") : nil) { r in
+            Self.settleBusyExecutions(&r, as: .interrupted, at: t)
+            if active { r.status = .paused("Interrupted by quit") }
+        }
+    }
+
+    private static func settleBusyExecutions(_ r: inout WorkflowRun, as state: NodeState, at t: Date) {
+        for (key, e) in r.executions where busy.contains(e.state) {
+            r.executions[key]?.state = state
+            r.executions[key]?.needs = nil
+            r.executions[key]?.endedAt = t
+        }
+    }
 
     // MARK: - State
 

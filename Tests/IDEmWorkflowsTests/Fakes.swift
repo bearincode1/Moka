@@ -21,6 +21,8 @@ final class FakeSessionHost: WorkflowSessionHost {
     let workspaceRoot: URL
     var workspaces: [WorkflowWorkspaceInfo] = []
     var starts: [Start] = []
+    /// Sessions `findSession` can find, as if created before the app quit.
+    var existing: [(title: String, startedAt: Date, id: UUID)] = []
     var sends: [(id: UUID, prompt: String)] = []
     var statuses: [UUID: SessionStatus] = [:]
     var replies: [UUID: String] = [:]
@@ -62,7 +64,9 @@ final class FakeSessionHost: WorkflowSessionHost {
         return id
     }
 
-    func findSession(title: String, startedAfter: Date) -> UUID? { starts.last { $0.title == title }?.id }
+    func findSession(title: String, startedAfter: Date) -> UUID? {
+        existing.last { $0.title == title && $0.startedAt >= startedAfter }?.id
+    }
 
     func send(_ id: UUID, prompt: String) async {
         sends.append((id, prompt))
@@ -188,12 +192,20 @@ extension XCTestCase {
         let git = FakeGit()
         let reviewer = FakeReviewer()
         let commands = FakeCommands()
+        let runner = makeRunner(store: store, host: host, git: git, reviewer: reviewer, commands: commands)
+        return (runner, host, git, reviewer, commands, store)
+    }
+
+    /// A runner over an existing store and host, as when the app relaunches.
+    @MainActor
+    func makeRunner(store: WorkflowStore, host: FakeSessionHost, git: FakeGit? = nil, reviewer: FakeReviewer? = nil,
+                    commands: FakeCommands = FakeCommands()) -> WorkflowRunner {
         let roles = (try? BuiltInResources.roles()) ?? []
         // Whole seconds, so runs survive the store's ISO 8601 dates unchanged.
-        let runner = WorkflowRunner(store: store, sessions: host, reviewer: reviewer, git: git, commands: commands,
-                                    roles: { id in roles.first { $0.id == id } },
-                                    now: { Date(timeIntervalSince1970: 1_700_000_000) })
-        return (runner, host, git, reviewer, commands, store)
+        return WorkflowRunner(store: store, sessions: host, reviewer: reviewer ?? FakeReviewer(), git: git ?? FakeGit(),
+                              commands: commands,
+                              roles: { id in roles.first { $0.id == id } },
+                              now: { Date(timeIntervalSince1970: 1_700_000_000) })
     }
 }
 

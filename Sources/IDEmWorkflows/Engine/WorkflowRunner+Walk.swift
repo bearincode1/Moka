@@ -20,19 +20,36 @@ private struct SessionFailure: Error {
 /// The tree walker. The walk is replayable: a node whose execution is already done or skipped is passed over without
 /// side effects, so a run continues by walking again from the root.
 extension WorkflowRunner {
-    /// Walks the run's root sequence; the run completes when it does.
-    func drive(_ id: UUID) async {
-        defer { walkers[id] = nil }
+    /// Walks the run's root sequence; the run completes when it does. `generation` identifies this walker in `walkers`.
+    func drive(_ id: UUID, generation: UUID) async {
+        defer {
+            // A cancelled walker may unwind after a new one replaced it; only the current one clears its entry.
+            if walkers[id]?.generation == generation {
+                walkers[id] = nil
+                pauseRequests.remove(id)
+            }
+        }
         guard let recipe = run(id)?.recipe else { return }
         do {
             try await walk(recipe.steps, prefix: nil, run: id, loop: nil)
+            try Task.checkCancellation()
             update(id, event: ("✓ Run completed", "ok")) { $0.status = .completed }
         } catch is CancellationError {
             // Superseded: whoever cancelled owns the run's state.
         } catch {
+            guard !Task.isCancelled else { return }
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             update(id, event: ("✗ Run failed · \(message)", "error")) { $0.status = .failed(message) }
         }
+    }
+
+    /// A node boundary: a pending pause saves the run paused and waits here until `resume` (or cancellation).
+    func checkpoint(_ id: UUID) async throws {
+        try Task.checkCancellation()
+        guard pauseRequests.remove(id) != nil else { return }
+        update(id, event: ("❚❚ Paused", "info")) { $0.status = .paused(nil) }
+        await withCheckedContinuation { pauseGates[id] = $0 }
+        try Task.checkCancellation()
     }
 
     /// Executes `nodes` in order. `prefix` is the enclosing execution key; `loop` the enclosing repeat's
@@ -46,6 +63,7 @@ extension WorkflowRunner {
     func execute(_ node: WorkflowNode, prefix: String?, previousID: String?, run id: UUID, loop: (Int, Int)?) async throws {
         let key = prefix.map { "\($0)/\(node.id)" } ?? node.id
         if let state = run(id)?.executions[key]?.state, state == .done || state == .skipped { return }
+        try await checkpoint(id)
         switch node {
         case .step(let step):
             try await runStep(step, key: key, previousID: previousID, run: id, loop: loop)
@@ -94,40 +112,45 @@ extension WorkflowRunner {
             throw fail(Self.describe(error))
         }
         let prompt = StepText.compose(role: role, prompt: rendered, artifacts: artifacts, allowQuestions: step.allowQuestions)
-
-        do { try store.writePrompt(prompt, run: id, key: key) } catch {
-            log.error("Could not save prompt: \(error.localizedDescription)")
-        }
-        let label = [agent.profileID, agent.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
-        update(id, event: ("● \(step.id) started · \(label)", "info")) { r in
-            for a in artifacts { r.artifacts[a.name] = a.path }
-            var e = r.executions[key] ?? NodeExecution(key: key, nodeID: step.id)
-            e.state = .running
-            e.needs = nil
-            e.sessionID = nil
-            e.launchedAt = now()
-            e.startedAt = nil
-            e.endedAt = nil
-            e.verdict = nil
-            e.hasOutput = false
-            e.error = nil
-            r.executions[key] = e
-        }
+        let title = "\(run.title) · \(step.title ?? step.id)"
 
         let sid: UUID
-        do {
-            sid = try await sessions.startSession(
-                title: "\(run.title) · \(step.title ?? step.id)", prompt: prompt, agent: agent, worktree: worktree,
-                readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin)
-        } catch {
-            guard launches[ref] == token else { throw CancellationError() }
-            throw fail(error.localizedDescription)
+        if let adopted = adoptSession(ref, nodeID: step.id, title: title) {
+            sid = adopted
+        } else {
+            do { try store.writePrompt(prompt, run: id, key: key) } catch {
+                log.error("Could not save prompt: \(error.localizedDescription)")
+            }
+            let label = [agent.profileID, agent.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+            update(id, event: ("● \(step.id) started · \(label)", "info")) { r in
+                for a in artifacts { r.artifacts[a.name] = a.path }
+                var e = r.executions[key] ?? NodeExecution(key: key, nodeID: step.id)
+                e.state = .running
+                e.needs = nil
+                e.sessionID = nil
+                e.launchedAt = now()
+                e.startedAt = nil
+                e.endedAt = nil
+                e.verdict = nil
+                e.hasOutput = false
+                e.error = nil
+                r.executions[key] = e
+            }
+
+            do {
+                sid = try await sessions.startSession(
+                    title: title, prompt: prompt, agent: agent, worktree: worktree,
+                    readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin)
+            } catch {
+                guard launches[ref] == token else { throw CancellationError() }
+                throw fail(error.localizedDescription)
+            }
+            guard launches[ref] == token else {
+                sessions.cancel(sid)
+                throw CancellationError()
+            }
+            updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = now() }
         }
-        guard launches[ref] == token else {
-            sessions.cancel(sid)
-            throw CancellationError()
-        }
-        updateExecution(id, key: key, nodeID: step.id) { $0.sessionID = sid; $0.startedAt = now() }
 
         let reply: String
         do {
@@ -135,6 +158,8 @@ extension WorkflowRunner {
         } catch let e as SessionFailure {
             throw fail(e.message)
         }
+        // The turn may have ended just as the walker was stopped or superseded.
+        guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
         var hasOutput = false
         if step.captureOutput {
@@ -168,6 +193,26 @@ extension WorkflowRunner {
             r.executions[key]?.hasOutput = hasOutput
             r.latest[step.id] = key
         }
+    }
+
+    /// The session an interrupted step started before the app quit without recording it, found by its title and
+    /// launch time. It is adopted (and returned) only when no execution of any run owns it already, as titles repeat
+    /// across runs.
+    private func adoptSession(_ ref: ExecutionRef, nodeID: String, title: String) -> UUID? {
+        guard let e = run(ref.run)?.executions[ref.key], e.state == .interrupted, e.sessionID == nil,
+              let launchedAt = e.launchedAt,
+              let sid = sessions.findSession(title: title, startedAfter: launchedAt),
+              !runs.contains(where: { $0.executions.values.contains { $0.sessionID == sid } })
+        else { return nil }
+        updateExecution(ref.run, key: ref.key, nodeID: nodeID, event: ("● \(nodeID) reattached to its session", "info")) { e in
+            e.state = .running
+            e.needs = nil
+            e.sessionID = sid
+            e.startedAt = now()
+            e.endedAt = nil
+            e.error = nil
+        }
+        return sid
     }
 
     /// Marks the execution failed and returns the error that fails the walk.
@@ -206,15 +251,28 @@ extension WorkflowRunner {
 
     // MARK: - Turns
 
-    /// Waits for the session's turn to end and returns its last agent reply. `begun`: see `TurnWaiter`.
+    /// Waits for the session's turn to end and returns its last agent reply. `begun`: see `TurnWaiter`. Cancelling
+    /// the walker ends the wait with `CancellationError`.
     private func awaitTurn(_ sid: UUID, ref: ExecutionRef, token: UUID, nodeID: String, begun: Bool) async throws -> String {
-        try await withCheckedThrowingContinuation { c in
-            waiters[sid] = TurnWaiter(ref: ref, nodeID: nodeID, token: token, begun: begun, continuation: c)
-            sessionChanged(sid) // the session may have moved on while it started
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { c in
+                if Task.isCancelled { return c.resume(throwing: CancellationError()) }
+                // One waiter per session: one left from an earlier launch is let go of, never leaked.
+                waiters.removeValue(forKey: sid)?.continuation.resume(throwing: CancellationError())
+                waiters[sid] = TurnWaiter(ref: ref, nodeID: nodeID, token: token, begun: begun, continuation: c)
+                sessionChanged(sid) // the session may have moved on while it started
+            }
+        } onCancel: {
+            Task { @MainActor in self.cancelTurn(sid, token: token) }
         }
     }
 
-    private func endTurn(_ sid: UUID, _ result: Result<String, Error>) {
+    private func cancelTurn(_ sid: UUID, token: UUID) {
+        guard waiters[sid]?.token == token else { return }
+        endTurn(sid, .failure(CancellationError()))
+    }
+
+    func endTurn(_ sid: UUID, _ result: Result<String, Error>) {
         waiters.removeValue(forKey: sid)?.continuation.resume(with: result)
     }
 
