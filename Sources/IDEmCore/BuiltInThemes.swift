@@ -152,7 +152,7 @@ public enum BuiltInThemes {
                      "accent": plum, "text": text, "secondaryText": secondary,
                      "meadow": meadow, "marigold": marigold, "tangerine": tangerine, "poppy": poppy, "plum": plum,
                      "lagoon": lagoon, "rim": v("#FFEED712", "#5A3C1E17"), "fill": v("#FFF0DC0F", "#5A3C1E0E"),
-                     "mutedText": muted],
+                     "mutedText": muted, "composer": v("#1F1B17", "#FFFDF9")],
             editor: ["background": v("#2C2722", "#FFFDF9"), "foreground": text, "currentLine": v("#FFF0DC0F", "#5A3C1E0E"),
                      "selection": v("#C29BBB40", "#7E4B7830"), "gutterText": muted, "gutterCurrentText": secondary,
                      "errorColor": poppy, "warningColor": marigold, "infoColor": lagoon,

@@ -36,6 +36,95 @@ enum TX {
     static let deleted = FileChangeStyle.color(.deleted)
 }
 
+/// What a transcript line looks like under the current theme. Under a Roast theme: mono 12 tool lines with a coloured
+/// bullet, `└` result lines in secondary text, `ui(14)` prose. Under any other theme every value is what the
+/// transcript used before the Roast themes existed.
+@MainActor struct TranscriptStyle {
+    let chrome: ChromeTheme
+    let roast: RoastStyle?
+
+    /// The kinds of line the transcript draws. Tool kinds map as: read and search → `.read`; edit, delete and move →
+    /// `.edit`; execute → `.bash`; fetch, switch_mode and other → `.toolUse`; think → `.thinking`; any failed call →
+    /// `.error`. `.thinking`, `.system` and `.result` take a secondary-text bullet under a Roast.
+    enum LineKind: Equatable { case toolUse, read, edit, bash, error, thinking, system, result, prose }
+
+    static func lineKind(_ kind: ToolKind, _ status: ToolStatus) -> LineKind {
+        if status == .failed { return .error }
+        switch kind {
+        case .read, .search: return .read
+        case .edit, .delete, .move: return .edit
+        case .execute: return .bash
+        case .think: return .thinking
+        case .fetch, .switch_mode, .other: return .toolUse
+        }
+    }
+
+    /// The style in effect for `view`'s appearance (the application's when nil).
+    static func resolve(for view: NSView?) -> TranscriptStyle {
+        let app = view?.effectiveAppearance ?? NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing()
+        let dark = app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return TranscriptStyle(chrome: ThemeRegistry.shared.resolvedChrome(dark: dark),
+                               roast: RoastStyle.for(ThemeRegistry.shared.resolvedTheme(dark: dark)))
+    }
+
+    /// Changes whenever a rendered transcript has to be rebuilt: roast or not, and which appearance of the roast.
+    var renderKey: String { roast == nil ? "plain" : (chrome.isDark ? "roast-dark" : "roast-light") }
+
+    /// Font and colour of the line's text.
+    func attributes(for line: LineKind) -> [NSAttributedString.Key: Any] {
+        if roast != nil {
+            switch line {
+            case .toolUse, .read, .edit, .bash, .error: return [.font: UI.Font.monoUI(12), .foregroundColor: chrome.text]
+            case .thinking, .system: return [.font: UI.Font.monoUI(12), .foregroundColor: chrome.secondaryText]
+            case .result: return [.font: UI.Font.monoUI(11), .foregroundColor: chrome.secondaryText]
+            case .prose: return [.font: UI.Font.ui(14), .foregroundColor: chrome.text]
+            }
+        }
+        switch line {
+        case .toolUse, .read, .edit, .bash: return [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.secondary]
+        case .error: return [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.deleted]
+        case .thinking, .system: return [.font: NSFont.systemFont(ofSize: UI.Font.body).italic(), .foregroundColor: TX.dim]
+        case .result: return [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: TX.dim]
+        case .prose: return [.font: NSFont.systemFont(ofSize: UI.Font.base), .foregroundColor: TX.text]
+        }
+    }
+
+    /// The `●` colour of a line; `pending` calls are quieter.
+    func bulletColor(for line: LineKind, pending: Bool = false) -> NSColor {
+        if roast != nil {
+            let c: NSColor
+            switch line {
+            case .toolUse: c = chrome.enamel(.tangerine)
+            case .read: c = chrome.enamel(.lagoon)
+            case .edit: c = chrome.enamel(.plum)
+            case .bash: c = chrome.enamel(.meadow)
+            case .error: c = chrome.enamel(.poppy)
+            case .thinking, .system, .result, .prose: c = chrome.secondaryText
+            }
+            return pending ? c.withAlphaComponent(0.5) : c
+        }
+        switch line {
+        case .error: return TX.deleted
+        case .thinking, .system: return TX.dim
+        default: return pending ? TX.dim : TX.secondary
+        }
+    }
+
+    var bulletFont: NSFont { roast != nil ? UI.Font.monoUI(10) : NSFont.systemFont(ofSize: 8) }
+    /// `⎿` today, `└` under a Roast.
+    var resultMarker: String { roast != nil ? "└" : "⎿" }
+    /// Added and deleted line colours of a diff.
+    var diffColours: (added: NSColor, deleted: NSColor) {
+        roast != nil ? (chrome.enamel(.meadow), chrome.enamel(.poppy)) : (TX.added, TX.deleted)
+    }
+    /// Mono font of tool output and diffs under a Roast; nil keeps the caller's (the editor font).
+    var bodyFont: NSFont? { roast != nil ? UI.Font.monoUI(11.5) : nil }
+}
+
+extension NSFont {
+    func italic() -> NSFont { NSFontManager.shared.convert(self, toHaveTrait: .italicFontMask) }
+}
+
 /// Change-type colouring for file names (agent file list, review list).
 enum FileChangeStyle {
     private static func luminance(_ c: NSColor) -> CGFloat {

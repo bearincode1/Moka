@@ -40,7 +40,7 @@ public struct RoastBackdrop: Equatable, Sendable {
             && a.arcCenter == b.arcCenter && a.arcBlur == b.arcBlur
     }
 
-    static let bands = ["#6E93B0", "#9A7896", "#B87A72", "#C49270", "#C8AE74", "#88A87A"]
+    public static let bands = ["#6E93B0", "#9A7896", "#B87A72", "#C49270", "#C8AE74", "#88A87A"]
 
     static let dark = RoastBackdrop(
         gradient: [.init(color: "#221C18", location: 0), .init(color: "#171411", location: 0.55),

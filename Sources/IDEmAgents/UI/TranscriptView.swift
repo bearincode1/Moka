@@ -36,6 +36,8 @@ import IDEmCore
     var onAnswer: (UUID, String?) -> Void
     /// "All Changes" on a turn card.
     var onReview: () -> Void = {}
+    /// The look in effect for the transcript's appearance; `TranscriptView` fills it in before configuring items.
+    var style = TranscriptStyle.resolve(for: nil)
 }
 
 @MainActor private func wrappingLabel(_ size: CGFloat = 13) -> TextBlock {
@@ -124,8 +126,19 @@ func stripCodeFences(_ text: String) -> String {
         for c in block.constraints where c.firstItem === stack && c.firstAttribute == .leading && c.constant == 0 { c.isActive = false }
     }
     required init?(coder: NSCoder) { fatalError() }
+    /// Roast: the message sits on `fill` with the interface font; other themes keep the tinted block.
+    private func applyRoast(_ style: TranscriptStyle) {
+        guard style.roast != nil else { return }
+        block.fillColor = { $0.fill }
+        block.layer?.cornerRadius = 12
+        block.layer?.cornerCurve = .continuous
+        text.font = UI.Font.ui(14)
+        text.textColor = style.chrome.text
+        meta.font = UI.Font.monoUI(10.5)
+    }
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .user(_, let t, let atts) = item else { return }
+        applyRoast(context.style)
         text.stringValue = t
         var parts: [String] = []
         if context.queuedUserIDs.contains(item.id) { parts.append("Queued") }
@@ -159,6 +172,7 @@ func stripCodeFences(_ text: String) -> String {
     private let head = ClickRow()
     private let title = oneLineLabel(size: 12, color: TX.dim)
     private let chevron = oneLineLabel(size: 10, color: TX.dim)
+    private let glyph = gutterGlyph("∴", color: TX.dim, size: 14)
     private let text = wrappingLabel(12)
     private var expanded = false
     private let stack = NSStackView()
@@ -166,11 +180,11 @@ func stripCodeFences(_ text: String) -> String {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         title.stringValue = "Thinking…"
-        title.font = .systemFont(ofSize: UI.Font.body).withItalic()
+        title.font = .systemFont(ofSize: UI.Font.body).italic()
         chevron.setContentHuggingPriority(.required, for: .horizontal)
         chevron.font = .systemFont(ofSize: UI.Font.caption); chevron.alignment = .center
         chevron.widthAnchor.constraint(equalToConstant: 12).isActive = true
-        let row = NSStackView(views: [gutterGlyph("∴", color: TX.dim, size: 14), title, chevron])
+        let row = NSStackView(views: [glyph, title, chevron])
         row.orientation = .horizontal; row.spacing = 0; row.alignment = .firstBaseline
         row.translatesAutoresizingMaskIntoConstraints = false
         head.addSubview(row)
@@ -198,12 +212,15 @@ func stripCodeFences(_ text: String) -> String {
     private func flip() { expanded.toggle(); update() }
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .thought(_, let t) = item else { return }
+        if context.style.roast != nil {
+            let st = context.style
+            title.font = UI.Font.monoUI(12); title.textColor = st.chrome.secondaryText
+            chevron.textColor = st.chrome.secondaryText
+            text.font = UI.Font.monoUI(11.5); text.textColor = st.chrome.secondaryText
+            glyph.textColor = st.chrome.secondaryText; glyph.font = UI.Font.monoUI(12)
+        }
         text.stringValue = t
     }
-}
-
-private extension NSFont {
-    func withItalic() -> NSFont { NSFontManager.shared.convert(self, toHaveTrait: .italicFontMask) }
 }
 
 /// One compact line per tool call: `● Name  title … ✓ ▸`, a dim `⎿ summary` line, and an optional inline body.
@@ -225,6 +242,7 @@ private extension NSFont {
     private var current: ToolCallInfo?
     private var ctx: TranscriptContext?
     private var linkTargets: [String: (String, Int)] = [:]
+    private let elbow = gutterGlyph("⎿", color: TX.dim, size: 11)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -249,7 +267,6 @@ private extension NSFont {
                                      row.topAnchor.constraint(equalTo: head.topAnchor), row.bottomAnchor.constraint(equalTo: head.bottomAnchor)])
         head.onClick = { [weak self] in self?.toggle() }
 
-        let elbow = gutterGlyph("⎿", color: TX.dim, size: 11)
         summaryRow.translatesAutoresizingMaskIntoConstraints = false
         summaryRow.addSubview(elbow); summaryRow.addSubview(summary)
         NSLayoutConstraint.activate([
@@ -276,6 +293,15 @@ private extension NSFont {
         expanded.toggle(); showAll = false
         rebuildBody()
     }
+    /// Test and snapshot hook: opens the line's body when it has one.
+    func setExpanded(_ on: Bool) {
+        guard expandable || !on else { return }
+        expanded = on; showAll = false
+        rebuildBody()
+    }
+    var nameFont: NSFont? { name.font }
+    var info: ToolCallInfo? { current }
+    var resultMarker: String { elbow.stringValue }
 
     static func displayName(_ t: ToolCallInfo) -> String {
         switch t.kind {
@@ -339,18 +365,40 @@ private extension NSFont {
         title.stringValue = shownTitle
         spinner.stopAnimation(nil)
         state.isHidden = false
+        let st = context.style
+        var line = TranscriptStyle.lineKind(t.kind, t.status)
+        if st.roast == nil, line == .thinking { line = .toolUse }  // today a think call's bullet is a plain tool bullet
+        let (okColour, badColour) = (st.diffColours.added, st.diffColours.deleted)
         switch t.status {
-        case .pending: state.stringValue = "…"; state.textColor = TX.dim; bullet.textColor = TX.dim
-        case .in_progress: state.isHidden = true; spinner.startAnimation(nil); bullet.textColor = TX.secondary
-        case .completed: state.stringValue = "✓"; state.textColor = TX.added; bullet.textColor = TX.secondary
-        case .failed: state.stringValue = "✗"; state.textColor = TX.deleted; bullet.textColor = TX.deleted
+        case .pending: state.stringValue = "…"; state.textColor = TX.dim
+        case .in_progress: state.isHidden = true; spinner.startAnimation(nil)
+        case .completed: state.stringValue = "✓"; state.textColor = okColour
+        case .failed: state.stringValue = "✗"; state.textColor = badColour
         }
+        bullet.textColor = st.bulletColor(for: line, pending: t.status == .pending)
         summary.stringValue = Self.summaryText(t)
-        summary.textColor = t.status == .failed ? TX.deleted : TX.dim
+        summary.textColor = t.status == .failed ? badColour : TX.dim
+        elbow.stringValue = st.resultMarker
+        if st.roast != nil { applyRoast(st, line: line, failed: t.status == .failed) }
         head.onClick = { [weak self] in self?.toggle() }
         head.window?.invalidateCursorRects(for: head)
         chevron.stringValue = expandable ? (expanded ? "▾" : "▸") : ""
         rebuildBody()
+    }
+
+    /// Roast look of the line: mono text, the kind's bullet, `└` and secondary-text results.
+    private func applyRoast(_ st: TranscriptStyle, line: TranscriptStyle.LineKind, failed: Bool) {
+        let c = st.chrome
+        name.font = UI.Font.monoUI(12, .semibold); name.textColor = c.text
+        title.font = UI.Font.monoUI(12); title.textColor = c.secondaryText
+        state.font = UI.Font.monoUI(12)
+        chevron.textColor = c.secondaryText
+        bullet.font = st.bulletFont
+        let result = st.attributes(for: .result)
+        summary.font = result[.font] as? NSFont
+        summary.textColor = failed ? c.enamel(.poppy) : c.secondaryText
+        elbow.font = result[.font] as? NSFont
+        elbow.textColor = c.secondaryText
     }
 
     private static func oneLine(_ s: String) -> String {
@@ -382,7 +430,7 @@ private extension NSFont {
         var shownText = NSMutableAttributedString()
         if !t.diffs.isEmpty {
             for d in t.diffs.prefix(3) {
-                var lines = Self.diffLines(old: d.oldText, new: d.newText, font: context.codeFont)
+                var lines = Self.diffLines(old: d.oldText, new: d.newText, font: context.style.bodyFont ?? context.codeFont, style: context.style)
                 total += lines.count
                 if !showAll { lines = Array(lines.prefix(cap)) }
                 for l in lines { if shownText.length > 0 { shownText.append(NSAttributedString(string: "\n")) }; shownText.append(l) }
@@ -391,13 +439,15 @@ private extension NSFont {
             let lines = stripCodeFences(t.text).components(separatedBy: "\n")
             total = lines.count
             let used = showAll ? lines : Array(lines.prefix(cap))
-            shownText = NSMutableAttributedString(string: used.joined(separator: "\n"), attributes: [.font: context.codeFont, .foregroundColor: TX.secondary])
+            shownText = NSMutableAttributedString(string: used.joined(separator: "\n"), attributes: [
+                .font: context.style.bodyFont ?? context.codeFont,
+                .foregroundColor: context.style.roast != nil ? context.style.chrome.secondaryText : TX.secondary])
         }
         if shownText.length > 0 {
             let l = wrappingLabel(11)
             l.attributedStringValue = shownText
             l.maximumNumberOfLines = 0
-            add(l)
+            if context.style.roast != nil { add(RoastBlockView(content: l)) } else { add(l) }
         }
         if total > cap, !showAll {
             let b = NSButton(title: "Show all \(total) lines", target: self, action: #selector(revealAll))
@@ -414,7 +464,8 @@ private extension NSFont {
     }
 
     /// −/+ lines of a diff (changed region only), whole removed lines in red and added in green.
-    static func diffLines(old: String?, new: String, font: NSFont) -> [NSAttributedString] {
+    static func diffLines(old: String?, new: String, font: NSFont, style: TranscriptStyle? = nil) -> [NSAttributedString] {
+        let colours = style?.diffColours ?? (added: TX.added, deleted: TX.deleted)
         func split(_ s: String) -> [Substring] {
             var parts = s.split(separator: "\n", omittingEmptySubsequences: false)
             if parts.last == "" { parts.removeLast() }
@@ -429,7 +480,7 @@ private extension NSFont {
         func line(_ prefix: String, _ l: Substring, _ c: NSColor) -> NSAttributedString {
             NSAttributedString(string: prefix + l, attributes: [.font: font, .foregroundColor: c, .backgroundColor: c.withAlphaComponent(0.12)])
         }
-        return removed.map { line("− ", $0, TX.deleted) } + added.map { line("+ ", $0, TX.added) }
+        return removed.map { line("− ", $0, colours.deleted) } + added.map { line("+ ", $0, colours.added) }
     }
 }
 
@@ -539,16 +590,38 @@ private extension NSFont {
 
 @MainActor final class ErrorItemView: NSView, TranscriptItemView {
     private let text = wrappingLabel(12)
+    private let mark = gutterGlyph("✗", color: TX.deleted, size: 12)
     override init(frame: NSRect) {
         super.init(frame: frame)
         text.textColor = TX.deleted
-        installGutter(gutterGlyph("✗", color: TX.deleted, size: 12), content: text, in: self)
+        installGutter(mark, content: text, in: self)
     }
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .error(_, let t) = item else { return }
+        if context.style.roast != nil {
+            let poppy = context.style.chrome.enamel(.poppy)
+            text.font = UI.Font.monoUI(12); text.textColor = poppy
+            mark.font = context.style.bulletFont; mark.textColor = poppy; mark.stringValue = "●"
+        }
         text.stringValue = t
     }
+}
+
+/// A rounded block on `fill` that holds a diff or a tool's output under a Roast theme.
+@MainActor final class RoastBlockView: NSView {
+    init(content: NSView) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
+        pin(content, in: self, insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
+    func refresh() { layer?.backgroundColor = ChromeTheme.current(for: self).fill.cgColor }
 }
 
 // MARK: Transcript
@@ -568,6 +641,11 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     private var prints: [String: Int] = [:]
     private var kinds: [String: String] = [:]
     private(set) var itemCount = 0
+    /// The last update, replayed when the theme or appearance changes so the lines are restyled both ways.
+    private var lastItems: [TranscriptItem] = []
+    private var lastRunning = false
+    private var renderedKey: String?
+    private var themeObserver: NSObjectProtocol?
     var scrollView: NSScrollView { scroll }
     var documentHeight: CGFloat { doc.frame.height }
     /// True while the user has not scrolled away from the bottom; keeps the view stuck there across resizes.
@@ -603,6 +681,9 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
             stack.topAnchor.constraint(equalTo: doc.topAnchor), stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
         ])
         stack.setHuggingPriority(.init(100), for: .horizontal)
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.restyleIfNeeded() }
+        }
         clip.postsBoundsChangedNotifications = true
         lastClipSize = clip.bounds.size
         clipObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
@@ -616,7 +697,18 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
             }
         }
     }
-    deinit { if let o = clipObserver { NotificationCenter.default.removeObserver(o) } }
+    deinit {
+        if let o = clipObserver { NotificationCenter.default.removeObserver(o) }
+        if let o = themeObserver { NotificationCenter.default.removeObserver(o) }
+    }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyleIfNeeded() }
+
+    /// Re-renders the items when the roast look in effect changed (roast or not, dark or light roast).
+    private func restyleIfNeeded() {
+        guard renderedKey != nil, renderedKey != TranscriptStyle.resolve(for: self).renderKey else { return }
+        update(lastItems, forceBottom: false, running: lastRunning)
+    }
     private var clipObserver: NSObjectProtocol?
     private var lastClipSize = NSSize.zero
     private var programmatic = false
@@ -631,6 +723,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     func reset() {
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
         views = [:]; prints = [:]; kinds = [:]; itemCount = 0
+        lastItems = []; renderedKey = nil
     }
 
     private var isAtBottom: Bool {
@@ -687,7 +780,13 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         pinned = wasAtBottom
         let hidden = max(0, all.count - Self.maxItems)
         let items = Array(all.suffix(Self.maxItems))
-        let ctx = context()
+        lastItems = all; lastRunning = running
+        let style = TranscriptStyle.resolve(for: self)
+        if let key = renderedKey, key != style.renderKey { views = [:]; prints = [:]; kinds = [:] }  // rebuilt in the new look
+        renderedKey = style.renderKey
+        var ctx = context()
+        ctx.style = style
+        if style.roast != nil, let f = style.attributes(for: .prose)[.font] as? NSFont { ctx.font = f }
         var entries: [Entry] = []
         let turns = Self.turnFiles(items, running: running)
         for (index, item) in items.enumerated() {
@@ -696,7 +795,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
                                  make: { Self.makeView(item) }, apply: { ($0 as? TranscriptItemView)?.configure(item, context: ctx) }))
             if let files = turns[index] {
                 var h = Hasher(); for f in files { h.combine(f.path); h.combine(f.added) }
-                entries.append(Entry(id: "turn-" + id, kind: "turn", fingerprint: h.finalize(), make: { TurnSummaryView() },
+                entries.append(Entry(id: "turn-" + id, kind: "turn", fingerprint: h.finalize(), make: { TurnSummaryView(roast: ctx.style.roast != nil) },
                                      apply: { ($0 as? TurnSummaryView)?.configure(files: files, context: ctx) }))
             }
         }
@@ -782,4 +881,14 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         }
         return h.finalize()
     }
+}
+
+extension TranscriptView {
+    private var toolViews: [ToolItemView] { stack.arrangedSubviews.compactMap { $0 as? ToolItemView } }
+    /// Test hooks.
+    var isRoastRendered: Bool { renderedKey.map { $0 != "plain" } ?? false }
+    var toolNameFontsForTesting: [NSFont] { toolViews.compactMap(\.nameFont) }
+    var resultMarkersForTesting: [String] { toolViews.map(\.resultMarker) }
+    /// Opens the tool lines `which` accepts (snapshots).
+    func expandForTesting(_ which: (ToolCallInfo) -> Bool) { toolViews.forEach { if let t = $0.info, which(t) { $0.setExpanded(true) } } }
 }

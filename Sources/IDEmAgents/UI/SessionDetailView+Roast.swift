@@ -1,0 +1,153 @@
+import AppKit
+import CoreImage
+import IDEmCore
+
+/// The Roast look of the session detail view: a 32-pt badge and heading title in the header, Roast buttons, the
+/// composer on its own colour and the rainbow glow under it. Every other theme keeps today's views, which stay in
+/// place and are only hidden while a Roast is in effect.
+extension SessionDetailView {
+    // MARK: Glow
+
+    /// The six arc colours of the painted backdrop, blurred 10 and drawn at 35 % under the composer.
+    static let glowHex = RoastBackdrop.bands
+    static let glowOpacity: CGFloat = 0.35
+    static let glowBlur: CGFloat = 10
+    static let glowInset: CGFloat = 0.18
+    static let glowThickness: CGFloat = 24
+
+    /// The glow's band for a composer frame `rect`: inset 18 % of the width on each side, `glowThickness` high and
+    /// centred on the composer's bottom edge.
+    static func glowRect(in rect: NSRect) -> NSRect {
+        let inset = rect.width * glowInset
+        return NSRect(x: rect.minX + inset, y: rect.minY - glowThickness / 2, width: rect.width - 2 * inset, height: glowThickness)
+    }
+
+    // MARK: Theme
+
+    /// The theme or appearance changed: restyle, and re-derive what depends on it (the sub-line differs per look).
+    func themeChanged() {
+        applyRoast()
+        if record != nil { refresh() }
+        syncRoastControls()
+    }
+
+    /// Switches header, composer and glow between the Roast look and today's. Safe to call often.
+    func applyRoast() {
+        let style = TranscriptStyle.resolve(for: self)
+        let roast = style.roast != nil
+        isRoastLayout = roast
+        if appliedRoastKey != style.renderKey {
+            appliedRoastKey = style.renderKey
+            let c = style.chrome
+            titleLabel.font = roast ? UI.Font.heading(19) : .systemFont(ofSize: UI.Font.base, weight: .semibold)
+            titleLabel.textColor = roast ? c.text : .labelColor
+            subtitleLabel.font = roast ? UI.Font.monoUI(11) : .systemFont(ofSize: UI.Font.caption)
+            headerBadge.isHidden = roast
+            roastBadge?.isHidden = !roast
+            pillHeight.constant = roast ? 46 : 38
+            headerPill.needsDisplay = true
+            composer.font = roast ? UI.Font.ui(14) : UI.Font.base()
+            composerFrame.refresh()
+            chipsBottom.constant = roast ? -22 : -10
+            glow.isHidden = !roast
+            glow.needsDisplay = true
+        }
+        if roast, let spec = roastBadgeSpec {
+            if roastBadge == nil || roastBadge?.provider != spec.provider || roastBadge?.symbol != spec.symbol {
+                roastBadge?.removeFromSuperview()
+                let badge = SessionBadgeView(provider: spec.provider, status: spec.status, diameter: 32, symbol: spec.symbol)
+                pillContent.insertArrangedSubview(badge, at: 0)
+                roastBadge = badge
+            }
+            roastBadge?.status = spec.status
+            roastBadge?.isHidden = false
+        }
+    }
+
+    /// Shows the Roast buttons in place of today's and mirrors title, tooltip and enabled state onto them.
+    func syncRoastControls() {
+        let roast = isRoastLayout
+        let session = externalSession == nil
+        reviewButton.isHidden = roast || !session
+        finishButton.isHidden = roast || !session
+        roastChangesButton.isHidden = !roast || !session
+        roastFinishButton.isHidden = !roast || !session
+        sendButton.isHidden = roast
+        roastSendButton.isHidden = !roast
+        roastChangesButton.title = reviewButton.title
+        roastChangesButton.toolTip = reviewButton.toolTip
+        roastChangesButton.isEnabled = reviewButton.isEnabled
+        roastFinishButton.toolTip = finishButton.toolTip
+        roastFinishButton.isEnabled = finishButton.isEnabled
+        roastSendButton.isEnabled = sendButton.isEnabled
+        let queueing = record?.status.isActive == true
+        roastSendButton.title = queueing ? "Queue" : "Send"
+        roastSendButton.toolTip = queueing ? "Queue message (⌘↵ or Enter)" : "Send (⌘↵ or Enter)"
+        // ⌘↵ sends only while the Roast button is the one in use, so a hidden button never claims the key.
+        roastSendButton.keyEquivalent = roast ? "\r" : ""
+        roastSendButton.keyEquivalentModifierMask = roast ? .command : []
+        roastFinishButton.keyEquivalent = ""
+    }
+
+    // MARK: Test hooks
+
+    var headerTitleFont: NSFont { titleLabel.font ?? .systemFont(ofSize: 13) }
+    var headerSubtitleFont: NSFont { subtitleLabel.font ?? .systemFont(ofSize: 11) }
+    var roastBadgeDiameter: CGFloat { roastBadge?.diameter ?? 32 }
+    var roastBadgeShown: Bool { roastBadge.map { !$0.isHidden } ?? false }
+    var glowHidden: Bool { glow.isHidden }
+    var glowIgnoresClicks: Bool { glow.hitTest(NSPoint(x: glow.frame.midX, y: glow.frame.midY)) == nil }
+    var roastButtonsShown: Bool { !roastSendButton.isHidden && !roastChangesButton.isHidden && !roastFinishButton.isHidden }
+    var sendKeyBinding: (key: String, modifiers: NSEvent.ModifierFlags) { (roastSendButton.keyEquivalent, roastSendButton.keyEquivalentModifierMask) }
+    var finishKeyBinding: (key: String, modifiers: NSEvent.ModifierFlags) { (roastFinishButton.keyEquivalent, roastFinishButton.keyEquivalentModifierMask) }
+    var sendShortcutLabel: String? { if case .primary(let s) = roastSendButton.kind { return s }; return nil }
+    var finishShortcutLabel: String? { if case .primary(let s) = roastFinishButton.kind { return s }; return nil }
+    var changesTitle: String { roastChangesButton.title }
+    var composerRadius: CGFloat { composerFrame.layer?.cornerRadius ?? 0 }
+    var composerFillColour: NSColor? { composerFrame.layer?.backgroundColor.flatMap { NSColor(cgColor: $0) } }
+}
+
+/// The rainbow glow behind the composer. It takes no clicks and draws only under a Roast theme (the detail view hides
+/// it otherwise).
+@MainActor final class ComposerGlowView: NSView {
+    /// The composer box the glow sits behind.
+    weak var anchor: NSView?
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var isOpaque: Bool { false }
+    override func layout() { super.layout(); needsDisplay = true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let anchor, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let band = SessionDetailView.glowRect(in: convert(anchor.bounds, from: anchor))
+        guard band.width > 1 else { return }
+        let colours = SessionDetailView.glowHex.compactMap(ThemeColor.parse)
+        guard let gradient = NSGradient(colors: colours) else { return }
+        let pad = SessionDetailView.glowBlur * 3
+        let size = NSSize(width: band.width + 2 * pad, height: band.height + 2 * pad)
+        let scale = window?.backingScaleFactor ?? 2
+        let pixels = NSSize(width: size.width * scale, height: size.height * scale)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height), bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let gctx = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = gctx
+        gctx.cgContext.scaleBy(x: scale, y: scale)
+        gradient.draw(in: NSRect(x: pad, y: pad, width: band.width, height: band.height), angle: 0)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let source = rep.cgImage else { return }
+        let image = CIImage(cgImage: source).applyingGaussianBlur(sigma: Double(SessionDetailView.glowBlur * scale))
+            .cropped(to: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+        ctx.saveGState()
+        ctx.setAlpha(SessionDetailView.glowOpacity)
+        CIContext(cgContext: ctx, options: nil).draw(image, in: NSRect(x: band.minX - pad, y: band.minY - pad, width: size.width, height: size.height),
+                                                     from: image.extent)
+        ctx.restoreGState()
+    }
+}

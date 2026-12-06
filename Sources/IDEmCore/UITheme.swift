@@ -104,6 +104,8 @@ public struct ChromeTheme {
     /// reader can miss). Over the sidebar's raw backdrop it measures about 3:1, so essential text (titles, labels,
     /// statuses, section headings) must use `text` or `secondaryText`.
     public let mutedText: NSColor
+    /// Background of the agent composer. Roast themes set it; every other theme falls back to `editor`.
+    public let composer: NSColor
     private let enamels: [Stripe: NSColor]?
 
     /// The six accent stripes of the Roast palette.
@@ -135,7 +137,7 @@ public struct ChromeTheme {
          treeSelection: NSColor, accent: NSColor, text: NSColor, secondaryText: NSColor,
          meadow: NSColor? = nil, marigold: NSColor? = nil, tangerine: NSColor? = nil, poppy: NSColor? = nil,
          plum: NSColor? = nil, lagoon: NSColor? = nil, rim: NSColor? = nil, fill: NSColor? = nil,
-         mutedText: NSColor? = nil, enamels: [Stripe: NSColor]? = nil) {
+         mutedText: NSColor? = nil, composer: NSColor? = nil, enamels: [Stripe: NSColor]? = nil) {
         self.isDark = isDark; self.panel = panel; self.editor = editor; self.border = border; self.hover = hover
         self.selected = selected; self.treeSelection = treeSelection; self.accent = accent; self.text = text
         self.secondaryText = secondaryText
@@ -150,6 +152,7 @@ public struct ChromeTheme {
         self.rim = rim ?? border
         self.fill = fill ?? hover
         self.mutedText = mutedText ?? (secondaryText.blended(withFraction: 0.25, of: panel) ?? secondaryText)
+        self.composer = composer ?? editor
         self.enamels = enamels
     }
 
@@ -172,7 +175,7 @@ public struct ChromeTheme {
                   selected: c("selected", fallback.selected), treeSelection: c("treeSelection", fallback.treeSelection),
                   accent: accent, text: c("text", fallback.text), secondaryText: secondary,
                   meadow: o("meadow"), marigold: o("marigold"), tangerine: o("tangerine"), poppy: o("poppy"),
-                  plum: o("plum"), lagoon: o("lagoon"), rim: o("rim"), fill: o("fill"), mutedText: o("mutedText"),
+                  plum: o("plum"), lagoon: o("lagoon"), rim: o("rim"), fill: o("fill"), mutedText: o("mutedText"), composer: o("composer"),
                   enamels: enamels)
     }
 
@@ -183,7 +186,8 @@ public struct ChromeTheme {
          "accent": ThemeColor.hex(accent), "text": ThemeColor.hex(text), "secondaryText": ThemeColor.hex(secondaryText),
          "meadow": ThemeColor.hex(meadow), "marigold": ThemeColor.hex(marigold), "tangerine": ThemeColor.hex(tangerine),
          "poppy": ThemeColor.hex(poppy), "plum": ThemeColor.hex(plum), "lagoon": ThemeColor.hex(lagoon),
-         "rim": ThemeColor.hex(rim), "fill": ThemeColor.hex(fill), "mutedText": ThemeColor.hex(mutedText)]
+         "rim": ThemeColor.hex(rim), "fill": ThemeColor.hex(fill), "mutedText": ThemeColor.hex(mutedText),
+         "composer": ThemeColor.hex(composer)]
     }
 
     /// WCAG relative luminance of a colour.
@@ -208,7 +212,7 @@ public struct ChromeTheme {
         return ChromeTheme(isDark: isDark, panel: panel, editor: editor, border: border, hover: hover, selected: selected,
                            treeSelection: treeSelection, accent: accent, text: text, secondaryText: c,
                            meadow: meadow, marigold: marigold, tangerine: tangerine, poppy: poppy, plum: plum,
-                           lagoon: lagoon, rim: rim, fill: fill, mutedText: mutedText, enamels: enamels)
+                           lagoon: lagoon, rim: rim, fill: fill, mutedText: mutedText, composer: composer, enamels: enamels)
     }
 
     public static func hex(_ v: UInt32) -> NSColor {
