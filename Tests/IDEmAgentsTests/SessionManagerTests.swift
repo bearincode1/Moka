@@ -721,4 +721,111 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(m.turnUsage(id), TokenUsage(input: 60, output: 5, cachedInput: 20))
         XCTAssertEqual(m.tokenUsage(id), TokenUsage(input: 60, output: 5, cachedInput: 20))
     }
+
+    // MARK: Project instructions
+
+    private func commitAll() async throws {
+        _ = try await Shell.output("git", ["add", "-A"], cwd: repo)
+        _ = try await Shell.output("git", ["commit", "-m", "files"], cwd: repo)
+    }
+
+    private func agentTexts(_ m: SessionManager, _ id: UUID) -> [String] {
+        m.transcript(id).items.compactMap { if case .agent(_, let t) = $0 { return t } else { return nil } }
+    }
+
+    private func hasInstructionsItem(_ m: SessionManager, _ id: UUID) -> Bool {
+        m.transcript(id).items.contains { if case .instructions = $0 { return true } else { return false } }
+    }
+
+    func testFirstPromptCarriesInstructionsAndTranscriptKeepsUserText() async throws {
+        try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
+        try await commitAll()
+        let m = try manager("echo")
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
+        let reply = try XCTUnwrap(m.lastAgentReply(id))
+        XCTAssertTrue(reply.hasPrefix("<project-instructions source=\"IDEm\">"))
+        XCTAssertTrue(reply.hasSuffix("</project-instructions>\n\ngo"))
+        XCTAssertEqual(m.instructions(id)?.files, ["AGENTS.md"])
+        let users = m.transcript(id).items.compactMap { if case .user(_, let t, _) = $0 { return t } else { return nil } }
+        XCTAssertEqual(users, ["go"])
+        guard case .instructions? = m.transcript(id).items.first else { return XCTFail("the block comes before the prompt") }
+    }
+
+    func testFollowUpHasNoInstructions() async throws {
+        try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
+        try await commitAll()
+        let m = try manager("echo")
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("first") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
+        await m.send(id, prompt: "again", attachments: [])
+        try await waitFor("second") { self.turnEnded(m, id) && self.agentTexts(m, id).count == 2 }
+        XCTAssertEqual(agentTexts(m, id).last, "again")
+    }
+
+    func testDraftSessionGetsInstructionsOnFirstSendEvenAfterRelaunch() async throws {
+        try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
+        try await commitAll()
+        let m = try manager("echo")
+        let id = try await m.start(title: nil, prompt: "", attachments: [], profileID: "fake",
+                                   initialDraft: SessionManager.Draft(text: "draft", attachments: []))
+        XCTAssertFalse(hasInstructionsItem(m, id))
+        m.shutdown()
+        let relaunched = try manager("echo")
+        await relaunched.send(id, prompt: "hi", attachments: [])
+        try await waitFor("reply") { self.turnEnded(relaunched, id) && relaunched.lastAgentReply(id) != nil }
+        XCTAssertTrue(try XCTUnwrap(relaunched.lastAgentReply(id)).hasPrefix("<project-instructions"))
+        XCTAssertTrue(hasInstructionsItem(relaunched, id))
+    }
+
+    func testNoInstructionFilesSendsPromptUnchanged() async throws {
+        let m = try manager("echo")
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
+        XCTAssertEqual(m.lastAgentReply(id), "go")
+        XCTAssertFalse(hasInstructionsItem(m, id))
+        XCTAssertNil(m.instructions(id))
+    }
+
+    func testProjectSwitchOffInjectsNothing() async throws {
+        try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
+        try await commitAll()
+        var p = ProjectSettings(); p.projectInstructions = false
+        let m = try manager("echo", project: p)
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
+        XCTAssertEqual(m.lastAgentReply(id), "go")
+    }
+
+    func testFileMatchRuleInlinedForContextPath() async throws {
+        try FileManager.default.createDirectory(atPath: repo + "/.idem/steering", withIntermediateDirectories: true)
+        try "---\ninclusion: fileMatch\nfileMatchPattern: \"app/**\"\n---\nModels rule"
+            .write(toFile: repo + "/.idem/steering/m.md", atomically: true, encoding: .utf8)
+        try await commitAll()
+        let m = try manager("echo")
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake",
+                                   contextPaths: ["app/User.php"])
+        try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
+        XCTAssertEqual(m.instructions(id)?.files, [".idem/steering/m.md"])
+    }
+
+    func testOldRecordWithoutFlagNeverInjects() throws {
+        let rec = AgentSessionRecord(title: "t", profileID: "fake", worktreePath: "/w", branch: "b", baseBranch: "main")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(rec)) as? [String: Any])
+        json.removeValue(forKey: "instructionsPending")
+        let decoded = try JSONDecoder().decode(AgentSessionRecord.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(decoded.instructionsPending)
+    }
+
+    func testXalFirstRunCarriesInstructions() async throws {
+        try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
+        try await commitAll()
+        let m = try xalManager("echo")
+        let id = try await m.start(title: nil, prompt: "say hello", attachments: [], profileID: "xal",
+                                   isolate: false, inPlaceRoot: repo)
+        try await waitFor("run") { self.status(m, id) == .idle && m.lastAgentReply(id) != nil }
+        let reply = try XCTUnwrap(m.lastAgentReply(id))
+        XCTAssertTrue(reply.hasPrefix("<project-instructions source=\"IDEm\">"))
+        XCTAssertTrue(reply.hasSuffix("say hello"))
+    }
 }

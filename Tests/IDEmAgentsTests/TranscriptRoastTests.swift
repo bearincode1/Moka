@@ -449,4 +449,18 @@ final class TranscriptRoastTests: XCTestCase {
             }
         }
     }
+
+    // MARK: Project instructions item
+
+    func testInstructionsItemIsCollapsedWithFileCount() {
+        let ctx = TranscriptContext(font: .systemFont(ofSize: 14), codeFont: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                                    worktree: "/wt", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in })
+        let v = InstructionsItemView()
+        v.configure(.instructions(id: UUID(), text: "BLOCK", files: ["AGENTS.md", ".idem/steering/a.md"]), context: ctx)
+        XCTAssertEqual(v.titleText, "Project instructions · 2 files")
+        XCTAssertFalse(v.isExpanded)
+        v.toggle(); XCTAssertTrue(v.isExpanded); XCTAssertEqual(v.bodyText, "BLOCK")
+        v.configure(.instructions(id: UUID(), text: "B", files: ["AGENTS.md"]), context: ctx)
+        XCTAssertEqual(v.titleText, "Project instructions · 1 file")
+    }
 }

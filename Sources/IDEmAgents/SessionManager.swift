@@ -40,6 +40,8 @@ public final class SessionManager {
     public func removeObserver(_ t: ObserverToken) { observers.removeAll { $0.token === t } }
     public var fileProvider: ((String) -> String?)?
     public var fileWritten: ((String) -> Void)?
+    /// Called with a profile id once an agent of that profile connected (ACP) or completed a run (Xal).
+    public var onProfileVerified: ((String) -> Void)?
 
     /// Unsent composer text and attachments per session, so switching sessions (or windows) keeps what was typed.
     public struct Draft: Equatable {
@@ -65,6 +67,8 @@ public final class SessionManager {
         var attachments: [ContentBlock]
         /// Resume: only (re)connect the agent, send no prompt. Queued like a turn so `maxConcurrentAgents` bounds live processes.
         var connectOnly = false
+        /// The project-instructions block sent before `text` (first prompt only).
+        var instructions: String?
     }
 
     private final class Runtime {
@@ -98,6 +102,8 @@ public final class SessionManager {
         var rawPermission: [String: Any]?
         var summaryForNextPrompt: String?
         var resumeWaiters: [CheckedContinuation<Error?, Never>] = []
+        /// Root-relative paths that decide which `fileMatch` steering files the first prompt inlines.
+        var contextPaths: [String] = []
     }
 
     private let projectRoot: String
@@ -319,7 +325,7 @@ public final class SessionManager {
                       origin: SessionOrigin = .agents,
                       branchTitle: String? = nil, provider: String? = nil, model: String? = nil,
                       readOnly: Bool = false, acpModel: String? = nil, baseCommit: String? = nil,
-                      initialDraft: Draft? = nil) async throws -> UUID {
+                      initialDraft: Draft? = nil, contextPaths: [String] = []) async throws -> UUID {
         guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
         guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
         let resolvedTitle = Self.makeTitle(title, prompt: prompt)
@@ -360,7 +366,9 @@ public final class SessionManager {
         rec.taskOrigin = taskOrigin
         rec.startedFrom = origin
         if readOnly { rec.readOnly = true }
+        rec.instructionsPending = true
         let runtime = Runtime()
+        runtime.contextPaths = contextPaths
         runtime.acpModel = acpModel
         runtime.xalProvider = provider
         runtime.xalModel = model
@@ -462,13 +470,45 @@ public final class SessionManager {
     private func enqueue(_ id: UUID, prompt: String, attachments: [ContentBlock]) {
         guard let rt = runtimes[id], sessions.first(where: { $0.id == id })?.worktreeRemoved != true else { return }
         let names = attachments.map(Self.attachmentName)
+        let block = firstPromptInstructions(id, rt, prompt: prompt, attachments: attachments)
+        if let block { record(id, .instructions(text: block.text, files: block.files)) }
         record(id, .user(text: prompt, attachments: names))
-        rt.queued.append(PendingTurn(text: prompt, attachments: attachments))
+        rt.queued.append(PendingTurn(text: prompt, attachments: attachments, instructions: block?.text))
         if !rt.turnActive {
             if let s = status(id), !s.isActive || s == .starting { setStatus(id, .starting) }
             if !waiting.contains(id) { waiting.append(id) }
         }
         pump()
+    }
+
+    /// The block for a session's first non-empty prompt, if it is still owed one; clears the flag either way.
+    private func firstPromptInstructions(_ id: UUID, _ rt: Runtime, prompt: String,
+                                         attachments: [ContentBlock]) -> InjectedInstructions? {
+        guard !prompt.isEmpty, let rec = sessions.first(where: { $0.id == id }), rec.instructionsPending == true else { return nil }
+        mutate(id, save: true) { $0.instructionsPending = false }
+        guard projectSettings.projectInstructions else { return nil }
+        let native = profile(rec.profileID)?.effectiveNativeInstructions ?? .builtIn(for: rec.profileID)
+        let root = canonicalPath(rec.worktreePath)
+        var paths = rt.contextPaths
+        for a in attachments {
+            let uri: String
+            switch a {
+            case .resource(let u, _, _), .resourceLink(let u, _): uri = u
+            case .text: continue
+            }
+            guard let url = URL(string: uri), url.isFileURL else { continue }
+            let path = canonicalPath(url.path)
+            if path.hasPrefix(root + "/") { paths.append(String(path.dropFirst(root.count + 1))) }
+        }
+        return ProjectInstructions.block(ProjectInstructions.scan(root: rec.worktreePath), native: native, contextPaths: paths)
+    }
+
+    /// The project-instructions block recorded for the session, if one was sent.
+    public func instructions(_ id: UUID) -> InjectedInstructions? {
+        for item in transcript(id).items {
+            if case .instructions(_, let text, let files) = item { return InjectedInstructions(text: text, files: files) }
+        }
+        return nil
     }
 
     private static func attachmentName(_ b: ContentBlock) -> String {
@@ -542,6 +582,7 @@ public final class SessionManager {
             var blocks = turn.attachments
             var text = turn.text
             if let summary = rt.summaryForNextPrompt { text = summary + "\n\n" + text; rt.summaryForNextPrompt = nil }
+            if let instructions = turn.instructions { text = instructions + "\n\n" + text }
             blocks.insert(.text(text), at: 0)
             await refreshReview(id)
             rt.turnStart = rt.review.pending.mapValues(\.version)
@@ -587,7 +628,10 @@ public final class SessionManager {
         if let model = rt.xalModel?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
             args += ["--model", model]
         }
-        args.append(Self.xalPrompt(Self.xalContext(rt.xalHistory) + turn.text, attachments: turn.attachments))
+        // Each Xal run is a new process, so every run gets the session's block again (it is in the transcript, which
+        // survives a relaunch, unlike `xalHistory`).
+        let preamble = instructions(id).map { $0.text + "\n\n" } ?? ""
+        args.append(Self.xalPrompt(preamble + Self.xalContext(rt.xalHistory) + turn.text, attachments: turn.attachments))
         rt.xalReply = ""
         let runner = XalRunner(command: profile.command, arguments: args, cwd: rec.worktreePath)
         rt.xalRunner = runner
@@ -610,6 +654,7 @@ public final class SessionManager {
                 throw SessionManagerError.failed("Xal exited with code \(status)" + (stderr.isEmpty ? "" : ": \(stderr)"))
             }
             rt.xalHistory.append((turn.text, rt.xalReply))
+            onProfileVerified?(profile.id)
             await finishTurn(id, rt, .end_turn)
         } catch {
             rt.xalRunner = nil
@@ -795,6 +840,7 @@ public final class SessionManager {
             throw SessionManagerError.failed("agent connection was stopped")
         }
         rt.client = client
+        onProfileVerified?(profile.id)
         return client
     }
 
@@ -827,6 +873,7 @@ public final class SessionManager {
             case .plan: return nil
             case .permission(_, let r, let a): return "Permission: \(r.toolCall.title) -> \(a ?? "pending")"
             case .error(_, let t): return "Error: \(t)"
+            case .instructions: return nil
             }
         }
         return "Continue the task. Previous conversation summary:\n" + lines.joined(separator: "\n")

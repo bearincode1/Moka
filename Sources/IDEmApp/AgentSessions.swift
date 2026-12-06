@@ -689,6 +689,7 @@ extension ProjectWindowController {
                     case .plan(_, let e): out += "  plan: \(e.count) entries\n"
                     case .permission(_, let q, let a): out += "  permission: \(q.toolCall.title) options=\(q.options.map { $0.kind }) answer=\(a ?? "-")\n"
                     case .error(_, let t): out += "  error: \(t)\n"
+                    case .instructions(_, _, let f): out += "  instructions: \(f.joined(separator: ", "))\n"
                     }
                 }
             }
