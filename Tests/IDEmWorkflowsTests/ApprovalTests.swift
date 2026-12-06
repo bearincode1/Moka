@@ -468,4 +468,28 @@ final class ApprovalTests: XCTestCase {
         host.complete(host.starts[2].id, "plan"); await settle()
         XCTAssertEqual(runner.run(id)?.status, .completed)
     }
+
+    // MARK: Draft comments
+
+    func testDraftCommentsSurviveRelaunchAndClearOnRequestChanges() async throws {
+        let (runner, host, _, store, id) = try await atGate()
+        runner.setDraftComments(id, key: gate, [GateComment(id: UUID(), artifact: "requirements", quote: "Req", text: "More")])
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.draftComments?.count, 1)
+        let reloaded = makeRunner(store: store, host: host)
+        XCTAssertEqual(reloaded.run(id)?.executions[gate]?.draftComments?.map(\.text), ["More"])
+        reloaded.resume(id); await settle()
+        XCTAssertEqual(reloaded.run(id)?.status, .needsUser(.approval))
+        XCTAssertEqual(reloaded.run(id)?.executions[gate]?.draftComments?.map(\.text), ["More"], "asking again keeps drafts")
+        XCTAssertTrue(reloaded.requestChanges(id, key: gate, feedback: "x"))
+        XCTAssertNil(reloaded.run(id)?.executions[gate]?.draftComments)
+    }
+
+    func testDraftCommentsAreIgnoredUnlessTheGateWaits() async throws {
+        let (runner, _, _, _, id) = try await atGate()
+        runner.setDraftComments(id, key: "requirements", [GateComment(id: UUID(), artifact: "requirements", quote: "Q", text: "T")])
+        XCTAssertNil(runner.run(id)?.executions["requirements"]?.draftComments)
+        runner.setDraftComments(id, key: gate, [GateComment(id: UUID(), artifact: "requirements", quote: "Q", text: "T")])
+        runner.setDraftComments(id, key: gate, [])
+        XCTAssertNil(runner.run(id)?.executions[gate]?.draftComments, "no comments is nil, not an empty list")
+    }
 }

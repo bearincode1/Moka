@@ -365,6 +365,7 @@ public final class WorkflowRunner {
         guard !feedback.isEmpty, let node = waitingGate(id, key: key) else { return false }
         update(id, event: ("↻ \(node.id) changes requested", "info")) { r in
             r.executions[key]?.pendingFeedback = feedback
+            r.executions[key]?.draftComments = nil // sent with the feedback
             r.executions[key]?.asked = false // the revision will be new
             r.executions[key]?.state = .running
             r.executions[key]?.needs = nil
@@ -380,6 +381,12 @@ public final class WorkflowRunner {
 
     /// The approval gate whose execution this is, when it waits for the user and the run's walker has ended (in a
     /// parallel branch the user answers once the other branches settle).
+    /// Saves the passage comments the user is drafting at a waiting approval gate; ignored anywhere else.
+    public func setDraftComments(_ id: UUID, key: String, _ comments: [GateComment]) {
+        guard waitingGate(id, key: key) != nil, run(id)?.executions[key]?.draftComments ?? [] != comments else { return }
+        update(id) { r in r.executions[key]?.draftComments = comments.isEmpty ? nil : comments }
+    }
+
     private func waitingGate(_ id: UUID, key: String) -> ApprovalNode? {
         guard walkers[id] == nil, let run = run(id), let e = run.executions[key], e.state == .needsUser,
               e.needs == .approval, case .approval(let node)? = run.recipe.node(e.nodeID) else { return nil }
