@@ -346,6 +346,7 @@ public final class WorkflowRunner {
         }
         update(id, event: ("✓ \(node.id) approved", "ok")) { r in
             r.approvals += records
+            r.executions[key]?.draftComments = nil // approved as is: the drafts are discarded
             r.executions[key]?.state = .done
             r.executions[key]?.needs = nil
             r.executions[key]?.endedAt = t

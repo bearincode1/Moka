@@ -492,4 +492,11 @@ final class ApprovalTests: XCTestCase {
         runner.setDraftComments(id, key: gate, [])
         XCTAssertNil(runner.run(id)?.executions[gate]?.draftComments, "no comments is nil, not an empty list")
     }
+
+    func testApproveDiscardsDraftComments() async throws {
+        let (runner, _, _, _, id) = try await atGate()
+        runner.setDraftComments(id, key: gate, [GateComment(artifact: "requirements", quote: "Req", text: "More")])
+        XCTAssertTrue(runner.approve(id, key: gate))
+        XCTAssertNil(runner.run(id)?.executions[gate]?.draftComments)
+    }
 }

@@ -839,4 +839,81 @@ final class RunViewTests: XCTestCase {
         other.selectTab(1)
         XCTAssertNil(other.promptInstructionsLine, "no session, no block")
     }
+
+    // MARK: Gate comments
+
+    /// A run at a gate over requirements, with its approval view open on the current file.
+    private func gateView(_ reply: String = "# Req\n\nThe user can export to CSV.\n\nOther.") async throws
+        -> (WorkflowRunner, FakeSessionHost, UUID, ApprovalDetailView) {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(
+            step("requirements", role: "spec-writer", artifacts: ["requirements": "{{run.dir}}/requirements.md"]),
+            .approval(ApprovalNode(id: "approve-spec", artifacts: ["requirements"], reviseStep: "requirements")))))
+        await settle()
+        host.complete(host.starts[0].id, reply); await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.tapArtifact("requirements")
+        return (runner, host, id, try XCTUnwrap(view.detailView as? ApprovalDetailView))
+    }
+
+    func testCommentOnSelectionIsListedHighlightedAndSent() async throws {
+        let (runner, host, id, view) = try await gateView()
+        XCTAssertFalse(view.canComment, "nothing selected")
+        view.selectText("export to CSV")
+        XCTAssertTrue(view.canComment)
+        view.addComment("Also Excel")
+        XCTAssertEqual(view.commentRows.map(\.quote), ["export to CSV"])
+        XCTAssertEqual(view.commentRows.map(\.changed), [false])
+        XCTAssertEqual(view.highlightedRanges.count, 1)
+        XCTAssertEqual(runner.run(id)?.executions["approve-spec"]?.draftComments?.map(\.text), ["Also Excel"])
+        XCTAssertTrue(view.requestChangesEnabled, "a draft comment is enough")
+        view.setComment("Keep it short.")
+        view.tapRequestChanges(); await settle()
+        let sent = try XCTUnwrap(host.sends.last?.prompt)
+        XCTAssertTrue(sent.contains("Comments on requirements.md:\n1. On \"export to CSV\":\n   Also Excel"), sent)
+        XCTAssertTrue(sent.contains("General:\nKeep it short."), sent)
+        XCTAssertTrue(view.commentRows.isEmpty)
+        XCTAssertEqual(view.commentText, "")
+    }
+
+    func testCommentWhosePassageVanishedIsMarkedChangedAndStillSent() async throws {
+        let (_, host, _, view) = try await gateView()
+        view.selectText("export to CSV"); view.addComment("Also Excel")
+        view.reloadDocument("# Req\n\nRewritten.")
+        XCTAssertEqual(view.commentRows.first?.changed, true)
+        XCTAssertTrue(view.highlightedRanges.isEmpty)
+        view.tapRequestChanges(); await settle()
+        XCTAssertTrue(host.sends.last?.prompt.contains("export to CSV") == true)
+    }
+
+    func testEditAndDeleteComment() async throws {
+        let (runner, _, id, view) = try await gateView()
+        view.selectText("export to CSV"); view.addComment("one")
+        view.selectText("Other"); view.addComment("two")
+        XCTAssertEqual(view.commentRows.map(\.text), ["one", "two"])
+        view.editComment(at: 0, text: "uno")
+        view.deleteComment(at: 1)
+        XCTAssertEqual(view.commentRows.map(\.text), ["uno"])
+        XCTAssertEqual(view.highlightedRanges.count, 1)
+        XCTAssertEqual(runner.run(id)?.executions["approve-spec"]?.draftComments?.map(\.text), ["uno"])
+        view.deleteComment(at: 0)
+        XCTAssertNil(runner.run(id)?.executions["approve-spec"]?.draftComments)
+        XCTAssertFalse(view.requestChangesEnabled)
+    }
+
+    func testCannotCommentOnOlderRevision() async throws {
+        let (_, _, _, view) = try await gateView()
+        view.selectRevision("r1")
+        view.selectText("export to CSV")
+        XCTAssertFalse(view.canComment)
+        view.addComment("ignored")
+        XCTAssertTrue(view.commentRows.isEmpty)
+    }
+
+    func testApproveWithDraftsNeedsConfirmation() async throws {
+        let (_, _, _, view) = try await gateView()
+        XCTAssertFalse(view.approveNeedsConfirmation)
+        view.selectText("export to CSV"); view.addComment("x")
+        XCTAssertTrue(view.approveNeedsConfirmation)
+    }
 }

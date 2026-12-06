@@ -68,7 +68,7 @@ which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code →
 
 | Situation | What you can do |
 | --- | --- |
-| **Approval gate** | Read the listed documents (one tab each, with **Open in editor**), then **Approve** or write feedback and **Request changes**. The feedback goes to the step that writes those documents. It revises them in the same session, and the gate asks again. Each revision is kept. |
+| **Approval gate** | Read the listed documents (one tab each, with **Open in editor**), then **Approve** or write feedback and **Request changes**. To comment on a passage, select it in the current file and press **Comment** (or right-click › Comment on Selection…): it is highlighted and listed under the document, where you can edit or delete it. Comments are kept until you send them, even if you close the app. **Request changes** sends every comment, grouped per document with its quoted passage, plus the general feedback if you wrote any. A comment whose passage is no longer in the file is marked "passage changed" and still sent. Approving with unsent comments asks first and discards them. The feedback goes to the step that writes those documents. It revises them in the same session, and the gate asks again. Each revision is kept. |
 | **Clarifying questions** (steps with `allowQuestions`) | Answer each question, or press **Use your best guesses**. The answers go back to the same session. |
 | **Loop hit its pass limit** | **Run one more pass**, **Continue anyway**, or **Stop**. |
 | **Nothing to review** (a review node found no changes) | **Ask the coder** (opens the last writing step's session), **Review Again**, or **Skip**. |
