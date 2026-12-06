@@ -61,6 +61,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     private var excluded: Set<String> = []
     private var iconCache: [String: NSImage] = [:]
     var gitStatuses: [String: String] = [:] { didSet { outline.reloadData() } } // abs path -> marker
+    private var themeToken: NSObjectProtocol?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -68,7 +69,11 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         header.textColor = .labelColor
         header.lineBreakMode = .byTruncatingMiddle
         header.translatesAutoresizingMaskIntoConstraints = false
+        header.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(header)
+        themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshRoastHeader() }
+        }
 
         let col = NSTableColumn(identifier: .init("name"))
         col.isEditable = true
@@ -108,6 +113,17 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refreshRoastHeader() }
+
+    /// The panel title: Fraunces 17 under a Roast theme, today's semibold UI font otherwise.
+    func refreshRoastHeader() {
+        let roast = IconCatalog.isRoast(for: self)
+        header.font = roast ? UI.Font.heading(17) : UI.Font.ui(UI.Font.base, .semibold)
+        header.textColor = roast ? ChromeTheme.current(for: self).text : .labelColor
+    }
+    var headerFontForTesting: NSFont { header.font ?? UI.Font.ui(UI.Font.base) }
 
     func setRoot(path: String, title: String, excluded: [String], expanded: [String]) {
         self.excluded = Set(excluded)
