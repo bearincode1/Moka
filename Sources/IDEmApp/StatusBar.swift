@@ -11,6 +11,7 @@ final class StatusBar: ThemedView {
         case project = "Project", git = "Commit", review = "Review"
         case terminal = "Terminal", find = "Find", problems = "Problems", tests = "Run", debug = "Debug"
         case database = "Database", agents = "Agents", taskManager = "Task Manager", flows = "Flows"
+        case workflows = "Workflows"
     }
 
     var onTool: ((Tool) -> Void)?

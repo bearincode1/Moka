@@ -1,0 +1,23 @@
+{
+  "description": "Investigate a question in the codebase and produce a cited Markdown report.",
+  "inputs": {
+    "brief": {
+      "kind": "prompt",
+      "required": true
+    }
+  },
+  "name": "investigate",
+  "steps": [
+    {
+      "artifacts": {
+        "report": "{{run.dir}}/report.md"
+      },
+      "id": "investigate",
+      "prompt": "Investigate the following brief by reading the codebase.\n\nBrief:\n{{brief}}\n\nWrite a Markdown report to {{run.dir}}/report.md that answers the brief. Cite every claim with file:line references (for example Sources/Foo/Bar.swift:42). State clearly what you could not determine. Do not modify any other files.",
+      "role": "researcher",
+      "title": "Investigate",
+      "type": "step"
+    }
+  ],
+  "version": 1
+}

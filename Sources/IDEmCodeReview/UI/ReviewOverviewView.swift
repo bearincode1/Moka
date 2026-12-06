@@ -13,6 +13,8 @@ import IDEmCore
     public var onEditFinding: ((ReviewFinding) -> Void)?
     /// Shows the Run / Re-run / Post buttons; off where reviews are run by someone else (flows).
     public var showsActions = true { didSet { rebuild() } }
+    /// Shows each finding's decisions (Accept, Edit…, Dismiss); off where no one records them (workflow reviews).
+    public var showsFindingActions = true { didSet { rebuild() } }
 
     private let scroll = NSScrollView()
     private let column = NSStackView()
@@ -297,7 +299,8 @@ import IDEmCore
             let lines = open ? snippet(for: finding) : []
             // Edit… only where someone handles it (flows have no editing).
             let card = FindingBlockView(finding: finding, snippet: lines, expanded: open, readOnly: stale,
-                                        canOpen: finding.anchored, canEdit: onEditFinding != nil)
+                                        canOpen: finding.anchored, canEdit: onEditFinding != nil,
+                                        showsDecisions: showsFindingActions)
             card.onToggle = { [weak self] now in self?.expanded[finding.id] = now; self?.rebuild() }
             card.onStatus = { [weak self] status in self?.onStatus?(finding.id, status, nil) }
             card.onEdit = { [weak self] in self?.onEditFinding?(finding) }

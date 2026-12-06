@@ -16,6 +16,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case taskManager            // Local and Jira task boards
     case jiraIntegration        // Jira Cloud issue provider for Task Manager
     case flows                  // Plan → code → review agent orchestration
+    case workflows              // Recipes of agent steps, loops, parallel reviews and approval gates
 
     public var id: String { rawValue }
 
@@ -35,6 +36,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .taskManager: return "Task Manager"
         case .jiraIntegration: return "Jira Integration"
         case .flows: return "Flows"
+        case .workflows: return "Workflows"
         }
     }
 
@@ -54,6 +56,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .taskManager: return "Track local tasks and start agent sessions directly from a task."
         case .jiraIntegration: return "Connect a Jira Cloud project as a task board and start agent sessions from issues."
         case .flows: return "Take a task from a spec to reviewed code: a planner writes the spec you approve, a coder implements it, a reviewer checks it and sends findings back. The planner is read-only only as far as its agent asks for permission: an agent's own allow-list can bypass that. Requires the Agents plugin."
+        case .workflows: return "Run recipes of agent steps, loops, parallel reviews and approval gates, edited as an outline and stored in .idem/workflows. Read-only steps are enforced by the session policy and a write-protected worktree. Requires the Agents plugin."
         }
     }
 
@@ -67,6 +70,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .staticAnalysis: return "Medium (runs on save only)"
         case .agents: return "Medium (one agent process per session)"
         case .flows: return "Medium (up to three agent processes per running flow)"
+        case .workflows: return "Medium (one agent process per running step)"
         case .codeReview: return "Low (one agent process per AI review)"
         case .taskManager, .jiraIntegration: return "Low"
         }
@@ -257,6 +261,8 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     public var flowDefaults: [String: FlowStageChoice] = [:]
     /// Maximum code/review rounds in a flow.
     public var flowMaxRounds: Int = 3
+    /// Agent profile/model per workflow role id (Settings › Workflows); a step's own profile or model overrides it.
+    public var workflowRoleAgents: [String: FlowStageChoice] = [:]
 
     public init() {}
 
@@ -269,5 +275,6 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
         disabledPlugins = (try? c.decode(Set<PluginID>.self, forKey: .disabledPlugins)) ?? []
         flowDefaults = (try? c.decodeIfPresent([String: FlowStageChoice].self, forKey: .flowDefaults)) ?? [:]
         flowMaxRounds = (try? c.decodeIfPresent(Int.self, forKey: .flowMaxRounds)) ?? 3
+        workflowRoleAgents = (try? c.decodeIfPresent([String: FlowStageChoice].self, forKey: .workflowRoleAgents)) ?? [:]
     }
 }

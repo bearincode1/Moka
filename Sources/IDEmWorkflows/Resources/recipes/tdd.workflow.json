@@ -1,0 +1,72 @@
+{
+  "description": "Test-driven: write a failing test → confirm it fails for the right reason → implement until the tests pass → review",
+  "inputs": {
+    "behavior": {
+      "kind": "prompt",
+      "required": true
+    },
+    "testCommand": {
+      "default": "",
+      "kind": "string"
+    }
+  },
+  "name": "tdd",
+  "steps": [
+    {
+      "id": "red-loop",
+      "maxIterations": 2,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "continueSession": true,
+          "id": "write-test",
+          "prompt": "Write tests for this behavior. Write tests only: do not implement the behavior. If the tests need a new type or function to compile, add an empty stub so they fail on their assertions.\n\nBehavior:\n{{behavior}}\n\nTest command (may be empty: use the project's usual one): {{testCommand}}\n\nFeedback from the red check (may be empty):\n{{confirm-red.output}}\n\nReply with the tests you added and the exact command that runs them.",
+          "role": "coder",
+          "type": "step"
+        },
+        {
+          "id": "confirm-red",
+          "prompt": "Confirm the new tests fail for the right reason. Do not change any file.\n\nBehavior:\n{{behavior}}\n\nThe test writer's reply:\n{{write-test.output}}\n\nTest command (may be empty: use the command named above): {{testCommand}}\n\nRun the new tests and report the command and its output as evidence. PASSED here means the tests fail correctly: they compile and run, and fail on their assertions because the behavior is missing. FAILED means they pass, or fail for another reason (a compile or setup error, a wrong assertion); say which and why.\nEnd with VERDICT: PASSED only if the new tests fail for the expected reason; otherwise VERDICT: FAILED.",
+          "role": "validator",
+          "type": "step"
+        }
+      ],
+      "stopCondition": {
+        "of": "confirm-red",
+        "verdict": "passed"
+      },
+      "type": "repeat"
+    },
+    {
+      "id": "implement-loop",
+      "maxIterations": 4,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "continueSession": true,
+          "id": "implement",
+          "prompt": "Make the new tests pass without changing them.\n\nBehavior:\n{{behavior}}\n\nThe tests:\n{{write-test.output}}\n\nTest command (may be empty: use the project's usual one): {{testCommand}}\n\nResult of the last test run (may be empty):\n{{green.output}}\n\nReply with a short summary of what changed.",
+          "role": "coder",
+          "type": "step"
+        },
+        {
+          "id": "green",
+          "prompt": "Run the full test suite. Do not change any file.\nTest command (may be empty: use the project's usual one): {{testCommand}}\nReport the command and its output as evidence. PASSED only if every test passes; anything else is FAILED.",
+          "role": "validator",
+          "type": "step"
+        }
+      ],
+      "stopCondition": {
+        "of": "green",
+        "verdict": "passed"
+      },
+      "type": "repeat"
+    },
+    {
+      "id": "review",
+      "role": "reviewer",
+      "type": "review"
+    }
+  ],
+  "version": 1
+}

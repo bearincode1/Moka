@@ -360,6 +360,34 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertFalse(status(m, a)?.isActive ?? true)
     }
 
+    func testCancelDroppingAQueuedTurnOfAnIdleSessionNotifies() async throws {
+        let m = try manager("permission", limit: 1)
+        let b = try await m.start(title: "first", prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("first needsApproval") { status(m, b) == .needsApproval }
+        let a = try await m.start(title: "second", prompt: "go", attachments: [], profileID: "fake")
+        await m.send(b, prompt: "more", attachments: []) // queued behind the turn in flight
+        var pid: UUID?
+        for i in m.transcript(b).items { if case .permission(let p, _, nil) = i { pid = p } }
+        m.answer(b, permission: try XCTUnwrap(pid), optionId: "allow")
+        // The first turn ends and the second session takes the only slot: the queued turn waits in a settled session.
+        try await waitFor("second needsApproval") { status(m, a) == .needsApproval }
+        try await waitFor("first settled") { status(m, b) == .doneUnreviewed }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(m.queuedCount(b), 1)
+        var notified: [UUID] = []
+        let token = m.addObserver { notified.append($0) }
+        m.cancel(b)
+        m.removeObserver(token)
+        XCTAssertEqual(m.queuedCount(b), 0)
+        XCTAssertEqual(status(m, b), .doneUnreviewed)
+        XCTAssertTrue(notified.contains(b), "observers hear that the queue was dropped")
+        notified = []
+        let again = m.addObserver { notified.append($0) }
+        m.cancel(b) // nothing queued: nothing changed
+        m.removeObserver(again)
+        XCTAssertFalse(notified.contains(b))
+    }
+
     func testShutdownPersistsInterrupted() async throws {
         let m = try manager("permission")
         let id = try await m.start(title: "perm", prompt: "go", attachments: [], profileID: "fake")

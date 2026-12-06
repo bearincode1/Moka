@@ -68,10 +68,12 @@ extension SessionDetailView {
     func syncRoastControls() {
         let roast = isRoastLayout
         let session = externalSession == nil
+        // Finish belongs to whoever owns the worktree: a workflow step session's run has its own Finish.
+        let finishes = session && (record.map { Self.allowsFinishAndDelete($0, canFinish, workflowSessionOwned) } ?? true)
         reviewButton.isHidden = roast || !session
-        finishButton.isHidden = roast || !session
+        finishButton.isHidden = roast || !finishes
         roastChangesButton.isHidden = !roast || !session
-        roastFinishButton.isHidden = !roast || !session
+        roastFinishButton.isHidden = !roast || !finishes
         sendButton.isHidden = roast
         roastSendButton.isHidden = !roast
         roastChangesButton.title = reviewButton.title

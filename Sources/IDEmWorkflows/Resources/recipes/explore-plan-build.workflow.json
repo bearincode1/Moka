@@ -1,0 +1,71 @@
+{
+  "description": "Claude Code's recommended loop: explore without coding → plan with a runnable check → approve → build until the check passes → review",
+  "inputs": {
+    "checkCommand": {
+      "default": "",
+      "kind": "string"
+    },
+    "task": {
+      "kind": "prompt",
+      "required": true
+    }
+  },
+  "name": "explore-plan-build",
+  "steps": [
+    {
+      "id": "explore",
+      "prompt": "Explore the codebase for this task. Do not write or change code.\n\nTask:\n{{task}}\n\nRead the relevant code and explain how it works today and what the change will touch: files, types and functions, with file:line references. Note the existing tests and how they are run. State clearly what you could not determine.",
+      "role": "researcher",
+      "type": "step"
+    },
+    {
+      "allowQuestions": true,
+      "artifacts": {
+        "plan": "{{run.dir}}/plan.md"
+      },
+      "id": "plan",
+      "prompt": "Plan this task from the exploration below. Do not modify anything.\n\nTask:\n{{task}}\n\nExploration:\n{{explore.output}}\n\nCheck command (may be empty): {{checkCommand}}\n\nReply with the plan as Markdown with exactly these sections:\n## Goal (2-3 sentences)\n## Approach (one short paragraph)\n## Changes (one line per file)\n## How we'll know it works (one concrete check that passes or fails: the check command above if given, else the test command or the exact steps to run)\n## Risks (only real ones)\nInclude only what the coder needs.",
+      "role": "planner",
+      "type": "step"
+    },
+    {
+      "artifacts": [
+        "plan"
+      ],
+      "id": "approve-plan",
+      "reviseStep": "plan",
+      "type": "approval"
+    },
+    {
+      "id": "build-loop",
+      "maxIterations": 3,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "continueSession": true,
+          "id": "build",
+          "prompt": "Implement the approved plan in {{artifacts.plan}} so that its check under \"How we'll know it works\" passes.\n\nTask:\n{{task}}\n\nResult of the last check (may be empty):\n{{check.output}}\n\nReply with a short summary of what changed.",
+          "role": "coder",
+          "type": "step"
+        },
+        {
+          "id": "check",
+          "prompt": "Run the check under \"How we'll know it works\" in {{artifacts.plan}}. Do not change any file.\nCheck command (may be empty; when given, run exactly this): {{checkCommand}}\nReport the command you ran and its output as evidence. PASSED means the check passes; anything else is FAILED.",
+          "role": "validator",
+          "type": "step"
+        }
+      ],
+      "stopCondition": {
+        "of": "check",
+        "verdict": "passed"
+      },
+      "type": "repeat"
+    },
+    {
+      "id": "review",
+      "role": "reviewer",
+      "type": "review"
+    }
+  ],
+  "version": 1
+}

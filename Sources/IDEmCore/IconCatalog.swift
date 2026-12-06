@@ -1,9 +1,10 @@
 import AppKit
 
-/// The tool icons of the enamel icon set used by the Roast themes. Stage 2 added review, structure, tests, find and portafilter.
+/// The tool icons of the enamel icon set used by the Roast themes. Stage 2 added review, structure, tests, find and portafilter;
+/// the Workflows plugin added workflows.
 public enum ToolIcon: String, CaseIterable, Sendable {
     case agents, project, tasks, git, flows, terminal, problems, database, details, run, debug, stop, search, settings, compose, filter,
-    review, structure, tests, find, portafilter
+    review, structure, tests, find, portafilter, workflows
 }
 
 public enum IconCatalog {
@@ -61,6 +62,7 @@ public enum IconCatalog {
         "dark/tasks": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><rect x="2.5" y="2.5" width="15" height="15" rx="4.5" fill="#7FAF6A"/><path d="m6.3 10.2 2.5 2.4 4.9-5.3" fill="none" stroke="#F5ECDE" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"###,
         "dark/terminal": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><rect x="2" y="3.5" width="16" height="13" rx="3.4" fill="#5E98C2"/><path d="m5.6 8 2.3 2-2.3 2M10.2 12.3h3.8" fill="none" stroke="#F5ECDE" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>"###,
         "dark/tests": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M7.9 3.5v4.1L3.5 15c-.7 1.1.1 2.6 1.4 2.6h10.2c1.3 0 2.1-1.5 1.4-2.6l-4.4-7.4V3.5Z" fill="#D9AE55"/><path d="M5.3 12h9.4l1.8 3c.7 1.1-.1 2.6-1.4 2.6H4.9c-1.3 0-2.1-1.5-1.4-2.6Z" fill="#B08532"/><rect x="6.6" y="2" width="6.8" height="2.3" rx="1.15" fill="#B08532"/><circle cx="8.6" cy="14.9" r="1.1" fill="#F5ECDE"/><circle cx="11.8" cy="15.6" r=".75" fill="#F5ECDE"/></svg>"###,
+        "dark/workflows": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M11.4 15.8h3.2a1.6 1.6 0 0 0 1.6-1.6V5.8a1.6 1.6 0 0 0-1.6-1.6h-2.4M13.8 2.4l-1.8 1.8 1.8 1.8" fill="none" stroke="#B4672F" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><rect x="1.8" y="2" width="9.2" height="4.4" rx="2.2" fill="#A774A0"/><rect x="1.8" y="7.8" width="9.2" height="4.4" rx="2.2" fill="#D9AE55"/><rect x="1.8" y="13.6" width="9.2" height="4.4" rx="2.2" fill="#7FAF6A"/></svg>"###,
         "light/agents": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><defs><linearGradient id="rbl" x1="0" y1="0" x2="0" y2="1"><stop offset="0.0000" stop-color="#6A9E55"/><stop offset="0.1667" stop-color="#6A9E55"/><stop offset="0.1667" stop-color="#D0A043"/><stop offset="0.3333" stop-color="#D0A043"/><stop offset="0.3333" stop-color="#CF7A40"/><stop offset="0.5000" stop-color="#CF7A40"/><stop offset="0.5000" stop-color="#BE5A51"/><stop offset="0.6667" stop-color="#BE5A51"/><stop offset="0.6667" stop-color="#96638F"/><stop offset="0.8333" stop-color="#96638F"/><stop offset="0.8333" stop-color="#4F89B4"/><stop offset="1.0000" stop-color="#4F89B4"/></linearGradient></defs><path d="M10 1.5C10.8 6.6 13.4 9.2 18.5 10 13.4 10.8 10.8 13.4 10 18.5 9.2 13.4 6.6 10.8 1.5 10 6.6 9.2 9.2 6.6 10 1.5Z" fill="url(#rbl)"/></svg>"###,
         "light/compose": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><rect x="2.5" y="4" width="13" height="13" rx="3.4" fill="#D0A043"/><path d="m9.2 11.3.5-2.4 6.2-6.2a1.4 1.4 0 0 1 2 2l-6.2 6.2Z" fill="#A95C26"/></svg>"###,
         "light/database": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M3.5 5v10c0 1.5 2.9 2.6 6.5 2.6s6.5-1.1 6.5-2.6V5Z" fill="#4F89B4"/><ellipse cx="10" cy="5" rx="6.5" ry="2.6" fill="#86B2D3"/><path d="M3.5 10.2c0 1.5 2.9 2.6 6.5 2.6s6.5-1.1 6.5-2.6" fill="none" stroke="#FBF5EA" stroke-width="1.3" opacity=".75"/></svg>"###,
@@ -82,6 +84,7 @@ public enum IconCatalog {
         "light/tasks": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><rect x="2.5" y="2.5" width="15" height="15" rx="4.5" fill="#6A9E55"/><path d="m6.3 10.2 2.5 2.4 4.9-5.3" fill="none" stroke="#FBF5EA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"###,
         "light/terminal": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><rect x="2" y="3.5" width="16" height="13" rx="3.4" fill="#4F89B4"/><path d="m5.6 8 2.3 2-2.3 2M10.2 12.3h3.8" fill="none" stroke="#FBF5EA" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>"###,
         "light/tests": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M7.9 3.5v4.1L3.5 15c-.7 1.1.1 2.6 1.4 2.6h10.2c1.3 0 2.1-1.5 1.4-2.6l-4.4-7.4V3.5Z" fill="#D0A043"/><path d="M5.3 12h9.4l1.8 3c.7 1.1-.1 2.6-1.4 2.6H4.9c-1.3 0-2.1-1.5-1.4-2.6Z" fill="#A77D26"/><rect x="6.6" y="2" width="6.8" height="2.3" rx="1.15" fill="#A77D26"/><circle cx="8.6" cy="14.9" r="1.1" fill="#FBF5EA"/><circle cx="11.8" cy="15.6" r=".75" fill="#FBF5EA"/></svg>"###,
+        "light/workflows": ###"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M11.4 15.8h3.2a1.6 1.6 0 0 0 1.6-1.6V5.8a1.6 1.6 0 0 0-1.6-1.6h-2.4M13.8 2.4l-1.8 1.8 1.8 1.8" fill="none" stroke="#A95C26" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><rect x="1.8" y="2" width="9.2" height="4.4" rx="2.2" fill="#96638F"/><rect x="1.8" y="7.8" width="9.2" height="4.4" rx="2.2" fill="#D0A043"/><rect x="1.8" y="13.6" width="9.2" height="4.4" rx="2.2" fill="#6A9E55"/></svg>"###,
     ]
     // END generated by scripts/gen-icon-catalog.sh
 }

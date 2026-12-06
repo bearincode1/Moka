@@ -1,0 +1,128 @@
+import XCTest
+import AppKit
+import IDEmCore
+@testable import IDEmWorkflows
+
+@MainActor
+final class LaunchSheetTests: XCTestCase {
+    private static let profiles = [
+        AgentProfile(id: "claude", name: "Claude Code", icon: "sparkles", command: "claude"),
+        AgentProfile(id: "codex", name: "Codex", icon: "terminal", command: "codex"),
+    ]
+
+    func testSheetStartDisabledUntilValidAndBuildsRequest() async throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r, isDirty: { true })
+        var started: LaunchRequest?
+        sheet.onStart = { started = $0 }
+
+        XCTAssertFalse(sheet.isStartEnabled)
+        XCTAssertEqual(sheet.issueTexts, ["✗ Input “brief” is required"])
+        XCTAssertEqual(sheet.inputNames, ["brief"])
+        XCTAssertEqual(sheet.roleRows, ["researcher · read-only · claude · Agent default"])
+        XCTAssertEqual(sheet.baseText, "Starts from abc1234")
+        try await waitFor { sheet.warningVisible }
+        XCTAssertEqual(sheet.warningText, LaunchSheet.dirtyWarning)
+
+        sheet.tapStart()
+        XCTAssertNil(started, "Start does nothing while the plan has errors")
+
+        sheet.setInput("brief", "  Why is indexing slow?\nSee the profile.  ")
+        XCTAssertTrue(sheet.isStartEnabled)
+        XCTAssertEqual(sheet.issueTexts, [])
+
+        // Overrides the researcher for this run.
+        let popup = try XCTUnwrap(sheet.popups["researcher"])
+        popup.selectItem(at: 1)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        XCTAssertEqual(sheet.modelChoices(for: "researcher"), ["gpt-5", "o3"])
+        sheet.models["researcher"]?.stringValue = "o3"
+
+        sheet.tapStart()
+        let req = try XCTUnwrap(started)
+        XCTAssertEqual(req.title, "Why is indexing slow?")
+        XCTAssertEqual(req.inputs, ["brief": "Why is indexing slow?\nSee the profile."])
+        XCTAssertEqual(req.agents, ["researcher": ResolvedAgent(profileID: "codex", model: "o3", warning: nil)])
+        XCTAssertEqual(req.recipe, r)
+        XCTAssertEqual(req.recipeText, entry.text)
+        XCTAssertEqual(req.scope, .builtIn)
+    }
+
+    func testSheetRefitsWhenIssueLinesComeAndGo() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r)
+        let withIssue = sheet.contentHeight
+        XCTAssertEqual(withIssue, sheet.fittingHeight, accuracy: 0.5)
+
+        sheet.setInput("brief", "Q")
+        XCTAssertEqual(sheet.issueTexts, [])
+        XCTAssertEqual(sheet.contentHeight, sheet.fittingHeight, accuracy: 0.5,
+                       "leftover height must not be spread into the role rows")
+        XCTAssertLessThan(sheet.contentHeight, withIssue)
+
+        sheet.setInput("brief", "")
+        XCTAssertEqual(sheet.contentHeight, withIssue, accuracy: 0.5)
+    }
+
+    func testTitleDefaultsToTheFirstPromptLineCappedAt60() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r)
+        sheet.setInput("brief", String(repeating: "a", count: 80) + "\nmore")
+        XCTAssertEqual(sheet.request?.title, String(repeating: "a", count: 59) + "…")
+        sheet.titleText = "  Indexing  "
+        XCTAssertEqual(sheet.request?.title, "Indexing")
+    }
+
+    func testProjectWarningsShowAndUntouchedRolesKeepThePlannedAgent() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r, projectSettings: ["researcher": FlowStageChoice(profileID: "gemini", model: "g")])
+        XCTAssertEqual(sheet.issueTexts, ["✗ Input “brief” is required",
+                                          "▲ researcher: profile `gemini` not installed, using Claude Code"])
+        sheet.setInput("brief", "Q")
+        XCTAssertEqual(sheet.request?.agents["researcher"],
+                       ResolvedAgent(profileID: "claude", model: nil, warning: "researcher: profile `gemini` not installed, using Claude Code"))
+    }
+
+    func testOptionalAndDefaultedInputsAreLeftOutWhenBlank() throws {
+        var r = recipe(step("a", role: "researcher", prompt: "{{task}} {{mode}} {{spec}}"))
+        r.inputs = ["task": WorkflowInput(kind: .prompt, required: true),
+                    "mode": WorkflowInput(kind: .string, required: true, defaultValue: "fast"),
+                    "spec": WorkflowInput(kind: .file)]
+        let text = String(decoding: try RecipeCoding.encode(r), as: UTF8.self)
+        let entry = RecipeEntry(name: "test", scope: .project, url: nil, text: text, recipe: r, error: nil)
+        let sheet = makeSheet(entry, r)
+        XCTAssertEqual(sheet.inputNames, ["mode", "spec", "task"])
+        sheet.setInput("task", "Do it")
+        XCTAssertTrue(sheet.isStartEnabled)
+        XCTAssertEqual(sheet.request?.inputs, ["task": "Do it"])
+        sheet.setInput("spec", "/tmp/spec.md")
+        XCTAssertEqual(sheet.request?.inputs, ["task": "Do it", "spec": "/tmp/spec.md"])
+    }
+
+    // MARK: Helpers
+
+    private func investigate() throws -> (RecipeEntry, WorkflowRecipe) {
+        let text = try XCTUnwrap(try BuiltInResources.recipes().first { $0.name == "investigate" }).text
+        let r = try builtInRecipe("investigate")
+        return (RecipeEntry(name: "investigate", scope: .builtIn, url: nil, text: text, recipe: r, error: nil), r)
+    }
+
+    private func makeSheet(_ entry: RecipeEntry, _ r: WorkflowRecipe, projectSettings: [String: FlowStageChoice] = [:],
+                           isDirty: @escaping () async -> Bool = { false }) -> LaunchSheet {
+        LaunchSheet(entry: entry, planner: { inputs, choices in
+            LaunchPlanner.plan(recipe: r, inputs: inputs, role: builtInRole,
+                               projectSettings: projectSettings.merging(choices) { $1 }, defaultProfile: "claude",
+                               profileExists: { ["claude", "codex"].contains($0) },
+                               profileName: { id in Self.profiles.first { $0.id == id }?.name ?? id })
+        }, role: builtInRole, profiles: Self.profiles,
+           advertisedModels: { $0 == "codex" ? ["gpt-5", "o3"] : [] }, isDirty: isDirty, baseCommit: "abc1234def567")
+    }
+
+    private func waitFor(_ cond: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(2)
+        while !cond() {
+            if Date() > deadline { return XCTFail("timed out") }
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+    }
+}

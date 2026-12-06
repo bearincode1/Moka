@@ -17,7 +17,14 @@ final class TaskManagerPanel: ThemedView {
         get { model.flowsAvailable }
         set { model.flowsAvailable = newValue }
     }
+    var onStartWorkflow: ((TaskRecord) -> Void)?
+    /// Offers "Start Workflow…" beside "Start Flow…" (the Workflows plugin is on).
+    var workflowsAvailable: Bool {
+        get { model.workflowsAvailable }
+        set { model.workflowsAvailable = newValue }
+    }
     var onOpenFlow: ((UUID) -> Void)?
+    var onOpenWorkflow: ((UUID) -> Void)?
     var onOpenSession: ((UUID) -> Void)?
     var onRefresh: (() -> Void)?
     var onSourceChange: ((TaskSource) -> Void)?
@@ -29,6 +36,7 @@ final class TaskManagerPanel: ThemedView {
         @Published var jiraEnabled = false
         @Published var message = ""
         @Published var flowsAvailable = false
+        @Published var workflowsAvailable = false
         weak var panel: TaskManagerPanel?
     }
 
@@ -62,6 +70,7 @@ final class TaskManagerPanel: ThemedView {
     func openActivity(_ activity: TaskActivity) {
         switch activity.kind {
         case .flow: onOpenFlow?(activity.id)
+        case .workflow: onOpenWorkflow?(activity.id)
         case .session: onOpenSession?(activity.id)
         }
     }
@@ -70,6 +79,12 @@ final class TaskManagerPanel: ThemedView {
     func startFlow(_ task: TaskRecord) {
         guard flowsAvailable else { return }
         onStartFlow?(task)
+    }
+
+    /// The card's and detail's "Start Workflow…" action; ignored while the Workflows plugin is off.
+    func startWorkflow(_ task: TaskRecord) {
+        guard workflowsAvailable else { return }
+        onStartWorkflow?(task)
     }
 
     func showMoveOptions(for task: TaskRecord, statuses: [TaskStatus]) {
@@ -437,6 +452,9 @@ private struct TaskWorkspace: View {
             if model.flowsAvailable {
                 Button("Start Flow…") { model.panel?.startFlow(task) }
             }
+            if model.workflowsAvailable {
+                Button("Start Workflow…") { model.panel?.startWorkflow(task) }
+            }
         }
         .popover(isPresented: Binding(get: { selection == task.id }, set: { if !$0 && selection == task.id { selection = nil } })) {
             detail(task, look: look).frame(width: 400)
@@ -516,6 +534,12 @@ private struct TaskWorkspace: View {
                 if model.flowsAvailable {
                     Button { model.panel?.startFlow(task) } label: { Label("Start Flow…", systemImage: "arrow.triangle.branch") }
                         .buttonStyle(BoardButtonStyle(look: look))
+                }
+                if model.workflowsAvailable {
+                    Button { model.panel?.startWorkflow(task) } label: {
+                        Label("Start Workflow…", systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                    .buttonStyle(BoardButtonStyle(look: look))
                 }
                 Button {
                     if let id = task.linkedSessionID { model.panel?.onOpenSession?(id) }

@@ -19,6 +19,8 @@ import IDEmCore
     private let wrapWidth: CGFloat?
     private let canOpen: Bool
     private let canEdit: Bool
+    /// Shows Accept/Restore, Edit… and Dismiss; off where no one records the decisions (workflow reviews).
+    private let showsDecisions: Bool
     private let stack = NSStackView()
     private var body: NSView?
     private var hovering = false { didSet { needsDisplay = true } }
@@ -26,9 +28,10 @@ import IDEmCore
     /// `wrapWidth`: a fixed width for hosts that size the card from its fitting size (the editor).
     init(finding: ReviewFinding, snippet: [CodeSnippetView.Line] = [], expanded: Bool, collapsible: Bool = true,
                 readOnly: Bool = false, showsLocation: Bool = true, wrapWidth: CGFloat? = nil, canOpen: Bool = true,
-                canEdit: Bool = true) {
+                canEdit: Bool = true, showsDecisions: Bool = true) {
         self.canOpen = canOpen
         self.canEdit = canEdit
+        self.showsDecisions = showsDecisions
         self.finding = finding; self.snippet = snippet; self.isExpanded = expanded || !collapsible
         self.collapsible = collapsible; self.readOnly = readOnly; self.showsLocation = showsLocation
         self.wrapWidth = wrapWidth
@@ -180,7 +183,8 @@ import IDEmCore
         let copy = ToolbarIconButton(symbol: "doc.on.clipboard", tip: "Copy a Fix Prompt for an Agent", target: self, action: #selector(copyPrompt))
         right.append(copy)
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [accept, edit, reject, spacer] + right)
+        let decisions: [NSView] = showsDecisions ? [accept, edit, reject] : []
+        let row = NSStackView(views: decisions + [spacer] + right)
         row.orientation = .horizontal
         row.spacing = 6
         row.alignment = .centerY

@@ -1,0 +1,209 @@
+# Workflows
+
+Workflows run **recipes**: trees of agent steps, loops, parallel reviews, shell commands and approval gates. IDEm runs
+them in the background in one git worktree per run, and each agent step gets its own session. You edit a recipe as an
+outline, and the run view shows the same outline with live state. That lets you go from a task to an approved spec to
+reviewed code without holding the agent's hand at every step, and stop only where you asked to.
+
+Workflows is a plugin (Settings › Plugins › Workflows, which needs the Agents plugin). It runs next to **Flows**,
+which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code → Review written as a recipe.
+
+## At a glance
+
+- **9 built-in recipes**, ready to run: spec-driven features, bug fixes, test-driven work, OpenSpec changes (with or
+  without the OpenSpec CLI), goals, and read-only investigations.
+- **7 building blocks**: agent step, sequence, loop, parallel, approval gate, shell command and code review.
+- **Roles** (spec-writer, coder, reviewer, and others) say which agent and model runs a step, with what instructions,
+  and whether it may write.
+- **Read-only is enforced**: read-only steps run with a read-only session policy, and the worktree's files are made
+  unwritable while only read-only work runs.
+- **Spec documents** (`requirements.md`, `design.md`, and others) are written to `.idem/specs/<run>/` in the run's
+  branch. Approval gates show them rendered, record what you approved, and can send your requested changes back to the
+  step that wrote them.
+- **Survives quitting**: every state change is saved. On relaunch, an interrupted run is paused and **Resume**
+  continues where it stopped, without redoing finished steps.
+- **Recipes are files** (`.idem/workflows/*.workflow.json`), committed with your project and reviewable in git.
+  The editor keeps the JSON diff to the lines you changed.
+
+## Running a recipe
+
+1. Open the **Workflows** tool on the left stripe. The top half lists **Runs** and the bottom half lists **Recipes**
+   (Project, User, Built-in). The tool's badge counts runs that need you.
+2. Press **▶** on a recipe, or **Run…** in the recipe editor. You can also use **Start Workflow…** on a Task Manager
+   task, which fills in the task and links the run to it.
+3. The launch sheet asks for the recipe's inputs and shows:
+   - the base commit, with a warning if your checkout has uncommitted changes, which the run won't see;
+   - each role the recipe uses, with its access and the agent and model that will run it (you can change them for this
+     run only);
+   - any validation problems. **Start** stays disabled until there are none.
+4. IDEm creates a worktree and branch (`agent/<title>`) from the base commit and starts the first step.
+
+### The run view
+
+- **Header**: the recipe and run title, the status (Running, Needs you, Paused, Completed, Failed), the base commit,
+  the branch, the run's cost so far, and the spec documents with a ✓ once approved. A document edited after you
+  approved it is marked as changed. The buttons are **Pause**, **Resume**, **Stop**, **Retry** (on a failed step), **Finish…** and **Delete
+  Run…**.
+- **Cost**: the sum of what the run's agent sessions report (step sessions, follow-ups and the run's main session),
+  updated as steps finish. It reads `≥ $…` while some step session reports no cost yet, and agents that report none
+  (or review steps, which run outside sessions) aren't counted.
+- **Steps** tab: the recipe tree with a status mark on each node (○ pending, ◐ running, ▲ needs you, ✓ done,
+  ✗ failed, ■ stopped). It also shows each step's role and agent, `loop ×N` with the current pass, `parallel` with its
+  join policy, verdict badges (Approved, Passed, Changes requested), and durations. On a loop you can pick an earlier
+  pass to inspect.
+- **Activity** tab: a timeline of what happened.
+- **Detail pane** for the selected step:
+  - **Output**, rendered as Markdown;
+  - **Prompt**, exactly as sent;
+  - **Transcript**;
+  - **Files**, the run's diff;
+  - **Open in Agents ↗**, to open the step's session.
+
+  Review steps show the usual code-review card.
+
+### When a run needs you
+
+| Situation | What you can do |
+| --- | --- |
+| **Approval gate** | Read the listed documents (one tab each, with **Open in editor**), then **Approve** or write feedback and **Request changes**. The feedback goes to the step that writes those documents. It revises them in the same session, and the gate asks again. Each revision is kept. |
+| **Clarifying questions** (steps with `allowQuestions`) | Answer each question, or press **Use your best guesses**. The answers go back to the same session. |
+| **Loop hit its pass limit** | **Run one more pass**, **Continue anyway**, or **Stop**. |
+| **Nothing to review** (a review node found no changes) | **Ask the coder** (opens the last writing step's session), **Review Again**, or **Skip**. |
+| **The agent asks for permission or input** | Open the session and answer it there. The step continues when the session goes idle. |
+
+You get a macOS notification when a run needs you, completes or fails, unless you're already looking at it. This
+follows the agent notification setting.
+
+### Talking to step sessions
+
+Step sessions appear in the Agents tab, labelled with the run and step. You can message the **running** step at any
+time to steer it. To talk to any other step session, pause the run first. The run's main session is locked while the
+run is active, because it shares the worktree.
+
+### Finishing
+
+**Finish…** opens the same sheet as agent sessions: push and open a pull or merge request, merge locally (merge or
+squash), or discard. The spec documents are committed together with the code, so the branch carries its own
+requirements and design. **Delete Run…** offers **Delete Run and Worktree** or **Delete Run Only**. Both delete the
+run's step sessions.
+
+## Built-in recipes
+
+| Recipe | What it does | Shape |
+| --- | --- | --- |
+| **feature-pipeline** | Kiro-style spec-driven feature | requirements → design loop (designer ⇄ design reviewer, ≤2) → **approve spec** → plan → code loop (implement → parallel correctness review + test review → aggregate, ≤3) → validate (≤2) |
+| **explore-plan-build** | Claude Code's recommended loop | explore (read-only) → plan with a runnable check → **approve plan** → build ⇄ check until it passes (≤3) → code review |
+| **tdd** | Test-driven development | write a failing test ⇄ confirm it fails for the right reason (≤2) → implement ⇄ run the tests until green (≤4) → code review |
+| **openspec-change** | [OpenSpec](https://github.com/Fission-AI/OpenSpec)-style change, no CLI needed | explore → propose (proposal, design, tasks, spec deltas) → **approve change** → apply ⇄ review (≤3) → archive into `openspec/` |
+| **openspec-cli** | OpenSpec with its CLI (`npm install -g @fission-ai/openspec`) | check the CLI (runs `openspec init` if there is no `openspec/`) → explore → write `openspec/changes/<id>/` ⇄ `openspec validate --strict` until it passes (≤3) → **approve change** → apply ⇄ review (≤3) → `openspec archive` |
+| **bugfix** | Root cause first | analyze → **approve bugfix spec** → fix ⇄ review (≤3) → verify |
+| **quick-fix** | Flows as a recipe | short spec → **approve** → implement ⇄ review (≤3) |
+| **goal** | Work toward a goal | work ⇄ check until it's fully met (≤10 passes) |
+| **investigate** | Read-only question | one researcher step that writes a cited Markdown report |
+
+Built-ins are read-only. **Duplicate to project** makes an editable copy in `.idem/workflows/`. A project recipe with
+the same name takes precedence over the built-in.
+
+## Building blocks
+
+| Block | What it does |
+| --- | --- |
+| **Step** | One agent turn: a role, a prompt and optional artifacts. It can also override the agent or model, reuse its session on later loop passes, capture its output, and ask clarifying questions. |
+| **Sequence** | Runs its children in order. The recipe itself is a sequence. |
+| **Loop** (`repeat`) | Runs its body 1–50 times until a stop condition holds: a step's verdict (`approved` / `passed`), text in a step's output, or a value in a JSON file. At the limit it **pauses** (the default), **aborts** or **continues**. |
+| **Parallel** | Runs branches at the same time. The join policy is `all` (the first failure cancels the rest), `allSettled` (wait for all of them) or `any` (the first success wins). Only read-only work may run in parallel. |
+| **Approval** | Stops for you on named spec documents, and names the step that revises them. |
+| **Command** | Runs a shell command in the worktree (600 s timeout by default). Exit 0 means `passed`, anything else `failed`. A failure is a verdict for a loop to act on, not a run failure. |
+| **Review** | Runs IDEm's code review engine on the run's diff against its base. No blocking findings means `approved`, otherwise `changesRequested`. The default blocking severities are critical, high and medium. |
+
+**Verdicts.** Agent steps get a verdict by ending their reply with `VERDICT: APPROVED`, `CHANGES_REQUESTED`, `PASSED`
+or `FAILED`. The built-in reviewer and validator roles are told to do so.
+
+**References** (filled in when the step starts; **Insert reference** in the editor lists only the valid ones):
+
+| Reference | Value |
+| --- | --- |
+| `{{task}}`, `{{<input>}}` | A launch input |
+| `{{<step>.output}}`, `{{<step>.verdict}}` | An earlier step's reply or verdict. Inside a loop, a step later in the body gives its value from the previous pass. That's how review findings reach the coder. |
+| `{{previous.output}}` | The step just before, in the same block |
+| `{{artifacts.<name>}}` | The path of a spec document declared earlier |
+| `{{run.dir}}`, `{{run.branch}}`, `{{run.baseCommit}}`, `{{loop.iteration}}`, `{{loop.max}}` | Run and loop facts |
+
+For safety, a shell command can't include agent output or verdicts. Document paths can't leave the worktree, and a
+read-only step's document must live under `{{run.dir}}`.
+
+## Roles
+
+A role holds the instructions added to every step that uses it, its **access** (read-only or write), and optionally an
+agent profile and model.
+
+| Role | Access | Job |
+| --- | --- | --- |
+| spec-writer | read-only | Turns a task into clear requirements |
+| designer | write | Writes the technical design |
+| design-reviewer | read-only | Reviews a design against the requirements |
+| planner | read-only | Breaks an approved design into ordered tasks |
+| coder | write | Implements the plan or fixes findings |
+| reviewer | read-only | Reviews code changes (used by review blocks) |
+| test-reviewer | read-only | Reviews test quality and coverage |
+| aggregator | read-only | Combines parallel reviews into one decision |
+| validator | write | Runs the checks and fixes trivial failures |
+| researcher | read-only | Investigates a question and reports findings |
+| change-proposer | read-only | Writes an OpenSpec-style change |
+| change-writer | write | Writes an OpenSpec change's files in `openspec/changes/<id>/` |
+
+**Roles…** at the bottom of the Workflows tool manages them. Built-in roles are read-only; **Customize for project**
+makes a project copy that takes precedence, and **Revert to built-in** removes it. You can also create your own roles.
+
+**Which agent runs a step** is decided in this order:
+1. the step's own override;
+2. **Settings › Workflows** (role → agent and model, per project);
+3. the role file;
+4. your default agent.
+
+A level that names an agent not installed on this machine is skipped, and the launch sheet says so. Any agent works,
+including Codex and Xal (read-only roles run Xal in its plan mode).
+
+**A read-only step can't write**, for two reasons. Its session runs with the read-only permission policy, and the
+run's worktree files are made unwritable whenever only read-only work is active. Write access returns for write steps,
+commands and approval gates, so you can edit at a gate. It also returns when the run ends and before Finish. The
+runner writes a read-only step's document itself.
+
+## Editing recipes
+
+Select a project or user recipe to edit it in place:
+
+- **Outline**: add blocks with **+ Step / + Review / + Command / + Approval / + Loop / + Parallel**. You can also
+  **Duplicate**, **Delete**, **Wrap in Loop**, **Wrap in Parallel** and **Unwrap**. Drag to reorder or move between
+  blocks, and use ⌘Z for undo.
+- **Inspector** (right side): every field of the selected block. That includes the role picker (with each role's
+  access and resolved agent), the prompt with **Insert reference**, documents, loop stop conditions and limits, join
+  policy, and blocking severities. With nothing selected, it shows the recipe's name, description and inputs.
+- **Issues**: problems show on the block they belong to and in a footer, using the same rules as the launch sheet.
+- **Saving** is automatic, written to the file in one step. If the file changes on disk while you edit, IDEm asks
+  before overwriting it, and it never overwrites a file it can't parse. **Open JSON** opens the file itself.
+  Renaming a recipe renames its file.
+- New recipes come from **+** in the Recipes header: blank, or from a built-in.
+
+## Files
+
+| What | Where |
+| --- | --- |
+| Project recipes and roles | `.idem/workflows/<name>.workflow.json`, `.idem/workflows/roles/<id>.role.json` (commit them) |
+| Your own recipes and roles | `~/Library/Application Support/IDEm/workflows/` |
+| A run's spec documents | `.idem/specs/<run>/` in the run's worktree and branch |
+| Run records, outputs, prompts, approval revisions | `~/Library/Application Support/IDEm/projects/<project-id>-workflows/runs/<run-id>/` |
+| Per-role agent choices | `.idem/project.json`, edited in Settings › Workflows |
+
+When the same name exists in several places, the project wins over your user folder, which wins over the built-ins.
+
+## Limits
+
+- Writing steps and commands run one at a time, because a run has one worktree. Parallel branches are read-only.
+- A gate sends requested changes to a single step.
+- `openspec-cli` needs the OpenSpec CLI on the PATH IDEm runs commands with. Without it the run pauses at its first
+  step; install it, then **Run one more pass**. If validation or archiving still fails after the last pass, the run
+  pauses for you too.
+- At most 50 agent, command and review steps per recipe, nested up to 8 levels deep.
+- If the app quits during a turn, the interrupted step restarts with a fresh session on Resume. A turn the quit cut
+  short is never taken as finished.

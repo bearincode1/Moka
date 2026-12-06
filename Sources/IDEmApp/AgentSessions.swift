@@ -7,6 +7,7 @@ import IDEmGit
 import IDEmGitUI
 import IDEmIndex
 import IDEmTasks
+import IDEmWorkflows
 
 // MARK: - App-wide: dock badge and notifications
 
@@ -122,14 +123,25 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         deliver(content, identifier: UUID().uuidString)
     }
 
+    /// A workflow run came to need the user, completed or failed; a click shows the run.
+    func notify(project: ProjectWindowController, run: WorkflowRun, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = run.title
+        content.body = body
+        content.userInfo = ["project": project.project.id.uuidString, "workflowRun": run.id.uuidString]
+        deliver(content, identifier: UUID().uuidString)
+    }
+
     typealias Approval = (id: UUID, allow: String?, reject: String?, title: String)
 
-    func notify(project: ProjectWindowController, session: AgentSessionRecord, approval: Approval?, flow: Flow? = nil) {
+    func notify(project: ProjectWindowController, session: AgentSessionRecord, approval: Approval?, flow: Flow? = nil,
+                run: WorkflowRun? = nil) {
         let content = UNMutableNotificationContent()
-        content.title = flow?.title ?? session.title
+        content.title = flow?.title ?? run?.title ?? session.title
         content.body = Self.notificationBody(status: session.status, permissionTitle: approval?.title)
         var info = ["project": project.project.id.uuidString, "session": session.id.uuidString]
         if let flow { info["flow"] = flow.id.uuidString }
+        if let run { info["workflowRun"] = run.id.uuidString }
         if session.status == .needsApproval, let a = approval {
             content.categoryIdentifier = Self.approvalCategory
             info["permission"] = a.id.uuidString
@@ -172,6 +184,9 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
                       let flow = c.flowOrchestrator?.flows.first(where: { $0.id == id }),
                       let sid, c.requestingSession(in: flow) == sid else { return }
             }
+            if let rawRun = info["workflowRun"] {
+                guard let id = UUID(uuidString: rawRun), let sid, c.workflowRun(forSession: sid)?.id == id else { return }
+            }
             let opt = action == Self.allowAction ? info["allow"] : info["reject"]
             if let sid, let permission {
                 manager?.answer(sid, permission: permission, optionId: opt)
@@ -181,6 +196,8 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         guard action == UNNotificationDefaultActionIdentifier else { return }
         if let flow = info["flow"].flatMap(UUID.init(uuidString:)) {
             c.focusFlow(flow, session: sid)
+        } else if let run = info["workflowRun"].flatMap(UUID.init(uuidString:)) {
+            c.revealWorkflowRun(run)
         } else if let sid, c.agentManager?.sessions.contains(where: { $0.id == sid }) == true {
             c.focusAgentSession(sid)
         }
@@ -325,6 +342,7 @@ extension ProjectWindowController {
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         p.detailView.onToggleInspector = { [weak self] in self?.toggleSessionDetails(nil) }
+        configureWorkflowSessions(p)
         agentsPanel = p
         applyIslands()   // the conversation pane is created with the panel, so it is styled now, not on the next theme change
         return p
@@ -353,6 +371,11 @@ extension ProjectWindowController {
             review = ReviewChangesView(manager: manager, sessionID: id, settings: settings)
             review.onEdit = { [weak self] path in self?.openAgentFile(path, line: 1) }
             review.onClose = { [weak self] in self?.displayConversation(true) }
+            // The feedback line messages the session like the composer: same lock, same "continued by you".
+            if let panel = agentsPanel {
+                review.composerLock = panel.composerLock
+                review.onSend = panel.onSendMessage
+            }
             let split = conversationReviewSplit
             split.isVertical = split.bounds.width >= 780
             var previousPosition: CGFloat = 0
@@ -468,12 +491,18 @@ extension ProjectWindowController {
         let flow = flowOrchestrator?.flows.first(where: { requestingSession(in: $0) == id })
         // A completed stage advances the Flow. Its decision or outcome has its own banner.
         if flow != nil && rec.status == .doneUnreviewed { return }
+        // So does a step's turn ending, or failing, while its run drives the session (the run's own banner tells how it
+        // goes on). A turn the user runs in the session of a run that is not working keeps its banner.
+        let run = workflowRun(forSession: id)
+        noteWorkflowSessionWait(id, status: rec.status, run: run)
+        if let run, rec.status == .doneUnreviewed || rec.status == .failed, isDrivenByWorkflow(id, run: run) { return }
         let showingAgent = leftTool == .agents && editorSplit.isHidden && !mainSplit.isHidden
             && window?.isKeyWindow == true && agentsPanel?.selectedSessionID == id
         let showingFlow = flow.map { window?.isKeyWindow == true && displayedFlowID == $0.id } ?? false
-        let showing = showingAgent || showingFlow
+        let showingRun = run.map { window?.isKeyWindow == true && displayedWorkflowRunID == $0.id } ?? false
+        let showing = showingAgent || showingFlow || showingRun
         let deliver = AgentCenter.shouldNotify(rec.status, appActive: NSApp.isActive, showingSession: showing,
-                                               enabled: settings.agentNotifications)
+                                               enabled: agentNotificationsEnabled)
         if rec.status == .needsApproval {
             var pending: Set<UUID> = []
             for case .permission(let pid, let req, nil) in m.transcript(id).items {
@@ -483,13 +512,14 @@ extension ProjectWindowController {
                     pid, AgentCenter.option(in: req.options, allow: true),
                     AgentCenter.option(in: req.options, allow: false), req.toolCall.title
                 )
-                agentCenter.notify(project: self, session: rec, approval: approval, flow: flow)
+                agentCenter.notify(project: self, session: rec, approval: approval, flow: flow, run: run)
             }
             notifiedAgentPermissions[id] = pending
         } else {
             notifiedAgentPermissions[id] = nil
             if deliver {
-                agentCenter.notify(project: self, session: rec, approval: nil, flow: rec.status.needsUser ? flow : nil)
+                agentCenter.notify(project: self, session: rec, approval: nil, flow: rec.status.needsUser ? flow : nil,
+                                   run: rec.status.needsUser ? run : nil)
             }
         }
     }

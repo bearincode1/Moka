@@ -369,7 +369,7 @@ final class TranscriptRoastTests: XCTestCase {
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let c = ChromeTheme.current(for: nil)
-                let pill = TX.codePill.usingColorSpace(.sRGB)!
+                let pill = resolved(TX.codePill, dark: dark)
                 // Composite the chip over the editor surface, then measure against the text colour.
                 let a = pill.alphaComponent
                 let bg = c.editor.usingColorSpace(.sRGB)!
@@ -382,8 +382,19 @@ final class TranscriptRoastTests: XCTestCase {
         }
         RoastTestTheme.with(dark: true, roast: false) {
             let c = ChromeTheme.current(for: nil)
-            XCTAssertEqual(srgb(TX.codePill), srgb(c.selected.withAlphaComponent(0.75)), "non-roast chip is unchanged")
+            XCTAssertEqual(srgb(resolved(TX.codePill, dark: true)), srgb(c.selected.withAlphaComponent(0.75)),
+                           "non-roast chip is unchanged")
         }
+    }
+
+    /// A dynamic colour resolved under the given appearance. Converting it directly uses the current drawing
+    /// appearance, which an earlier test that hosted a window can leave different from `NSApp.appearance`.
+    private func resolved(_ color: NSColor, dark: Bool) -> NSColor {
+        var out = color
+        NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+            out = color.usingColorSpace(.sRGB)!
+        }
+        return out
     }
 
     func testCommandReturnSendsExactlyOnceUnderRoast() throws {
