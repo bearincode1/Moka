@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import SwiftUI
 import IDEmCore
 @testable import IDEmApp
 
@@ -180,6 +181,76 @@ final class DialogsRoastTests: XCTestCase {
                 defer { dismiss(sheet, win) }
                 let host = sheet.hostForTesting!
                 ViewSnapshot.write(host, size: host.fittingSize, dark: dark, name: "sheet-taskeditor-\(dark ? "dark" : "light")-roast")
+            }
+        }
+    }
+
+    // MARK: Welcome window
+
+    private func welcome() -> (NSHostingView<WelcomeView>, NSWindow) {
+        let model = WelcomeModel()   // not reloaded: never reads the user's recent projects
+        let host = NSHostingView(rootView: WelcomeView(model: model, open: { _ in }, browse: {}))
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 460), styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        win.contentView = host
+        settle(host)
+        return (host, win)
+    }
+
+    func testWelcomeRoastButtonsAndKeys() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            let (host, win) = welcome()
+            defer { win.close() }
+            let all = dialogButtons(in: host)
+            let roast = all.compactMap { $0 as? RoastButton }
+            XCTAssertEqual(roast.map(\.title), ["Open Folder…", "Database Explorer", "Settings & Plugins"])
+            if case .primary(let sc) = roast[0].kind { XCTAssertEqual(sc, "⌘O") } else { XCTFail("Open Folder is primary") }
+            XCTAssertEqual(roast[0].keyEquivalent, "o")
+            XCTAssertEqual(roast[0].keyEquivalentModifierMask, [.command])
+            for b in roast.dropFirst() { if case .text(let quiet) = b.kind { XCTAssertTrue(quiet) } else { XCTFail() } }
+            XCTAssertTrue(roast.allSatisfy { $0.leadingImage != nil })
+            XCTAssertEqual(keyOwners(all, "o"), 1)
+            XCTAssertEqual(keyOwners(all, "\r"), 0)
+        }
+    }
+
+    func testWelcomeNonRoastHasNoRoastButtons() {
+        RoastTestTheme.with(dark: false, roast: false) {
+            let (host, win) = welcome()
+            defer { win.close() }
+            XCTAssertTrue(dialogButtons(in: host).allSatisfy { !($0 is RoastButton) })
+            XCTAssertEqual(keyOwners(dialogButtons(in: host), "o"), 0, "today's ⌘O is SwiftUI's shortcut, not an AppKit key equivalent")
+        }
+    }
+
+    func testWelcomeFlipsOnABuiltInstance() {
+        var made: (NSHostingView<WelcomeView>, NSWindow)!
+        RoastTestTheme.with(dark: true, roast: false) { made = welcome() }
+        defer { made.1.close() }
+        RoastTestTheme.with(dark: true, roast: true) {
+            NotificationCenter.default.post(name: ThemeRegistry.didChange, object: nil)
+            settle(made.0)
+            XCTAssertEqual(dialogButtons(in: made.0).compactMap { $0 as? RoastButton }.count, 3)
+            XCTAssertEqual(keyOwners(dialogButtons(in: made.0), "o"), 1)
+        }
+        RoastTestTheme.with(dark: true, roast: false) {
+            NotificationCenter.default.post(name: ThemeRegistry.didChange, object: nil)
+            settle(made.0)
+            XCTAssertTrue(dialogButtons(in: made.0).allSatisfy { !($0 is RoastButton) })
+        }
+    }
+
+    func testWelcomeSnapshots() {
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let (host, win) = welcome()
+                defer { win.close() }
+                // The window paints the backdrop in the app; stand in for it so the dark snapshot has one.
+                let backdrop = ThemedView(); backdrop.fill = { $0.panel }
+                win.contentView = backdrop
+                host.frame = NSRect(x: 0, y: 0, width: 760, height: 460); host.autoresizingMask = [.width, .height]
+                backdrop.addSubview(host)
+                ViewSnapshot.write(backdrop, size: NSSize(width: 760, height: 460), dark: dark, name: "sheet-welcome-\(dark ? "dark" : "light")-roast")
             }
         }
     }
