@@ -261,6 +261,7 @@ final class BuiltInRecipeTests: XCTestCase {
         let check = try start(host, "check")
         XCTAssertTrue(check.prompt.contains(".idem/specs/my-run/plan.md"))
         XCTAssertTrue(check.prompt.contains("swift test --filter Search"))
+        XCTAssertTrue(check.prompt.contains("Do not change any file."), check.prompt)
         try await finish(host, "check", "$ swift test --filter Search\n1 failure\nVERDICT: FAILED")
         XCTAssertEqual(host.sends.map(\.id), [build.id], "the builder's session continues")
         XCTAssertTrue(host.sends[0].prompt.contains("<<<output of check\n$ swift test --filter Search\n1 failure"))
@@ -291,6 +292,8 @@ final class BuiltInRecipeTests: XCTestCase {
         try await finish(host, "write-test", "Added CartTests.testEmptyCart; run: swift test --filter CartTests")
         let red = try start(host, "confirm-red")
         XCTAssertTrue(red.prompt.contains("PASSED here means"), red.prompt)
+        XCTAssertTrue(red.prompt.contains(
+            "End with VERDICT: PASSED only if the new tests fail for the expected reason; otherwise VERDICT: FAILED."))
         XCTAssertTrue(red.prompt.contains("<<<output of write-test\nAdded CartTests.testEmptyCart"))
         try await finish(host, "confirm-red", "testEmptyCart fails: expected 0, got 5.\nVERDICT: PASSED")
 
@@ -299,6 +302,7 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertFalse(implement.readOnly)
         XCTAssertTrue(implement.prompt.contains("Empty carts cost nothing"))
         try await finish(host, "implement", "totals start at zero")
+        XCTAssertTrue(try start(host, "green").prompt.contains("Do not change any file."))
         try await finish(host, "green", "testEmptyCart passes; testDiscount fails.\nVERDICT: FAILED")
         XCTAssertEqual(host.sends.map(\.id), [implement.id], "the implementer's session continues")
         XCTAssertTrue(host.sends[0].prompt.contains("<<<output of green\ntestEmptyCart passes; testDiscount fails."))
@@ -356,6 +360,8 @@ final class BuiltInRecipeTests: XCTestCase {
 
         let propose = try start(host, "propose")
         XCTAssertTrue(propose.readOnly)
+        XCTAssertTrue(propose.prompt.hasPrefix(try XCTUnwrap(builtInRole("change-proposer")).instructions), "the change proposer writes it")
+        XCTAssertTrue(propose.prompt.contains("If a change id is given, use it exactly."))
         for text in ["<<<output of explore\nNo openspec/ folder yet.", "## Questions", "Change id:", "# Proposal", "# Design",
                      "# Tasks", "# Spec delta: <capability>", "## ADDED Requirements", "## MODIFIED Requirements",
                      "## REMOVED Requirements", "### Requirement:", "#### Scenario:", "- **WHEN**", "- **THEN**"] {
@@ -399,9 +405,11 @@ final class BuiltInRecipeTests: XCTestCase {
         let archive = try start(host, "archive")
         XCTAssertFalse(archive.readOnly)
         for text in [".idem/specs/my-run/change.md", "openspec/changes/archive/<YYYY-MM-DD>-<id>/",
-                     "openspec/specs/<capability>/spec.md"] {
+                     "openspec/specs/<capability>/spec.md", "<<<output of apply\nCompleted tasks: 1.1 (scenario tested)",
+                     "the rest left - [ ]", "the task items left open"] {
             XCTAssertTrue(archive.prompt.contains(text), text)
         }
+        XCTAssertFalse(archive.prompt.contains("every item checked"), "only the items apply reported done are checked")
         try await finish(host, "archive", "Wrote openspec/changes/archive/2026-12-06-add-two-factor/ and openspec/specs/auth/spec.md")
 
         let run = try XCTUnwrap(runner.run(id))
@@ -410,6 +418,47 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(run.executions["apply-loop"]?.pass, 2)
         XCTAssertEqual(reviewer.calls.count, 2)
         XCTAssertEqual(host.starts.map(\.title), ["My run · explore", "My run · propose", "My run · apply", "My run · archive"])
+    }
+
+    func testExplorePlanBuildReadsSensiblyWithoutACheckCommand() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(try builtInRecipe("explore-plan-build"), inputs: ["task": "Cache the search index"]))
+        await settle()
+        try await finish(host, "explore", "Explored.")
+
+        let plan = try start(host, "plan")
+        XCTAssertTrue(plan.prompt.contains("Check command (may be empty): \n\nReply with the plan"), plan.prompt)
+        XCTAssertTrue(plan.prompt.contains("the check command above if given, else the test command or the exact steps to run"))
+        try await finish(host, "plan", "## How we'll know it works\nswift test")
+        XCTAssertTrue(runner.approve(id, key: "approve-plan"))
+        await settle()
+        try await finish(host, "build", "built")
+
+        let check = try start(host, "check")
+        XCTAssertTrue(check.prompt.contains("Check command (may be empty; when given, run exactly this): \nReport the command"),
+                      check.prompt)
+        XCTAssertNil(runner.run(id)?.executions["build-loop[1]/check"]?.error, "an empty input renders without an error")
+    }
+
+    func testTddRedCheckFailingOnceThenPassingGoesOnToImplement() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(try builtInRecipe("tdd"), inputs: ["behavior": "Empty carts cost nothing"]))
+        await settle()
+
+        let write = try start(host, "write-test")
+        try await finish(host, "write-test", "Added testEmptyCart")
+        try await finish(host, "confirm-red", "Compile error in CartTests.\nVERDICT: FAILED")
+        XCTAssertEqual(host.sends.map(\.id), [write.id], "the test writer's session continues")
+        host.complete(write.id, "Added a stub so testEmptyCart compiles"); await settle()
+        try await finish(host, "confirm-red", "testEmptyCart fails: expected 0, got 5.\nVERDICT: PASSED")
+
+        let implement = try start(host, "implement")
+        XCTAssertTrue(implement.prompt.contains("<<<output of write-test\nAdded a stub so testEmptyCart compiles"), implement.prompt)
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.status, .running)
+        XCTAssertEqual(run.executions["red-loop[1]/confirm-red"]?.verdict, .failed)
+        XCTAssertEqual(run.executions["red-loop[2]/confirm-red"]?.verdict, .passed)
+        XCTAssertEqual(run.executions["red-loop"]?.pass, 2)
     }
 
     // MARK: - Helpers

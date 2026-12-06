@@ -50,7 +50,7 @@
         },
         {
           "id": "check",
-          "prompt": "Run the check under \"How we'll know it works\" in {{artifacts.plan}}.\nCheck command (may be empty; when given, run exactly this): {{checkCommand}}\nReport the command you ran and its output as evidence. PASSED means the check passes; anything else is FAILED.",
+          "prompt": "Run the check under \"How we'll know it works\" in {{artifacts.plan}}. Do not change any file.\nCheck command (may be empty; when given, run exactly this): {{checkCommand}}\nReport the command you ran and its output as evidence. PASSED means the check passes; anything else is FAILED.",
           "role": "validator",
           "type": "step"
         }

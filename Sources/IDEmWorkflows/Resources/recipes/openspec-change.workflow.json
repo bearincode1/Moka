@@ -24,8 +24,8 @@
         "change": "{{run.dir}}/change.md"
       },
       "id": "propose",
-      "prompt": "Propose this change in the OpenSpec format. Do not modify anything.\n\nChange:\n{{change}}\n\nExploration:\n{{explore.output}}\n\nChange id (may be empty: then pick a short kebab-case id): {{changeId}}\n\nReply with the whole change as one Markdown document:\nChange id: <id> (the first line)\n# Proposal with ## Why (the problem, 1-2 paragraphs), ## What Changes (bullets) and ## Impact (affected specs and code)\n# Design: the technical approach, with ## Context, ## Decisions and ## Risks\n# Tasks: a numbered checklist in implementation order, grouped as ## 1. <group> with items - [ ] 1.1 <task>, - [ ] 1.2 <task>\n# Spec delta: <capability> for each capability touched, named like its folder in openspec/specs/ (a new kebab-case name for a new capability), with only the sections that apply:\n## ADDED Requirements\n## MODIFIED Requirements (the full updated requirement, under its current name)\n## REMOVED Requirements (the name and why)\nEach requirement is ### Requirement: <name> with SHALL text and at least one #### Scenario: <name> with - **WHEN** <condition> and - **THEN** <outcome> bullets.",
-      "role": "spec-writer",
+      "prompt": "Propose this change in the OpenSpec format. Do not modify anything.\n\nChange:\n{{change}}\n\nExploration:\n{{explore.output}}\n\nChange id (may be empty: then pick a short kebab-case id): {{changeId}}\nIf a change id is given, use it exactly.\n\nReply with the whole change as one Markdown document:\nChange id: <id> (the first line)\n# Proposal with ## Why (the problem, 1-2 paragraphs), ## What Changes (bullets) and ## Impact (affected specs and code)\n# Design: the technical approach, with ## Context, ## Decisions and ## Risks\n# Tasks: a numbered checklist in implementation order, grouped as ## 1. <group> with items - [ ] 1.1 <task>, - [ ] 1.2 <task>\n# Spec delta: <capability> for each capability touched, named like its folder in openspec/specs/ (a new kebab-case name for a new capability), with only the sections that apply:\n## ADDED Requirements\n## MODIFIED Requirements (the full updated requirement, under its current name)\n## REMOVED Requirements (the name and why)\nEach requirement is ### Requirement: <name> with SHALL text and at least one #### Scenario: <name> with - **WHEN** <condition> and - **THEN** <outcome> bullets.",
+      "role": "change-proposer",
       "type": "step"
     },
     {
@@ -44,7 +44,7 @@
         {
           "continueSession": true,
           "id": "apply",
-          "prompt": "Apply the approved change in {{artifacts.change}}: implement the items under # Tasks in order, following # Design, so the code meets every requirement and scenario under # Spec delta. Do not edit that file (it is read-only) and do not touch openspec/ yet.\n\nReview findings to address (may be empty):\n{{review.output}}\n\nReply with the numbers of the tasks you completed (for example 1.1, 1.2) and anything left undone.",
+          "prompt": "Apply the approved change in {{artifacts.change}}: implement the items under # Tasks in order, following # Design, so the code meets every requirement and scenario under # Spec delta. Do not edit that file (it is read-only) and do not touch openspec/ yet.\n\nReview findings to address (may be empty):\n{{review.output}}\n\nReply with the numbers of all the tasks completed so far (for example 1.1, 1.2) and anything left undone.",
           "role": "coder",
           "type": "step"
         },
@@ -62,7 +62,7 @@
     },
     {
       "id": "archive",
-      "prompt": "Archive the change in {{artifacts.change}} into the repository's OpenSpec files. Edit the files directly, without the OpenSpec CLI, and change no code.\nChange id (may be empty: then use the id on the change's first line): {{changeId}}\nDate: today, as YYYY-MM-DD.\n\n1. Write openspec/changes/archive/<YYYY-MM-DD>-<id>/ with proposal.md (the # Proposal section), design.md (# Design), tasks.md (# Tasks with every item checked: - [x]) and specs/<capability>/spec.md (the content of each # Spec delta: <capability> section).\n2. Merge each delta into openspec/specs/<capability>/spec.md: append ADDED requirements, replace MODIFIED ones by requirement name, delete REMOVED ones. Create the file with a # <capability> heading and a ## Requirements section if it is missing.\n\nReply with the files you created or changed.",
+      "prompt": "Archive the change in {{artifacts.change}} into the repository's OpenSpec files. Edit the files directly, without the OpenSpec CLI, and change no code.\nChange id (may be empty: then use the id on the change's first line): {{changeId}}\nDate: today, as YYYY-MM-DD.\n\nThe apply step's last report (the tasks it completed):\n{{apply.output}}\n\n1. Write openspec/changes/archive/<YYYY-MM-DD>-<id>/ with proposal.md (the # Proposal section), design.md (# Design), tasks.md (# Tasks with the items the apply step reported completed checked, - [x], and the rest left - [ ]) and specs/<capability>/spec.md (the content of each # Spec delta: <capability> section).\n2. Merge each delta into openspec/specs/<capability>/spec.md: append ADDED requirements, replace MODIFIED ones by requirement name, delete REMOVED ones. Create the file with a # <capability> heading and a ## Requirements section if it is missing.\n\nReply with the files you created or changed and the task items left open.",
       "role": "coder",
       "type": "step"
     }

@@ -26,7 +26,7 @@
         },
         {
           "id": "confirm-red",
-          "prompt": "Confirm the new tests fail for the right reason. Do not change any file.\n\nBehavior:\n{{behavior}}\n\nThe test writer's reply:\n{{write-test.output}}\n\nTest command (may be empty: use the command named above): {{testCommand}}\n\nRun the new tests and report the command and its output as evidence. PASSED here means the tests fail correctly: they compile and run, and fail on their assertions because the behavior is missing. FAILED means they pass, or fail for another reason (a compile or setup error, a wrong assertion); say which and why.",
+          "prompt": "Confirm the new tests fail for the right reason. Do not change any file.\n\nBehavior:\n{{behavior}}\n\nThe test writer's reply:\n{{write-test.output}}\n\nTest command (may be empty: use the command named above): {{testCommand}}\n\nRun the new tests and report the command and its output as evidence. PASSED here means the tests fail correctly: they compile and run, and fail on their assertions because the behavior is missing. FAILED means they pass, or fail for another reason (a compile or setup error, a wrong assertion); say which and why.\nEnd with VERDICT: PASSED only if the new tests fail for the expected reason; otherwise VERDICT: FAILED.",
           "role": "validator",
           "type": "step"
         }
@@ -51,7 +51,7 @@
         },
         {
           "id": "green",
-          "prompt": "Run the full test suite.\nTest command (may be empty: use the project's usual one): {{testCommand}}\nReport the command and its output as evidence. PASSED only if every test passes; anything else is FAILED.",
+          "prompt": "Run the full test suite. Do not change any file.\nTest command (may be empty: use the project's usual one): {{testCommand}}\nReport the command and its output as evidence. PASSED only if every test passes; anything else is FAILED.",
           "role": "validator",
           "type": "step"
         }
