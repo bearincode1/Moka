@@ -51,6 +51,19 @@ import IDEmReview
     private var tab = 0
 
     private let filterControl = FlatPopUpButton(pullsDown: false)
+    // Roast sidebar: the heading with counts, the quiet filter tabs and a rounded search box. Today's filter row and
+    // search field stay in the stack and swap with them when the theme changes.
+    private let roastSpinner = NSProgressIndicator()
+    private lazy var roastRefresh = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
+    private lazy var roastHeader = SidebarHeader(title: "Reviews", accessories: [roastSpinner, roastRefresh])
+    private let roastTabs = QuietSegmentedControl(titles: ReviewListFilter.allCases.map(CodeReviewPanel.shortTitle))
+    private let roastSearch = FieldTextBox(placeholder: "Search or #number", height: 34, leadingSymbol: "magnifyingglass")
+    private var roastTop: NSStackView!
+    private var plainTop: [NSView] = []
+    private var themeObserver: NSObjectProtocol?
+    private(set) var sidebarIsRoast = false
+    /// The look the list rows were built for: Roast cards carry their theme's colours, so a light/dark flip rebuilds them.
+    private var sidebarLook: (roast: Bool, dark: Bool)?
     private let searchField = NSSearchField()
     private var searchText = ""
     private let split = ThemedSplitView()
@@ -86,8 +99,81 @@ import IDEmReview
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 520))
         build()
         wire()
+        applySidebarLook()
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applySidebarLook() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applySidebarLook()
+    }
+
+    /// The filter's title in the Roast tabs, short enough for four segments in a sidebar.
+    nonisolated static func shortTitle(_ f: ReviewListFilter) -> String { f == .reviewRequested ? "Requested" : f.title }
+
+    private func buildRoastSidebar() {
+        roastSpinner.style = .spinning
+        roastSpinner.controlSize = .small
+        roastSpinner.isDisplayedWhenStopped = false
+        roastTabs.translatesAutoresizingMaskIntoConstraints = false
+        roastTabs.heightAnchor.constraint(equalToConstant: QuietSegmentedControl.height).isActive = true
+        roastTabs.setAccessibilityLabel("Request filter")
+        roastTabs.onSelect = { [weak self] i in
+            guard let self else { return }
+            self.filterControl.selectItem(at: i)
+            self.filterChanged()
+        }
+        roastSearch.field.target = self
+        roastSearch.field.action = #selector(roastSearchChanged)
+        (roastSearch.field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        NotificationCenter.default.addObserver(self, selector: #selector(roastSearchChanged),
+                                               name: NSControl.textDidChangeNotification, object: roastSearch.field)
+        roastHeader.toolTip = nil
+        let pad = NSStackView(views: [roastTabs, roastSearch])
+        pad.orientation = .vertical
+        pad.spacing = 10
+        pad.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
+        for v in [roastTabs, roastSearch] as [NSView] { v.widthAnchor.constraint(equalTo: pad.widthAnchor, constant: -12).isActive = true }
+        roastTop = NSStackView(views: [roastHeader, pad])
+        roastTop.orientation = .vertical
+        roastTop.spacing = 4
+        roastHeader.widthAnchor.constraint(equalTo: roastTop.widthAnchor, constant: 6).isActive = true
+        pad.widthAnchor.constraint(equalTo: roastTop.widthAnchor).isActive = true
+    }
+
+    @objc private func roastSearchChanged() {
+        searchField.stringValue = roastSearch.field.stringValue
+        searchChanged()
+    }
+
+    /// Shows the Roast sidebar (heading, quiet tabs, rounded search, cards) under a Roast theme and today's otherwise.
+    func applySidebarLook() {
+        let roast = IconCatalog.isRoast(for: self)
+        roastTop.isHidden = !roast
+        plainTop.forEach { $0.isHidden = roast }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if let look = sidebarLook, look.roast == roast, look.dark == dark { return }
+        let flipped = roast != sidebarIsRoast
+        sidebarLook = (roast, dark)
+        sidebarIsRoast = roast
+        guard flipped || roast else { return }
+        if roast {
+            roastSearch.field.stringValue = searchField.stringValue
+            roastTabs.select(ReviewListFilter.allCases.firstIndex(of: filter) ?? 0, notify: false)
+        } else {
+            searchField.stringValue = roastSearch.field.stringValue
+        }
+        reloadListUI()
+    }
+
+    /// The mono count after the heading, e.g. "3 open".
+    static func countsText(_ count: Int, filter: ReviewListFilter) -> String {
+        "\(count) " + (filter == .reviewRequested ? "requested" : filter.title.lowercased())
+    }
 
     private var didInitialLoad = false
     public override func viewDidMoveToWindow() {
@@ -126,6 +212,12 @@ import IDEmReview
         backendLoaded = true
         refresh()
     }
+
+    /// Lists `list` as if the backend had returned it (tests and snapshots).
+    func showRequestsForTesting(_ list: [PullRequestSummary]) { requests = list; reloadListUI() }
+    var listPaneForTesting: NSView { listPane }
+    var listRowViewsForTesting: [NSView] { listRows.rowViewsForTesting }
+    var roastCountsForTesting: String { roastHeader.counts }
 
     /// Selects the request at `row` of the list (tests).
     func selectRequest(at row: Int) { listRows.select(row) }
@@ -230,7 +322,9 @@ import IDEmReview
         refreshBtn = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
         let filterRow = NSStackView(views: [filterControl, spinner, filterSpacer, refreshBtn])
         filterRow.orientation = .horizontal
-        let left = NSStackView(views: [filterRow, searchField, listRows, statusLabel])
+        buildRoastSidebar()
+        plainTop = [filterRow, searchField]
+        let left = NSStackView(views: [roastTop, filterRow, searchField, listRows, statusLabel])
         left.orientation = .vertical
         left.alignment = .leading
         left.distribution = .fill
@@ -239,6 +333,8 @@ import IDEmReview
         for v in [filterRow, searchField, listRows, statusLabel] as [NSView] {
             v.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
         }
+        roastTop.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
+        left.setCustomSpacing(10, after: roastTop)
         listRows.setContentHuggingPriority(.init(1), for: .vertical)
         left.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).withPriority(.init(300)).isActive = true
 
@@ -490,8 +586,12 @@ import IDEmReview
 
     // MARK: Busy / status
 
-    private func begin() { busyCount += 1; spinner.startAnimation(nil); updateButtons() }
-    private func end() { busyCount = max(0, busyCount - 1); if busyCount == 0 { spinner.stopAnimation(nil) }; updateButtons() }
+    private func begin() { busyCount += 1; spinner.startAnimation(nil); roastSpinner.startAnimation(nil); updateButtons() }
+    private func end() {
+        busyCount = max(0, busyCount - 1)
+        if busyCount == 0 { spinner.stopAnimation(nil); roastSpinner.stopAnimation(nil) }
+        updateButtons()
+    }
     private func setStatus(_ s: String) { statusLabel.stringValue = s; statusLabel.isHidden = s.isEmpty }
     private var reviewing: Bool { selectedKey.map { runningTasks[$0] != nil } ?? false }
 
@@ -505,6 +605,7 @@ import IDEmReview
         approveBtn?.isEnabled = has && idle && open
         mergeBtn?.isEnabled = has && idle && open
         refreshBtn?.isEnabled = !reviewing
+        roastRefresh.isEnabled = !reviewing
     }
 
     /// Selects a tab; used by the harness and tests.
@@ -557,11 +658,14 @@ import IDEmReview
 
     private func reloadListUI() {
         storedByKey = store.load()
+        let roast = sidebarIsRoast
+        roastHeader.counts = Self.countsText(requests.count, filter: filter)
         listRows.setRows(requests.map { request in
             let key = backend.map { StoredReview.key(provider: $0.provider.rawValue, number: request.number) }
             let running = key.map { runningTasks[$0] != nil } ?? false
-            return RequestRowView(title: Self.requestTitle(request), subtitle: Self.requestSubtitle(request),
-                                  badge: Self.scoreBadge(scorecard: scorecard(for: request), running: running))
+            let badge = Self.scoreBadge(scorecard: scorecard(for: request), running: running)
+            if roast { return RequestCardView(request: request, badge: badge) }
+            return RequestRowView(title: Self.requestTitle(request), subtitle: Self.requestSubtitle(request), badge: badge)
         })
         if let s = selected, let row = requests.firstIndex(where: { $0.number == s.number }) {
             listRows.select(row)

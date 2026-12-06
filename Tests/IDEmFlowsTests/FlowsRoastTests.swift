@@ -46,12 +46,12 @@ final class FlowsRoastTests: XCTestCase {
             XCTAssertEqual(p.titleFontForTesting.familyName, "Fraunces")
             XCTAssertEqual(p.titleFontForTesting.pointSize, 17)
             let v = p.visibleHeaderButtonsForTesting
-            XCTAssertEqual(v.map { $0.title }.sorted(), ["+ New Flow", "Finish…", "Resume"])
+            XCTAssertEqual(v.map { $0.title }.sorted(), ["Finish…", "New flow", "Resume"])
             XCTAssertTrue(v.allSatisfy { $0 is RoastButton })
             @MainActor func kind(_ t: String) -> ButtonKind? { (v.first { $0.title == t } as? RoastButton)?.kind }
             if case .primary(let s)? = kind("Resume") { XCTAssertNil(s, "no shortcut today, none shown") } else { XCTFail("Resume is primary") }
             if case .text(let q)? = kind("Finish…") { XCTAssertTrue(q) } else { XCTFail("Finish… is quiet") }
-            if case .text(let q)? = kind("+ New Flow") { XCTAssertTrue(q) } else { XCTFail("New Flow is quiet") }
+            if case .primary? = kind("New flow") {} else { XCTFail("New flow is the primary button at the bottom, like New session") }
             XCTAssertEqual(v.filter { $0.keyEquivalent == "\r" }.count, 0, "no Return binding appears")
             XCTAssertFalse(p.quietTabsForTesting.isHidden)
             XCTAssertTrue(p.flatTabsForTesting.isHidden)
@@ -83,6 +83,25 @@ final class FlowsRoastTests: XCTestCase {
         }
     }
 
+    func testListUsesCardsAndCountsUnderRoast() {
+        RoastTestTheme.with(dark: false, roast: true) {
+            let p = panel([flow("Export CSV", .stopped), flow("Dark mode", .needsUser(.specApproval))])
+            p.applyRoastHeader()
+            XCTAssertEqual(p.sidebarCountsForTesting, "1 needs you")
+            let rows = p.listRowsForTesting
+            XCTAssertTrue(rows.allSatisfy(\.isCard))
+            let waiting = rows.first { $0.cardTitle.stringValue == "Dark mode" }
+            XCTAssertEqual(waiting?.disc.stripe, .marigold)
+            XCTAssertEqual(waiting?.cardStages.stringValue.contains("Code"), true)
+            XCTAssertEqual(FlowListRow.discLook(.coding).stripe, .tangerine)
+        }
+        RoastTestTheme.with(dark: false, roast: false) {
+            let p = panel([flow("Export CSV", .stopped)])
+            p.applyRoastHeader()
+            XCTAssertTrue(p.listRowsForTesting.allSatisfy { !$0.isCard })
+        }
+    }
+
     func testTabsMirrorSelection() {
         RoastTestTheme.with(dark: false, roast: true) {
             let p = panel([flow("Export CSV", .stopped)])
@@ -99,7 +118,7 @@ final class FlowsRoastTests: XCTestCase {
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 store = FlowStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("roast-\(UUID().uuidString)"))
-                let p = panel([flow("Export CSV", .stopped), flow("Dark mode", .coding, code: .running)])
+                let p = panel([flow("Export CSV", .stopped), flow("Dark mode", .needsUser(.specApproval)), flow("Search", .passed)])
                 // The list sits straight on the window backdrop in the app; give the snapshot one.
                 let backdrop = ThemedView(frame: p.frame)
                 backdrop.addSubview(p)

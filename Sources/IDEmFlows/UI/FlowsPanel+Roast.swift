@@ -20,6 +20,25 @@ import IDEmCodeReview
     var wantsAsk = false
 
     static let roastTabsHeight: CGFloat = 44
+    static let roastBottomHeight: CGFloat = 56
+
+    // The list side, like the Agents tool: a heading with counts on top and a primary "New flow" button at the bottom.
+    let sidebarHeader = SidebarHeader(title: "Flows")
+    let bottomBar = ThemedView()
+    var plainListConstraints: [NSLayoutConstraint] = []
+    var roastListConstraints: [NSLayoutConstraint] = []
+    var plainTop: NSView?
+
+    /// "1 running · 1 needs you", or the number of flows when none is active.
+    static func counts(_ flows: [Flow]) -> String {
+        let running = flows.filter(FlowFormat.isRunning).count
+        let needs = flows.filter(FlowFormat.needsUser).count
+        var parts: [String] = []
+        if running > 0 { parts.append("\(running) running") }
+        if needs > 0 { parts.append("\(needs) need\(needs == 1 ? "s" : "") you") }
+        if parts.isEmpty { return flows.isEmpty ? "" : "\(flows.count) flow\(flows.count == 1 ? "" : "s")" }
+        return parts.joined(separator: " · ")
+    }
 }
 
 extension FlowsPanel {
@@ -41,7 +60,12 @@ extension FlowsPanel {
         for t in Self.actionTitles {
             r.actions[t] = (roastButton(t, primary: true, sels[t]!), roastButton(t, primary: false, sels[t]!))
         }
-        r.newFlow = roastButton("+ New Flow", primary: false, #selector(newFlowTapped))
+        let newFlow = RoastButton(kind: .primary(shortcut: nil), title: "New flow", target: self, action: #selector(newFlowTapped))
+        newFlow.translatesAutoresizingMaskIntoConstraints = false
+        newFlow.leadingImage = IconCatalog.image(.flows, for: ThemeRegistry.shared.resolvedTheme(dark: true))
+        newFlow.toolTip = "New Flow"
+        newFlow.isHidden = true
+        r.newFlow = newFlow
         r.openSession = roastButton("Open Session", primary: false, #selector(noticeTapped))
         r.askCoder = roastButton("Ask the Coder…", primary: false, #selector(askCoderTapped))
         r.tabs.onSelect = { [weak self] i in self?.tab = i; self?.tabs.select(i, notify: false); self?.showTabContent() }
@@ -73,10 +97,49 @@ extension FlowsPanel {
         ])
     }
 
+    /// Lays out the list side: today's "+ New Flow" row above the list, or the Roast heading above it and the
+    /// "New flow" button in a bar below it. `left` holds `plainTop` and `list`.
+    func buildRoastSidebar(left: NSView, plainTop: NSView, list: NSView) {
+        let r = roast
+        r.plainTop = plainTop
+        r.bottomBar.fill = { $0.panel }
+        r.bottomBar.translatesAutoresizingMaskIntoConstraints = false
+        r.bottomBar.addSubview(r.newFlow!)
+        for v in [r.sidebarHeader, r.bottomBar] as [NSView] { left.addSubview(v) }
+        NSLayoutConstraint.activate([
+            r.sidebarHeader.topAnchor.constraint(equalTo: left.topAnchor, constant: 4),
+            r.sidebarHeader.leadingAnchor.constraint(equalTo: left.leadingAnchor),
+            r.sidebarHeader.trailingAnchor.constraint(equalTo: left.trailingAnchor),
+            r.bottomBar.leadingAnchor.constraint(equalTo: left.leadingAnchor),
+            r.bottomBar.trailingAnchor.constraint(equalTo: left.trailingAnchor),
+            r.bottomBar.bottomAnchor.constraint(equalTo: left.bottomAnchor),
+            r.bottomBar.heightAnchor.constraint(equalToConstant: FlowsRoastChrome.roastBottomHeight),
+            r.newFlow!.leadingAnchor.constraint(equalTo: r.bottomBar.leadingAnchor, constant: 12),
+            r.newFlow!.trailingAnchor.constraint(equalTo: r.bottomBar.trailingAnchor, constant: -12),
+            r.newFlow!.centerYAnchor.constraint(equalTo: r.bottomBar.centerYAnchor),
+            r.newFlow!.heightAnchor.constraint(equalToConstant: 36),
+        ])
+        r.plainListConstraints = [
+            list.topAnchor.constraint(equalTo: plainTop.bottomAnchor, constant: 8),
+            list.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -6),
+        ]
+        r.roastListConstraints = [
+            list.topAnchor.constraint(equalTo: r.sidebarHeader.bottomAnchor, constant: 4),
+            list.bottomAnchor.constraint(equalTo: r.bottomBar.topAnchor),
+        ]
+        NSLayoutConstraint.activate(r.plainListConstraints)
+    }
+
     /// Shows the roast header (heading title, RoastButtons, quiet tabs) under a Roast theme and today's otherwise.
     func applyRoastHeader() {
         let isRoast = IconCatalog.isRoast(for: self)
         let r = roast
+        r.plainTop?.isHidden = isRoast
+        r.sidebarHeader.isHidden = !isRoast
+        r.bottomBar.isHidden = !isRoast
+        NSLayoutConstraint.deactivate(isRoast ? r.plainListConstraints : r.roastListConstraints)
+        NSLayoutConstraint.activate(isRoast ? r.roastListConstraints : r.plainListConstraints)
+        applyListLook()
         titleLabel.font = isRoast ? UI.Font.heading(17) : RV.sans(UI.Font.title, .semibold)
         func show(_ flat: NSView, _ twin: NSView?, wanted: Bool) {
             flat.isHidden = isRoast || !wanted
@@ -106,6 +169,7 @@ extension FlowsPanel {
     var titleFontForTesting: NSFont { titleLabel.font ?? RV.sans(UI.Font.title, .semibold) }
     var quietTabsForTesting: QuietSegmentedControl { roast.tabs }
     var flatTabsForTesting: FlatTabBar { tabs }
+    var sidebarCountsForTesting: String { roast.sidebarHeader.counts }
     /// Every button of the header row, the "+ New Flow" button and the notice that is showing.
     var visibleHeaderButtonsForTesting: [NSButton] {
         var all: [NSButton] = actionButtons + [newFlowButton, noticeButton, askButton]

@@ -135,6 +135,7 @@ import IDEmTasks
 
     var listedFlowIDs: [UUID] { list.rows.map(\.flowID) }
     var statusLines: [String] { list.rows.map(\.statusText) }
+    var listRowsForTesting: [FlowListRow] { list.rows }
     var headerButtonTitles: [String] { visibleHeaderButtonsForTesting.map(\.title).filter { Self.actionTitles.contains($0) } }
     var noticeButtonTitles: [String] { notice.isHidden ? [] : visibleHeaderButtonsForTesting.map(\.title).filter { $0 == "Open Session" || $0 == "Ask the Coder…" } }
     func tapAskCoder() { askCoderTapped() }
@@ -206,7 +207,7 @@ import IDEmTasks
         let newButton = FlatButton(title: "+ New Flow", style: .secondary, size: .small, target: self, action: #selector(newFlowTapped))
         newFlowButton = newButton
         buildRoastButtons()
-        let newRow = NSStackView(views: [newButton, roast.newFlow!])
+        let newRow = NSStackView(views: [newButton])
         newRow.orientation = .horizontal
         list.onSelect = { [weak self] id in self?.select(id) }
         list.menuFor = { [weak self] id in self?.menu(for: id) }
@@ -216,12 +217,11 @@ import IDEmTasks
         NSLayoutConstraint.activate([
             newRow.topAnchor.constraint(equalTo: left.topAnchor, constant: 8),
             newRow.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
-            list.topAnchor.constraint(equalTo: newRow.bottomAnchor, constant: 8),
             list.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 6),
             list.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -6),
-            list.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -6),
             left.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
         ])
+        buildRoastSidebar(left: left, plainTop: newRow, list: list)
 
         // Header: title and actions, a meta line, the rail, and a notice when the flow needs something.
         let titles: [(String, Selector)] = [("Continue", #selector(continueTapped)), ("Resume", #selector(resumeTapped)),
@@ -337,8 +337,11 @@ import IDEmTasks
 
     // MARK: Refresh
 
+    func applyListLook() { list.applyLook() }
+
     private func reload() {
         list.set(sortedFlows, selected: selectedID)
+        roast.sidebarHeader.counts = FlowsRoastChrome.counts(sortedFlows)
         refreshDetail()
     }
 

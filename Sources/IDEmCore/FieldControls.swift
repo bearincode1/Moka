@@ -112,7 +112,11 @@ public final class FieldTextBox: NSView {
     /// Room on the right of the text (for a button drawn over the box).
     public var trailingPadding: CGFloat = FieldStyle.paddingH { didSet { trailing.constant = -trailingPadding } }
 
-    public init(placeholder: String) {
+    private let leadingIcon: NSImageView?
+
+    /// `leadingSymbol` draws a symbol before the text (a magnifier for a search box).
+    public init(placeholder: String, height: CGFloat = FieldStyle.height, leadingSymbol: String? = nil) {
+        leadingIcon = leadingSymbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }.map { NSImageView(image: $0) }
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         field.placeholderString = placeholder
@@ -127,10 +131,21 @@ public final class FieldTextBox: NSView {
         field.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: FieldStyle.height),
-            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: FieldStyle.paddingH),
+            heightAnchor.constraint(equalToConstant: height),
             field.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        if let icon = leadingIcon {
+            icon.symbolConfiguration = .init(pointSize: 12, weight: .medium)
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(icon)
+            NSLayoutConstraint.activate([
+                icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: FieldStyle.paddingH - 1),
+                icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+                field.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
+            ])
+        } else {
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: FieldStyle.paddingH).isActive = true
+        }
         trailing = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -FieldStyle.paddingH)
         trailing.isActive = true
         let nc = NotificationCenter.default
@@ -153,6 +168,7 @@ public final class FieldTextBox: NSView {
     private func refreshColours() {
         let t = ChromeTheme.current(for: self)
         field.textColor = t.text
+        leadingIcon?.contentTintColor = t.secondaryText
         if let p = field.placeholderString {
             field.placeholderAttributedString = NSAttributedString(string: p, attributes: [.font: field.font ?? UI.Font.ui(14), .foregroundColor: t.secondaryText])
         }
