@@ -319,7 +319,7 @@ public final class SessionManager {
                       origin: SessionOrigin = .agents,
                       branchTitle: String? = nil, provider: String? = nil, model: String? = nil,
                       readOnly: Bool = false, acpModel: String? = nil, baseCommit: String? = nil,
-                      initialDraft: Draft? = nil) async throws -> UUID {
+                      initialDraft: Draft? = nil, attachmentNames: [String]? = nil) async throws -> UUID {
         guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
         guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
         let resolvedTitle = Self.makeTitle(title, prompt: prompt)
@@ -376,14 +376,14 @@ public final class SessionManager {
             return rec.id
         }
         guard !isShutDown else {
-            record(rec.id, .user(text: prompt, attachments: attachments.map(Self.attachmentName)))
+            record(rec.id, .user(text: prompt, attachments: attachmentNames ?? attachments.map(Self.attachmentName)))
             return rec.id
         }
         if rt.stopRequested {
-            record(rec.id, .user(text: prompt, attachments: attachments.map(Self.attachmentName)))
+            record(rec.id, .user(text: prompt, attachments: attachmentNames ?? attachments.map(Self.attachmentName)))
             return rec.id
         }
-        enqueue(rec.id, prompt: prompt, attachments: attachments)
+        enqueue(rec.id, prompt: prompt, attachments: attachments, names: attachmentNames)
         return rec.id
     }
 
@@ -444,7 +444,8 @@ public final class SessionManager {
 
     // MARK: Turns and queue
 
-    public func send(_ id: UUID, prompt: String, attachments: [ContentBlock]) async {
+    /// `names`: how the transcript lists the attachments (a chip's `Cart.php:40–58`); nil derives them from the blocks.
+    public func send(_ id: UUID, prompt: String, attachments: [ContentBlock], names: [String]? = nil) async {
         guard let rec = sessions.first(where: { $0.id == id }), !isShutDown else { return }
         if rec.worktreeRemoved {
             record(id, .error(text: "This session's worktree was removed; start a new session to continue."))
@@ -456,12 +457,12 @@ public final class SessionManager {
                 record.firstMessageTitle = nil
             }
         }
-        enqueue(id, prompt: prompt, attachments: attachments)
+        enqueue(id, prompt: prompt, attachments: attachments, names: names)
     }
 
-    private func enqueue(_ id: UUID, prompt: String, attachments: [ContentBlock]) {
+    private func enqueue(_ id: UUID, prompt: String, attachments: [ContentBlock], names: [String]? = nil) {
         guard let rt = runtimes[id], sessions.first(where: { $0.id == id })?.worktreeRemoved != true else { return }
-        let names = attachments.map(Self.attachmentName)
+        let names = names ?? attachments.map(Self.attachmentName)
         record(id, .user(text: prompt, attachments: names))
         rt.queued.append(PendingTurn(text: prompt, attachments: attachments))
         if !rt.turnActive {

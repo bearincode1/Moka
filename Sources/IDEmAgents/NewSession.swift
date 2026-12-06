@@ -8,7 +8,18 @@ public struct Attachment: Hashable {
     public var kind: Kind
     public var label: String
     public var block: ContentBlock
+    /// For a selection, its file's name and lines (`chipName`).
+    var lines: (file: String, start: Int, end: Int)?
     public init(kind: Kind, label: String, block: ContentBlock) { self.kind = kind; self.label = label; self.block = block }
+    public static func == (a: Attachment, b: Attachment) -> Bool { a.kind == b.kind && a.label == b.label && a.block == b.block }
+    public func hash(into h: inout Hasher) { h.combine(kind); h.combine(label); h.combine(block) }
+
+    /// What a chip and the transcript show: `Cart.php:40–58` for a selection, the file name for a file, else the label.
+    public var chipName: String {
+        if let l = lines { return l.start == l.end ? "\(l.file):\(l.start)" : "\(l.file):\(l.start)–\(l.end)" }
+        if kind == .file { return (label as NSString).lastPathComponent }
+        return label
+    }
 
     static func relative(_ path: String, root: String?) -> String {
         guard let root, path.hasPrefix(root + "/") else { return (path as NSString).abbreviatingWithTildeInPath }
@@ -24,8 +35,10 @@ public struct Attachment: Hashable {
     /// An editor selection: an embedded `resource` with the text, labelled `@relpath#Lx-y`.
     public static func selection(path: String, root: String?, text: String, startLine: Int, endLine: Int) -> Attachment {
         let label = "@\(relative(path, root: root))#L\(startLine)-\(endLine)"
-        return Attachment(kind: .selection, label: label,
-                          block: .resource(uri: URL(fileURLWithPath: path).absoluteString, text: text, mimeType: nil))
+        var a = Attachment(kind: .selection, label: label,
+                           block: .resource(uri: URL(fileURLWithPath: path).absoluteString, text: text, mimeType: nil))
+        a.lines = ((path as NSString).lastPathComponent, startLine, endLine)
+        return a
     }
 
     /// A symbol: `resource_link` to the file with a `#L<line>` fragment (1-based line).

@@ -459,6 +459,21 @@ import IDEmGit
     /// Send in the draft: the host starts the session.
     public var onStartDraft: ((NewSessionRequest) -> Void)?
     public var hasDraft: Bool { draft != nil }
+    /// Context with no session to go to and no draft open: the host opens a draft carrying it.
+    public var onRequestDraft: (([Attachment]) -> Void)?
+
+    /// Add to Agent Context: into `session`'s composer (selecting it), or with no session into the open draft, or a
+    /// new one.
+    public func addContext(_ items: [Attachment], to session: UUID?) {
+        guard !items.isEmpty else { return }
+        guard let id = session, manager.sessions.contains(where: { $0.id == id }) else {
+            if let draft { draft.addAttachments(items); activateDraft() } else { onRequestDraft?(items) }
+            return
+        }
+        if selectedID != id || draftActive { select(id) }
+        detail.addContext(items)
+        detail.window?.makeFirstResponder(detail.composerView)
+    }
 
     /// Shows a new-session draft first in the list and in the conversation's place. With one already open, that one
     /// stays (keeping what was typed) and takes the new draft's attachments.

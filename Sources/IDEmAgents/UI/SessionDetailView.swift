@@ -7,7 +7,19 @@ import IDEmTasks
     var onSend: (() -> Void)?
     var onEscape: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
+    /// Files dropped on the composer become attachments instead of pasted paths.
+    var onDropFiles: (([URL]) -> Void)?
     var placeholder = "" { didSet { needsDisplay = true } }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let onDropFiles,
+           let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            onDropFiles(urls)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
 
     override func keyDown(with event: NSEvent) {
         let isReturn = event.keyCode == 36 || event.keyCode == 76
@@ -155,7 +167,7 @@ import IDEmTasks
     let composer = ComposerTextView()
     private var composerHeight: NSLayoutConstraint!
     private let attachButton = ToolbarIconButton(symbol: "plus", tip: "Attach files", target: nil, action: nil)
-    private let attachmentLabel = oneLineLabel(size: 12, color: TX.secondary)
+    private let attachmentChips = ContextChipsView()
     private var attachments: [(name: String, block: ContentBlock)] = []
     private let chips = NSStackView()
     private let modelChip = FlatChipButton()
@@ -279,6 +291,7 @@ import IDEmTasks
         composer.textContainer?.widthTracksTextView = true
         composer.textContainerInset = NSSize(width: 4, height: 4)
         composer.placeholder = Self.composerPlaceholder
+        composer.onDropFiles = { [weak self] urls in self?.attach(urls) }
         composer.onSend = { [weak self] in self?.send() }
         composer.onEscape = { [weak self] in self?.cancelTurn() }
         composer.onFocusChange = { [weak self] f in self?.composerFrame.focused = f }
@@ -302,10 +315,11 @@ import IDEmTasks
         }
         modelChip.isEnabled = false
         modelChip.toolTip = "Model reported by the agent"
-        attachmentLabel.isHidden = true
+        attachmentChips.isHidden = true
+        attachmentChips.onRemove = { [weak self] i in self?.removeAttachment(at: i) }
         let barSpacer = NSView(); barSpacer.translatesAutoresizingMaskIntoConstraints = false
         barSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bar = NSStackView(views: [attachButton, attachmentLabel, barSpacer, cancelButton, sendButton, roastSendButton])
+        let bar = NSStackView(views: [attachButton, attachmentChips, barSpacer, cancelButton, sendButton, roastSendButton])
         bar.orientation = .horizontal; bar.spacing = 6; bar.alignment = .centerY
         bar.translatesAutoresizingMaskIntoConstraints = false
         chips.orientation = .horizontal; chips.spacing = 14; chips.alignment = .centerY
@@ -378,8 +392,7 @@ import IDEmTasks
         let d = sessionID.flatMap { manager.draft($0) }
         composer.string = d?.text ?? ""
         attachments = d?.attachments ?? []
-        attachmentLabel.stringValue = attachments.isEmpty ? "" : "📎 " + attachments.map(\.name).joined(separator: ", ")
-        attachmentLabel.isHidden = attachments.isEmpty
+        attachmentChips.show(attachments.map(\.name))
         composer.needsDisplay = true
         if let lm = composer.layoutManager, let tc = composer.textContainer {
             lm.ensureLayout(for: tc)
@@ -403,10 +416,24 @@ import IDEmTasks
     /// Adds files to the next message (sent as resource links).
     func attach(_ urls: [URL]) {
         for u in urls { attachments.append((u.lastPathComponent, .resourceLink(uri: u.absoluteString, name: u.lastPathComponent))) }
-        attachmentLabel.stringValue = "📎 " + attachments.map(\.name).joined(separator: ", ")
-        attachmentLabel.isHidden = attachments.isEmpty
+        attachmentChips.show(attachments.map(\.name))
         saveDraft()
     }
+
+    /// Adds code or files to the next message as chips; ones already attached are skipped.
+    public func addContext(_ items: [Attachment]) {
+        for a in items where !attachments.contains(where: { $0.block == a.block }) { attachments.append((a.chipName, a.block)) }
+        attachmentChips.show(attachments.map(\.name))
+        saveDraft()
+    }
+
+    private func removeAttachment(at i: Int) {
+        guard attachments.indices.contains(i) else { return }
+        attachments.remove(at: i)
+        attachmentChips.show(attachments.map(\.name))
+        saveDraft()
+    }
+    var chipsForTesting: ContextChipsView { attachmentChips }
     var pendingAttachmentNames: [String] { attachments.map(\.name) }
 
     private func makeContext() -> TranscriptContext {
@@ -774,12 +801,12 @@ import IDEmTasks
         composer.string = ""
         composer.needsDisplay = true
         composerHeight.constant = Self.composerMinHeight
-        let blocks = attachments.map(\.block)
+        let blocks = attachments.map(\.block), names = attachments.map(\.name)
         attachments = []
-        attachmentLabel.isHidden = true
+        attachmentChips.show([])
         manager.setDraft(id, nil)
         onSendForTesting?(text)
-        Task { await manager.send(id, prompt: text, attachments: blocks) }
+        Task { await manager.send(id, prompt: text, attachments: blocks, names: names) }
         onSend?(id)
     }
 

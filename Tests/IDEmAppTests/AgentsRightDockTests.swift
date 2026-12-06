@@ -182,4 +182,23 @@ final class AgentsRightDockTests: XCTestCase {
         XCTAssertTrue(task.whereIsIsolated)
         XCTAssertNil(task.busyLine, "a task defaults to a worktree without the busy line")
     }
+
+    func testAddFilesToAgentContextGoesToTheSelectedSession() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.focusAgentSession(s.id)
+        c.addFilesToAgentContext([root + "/wt/Cart.php"])
+        XCTAssertEqual(c.agentsPanel?.detailView.pendingAttachmentNames, ["Cart.php"])
+        XCTAssertNotNil(MainMenu.build().items.lazy.compactMap { $0.submenu }.flatMap(\.items)
+            .first { $0.action == #selector(ProjectActions.addToAgentContext(_:)) && $0.title == "Add to Agent Context" })
+    }
+
+    func testProjectTreeDragsFilesAsURLs() throws {
+        let c = try controller()
+        let node = FileNode(path: root + "/wt/Cart.php", isDirectory: false, parent: nil)
+        let writer = c.fileTree.pasteboardWriterForTesting(node) as? NSURL
+        XCTAssertEqual(writer?.path, root + "/wt/Cart.php")
+        c.fileTree.onAddToAgentContext = { _ in }
+        XCTAssertTrue(c.fileTree.menuTitlesForTesting(node).contains("Add to Agent Context"))
+    }
 }

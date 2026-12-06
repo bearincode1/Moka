@@ -55,7 +55,7 @@ public final class NewSessionDraftView: ThemedView {
     private let warning = NSTextField(wrappingLabelWithString: "")
     private let whereControl = QuietSegmentedControl(titles: NewSessionDraftView.whereTitles)
     private let busyLabel = NSTextField(wrappingLabelWithString: "")
-    private let attachmentsLabel = NSTextField(wrappingLabelWithString: "")
+    private let chips = ContextChipsView()
     private let composer = ComposerTextView()
     private let composerFrame = ComposerFrame()
     private let sendButton = FlatButton(title: "Start", style: .primary, target: nil, action: nil)
@@ -140,9 +140,11 @@ public final class NewSessionDraftView: ThemedView {
         busyLabel.textColor = .secondaryLabelColor
         busyLabel.maximumNumberOfLines = 2
 
-        attachmentsLabel.font = UI.Font.ui(UI.Font.body)
-        attachmentsLabel.textColor = .secondaryLabelColor
-        attachmentsLabel.maximumNumberOfLines = 4
+        chips.onRemove = { [weak self] i in
+            guard let self, self.attachments.indices.contains(i) else { return }
+            self.attachments.remove(at: i)
+            self.refreshAttachments()
+        }
 
         composer.isRichText = false
         composer.font = UI.Font.ui(UI.Font.base)
@@ -153,6 +155,10 @@ public final class NewSessionDraftView: ThemedView {
         composer.autoresizingMask = [.width]
         composer.textContainer?.widthTracksTextView = true
         composer.onSend = { [weak self] in self?.sendTapped() }
+        composer.onDropFiles = { [weak self] urls in
+            guard let self else { return }
+            self.addAttachments(urls.map { Attachment.file(path: $0.path, root: self.projectRoot) })
+        }
         composer.onEscape = { [weak self] in self?.cancelTapped() }
         composer.onFocusChange = { [weak self] f in self?.composerFrame.focused = f }
         composer.setAccessibilityLabel("Message")
@@ -177,7 +183,7 @@ public final class NewSessionDraftView: ThemedView {
         let buttons = NSStackView(views: [NSView(), cancelButton, sendButton])
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [heading, pickers, warning, whereColumn, busyLabel, attachmentsLabel, composerFrame, buttons])
+        let stack = NSStackView(views: [heading, pickers, warning, whereColumn, busyLabel, chips, composerFrame, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -191,7 +197,7 @@ public final class NewSessionDraftView: ThemedView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -16),
         ])
-        for v in [pickers, warning, whereColumn, busyLabel, attachmentsLabel, composerFrame, buttons] as [NSView] {
+        for v in [pickers, warning, whereColumn, busyLabel, chips, composerFrame, buttons] as [NSView] {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
     }
@@ -276,8 +282,7 @@ public final class NewSessionDraftView: ThemedView {
     }
 
     private func refreshAttachments() {
-        attachmentsLabel.stringValue = attachments.isEmpty ? "" : "📎 " + attachments.map(\.label).joined(separator: ", ")
-        attachmentsLabel.isHidden = attachments.isEmpty
+        chips.show(attachments.map(\.chipName))
     }
 
     @objc private func agentChanged() { refreshAgent() }
@@ -310,6 +315,8 @@ public final class NewSessionDraftView: ThemedView {
     var warningText: String { warning.stringValue }
     var attachmentLabels: [String] { attachments.map(\.label) }
     var agentPopUpForTesting: FieldPopUpButton { agentPopUp }
+    var chipsForTesting: ContextChipsView { chips }
+    var composerForTesting: ComposerTextView { composer }
     func clickSend() { sendTapped() }
     func pressEscape() { composer.onEscape?() }
 }

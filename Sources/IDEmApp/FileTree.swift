@@ -60,6 +60,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     private let structureButton = NSButton(title: "Structure", target: nil, action: nil)
     private lazy var collapsedStructureHeight = structurePanel.heightAnchor.constraint(equalToConstant: 0)
     var onToggleStructure: (() -> Void)?
+    /// "Add to Agent Context" on files and folders; nil (Agents off) leaves the item out.
+    var onAddToAgentContext: (([String]) -> Void)?
     var structureExpanded: Bool { !structurePanel.isHidden }
     private let header = NSTextField(labelWithString: "")
     private(set) var root: FileNode?
@@ -100,6 +102,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         let menu = NSMenu()
         menu.delegate = self
         outline.menu = menu
+        outline.setDraggingSourceOperationMask(.copy, forLocal: false)
 
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
@@ -361,9 +364,10 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     // MARK: Context menu
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
+    func menuNeedsUpdate(_ menu: NSMenu) { fillMenu(menu, for: selectedNode ?? root) }
+
+    private func fillMenu(_ menu: NSMenu, for node: FileNode?) {
         menu.removeAllItems()
-        let node = selectedNode ?? root
         guard let node else { return }
         func add(_ title: String, _ sel: Selector) {
             let i = NSMenuItem(title: title, action: sel, keyEquivalent: "")
@@ -383,6 +387,29 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         add("Copy Relative Path", #selector(copyRelativePath(_:)))
         add("Reveal in Finder", #selector(revealInFinder(_:)))
         add("Open in Terminal", #selector(openInTerminal(_:)))
+        if onAddToAgentContext != nil, node !== root {
+            menu.addItem(.separator())
+            add("Add to Agent Context", #selector(addToAgentContext(_:)))
+        }
+    }
+
+    /// The clicked node, or every selected one when the click is inside the selection.
+    @objc private func addToAgentContext(_ sender: NSMenuItem) {
+        guard let node = sender.representedObject as? FileNode else { return }
+        let selected = outline.selectedRowIndexes.compactMap { outline.item(atRow: $0) as? FileNode }
+        let nodes = selected.contains(node) ? selected : [node]
+        onAddToAgentContext?(nodes.map(\.path))
+    }
+
+    /// Files drag out as file URLs (onto an agent composer, or anywhere that takes files).
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        (item as? FileNode).map { NSURL(fileURLWithPath: $0.path) }
+    }
+    func pasteboardWriterForTesting(_ node: FileNode) -> NSPasteboardWriting? { outlineView(outline, pasteboardWriterForItem: node) }
+    func menuTitlesForTesting(_ node: FileNode) -> [String] {
+        let m = NSMenu()
+        fillMenu(m, for: node)
+        return m.items.map(\.title)
     }
 
     private func directory(of node: FileNode) -> String { node.isDirectory ? node.path : (node.path as NSString).deletingLastPathComponent }

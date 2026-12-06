@@ -56,6 +56,7 @@ import IDEmCore
     func launchClaudeCode(_ sender: Any?)
     func launchCodex(_ sender: Any?)
     func askAgentAboutSelection(_ sender: Any?)
+    func addToAgentContext(_ sender: Any?)
     func newAgentSession(_ sender: Any?)
     func showAgentsTool(_ sender: Any?)
     func toggleSessionDetails(_ sender: Any?)
@@ -196,6 +197,7 @@ enum MainMenu {
         code.addItem(item("Start Claude Code in Worktree…", #selector(ProjectActions.launchClaudeCode(_:)), "c", [.command, .control]))
         code.addItem(item("Start Codex in Worktree…", #selector(ProjectActions.launchCodex(_:)), ""))
         code.addItem(item("Ask Agent About Selection…", #selector(ProjectActions.askAgentAboutSelection(_:)), "k", [.command, .control]))
+        code.addItem(item("Add to Agent Context", #selector(ProjectActions.addToAgentContext(_:)), "k", [.command, .option]))
         add(main, "Code", code)
 
         // Run

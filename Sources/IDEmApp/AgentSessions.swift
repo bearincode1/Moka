@@ -226,6 +226,7 @@ extension ProjectWindowController {
         switch action {
         case #selector(showAgentsTool(_:)): return agentsEnabled
         case #selector(toggleSessionDetails(_:)): return agentsEnabled && agentsPanel?.selectedSessionID != nil
+        case #selector(addToAgentContext(_:)): return agentsEnabled && current?.activeDocument != nil
         case #selector(toggleAgentsFocusMode(_:)): return agentsEnabled
         case #selector(newAgentSession(_:)), #selector(launchClaudeCode(_:)), #selector(launchCodex(_:)): return agentsEnabled && repository != nil
         case #selector(askAgentAboutSelection(_:)): return agentsEnabled && repository != nil && current?.activeDocument != nil
@@ -324,6 +325,7 @@ extension ProjectWindowController {
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
         p.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
         p.onNewSession = { [weak self] in self?.presentNewSession() }
+        p.onRequestDraft = { [weak self] items in self?.presentNewSession(attachments: items) }
         p.onStartDraft = { [weak self] req in
             guard let self else { return }
             let created = self.draftOnCreated
@@ -426,6 +428,7 @@ extension ProjectWindowController {
 
     func updateAgentsStripe() {
         rightStripe.setHidden(.agents, !agentsEnabled)
+        fileTree.onAddToAgentContext = agentsEnabled ? { [weak self] paths in self?.addFilesToAgentContext(paths) } : nil
         let n = agentManager?.counts.needsUser ?? 0
         rightStripe.setBadge(.agents, n)
         agentCenter.report(project: project.id, needsUser: n)
@@ -627,6 +630,24 @@ extension ProjectWindowController {
     @objc func newAgentSession(_ sender: Any?) { presentNewSession() }
     @objc func launchClaudeCode(_ sender: Any?) { presentNewSession(profileID: "claude") }
     @objc func launchCodex(_ sender: Any?) { presentNewSession(profileID: "codex") }
+
+    /// ⌥⌘K: the selection, or the file, to the selected session's composer (or a draft), without a popover.
+    @objc func addToAgentContext(_ sender: Any?) {
+        guard agentsEnabled else { return }
+        if let a = selectionAttachment() { addAgentContext([a]) }
+        else if let doc = current?.activeDocument { addAgentContext([.file(path: doc.path, root: current.path)]) }
+    }
+
+    /// The project tree's "Add to Agent Context".
+    func addFilesToAgentContext(_ paths: [String]) {
+        addAgentContext(paths.map { Attachment.file(path: $0, root: current?.path) })
+    }
+
+    private func addAgentContext(_ items: [Attachment]) {
+        guard !items.isEmpty else { return }
+        if rightTool != .agents { showTool(.agents) }
+        agentsPanel?.addContext(items, to: agentsPanel?.selectedSessionID)
+    }
 
     /// Opens a draft with the current selection (or the file) attached.
     @objc func askAgentAboutSelection(_ sender: Any?) {
