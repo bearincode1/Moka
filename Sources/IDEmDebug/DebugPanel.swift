@@ -167,7 +167,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         }
 
         console.isEditable = false
-        console.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        console.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular) // font-sweep: allow debug console body
         console.textContainerInset = NSSize(width: 4, height: 4)
         console.isVerticallyResizable = true
         console.autoresizingMask = [.width]
@@ -299,7 +299,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     }
 
     private func appendConsole(_ s: String) {
-        let attr = NSAttributedString(string: s, attributes: [.font: console.font ?? NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+        let attr = NSAttributedString(string: s, attributes: [.font: console.font ?? NSFont.monospacedSystemFont(ofSize: 11, weight: .regular), // font-sweep: allow debug console body
                                                                 .foregroundColor: NSColor.labelColor])
         console.textStorage?.append(attr)
         console.scrollToEndOfDocument(nil)
@@ -375,7 +375,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         let pop = NSPopover(); pop.behavior = .transient
         let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 400))
         tv.isEditable = false
-        tv.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        tv.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular) // font-sweep: allow debug variables body
         tv.string = Self.helpText(port: session.port)
         tv.textContainerInset = NSSize(width: 8, height: 8)
         let vc = NSViewController(); vc.view = scroll(tv)
@@ -424,7 +424,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         let cell = NSTableCellView()
         let tf = NSTextField(labelWithString: text)
         tf.lineBreakMode = .byTruncatingTail
-        tf.font = NSFont.systemFont(ofSize: 11)
+        tf.font = UI.Font.ui(11)
         tf.toolTip = tip ?? text
         tf.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(tf); cell.textField = tf
