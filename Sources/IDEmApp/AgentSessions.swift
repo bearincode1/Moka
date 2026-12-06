@@ -516,6 +516,7 @@ extension ProjectWindowController {
         sheet.projectRoot = current.path
         sheet.currentBranch = worktrees.first { canonicalPath($0.path) == canonicalPath(current.path) }?.branch
         sheet.onStart = { [weak self] req in self?.startAgentSession(req, onCreated: onCreated) }
+        sheet.loadModels = { [weak m] profile in await m?.discoverModels(profileID: profile.id) ?? [] }
         sheet.present(in: window)
     }
 
@@ -532,12 +533,15 @@ extension ProjectWindowController {
 
     func startAgentSession(_ req: NewSessionRequest, onCreated: ((UUID) -> Void)? = nil) {
         guard let m = ensureAgentManager() else { return }
+        // The sheet's model goes to Xal's command line, or to an ACP agent's session settings.
+        let isXal = settings.effectiveAgentProfiles.first { $0.id == req.profileID }?.runner == .xalHeadless
         Task { @MainActor in
             do {
                 let id = try await m.start(title: req.initialTitle, prompt: "", attachments: [],
                                            profileID: req.profileID, isolate: req.isolate, inPlaceRoot: req.root ?? current?.path,
                                            taskOrigin: req.taskOrigin, branchTitle: req.branchTitle,
-                                           provider: req.provider, model: req.model,
+                                           provider: req.provider, model: isXal ? req.model : nil,
+                                           acpModel: isXal ? nil : req.model,
                                            initialDraft: .init(text: req.prompt, attachments: req.attachments.map { ($0.label, $0.block) }))
                 onCreated?(id)
                 if let repo = repository { worktrees = (await loadWorktrees(repo)) ?? worktrees }

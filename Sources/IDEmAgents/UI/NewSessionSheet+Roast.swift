@@ -10,7 +10,7 @@ extension NewSessionSheet {
         startTwin.apply(isRoast: isRoast)
         cancelTwin.apply(isRoast: isRoast)
         startTwin.roast.leadingImage = IconCatalog.image(.portafilter, fallbackSymbol: "cup.and.saucer", for: root, pointSize: 14)
-        headingLabel.font = isRoast ? UI.Font.heading(17) : UI.Font.ui(15, .semibold)
+        headingLabel.font = isRoast ? UI.Font.heading(20) : UI.Font.ui(16, .semibold)
         root.needsLayout = true
     }
 

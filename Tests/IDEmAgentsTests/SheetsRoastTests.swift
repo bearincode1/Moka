@@ -35,7 +35,7 @@ final class SheetsRoastTests: XCTestCase {
                 let native = s.startTwinForTesting.native
                 XCTAssertTrue(native.isHidden); XCTAssertEqual(native.keyEquivalent, "")
                 XCTAssertEqual(s.headingFontForTesting.familyName, "Fraunces")
-                XCTAssertEqual(s.headingFontForTesting.pointSize, 17)
+                XCTAssertEqual(s.headingFontForTesting.pointSize, 20)
                 XCTAssertTrue(s.isStartEnabled)
             }
         }
@@ -51,7 +51,7 @@ final class SheetsRoastTests: XCTestCase {
             XCTAssertEqual(s.startTwinForTesting.roast.keyEquivalent, "")
             XCTAssertEqual(s.keyOwnersForTesting.returnKey, 1)
             XCTAssertEqual(s.keyOwnersForTesting.escape, 1)
-            XCTAssertEqual(s.headingFontForTesting, UI.Font.ui(15, .semibold))
+            XCTAssertEqual(s.headingFontForTesting, UI.Font.ui(16, .semibold))
         }
     }
 
@@ -68,7 +68,7 @@ final class SheetsRoastTests: XCTestCase {
             s.refreshRoast()
             XCTAssertTrue(s.visibleButtonsForTesting.allSatisfy { $0 is FlatButton })
             XCTAssertEqual(s.keyOwnersForTesting.returnKey, 1)
-            XCTAssertEqual(s.headingFontForTesting, UI.Font.ui(15, .semibold))
+            XCTAssertEqual(s.headingFontForTesting, UI.Font.ui(16, .semibold))
         }
     }
 
@@ -129,7 +129,7 @@ final class SheetsRoastTests: XCTestCase {
                 XCTAssertTrue(s.finishTwinForTesting.native.isHidden)
                 XCTAssertEqual(s.finishTwinForTesting.native.keyEquivalent, "")
                 XCTAssertEqual(s.headingFontForTesting.familyName, "Fraunces")
-                XCTAssertEqual(s.headingFontForTesting.pointSize, 17)
+                XCTAssertEqual(s.headingFontForTesting.pointSize, 20)
             }
         }
     }

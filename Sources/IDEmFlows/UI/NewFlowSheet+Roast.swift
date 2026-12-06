@@ -10,7 +10,7 @@ extension NewFlowSheet {
         let isRoast = IconCatalog.isRoast(for: root)
         startTwin.apply(isRoast: isRoast)
         cancelTwin.apply(isRoast: isRoast)
-        headingLabel.font = isRoast ? UI.Font.heading(17) : RV.sans(UI.Font.title, .semibold)
+        headingLabel.font = isRoast ? UI.Font.heading(20) : RV.sans(UI.Font.title, .semibold)
         root.needsLayout = true
     }
 

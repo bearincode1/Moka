@@ -9,7 +9,7 @@ extension FinishSessionSheet {
         let isRoast = IconCatalog.isRoast(for: root)
         finishTwin.apply(isRoast: isRoast)
         cancelTwin.apply(isRoast: isRoast)
-        headingLabel.font = isRoast ? UI.Font.heading(17) : UI.Font.ui(21, .semibold)
+        headingLabel.font = isRoast ? UI.Font.heading(20) : UI.Font.ui(21, .semibold)
         root.needsLayout = true
     }
 

@@ -33,7 +33,7 @@ final class NewFlowSheetRoastTests: XCTestCase {
                 XCTAssertEqual(s.escapeOwnersForTesting, 1)
                 XCTAssertEqual(s.startTwinForTesting.native.keyEquivalent, "")
                 XCTAssertEqual(s.headingFontForTesting.familyName, "Fraunces")
-                XCTAssertEqual(s.headingFontForTesting.pointSize, 17)
+                XCTAssertEqual(s.headingFontForTesting.pointSize, 20)
                 XCTAssertTrue(s.isStartEnabled)
                 s.taskText = ""
                 XCTAssertFalse(s.isStartEnabled)

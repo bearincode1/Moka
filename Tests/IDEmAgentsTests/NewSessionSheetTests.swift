@@ -18,7 +18,7 @@ final class NewSessionSheetTests: XCTestCase {
         XCTAssertEqual(sheet.request?.isolate, true)
         XCTAssertFalse(sheet.isolationWarningVisible)
         sheet.chooseCurrentWorktree(true)
-        XCTAssertEqual(sheet.request, NewSessionRequest(prompt: "Task description", attachments: [sel], profileID: "codex", isolate: false, mode: nil, initialTitle: "Refactor this"))
+        XCTAssertEqual(sheet.request, NewSessionRequest(prompt: "Task description", attachments: [sel], profileID: "codex", isolate: false, mode: nil, model: sheet.request?.model, initialTitle: "Refactor this"))
         XCTAssertTrue(sheet.isolationWarningVisible)
         XCTAssertTrue(sheet.isolationCaptionText.contains("current branch"))
         XCTAssertTrue(sheet.isolationWarningText.contains("edit your working copy"))
@@ -81,25 +81,43 @@ final class NewSessionSheetTests: XCTestCase {
         XCTAssertEqual(sheet.request?.profileID, "xal")
         XCTAssertTrue(sheet.isStartEnabled)
 
-        // Every agent is a tile with its provider icon, laid out inside the sheet without overlapping.
+        // The agents sit in one pop-up field, each with its badge; the field, the models and the name fit the sheet.
         let root = sheet.snapshotView
         for _ in 0..<3 { root.layoutSubtreeIfNeeded() }
-        let tiles = allViews(root).compactMap { $0 as? AgentTileView }
-        XCTAssertEqual(tiles.map(\.profile.id), ["claude", "codex", "xal"])
-        XCTAssertTrue(tiles.allSatisfy { allViews($0).contains { $0 is ProviderBadge } }, "each tile shows the agent's icon")
-        let picker = try XCTUnwrap(allViews(root).compactMap { $0 as? AgentPickerView }.first)
-        XCTAssertEqual(picker.frame.width, 520, "the picker spans the sheet")
-        let frames = tiles.map { $0.convert($0.bounds, to: root) }
-        for (i, f) in frames.enumerated() {
-            XCTAssertTrue(root.bounds.contains(f), "tile \(i) is inside the sheet: \(f)")
-            for g in frames.dropFirst(i + 1) { XCTAssertFalse(f.intersects(g), "tiles do not overlap") }
+        let popUp = sheet.agentPopUpForTesting
+        XCTAssertEqual(popUp.itemArray.map { $0.representedObject as? String }, ["claude", "codex", "xal"])
+        XCTAssertTrue(popUp.itemArray.allSatisfy { $0.image != nil }, "each agent shows its badge")
+        XCTAssertNotNil(popUp.itemArray[1].attributedTitle, "a missing agent is marked")
+        XCTAssertEqual(popUp.frame.height, FieldStyle.height)
+        XCTAssertEqual(sheet.nameBoxForTesting.frame.height, FieldStyle.height)
+        for v in [popUp, sheet.nameBoxForTesting] as [NSView] {
+            XCTAssertTrue(root.bounds.contains(v.convert(v.bounds, to: root)), "\(v) is inside the sheet")
         }
-        // The sheet grew to fit the picker: the buttons below it are still inside.
         let start = try XCTUnwrap(allViews(root).compactMap { $0 as? FlatButton }.first { $0.title == "Start" })
         XCTAssertTrue(root.bounds.contains(start.convert(start.bounds, to: root)), "the Start button is not clipped")
-        // Clicking a tile picks that agent.
-        tiles[0].mouseDown(with: NSEvent())
+        // Choosing an agent in the pop-up picks it.
+        popUp.selectItem(at: 0); _ = popUp.target?.perform(popUp.action, with: popUp)
         XCTAssertEqual(sheet.selectedAgentName, "Claude Code")
+    }
+
+    func testModelPopUpOffersTheAdvertisedModelsAndLoadsMissingOnes() async {
+        let sheet = NewSessionSheet(profiles: [claude, codex], defaultProfileID: "claude", initialAttachments: [])
+        sheet.isInstalled = { _ in true }
+        sheet.advertisedModels = { $0.id == "claude" ? [AgentConfigChoice(value: "opus", name: "Opus"), AgentConfigChoice(value: "sonnet", name: "Sonnet")] : [] }
+        var asked: [String] = []
+        sheet.loadModels = { p in asked.append(p.id); return [AgentConfigChoice(value: "gpt-5", name: "GPT-5")] }
+        sheet.selectProfile("claude")
+        XCTAssertEqual(sheet.modelTitles, ["Default", "Opus", "Sonnet"])
+        XCTAssertNil(sheet.request?.model, "Default leaves the choice to the agent")
+        sheet.selectModel(title: "Sonnet")
+        XCTAssertEqual(sheet.request?.model, "sonnet")
+        sheet.selectProfile("codex")
+        XCTAssertEqual(sheet.modelTitles, ["Default", "Loading models…"])
+        for _ in 0..<20 where sheet.modelTitles.count != 2 || sheet.modelTitles.last == "Loading models…" { await Task.yield() }
+        XCTAssertEqual(asked, ["codex"])
+        XCTAssertEqual(sheet.modelTitles, ["Default", "GPT-5"])
+        sheet.selectModel(title: "GPT-5")
+        XCTAssertEqual(sheet.request?.model, "gpt-5")
     }
 
     private func allViews(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(allViews) }

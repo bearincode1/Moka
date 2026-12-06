@@ -124,6 +124,38 @@ struct StatusDot: Equatable {
         }
     }
 
+    /// The faded-print disc and the agent's glyph, without a status dot.
+    static func drawRoastDisc(in disc: NSRect, provider: String, symbol: String, chrome: ChromeTheme) {
+        let enamel = chrome.enamel(IDEmAgents.stripe(forProvider: provider))
+        BadgeColours.disc(enamel).setFill()
+        NSBezierPath(ovalIn: disc).fill()
+        guard let glyph = ProviderArtwork.glyph(profileID: provider, symbol: symbol) else { return }
+        let side = disc.width * 0.54
+        var rect = NSRect(x: disc.midX - side / 2, y: disc.midY - side / 2, width: side, height: side)
+        let aspect = glyph.size.width / max(1, glyph.size.height)
+        if aspect > 1 { rect.size.height = side / aspect; rect.origin.y = disc.midY - rect.height / 2 }
+        else if aspect < 1 { rect.size.width = side * aspect; rect.origin.x = disc.midX - rect.width / 2 }
+        glyph.tinted(BadgeColours.symbol(enamel)).draw(in: rect)
+    }
+
+    /// The agent's badge as an image (for menus and pop-up fields). It draws for the appearance it is drawn under:
+    /// the faded-print disc under a Roast theme, today's tile otherwise; `muted` dims it (agent not installed).
+    static func image(provider: String, symbol: String, diameter: CGFloat = 22, muted: Bool = false) -> NSImage {
+        let img = NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let chrome = ThemeRegistry.shared.resolvedChrome(dark: dark)
+            if RoastStyle.for(ThemeRegistry.shared.resolvedTheme(dark: dark)) != nil {
+                if muted { NSGraphicsContext.current?.cgContext.setAlpha(0.45) }
+                drawRoastDisc(in: rect, provider: provider, symbol: symbol, chrome: chrome)
+            } else {
+                ProviderBadge.drawToday(in: rect, profileID: provider, symbol: symbol, muted: muted, theme: chrome)
+            }
+            return true
+        }
+        img.accessibilityDescription = providerName(provider)
+        return img
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let disc = discRect
         guard roastStyleInEffect != nil else {
@@ -132,17 +164,7 @@ struct StatusDot: Equatable {
             return
         }
         let chrome = ChromeTheme.current(for: self)
-        let enamel = chrome.enamel(stripe)
-        BadgeColours.disc(enamel).setFill()
-        NSBezierPath(ovalIn: disc).fill()
-        if let glyph {
-            let side = disc.width * 0.54
-            var rect = NSRect(x: disc.midX - side / 2, y: disc.midY - side / 2, width: side, height: side)
-            let aspect = glyph.size.width / max(1, glyph.size.height)
-            if aspect > 1 { rect.size.height = side / aspect; rect.origin.y = disc.midY - rect.height / 2 }
-            else if aspect < 1 { rect.size.width = side * aspect; rect.origin.x = disc.midX - rect.width / 2 }
-            glyph.tinted(BadgeColours.symbol(enamel)).draw(in: rect)
-        }
+        Self.drawRoastDisc(in: disc, provider: provider, symbol: symbol, chrome: chrome)
         guard let dot = StatusDot.dot(for: status) else { return }
         let dotRadius: CGFloat = 3.75, ring: CGFloat = 2.5
         let centre = NSPoint(x: disc.maxX - dotRadius - ring, y: disc.minY + dotRadius + ring)
