@@ -89,9 +89,91 @@ final class WorkflowLibraryTests: XCTestCase {
         lib.stopWatching()
     }
 
+    func testWatcherFollowsFoldersCreatedAfterItStarted() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("wf-lib-\(UUID().uuidString)")
+        let root = base.appendingPathComponent("project")
+        let user = base.appendingPathComponent("user")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+        let lib = WorkflowLibrary(projectRoot: root.path, userDirectory: user)
+        var changes = 0
+        var waiting: XCTestExpectation?
+        lib.startWatching {
+            changes += 1
+            waiting?.fulfill()
+        }
+        defer { lib.stopWatching() }
+        func expectChange(_ what: String, _ change: () throws -> Void) rethrows {
+            let e = expectation(description: what)
+            e.assertForOverFulfill = false
+            waiting = e
+            try change()
+            wait(for: [e], timeout: 3)
+            waiting = nil
+        }
+
+        // Neither .idem nor the user folder exists yet.
+        let project = root.appendingPathComponent(".idem/workflows")
+        try expectChange(".idem/workflows created") {
+            try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        }
+        try expectChange("roles folder created") {
+            try write(role: WorkflowRole(id: "auditor", name: "Auditor", description: "", access: .readOnly, instructions: "x"),
+                      to: project.appendingPathComponent("roles"))
+        }
+        // The role file may land in the same reload as its folder, or the next one.
+        for _ in 0..<20 where lib.role("auditor") == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        XCTAssertEqual(lib.role("auditor")?.name, "Auditor")
+        try expectChange("recipe added later") { try write(recipeNamed: "later", to: project) }
+        XCTAssertNotNil(lib.effective(named: "later"))
+        try expectChange("user folder created with a recipe") { try write(recipeNamed: "mine", to: user) }
+        for _ in 0..<20 where lib.effective(named: "mine") == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        XCTAssertEqual(lib.effective(named: "mine")?.scope, .user)
+        XCTAssertGreaterThan(changes, 0)
+    }
+
+    func testWatcherFollowsAReloadDoneByTheApp() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("wf-lib-\(UUID().uuidString)")
+        let root = base.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+        let lib = WorkflowLibrary(projectRoot: root.path, userDirectory: base.appendingPathComponent("user"))
+        var waiting: XCTestExpectation?
+        lib.startWatching { waiting?.fulfill() }
+        defer { lib.stopWatching() }
+
+        // The app creates the folder (a new recipe) and reloads at once: the watcher follows the new folder.
+        let url = try lib.newProjectRecipe(name: "fresh")
+        lib.reload()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4)) // let the creation's own reload pass
+        let e = expectation(description: "recipe added to the new folder")
+        e.assertForOverFulfill = false
+        waiting = e
+        try write(recipeNamed: "second", to: url.deletingLastPathComponent())
+        wait(for: [e], timeout: 3)
+        XCTAssertNotNil(lib.effective(named: "second"))
+    }
+
     func testNewProjectRecipeRefusesExisting() throws {
         let (lib, _, _) = try makeLibrary()
         _ = try lib.newProjectRecipe(name: "fresh")
         XCTAssertThrowsError(try lib.newProjectRecipe(name: "fresh"))
+    }
+
+    func testProjectRecipeNamesMustBeValidIDs() throws {
+        let (lib, project, _) = try makeLibrary()
+        let investigate = try XCTUnwrap(lib.effective(named: "investigate"))
+        for name in ["../escape", "Bad Name", "", "a/b", "trailing-"] {
+            XCTAssertThrowsError(try lib.newProjectRecipe(name: name), name) { error in
+                guard case WorkflowLibraryError.invalidName(name)? = error as? WorkflowLibraryError else {
+                    return XCTFail("\(name): \(error)")
+                }
+            }
+            XCTAssertThrowsError(try lib.duplicateToProject(investigate, as: name), name)
+        }
+        let names = try FileManager.default.contentsOfDirectory(atPath: project.path)
+        XCTAssertEqual(names, [], "nothing is written")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project.deletingLastPathComponent()
+            .appendingPathComponent("escape.workflow.json").path))
     }
 }

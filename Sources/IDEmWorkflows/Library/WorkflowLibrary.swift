@@ -57,7 +57,8 @@ public final class WorkflowLibrary {
     /// Every role read, by scope (shadowed ones included).
     private var rolesByScope: [WorkflowScope: [String: WorkflowRole]] = [:]
 
-    private var sources: [DispatchSourceFileSystemObject] = []
+    /// The watched folders by path, with the inode each source was opened on.
+    private var sources: [String: (source: DispatchSourceFileSystemObject, inode: UInt64)] = [:]
     private var debounce: DispatchWorkItem?
     private var onChange: (() -> Void)?
 
@@ -110,6 +111,8 @@ public final class WorkflowLibrary {
         }
         rolesByID = roles
         rolesByScope = byScope
+        // A folder may have appeared (or gone) since the watch was set up: watch what exists now.
+        if onChange != nil { armSources() }
     }
 
     private func loadRecipes(in dir: URL, scope: WorkflowScope) -> [RecipeEntry] {
@@ -257,7 +260,10 @@ public final class WorkflowLibrary {
         return url
     }
 
+    /// The new project recipe file for `name`; refused for a name that is no recipe name (it names the file) and for
+    /// a file that exists.
     private func newProjectURL(_ name: String) throws -> URL {
+        guard RecipeValidator.isValidID(name) else { throw WorkflowLibraryError.invalidName(name) }
         try FileManager.default.createDirectory(at: projectRecipesDirectory, withIntermediateDirectories: true)
         let url = projectRecipesDirectory.appendingPathComponent("\(name)\(Self.recipeSuffix)")
         if FileManager.default.fileExists(atPath: url.path) { throw WorkflowLibraryError.alreadyExists(url) }
@@ -275,16 +281,32 @@ public final class WorkflowLibrary {
     public func stopWatching() {
         debounce?.cancel()
         debounce = nil
-        sources.forEach { $0.cancel() }
-        sources = []
+        sources.values.forEach { $0.source.cancel() }
+        sources = [:]
         onChange = nil
     }
 
+    /// Watches the recipe and role folders. A folder that does not exist yet is watched through its nearest existing
+    /// ancestor (`.idem`, then the project root), so its creation reloads the library, and the reload watches it.
+    /// A folder already watched keeps its source (an event it has not delivered yet is not lost); a folder that was
+    /// replaced (another inode at its path) gets a new one.
     private func armSources() {
-        sources.forEach { $0.cancel() }
-        sources = [projectRecipesDirectory, projectRolesDirectory, userDirectory, userRolesDirectory].compactMap { dir in
-            let fd = open(dir.path, O_EVTONLY)
-            guard fd >= 0 else { return nil }
+        var watched: [String: UInt64] = [:]
+        for dir in [projectRecipesDirectory, projectRolesDirectory, userDirectory, userRolesDirectory] {
+            var candidate = dir.standardizedFileURL
+            while !FileManager.default.fileExists(atPath: candidate.path), candidate.pathComponents.count > 1 {
+                candidate.deleteLastPathComponent()
+            }
+            var info = stat()
+            if stat(candidate.path, &info) == 0 { watched[candidate.path] = UInt64(info.st_ino) }
+        }
+        for (path, entry) in sources where watched[path] != entry.inode {
+            entry.source.cancel()
+            sources[path] = nil
+        }
+        for (path, inode) in watched where sources[path] == nil {
+            let fd = open(path, O_EVTONLY)
+            guard fd >= 0 else { continue }
             let source = DispatchSource.makeFileSystemObjectSource(
                 fileDescriptor: fd, eventMask: [.write, .delete, .rename, .extend], queue: .main)
             source.setEventHandler { [weak self] in
@@ -292,7 +314,7 @@ public final class WorkflowLibrary {
             }
             source.setCancelHandler { close(fd) }
             source.resume()
-            return source
+            sources[path] = (source, inode)
         }
     }
 
@@ -301,8 +323,7 @@ public final class WorkflowLibrary {
         let item = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, let onChange = self.onChange else { return }
-                self.reload()
-                self.armSources()
+                self.reload() // and watches the folders as they are now
                 onChange()
             }
         }
