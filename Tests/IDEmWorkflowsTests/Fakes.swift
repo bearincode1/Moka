@@ -102,6 +102,9 @@ final class FakeSessionHost: WorkflowSessionHost {
     /// The sessions the runner asked to forget, in order.
     var forgotten: [[UUID]] = []
     func forget(_ ids: [UUID]) { forgotten.append(ids) }
+    /// What each session's agent reported spending, in USD.
+    var costs: [UUID: Double] = [:]
+    func cost(_ id: UUID) -> Double? { costs[id] }
 
     /// Ends the session's current turn with `reply`; a queued turn then starts in the same synchronous run.
     func complete(_ id: UUID, _ reply: String) {

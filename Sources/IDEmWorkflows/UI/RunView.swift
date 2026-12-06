@@ -116,9 +116,11 @@ import IDEmTasks
         }.count
         // The task the run started from, as Flows show it.
         let task = run.taskOrigin.map { "\($0.source == .jira ? "Jira" : "Task") \($0.key)" }
+        let cost = runner.cost(runID)
         detailLabel.stringValue = ["\(steps) \(steps == 1 ? "step" : "steps")", "base \(run.baseCommit.prefix(7))", run.branch,
-                                   task]
+                                   task, cost.map(Self.costText)]
             .compactMap { $0 }.joined(separator: " · ")
+        detailLabel.toolTip = cost.map(Self.costTip)
         let shown = Self.controls(for: run.status)
         for (control, button) in buttons { button.isHidden = !shown.contains(control) }
         refreshSpecStrip(run)
@@ -140,6 +142,18 @@ import IDEmTasks
         }
         outline.reveal(node: waiting.nodeID)
         outline.selectedNodeID = waiting.nodeID
+    }
+
+    /// `$0.42`, or `≥ $0.42` when some step sessions report no cost. Same format as the Agents tab's session rows.
+    static func costText(_ cost: WorkflowRunCost) -> String {
+        let usd = cost.usd > 0 && cost.usd < 0.01 ? String(format: "$%.3f", cost.usd) : String(format: "$%.2f", cost.usd)
+        return cost.complete ? usd : "≥ \(usd)"
+    }
+
+    static func costTip(_ cost: WorkflowRunCost) -> String {
+        "Spend reported by the agents of this run's step sessions"
+            + (cost.complete ? "." : "; some sessions report none, so the run cost at least this.")
+            + " Review steps are not included."
     }
 
     private static func statusWord(_ status: RunStatus) -> String {

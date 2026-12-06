@@ -516,6 +516,8 @@ public final class WorkflowRunner {
     /// False when the artifact was never approved.
     public func artifactChangedSinceApproval(_ id: UUID, artifact: String) -> Bool {
         guard let run = run(id), let approval = run.approvals.last(where: { $0.artifact == artifact }) else { return false }
+        // Finish or delete removed the worktree: there is nothing left to compare.
+        guard let worktree = run.worktree, FileManager.default.fileExists(atPath: worktree) else { return false }
         guard let data = Self.artifactURL(run, artifact).flatMap({ FileManager.default.contents(atPath: $0.path) })
         else { return true }
         return Self.sha256(data) != approval.sha256.lowercased()
@@ -550,6 +552,19 @@ public final class WorkflowRunner {
         let logical = Set(run.executions.values.compactMap(\.sessionID)).union(run.stepSessions.values)
         let all = logical.union(logical.flatMap { sessions.followUps(of: $0) })
         return all.subtracting([run.anchorSession].compactMap { $0 }).sorted { $0.uuidString < $1.uuidString }
+    }
+
+    /// What the run has cost so far: its step sessions, their Xal follow-ups and its anchor, each counted once. Review
+    /// nodes run in the review engine, which reports no cost, so they are not included. Nil when no session reports one.
+    public func cost(_ id: UUID) -> WorkflowRunCost? {
+        guard let run = run(id) else { return nil }
+        let ids = ownedSessions(run) + [run.anchorSession].compactMap { $0 }
+        let costs = ids.map { sessions.cost($0) }
+        let known = costs.compactMap { $0 }
+        guard !known.isEmpty else { return nil }
+        // The anchor holds the worktree and usually never runs a turn: its missing cost does not make the total partial.
+        let stepCosts = ownedSessions(run).map { sessions.cost($0) }
+        return WorkflowRunCost(usd: known.reduce(0, +), complete: !stepCosts.contains(nil))
     }
 
     /// Before the finish sheet opens: makes the run's worktree writable again, always asking the host, so committing,

@@ -430,6 +430,37 @@ final class RunViewTests: XCTestCase {
         XCTAssertEqual(host.forgotten.last, owned, "the host forgets the deleted run's sessions")
     }
 
+    func testRunCostAddsUpItsSessionsAndShowsInTheHeader() throws {
+        let (s1, s2, s3, followUp) = (UUID(), UUID(), UUID(), UUID())
+        var run = designRun()
+        run.executions["requirements"]?.sessionID = s1
+        run.executions["design-loop[1]/design-draft"]?.sessionID = s2
+        run.executions["design-loop[2]/design-draft"]?.sessionID = s2
+        run.stepSessions = ["design-review": s3]
+        try store.save(run)
+        let host = FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws"))
+        host.logicalIDs[followUp] = s1
+        let runner = makeRunner(store: store, host: host)
+
+        // No session reports a cost: nothing to show.
+        XCTAssertNil(runner.cost(run.id))
+        var view = RunView(runner: runner, runID: run.id, git: FakeGit())
+        XCTAssertFalse(view.headerDetail.contains("$"))
+
+        // s2 is counted once although two executions used it; the Xal follow-up and the anchor count too; s3 reports none.
+        host.costs = [s1: 0.10, s2: 0.25, followUp: 0.05, anchor: 0.02]
+        let cost = try XCTUnwrap(runner.cost(run.id))
+        XCTAssertEqual(cost.usd, 0.42, accuracy: 0.0001)
+        XCTAssertFalse(cost.complete, "s3 reported no cost")
+        view = RunView(runner: runner, runID: run.id, git: FakeGit())
+        XCTAssertTrue(view.headerDetail.hasSuffix(" · ≥ $0.42"), view.headerDetail)
+
+        host.costs[s3] = 0.08
+        XCTAssertEqual(runner.cost(run.id)?.complete, true)
+        view = RunView(runner: runner, runID: run.id, git: FakeGit())
+        XCTAssertTrue(view.headerDetail.hasSuffix(" · $0.50"), view.headerDetail)
+    }
+
     func testDeleteRunsOnceWhileItIsUnderWay() async throws {
         let run = designRun()
         for r in [run] { try store.save(r) }

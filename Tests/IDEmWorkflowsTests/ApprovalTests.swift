@@ -191,6 +191,9 @@ final class ApprovalTests: XCTestCase {
         try FileManager.default.removeItem(atPath: path)
         XCTAssertTrue(runner.artifactChangedSinceApproval(id, artifact: "requirements"), "a missing file has changed")
         XCTAssertFalse(runner.artifactChangedSinceApproval(id, artifact: "nope"))
+        // Finish removed the worktree: nothing left to compare, so nothing is shown as changed.
+        try FileManager.default.removeItem(atPath: try XCTUnwrap(runner.run(id)?.worktree))
+        XCTAssertFalse(runner.artifactChangedSinceApproval(id, artifact: "requirements"), "the worktree is gone")
     }
 
     func testGateSurvivesRelaunch() async throws {

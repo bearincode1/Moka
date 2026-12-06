@@ -46,6 +46,8 @@ public protocol WorkflowSessionHost: AnyObject {
     func followUps(of id: UUID) -> [UUID]
     /// The run that owned these sessions was deleted: the host drops what it keeps about them (aliases, models).
     func forget(_ ids: [UUID])
+    /// What this very session's agent reported spending so far, in USD (not its follow-ups'); nil when it reports none.
+    func cost(_ id: UUID) -> Double?
 }
 
 extension WorkflowSessionHost {
@@ -54,6 +56,14 @@ extension WorkflowSessionHost {
     public func logicalSession(_ id: UUID) -> UUID { id }
     public func followUps(of id: UUID) -> [UUID] { [] }
     public func forget(_ ids: [UUID]) {}
+    public func cost(_ id: UUID) -> Double? { nil }
+}
+
+/// A run's spend, as its sessions' agents report it.
+public struct WorkflowRunCost: Equatable, Sendable {
+    public var usd: Double
+    /// False when some of the run's sessions report no cost: `usd` is then a lower bound.
+    public var complete: Bool
 }
 
 public struct WorkflowChangedFile: Equatable, Sendable {

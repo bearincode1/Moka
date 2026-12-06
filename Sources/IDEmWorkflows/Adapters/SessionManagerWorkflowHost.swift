@@ -131,6 +131,10 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
         return manager.lastError(resolve(id))
     }
 
+    public func cost(_ id: UUID) -> Double? {
+        manager.sessions.first { $0.id == id }?.costUSD
+    }
+
     public func wasInterrupted(_ id: UUID) -> Bool {
         let current = resolve(id)
         return manager.sessions.first { $0.id == current }?.interrupted ?? false
