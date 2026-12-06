@@ -159,6 +159,21 @@ final class AgentsPanelRoastTests: XCTestCase {
         }
     }
 
+    func testRoastPanelLaysOutAtNarrowSidebarWidth() throws {
+        try RoastTestTheme.with(dark: true, roast: true) {
+            let panel = makePanel(seed())
+            let win = try XCTUnwrap(panel.window)
+            win.setContentSize(NSSize(width: 220, height: 900))
+            panel.frame = NSRect(x: 0, y: 0, width: 220, height: 900)
+            settle(panel)
+            XCTAssertEqual(panel.frame.width, 220, "the tabs must not force the panel wider")
+            XCTAssertLessThanOrEqual(panel.listPane.frame.width, 220.5)
+            let tabs = panel.quietTabsForTesting
+            XCTAssertLessThanOrEqual(tabs.frame.width, 220)
+            XCTAssertGreaterThan(tabs.frame.width, 100)
+        }
+    }
+
     func testNonRoastKeepsTodaysTabBarAndHeader() throws {
         try RoastTestTheme.with(dark: true, roast: false) {
             let panel = makePanel(seed())

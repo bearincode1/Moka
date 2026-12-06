@@ -66,4 +66,21 @@ import AppKit
         let kids2 = c.accessibilityChildren() as? [NSAccessibilityElement] ?? []
         XCTAssertEqual(kids2.map { ($0.accessibilityValue() as? NSNumber)?.intValue ?? -1 }, [0, 0, 1, 0])
     }
+
+    func testAccessibilityPressOnChildSelectsAndNotifies() throws {
+        let c = QuietSegmentedControl(titles: ["Active", "Running", "Done", "All"])
+        var seen: [Int] = []
+        c.onSelect = { seen.append($0) }
+        let kids = try XCTUnwrap(c.accessibilityChildren() as? [NSAccessibilityElement])
+        XCTAssertTrue(kids[2].accessibilityPerformPress())
+        XCTAssertEqual(c.selectedSegment, 2)
+        XCTAssertEqual(seen, [2])
+    }
+
+    func testFocusRingMaskCoversTheTrackAndWidthIsCompressible() {
+        let c = QuietSegmentedControl(titles: ["Active", "Running", "Done", "All"])
+        c.frame = NSRect(x: 0, y: 0, width: 200, height: 30)
+        XCTAssertEqual(c.focusRingMaskBounds, c.bounds)
+        XCTAssertLessThan(c.contentCompressionResistancePriority(for: .horizontal).rawValue, 500)
+    }
 }

@@ -26,6 +26,8 @@ import AppKit
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         focusRingType = .exterior
+        // The intrinsic width is a preference, not a floor: narrow sidebars squeeze the segments (titles truncate).
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         setAccessibilityElement(true)
         observer = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.needsDisplay = true }
@@ -114,8 +116,11 @@ import AppKit
             }
             let color = selected ? c.text : (hoverSegment == i ? c.text : c.secondaryText)
             let attrs: [NSAttributedString.Key: Any] = [.font: segmentFont, .foregroundColor: color]
-            let s = (titles[i] as NSString).size(withAttributes: attrs)
-            (titles[i] as NSString).draw(at: NSPoint(x: r.midX - s.width / 2, y: r.midY - s.height / 2), withAttributes: attrs)
+            let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail; para.alignment = .center
+            var drawAttrs = attrs; drawAttrs[.paragraphStyle] = para
+            let h = (titles[i] as NSString).size(withAttributes: attrs).height
+            let textRect = NSRect(x: r.minX + 2, y: r.midY - h / 2, width: max(0, r.width - 4), height: h)
+            (titles[i] as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: drawAttrs)
         }
     }
 
@@ -124,7 +129,7 @@ import AppKit
     public override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
     public override func accessibilityChildren() -> [Any]? {
         titles.indices.map { i in
-            let e = NSAccessibilityElement()
+            let e = SegmentElement(control: self, index: i)
             e.setAccessibilityRole(.radioButton)
             e.setAccessibilityLabel(titles[i])
             e.setAccessibilityValue(i == selectedSegment ? 1 : 0)
@@ -134,5 +139,31 @@ import AppKit
             return e
         }
     }
-    public override func accessibilityPerformPress() -> Bool { true }
+    public override func accessibilityPerformPress() -> Bool {
+        // Pressing the group itself confirms the current selection (notifying), as a segmented control does.
+        select(selectedSegment)
+        return true
+    }
+
+    // MARK: Focus ring
+
+    public override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: Self.trackRadius, yRadius: Self.trackRadius).fill()
+    }
+    public override var focusRingMaskBounds: NSRect { bounds }
+}
+
+/// One radio button of the control, pressable through VoiceOver.
+@MainActor final class SegmentElement: NSAccessibilityElement {
+    private weak var control: QuietSegmentedControl?
+    private let index: Int
+    init(control: QuietSegmentedControl, index: Int) {
+        self.control = control; self.index = index
+        super.init()
+    }
+    override func accessibilityPerformPress() -> Bool {
+        guard let control else { return false }
+        control.select(index)
+        return true
+    }
 }
