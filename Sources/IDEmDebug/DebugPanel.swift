@@ -396,17 +396,13 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         let row = outline.clickedRow
         guard row >= 0, let node = outline.item(atRow: row) as? VarNode, !node.placeholder,
               outline.clickedColumn == 1, !node.v.hasChildren else { return }
-        let alert = NSAlert()
-        alert.messageText = "Set value of \(node.v.fullName)"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        field.stringValue = node.v.value ?? ""
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Set"); alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let r = FormPanel(title: "Set value of \(node.v.fullName)", fields: [.text("Value", initial: node.v.value ?? "")],
+                                confirm: "Set").runModal() else { return }
+        let value = r[0]
         let frame = currentFrame()
         Task { @MainActor in
             do {
-                try await session.setValue(node.v, to: field.stringValue, frame: frame)
+                try await session.setValue(node.v, to: value, frame: frame)
                 reloadVariables()
             } catch { appendConsole("[debugger] \(error.localizedDescription)\n") }
         }

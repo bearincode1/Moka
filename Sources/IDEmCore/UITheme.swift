@@ -625,18 +625,29 @@ open class FlatToggleButton: NSButton {
     }
     open override func mouseEntered(with event: NSEvent) { hovering = true }
     open override func mouseExited(with event: NSEvent) { hovering = false }
+    /// The three points of the tick: left arm, the low corner, the high end. Buttons are flipped (y grows downwards), so
+    /// "low" is a larger y there; drawing it with unflipped maths turned the tick upside down.
+    /// A checkbox stays a rounded square: a theme's larger small radius would round it into a circle (a radio's shape).
+    static var checkboxRadius: CGFloat { min(UI.Radius.small, 4) }
+    static func tickPoints(in box: NSRect, flipped: Bool) -> [NSPoint] {
+        let down: CGFloat = flipped ? 1 : -1
+        return [NSPoint(x: box.minX + 3.5, y: box.midY),
+                NSPoint(x: box.minX + 6, y: box.midY + 2.5 * down),
+                NSPoint(x: box.maxX - 3.5, y: box.midY - 3 * down)]
+    }
     open override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         let on = state == .on
         let box = NSRect(x: UI.Space.xs, y: (bounds.height - UI.Icon.small) / 2, width: UI.Icon.small, height: UI.Icon.small)
-        let path = isRadio ? NSBezierPath(ovalIn: box.insetBy(dx: 0.5, dy: 0.5)) : NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.small, yRadius: UI.Radius.small)
+        let path = isRadio ? NSBezierPath(ovalIn: box.insetBy(dx: 0.5, dy: 0.5)) : NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: Self.checkboxRadius, yRadius: Self.checkboxRadius)
         if on && isRadio {
             t.accent.setFill(); path.fill()
             NSColor.white.setFill(); NSBezierPath(ovalIn: box.insetBy(dx: 4.5, dy: 4.5)).fill()
         } else if on { t.accent.setFill(); path.fill() } else { (hovering ? t.hover : NSColor.clear).setFill(); path.fill(); t.secondaryText.setStroke(); path.lineWidth = 1; path.stroke() }
         if on && !isRadio {
             let c = NSBezierPath()
-            c.move(to: NSPoint(x: box.minX + 3.5, y: box.midY)); c.line(to: NSPoint(x: box.minX + 6, y: box.midY - 2.5)); c.line(to: NSPoint(x: box.maxX - 3.5, y: box.midY + 3))
+            let p = Self.tickPoints(in: box, flipped: isFlipped)
+            c.move(to: p[0]); c.line(to: p[1]); c.line(to: p[2])
             NSColor.white.setStroke(); c.lineWidth = 1.6; c.lineCapStyle = .round; c.lineJoinStyle = .round; c.stroke()
         }
         let h = (font ?? UI.Font.body()).boundingRectForFont.height

@@ -473,22 +473,11 @@ import IDEmTasks
     }
 
     private func askCoderAlert(_ done: @escaping (String?) -> Void) {
-        let alert = NSAlert()
-        alert.messageText = "Ask the coder"
-        alert.informativeText = "The coder gets your message in its session; the review runs again when it finishes."
-        let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 90))
-        field.font = RV.sans(UI.Font.base)
-        field.isRichText = false
-        let scroll = NSScrollView(frame: field.frame)
-        scroll.documentView = field
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        alert.accessoryView = scroll
-        alert.addButton(withTitle: "Send")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        let go: (NSApplication.ModalResponse) -> Void = { r in done(r == .alertFirstButtonReturn ? field.string : nil) }
-        if let window { alert.beginSheetModal(for: window, completionHandler: go) } else { go(alert.runModal()) }
+        let form = FormPanel(title: "Ask the coder",
+                             message: "The coder gets your message in its session; the review runs again when it finishes.",
+                             fields: [.longText(height: 110)], confirm: "Send", width: 480)
+        let go: (FormResult?) -> Void = { r in done(r?[0]) }
+        if let window { form.begin(for: window, completion: go) } else { go(form.runModal()) }
     }
 
     /// The model the stage's session reports, once it has one.

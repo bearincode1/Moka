@@ -1492,16 +1492,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 extension ProjectWindowController: @MainActor ProjectActions {
     @objc func newFile(_ sender: Any?) {
         let base = current.activeDocument.map { ($0.path as NSString).deletingLastPathComponent } ?? current.path
-        let a = NSAlert()
-        a.messageText = "New File"
-        a.informativeText = "In \(relativePath(base).isEmpty ? "." : relativePath(base))"
-        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        tf.placeholderString = "name.php (sub/folders allowed)"
-        a.accessoryView = tf
-        a.addButton(withTitle: "Create"); a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = tf
-        guard a.runModal() == .alertFirstButtonReturn, !tf.stringValue.isEmpty else { return }
-        let path = (base as NSString).appendingPathComponent(tf.stringValue)
+        let form = FormPanel(title: "New File", message: "In \(relativePath(base).isEmpty ? "." : relativePath(base))",
+                             fields: [.text("Name", placeholder: "name.php (sub/folders allowed)")], confirm: "Create")
+        guard let r = form.runModal(), !r[0].isEmpty else { return }
+        let path = (base as NSString).appendingPathComponent(r[0])
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: path) {
             FileManager.default.createFile(atPath: path, contents: Data(FileTemplates.content(for: path, root: current.path).utf8))

@@ -344,16 +344,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     private func directory(of node: FileNode) -> String { node.isDirectory ? node.path : (node.path as NSString).deletingLastPathComponent }
 
     private func prompt(_ title: String, initial: String = "") -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        tf.stringValue = initial
-        alert.accessoryView = tf
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = tf
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let v = tf.stringValue.trimmingCharacters(in: .whitespaces)
+        guard let r = FormPanel(title: title, fields: [.text(initial: initial)]).runModal() else { return nil }
+        let v = r[0].trimmingCharacters(in: .whitespaces)
         return v.isEmpty ? nil : v
     }
 

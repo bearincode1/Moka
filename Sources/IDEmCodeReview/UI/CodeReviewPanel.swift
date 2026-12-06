@@ -939,29 +939,6 @@ import IDEmReview
 
     private var reviewProfile: AgentProfile? { settings.reviewAgentProfile }
 
-    /// Width of the alert's content column; the accessory must not be wider or it runs past the alert's edge.
-    static let alertAccessoryWidth: CGFloat = 220
-
-    /// The Run-review alert's accessory: a "Model" label above a combo box spanning the alert's content column.
-    static func modelAccessory(choices: [String], selected: String) -> (NSView, NSComboBox) {
-        let combo = NSComboBox()
-        combo.completes = true
-        combo.font = RV.sans(UI.Font.body)
-        combo.placeholderString = agentDefaultModel
-        combo.addItems(withObjectValues: choices)
-        combo.stringValue = selected
-        combo.translatesAutoresizingMaskIntoConstraints = false
-        let row = NSStackView(views: [lineLabel("Model", font: RV.sans(UI.Font.base), color: RV.text), combo])
-        row.orientation = .vertical
-        row.alignment = .leading
-        row.spacing = 4
-        combo.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.widthAnchor.constraint(equalToConstant: alertAccessoryWidth).isActive = true
-        row.frame = NSRect(origin: .zero, size: NSSize(width: alertAccessoryWidth, height: row.fittingSize.height))
-        row.translatesAutoresizingMaskIntoConstraints = true
-        return (row, combo)
-    }
 
     /// Asks which model the review should run with, then starts it. The configured default is preselected.
     private func askRunReview() {
@@ -970,36 +947,27 @@ import IDEmReview
             showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
             return
         }
-        let (row, combo) = Self.modelAccessory(choices: Self.modelChoices(profileID: profile.id),
-                                               selected: settings.reviewModel ?? "")
-
-        let alert = NSAlert()
-        alert.messageText = "Run an AI review of #\(sel.number)?"
-        alert.informativeText = "\(profile.name) reviews \(sel.sourceBranch) → \(sel.targetBranch) read-only, in a temporary "
-            + "worktree of its head revision. Nothing is posted unless you post it."
-        alert.accessoryView = row
-        alert.addButton(withTitle: "Run Review")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = combo
-
-        // The agent's models are only known once one of its sessions has connected: ask it while the alert is up.
+        let form = FormPanel(title: "Run an AI review of #\(sel.number)?",
+                             message: "\(profile.name) reviews \(sel.sourceBranch) → \(sel.targetBranch) read-only, in a temporary "
+                                + "worktree of its head revision. Nothing is posted unless you post it.",
+                             fields: [.suggest("Model", initial: settings.reviewModel ?? "", placeholder: Self.agentDefaultModel,
+                                               suggestions: Self.modelChoices(profileID: profile.id))],
+                             confirm: "Run Review")
+        // The agent's models are only known once one of its sessions has connected: ask it while the panel is up.
         var discovery: Task<Void, Never>?
-        if AgentModelCatalog.advertised(profileID: profile.id).isEmpty {
+        if AgentModelCatalog.advertised(profileID: profile.id).isEmpty, let box = form.fieldViews.first as? FieldSuggestBox {
             let root = worktree
-            discovery = Task { @MainActor [weak combo] in
+            discovery = Task { @MainActor [weak box] in
                 let choices = await AgentModelCatalog.discover(profile: profile, cwd: root)
-                guard !Task.isCancelled, let combo else { return }
-                let text = combo.stringValue
-                combo.addItems(withObjectValues: choices.map(\.value))
-                combo.stringValue = text
+                guard !Task.isCancelled, let box, !choices.isEmpty else { return }
+                box.suggestions = [Self.agentDefaultModel] + choices.map(\.value)
             }
         }
-        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+        form.begin(for: window) { [weak self] r in
             discovery?.cancel()
-            guard response == .alertFirstButtonReturn else { return }
-            self?.runReview(model: Self.resolvedModel(combo.stringValue))
+            guard let r else { return }
+            self?.runReview(model: Self.resolvedModel(r[0]))
         }
-        if let w = window { alert.beginSheetModal(for: w, completionHandler: finish) } else { finish(alert.runModal()) }
     }
 
     /// Runs the review with `model`; nil leaves the choice to the agent. Ignored when the agent does not advertise it.
@@ -1086,24 +1054,9 @@ import IDEmReview
     }
 
     public func editFinding(_ finding: ReviewFinding) {
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 140))
-        let text = NSTextView(frame: scroll.bounds)
-        text.isRichText = false
-        text.font = UI.Font.ui(12)
-        text.string = finding.comment
-        text.isVerticallyResizable = true
-        text.autoresizingMask = [.width]
-        scroll.documentView = text
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        let alert = NSAlert()
-        alert.messageText = "Edit the comment for \(finding.locationLabel)"
-        alert.accessoryView = scroll
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = text
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let edited = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let r = FormPanel(title: "Edit the comment for \(finding.locationLabel)",
+                                fields: [.longText(initial: finding.comment, height: 150)], confirm: "Save", width: 520).runModal() else { return }
+        let edited = r.trimmed(0)
         guard !edited.isEmpty else { return }
         setFindingStatus(finding.id, .edited, comment: edited)
     }
@@ -1165,23 +1118,9 @@ import IDEmReview
 
     @objc private func addComment() {
         guard let be = backend, let s = selected else { return }
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 130))
-        let tv = NSTextView(frame: scroll.bounds)
-        tv.isRichText = false
-        tv.font = UI.Font.ui(12)
-        tv.isVerticallyResizable = true
-        tv.autoresizingMask = [.width]
-        scroll.documentView = tv
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        let alert = NSAlert()
-        alert.messageText = "Comment on #\(s.number)"
-        alert.accessoryView = scroll
-        alert.addButton(withTitle: "Comment")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = tv
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let text = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let r = FormPanel(title: "Comment on #\(s.number)", fields: [.longText(height: 140)], confirm: "Comment", width: 500).runModal()
+        else { return }
+        let text = r.trimmed(0)
         guard !text.isEmpty else { return }
         perform { try await be.comment(number: s.number, body: text) } then: { [weak self] in self?.loadDetails() }
     }
@@ -1193,17 +1132,11 @@ import IDEmReview
 
     @objc private func merge() {
         guard let be = backend, let s = selected else { return }
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 200, height: 26))
-        popup.addItems(withTitles: MergeMethod.allCases.map { $0.rawValue.capitalized })
-        let alert = NSAlert()
-        alert.messageText = "Merge #\(s.number)?"
-        alert.informativeText = "\(s.title)\n\(s.sourceBranch) → \(s.targetBranch)\n\nThis changes the remote repository."
-        alert.accessoryView = popup
-        alert.addButton(withTitle: "Merge")
-        alert.addButton(withTitle: "Cancel")
-        alert.alertStyle = .warning
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let method = MergeMethod.allCases[max(0, popup.indexOfSelectedItem)]
+        let form = FormPanel(title: "Merge #\(s.number)?",
+                             message: "\(s.title)\n\(s.sourceBranch) → \(s.targetBranch)\n\nThis changes the remote repository.",
+                             fields: [.choice("Merge method", items: MergeMethod.allCases.map { $0.rawValue.capitalized })], confirm: "Merge")
+        guard let r = form.runModal() else { return }
+        let method = MergeMethod.allCases[max(0, r.index(0))]
         perform { try await be.merge(number: s.number, method: method) } then: { [weak self] in self?.refresh() }
     }
 

@@ -456,15 +456,8 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     }
     @objc private func renameConsoleAction(_ s: Any?) {
         guard let n = node(s), case .consoleFile(let f) = n.kind, let store = consoleFiles else { return }
-        let a = NSAlert()
-        a.messageText = "Rename console"
-        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        tf.stringValue = f.name
-        a.accessoryView = tf
-        a.addButton(withTitle: "Rename"); a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = tf
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        if let renamed = store.rename(f, to: tf.stringValue) {
+        guard let r = FormPanel(title: "Rename console", fields: [.text("Name", initial: f.name)], confirm: "Rename").runModal() else { return }
+        if let renamed = store.rename(f, to: r[0]) {
             delegate?.tree(self, didRename: f, to: renamed)
             reloadConsoles(for: f.connectionID)
         } else { NSSound.beep() }

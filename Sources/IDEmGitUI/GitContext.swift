@@ -51,18 +51,8 @@ import IDEmGit
 
     /// Full error text (git's stderr) in a scrollable alert.
     func showDetails(title: String, text: String) {
-        let a = NSAlert()
-        a.messageText = "\(title) failed"
-        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 220))
-        tv.isEditable = false
-        tv.string = text
-        tv.font = .monospacedSystemFont(ofSize: UI.Font.caption, weight: .regular) // font-sweep: allow git output body
-        tv.autoresizingMask = [.width]
-        let sc = GitKit.scroll(tv)
-        sc.frame = NSRect(x: 0, y: 0, width: 520, height: 220)
-        sc.hasVerticalScroller = true
-        a.accessoryView = sc
-        a.runModal()
+        _ = FormPanel(title: "\(title) failed", fields: [.longText(initial: text, editable: false, mono: true, height: 240)],
+                      confirm: "OK", cancel: nil, width: 600).runModal()
     }
 
     func confirm(_ message: String, info: String = "", ok: String, destructive: Bool = true) -> Bool {
@@ -76,17 +66,8 @@ import IDEmGit
     }
 
     func prompt(_ title: String, message: String = "", value: String = "", ok: String = "OK", allowEmpty: Bool = false) -> String? {
-        let a = NSAlert()
-        a.messageText = title
-        a.informativeText = message
-        a.addButton(withTitle: ok)
-        a.addButton(withTitle: "Cancel")
-        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-        f.stringValue = value
-        a.accessoryView = f
-        a.window.initialFirstResponder = f
-        guard a.runModal() == .alertFirstButtonReturn else { return nil }
-        let s = f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let r = FormPanel(title: title, message: message, fields: [.text(initial: value)], confirm: ok).runModal() else { return nil }
+        let s = r.trimmed(0)
         return (s.isEmpty && !allowEmpty) ? nil : s
     }
 

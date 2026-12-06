@@ -551,28 +551,16 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     @objc private func previewAction() {
         guard let m = model, m.hasChanges else { return }
-        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 620, height: 260))
-        text.isEditable = false
-        text.font = font
-        text.string = m.previewScript()
-        text.autoresizingMask = [.width]
-        let sv = NSScrollView(frame: text.frame)
-        sv.documentView = text
-        sv.hasVerticalScroller = true
-        sv.hasHorizontalScroller = true
-        let alert = NSAlert()
-        alert.messageText = "SQL to be executed"
-        alert.informativeText = "Runs in a single transaction on the console's connection."
-        alert.accessoryView = sv
-        alert.addButton(withTitle: "Close")
-        alert.addButton(withTitle: "Copy")
-        let done: (NSApplication.ModalResponse) -> Void = { r in
-            if r == .alertSecondButtonReturn {
+        let form = FormPanel(title: "SQL to be executed", message: "Runs in a single transaction on the console's connection.",
+                             fields: [.longText(initial: m.previewScript(), editable: false, mono: true, height: 260)],
+                             confirm: "Close", cancel: nil, alternate: "Copy", width: 680)
+        let done: (FormResult?) -> Void = { r in
+            if r?.alternate == true {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(m.previewScript(), forType: .string)
             }
         }
-        if let w = window { alert.beginSheetModal(for: w, completionHandler: done) } else { done(alert.runModal()) }
+        if let w = window { form.begin(for: w, completion: done) } else { done(form.runModal()) }
     }
 
     // MARK: Copy / menu

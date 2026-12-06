@@ -102,6 +102,9 @@ open class FieldPopUpButton: NSPopUpButton {
 public final class FieldTextBox: NSView {
     public let field = NSTextField()
     private var observers: [NSObjectProtocol] = []
+    private var trailing: NSLayoutConstraint!
+    /// Room on the right of the text (for a button drawn over the box).
+    public var trailingPadding: CGFloat = FieldStyle.paddingH { didSet { trailing.constant = -trailingPadding } }
 
     public init(placeholder: String) {
         super.init(frame: .zero)
@@ -120,9 +123,10 @@ public final class FieldTextBox: NSView {
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: FieldStyle.height),
             field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: FieldStyle.paddingH),
-            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -FieldStyle.paddingH),
             field.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        trailing = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -FieldStyle.paddingH)
+        trailing.isActive = true
         let nc = NotificationCenter.default
         for name in [NSControl.textDidBeginEditingNotification, NSControl.textDidEndEditingNotification] {
             observers.append(nc.addObserver(forName: name, object: field, queue: .main) { [weak self] _ in

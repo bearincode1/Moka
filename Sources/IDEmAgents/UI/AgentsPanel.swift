@@ -797,16 +797,9 @@ import IDEmGit
 
     @objc private func menuRename(_ s: Any?) {
         guard let r = rec(s) else { return }
-        let alert = NSAlert()
-        alert.messageText = "Rename session"
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        field.stringValue = r.title
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        present(alert) { [weak self] resp in
-            if resp == .alertFirstButtonReturn { self?.manager.rename(r.id, to: field.stringValue) }
+        let form = FormPanel(title: "Rename session", fields: [.text("Name", initial: r.title)], confirm: "Rename")
+        form.begin(for: window) { [weak self] result in
+            if let result { self?.manager.rename(r.id, to: result[0]) }
         }
     }
 
