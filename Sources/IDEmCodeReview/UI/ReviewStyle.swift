@@ -74,10 +74,10 @@ public enum RV {
 
     public static func mono(_ size: CGFloat = UI.Font.body, bold: Bool = false) -> NSFont {
         NSFont(name: bold ? "JetBrainsMono-Bold" : "JetBrainsMono-Regular", size: size)
-            ?? .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
+            ?? .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular) // font-sweep: allow diff/code body font
     }
     public static func sans(_ size: CGFloat = UI.Font.base, _ weight: NSFont.Weight = .regular) -> NSFont {
-        .systemFont(ofSize: size, weight: weight)
+        UI.Font.ui(size, weight)
     }
 
     public static func attributed(_ s: String, _ font: NSFont, _ color: NSColor) -> NSAttributedString {

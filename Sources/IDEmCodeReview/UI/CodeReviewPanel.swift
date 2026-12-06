@@ -611,16 +611,16 @@ import IDEmReview
     static func scoreCell(scorecard: ReviewScorecard?, running: Bool = false) -> NSAttributedString {
         if running {
             return NSAttributedString(string: "  …  ", attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor])
+                .font: UI.Font.ui(12, .semibold), .foregroundColor: NSColor.secondaryLabelColor])
         }
         guard let scorecard else { return NSAttributedString(string: "") }
         guard let score = scorecard.score else {
             return NSAttributedString(string: "–", attributes: [
-                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: RV.score(nil)])
+                .font: UI.Font.ui(12), .foregroundColor: RV.score(nil)])
         }
         let color = RV.score(score)
         let out = NSMutableAttributedString(string: "  \(score)  ", attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+            .font: UI.Font.ui(12, .bold),
             .foregroundColor: color,
             .backgroundColor: color.withAlphaComponent(0.16)])
         return out
@@ -1074,7 +1074,7 @@ import IDEmReview
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 140))
         let text = NSTextView(frame: scroll.bounds)
         text.isRichText = false
-        text.font = .systemFont(ofSize: 12)
+        text.font = UI.Font.ui(12)
         text.string = finding.comment
         text.isVerticallyResizable = true
         text.autoresizingMask = [.width]
@@ -1153,7 +1153,7 @@ import IDEmReview
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 130))
         let tv = NSTextView(frame: scroll.bounds)
         tv.isRichText = false
-        tv.font = .systemFont(ofSize: 12)
+        tv.font = UI.Font.ui(12)
         tv.isVerticallyResizable = true
         tv.autoresizingMask = [.width]
         scroll.documentView = tv
