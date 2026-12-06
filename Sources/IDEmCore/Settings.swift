@@ -260,9 +260,9 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     /// Default agent profile/model per flow stage, keyed by "plan" | "code" | "review".
     public var flowDefaults: [String: FlowStageChoice] = [:]
     /// Maximum code/review rounds in a flow.
-    /// Agent profile/model per workflow role id.
-    public var workflowRoleAgents: [String: FlowStageChoice] = [:]
     public var flowMaxRounds: Int = 3
+    /// Agent profile/model per workflow role id (Settings › Workflows); a step's own profile or model overrides it.
+    public var workflowRoleAgents: [String: FlowStageChoice] = [:]
 
     public init() {}
 

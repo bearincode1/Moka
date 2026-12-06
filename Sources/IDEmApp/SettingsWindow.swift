@@ -607,10 +607,7 @@ private struct WorkflowRoleRows: View {
         let isDefault = roles.profileID(role).isEmpty
         let offered = roles.models(for: role)
         return HStack(spacing: 2) {
-            TextField("Model", text: Binding(get: { roles.model(role) }, set: { roles.setModel($0, for: role) }),
-                      prompt: Text("Agent default"))
-                .labelsHidden()
-                .autocorrectionDisabled()
+            WorkflowModelField(saved: roles.model(role)) { roles.setModel($0, for: role) }
             Menu {
                 Button("Agent default") { roles.setModel("", for: role) }
                 ForEach(offered, id: \.self) { m in Button(m) { roles.setModel(m, for: role) } }
@@ -624,6 +621,26 @@ private struct WorkflowRoleRows: View {
         }
         .frame(width: 200)
         .disabled(isDefault)
+    }
+}
+
+/// A role's model, edited as a draft: saved (and trimmed) once, on Return or when the field loses focus, not on every
+/// keystroke. Follows the saved model while not being edited (the menu, another profile).
+private struct WorkflowModelField: View {
+    let saved: String
+    let commit: (String) -> Void
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Model", text: $draft, prompt: Text("Agent default"))
+            .labelsHidden()
+            .autocorrectionDisabled()
+            .focused($focused)
+            .onSubmit { commit(draft) }
+            .onChange(of: focused) { _, isFocused in if !isFocused { commit(draft) } }
+            .onChange(of: saved) { _, value in if !focused { draft = value } }
+            .onAppear { draft = saved }
     }
 }
 
