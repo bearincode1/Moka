@@ -108,7 +108,7 @@ func stripCodeFences(_ text: String) -> String {
     private let block = CardView(frame: .zero)
     override init(frame: NSRect) {
         super.init(frame: frame)
-        block.fillColor = { $0.hover.withAlphaComponent($0.isDark ? 0.55 : 0.7) }
+        block.fillColor = { $0.hover.withAlphaComponent($0.hover.alphaComponent * ($0.isDark ? 0.55 : 0.7)) }
         block.layer?.borderWidth = 0
         block.layer?.cornerRadius = UI.Radius.medium
         text.textColor = TX.text

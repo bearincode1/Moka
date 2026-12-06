@@ -925,10 +925,22 @@ extension SessionOrigin {
         (focused ? t.selected : t.hover).setFill()
         NSBezierPath(roundedRect: pill, xRadius: UI.Radius.large, yRadius: UI.Radius.large).fill()
     }
+    /// The hover fill. Roast: the theme's quiet fill as it is (already faint); other themes: 60% of the hover colour.
+    /// The alpha is scaled, never replaced: replacing it turned the roast's 5% brown into a 60% brown slab.
+    static func hoverFill(_ t: ChromeTheme, roast: Bool) -> NSColor {
+        roast ? t.hover : t.hover.withAlphaComponent(t.hover.alphaComponent * 0.6)
+    }
     override func drawBackground(in dirtyRect: NSRect) {
         guard hovering, !isSelected else { return }
-        ChromeTheme.current(for: self).hover.withAlphaComponent(0.6).setFill()
-        NSBezierPath(roundedRect: pill, xRadius: UI.Radius.large, yRadius: UI.Radius.large).fill()
+        Self.hoverFill(ChromeTheme.current(for: self), roast: roast).setFill()
+        if roast {  // the same continuous-corner card shape as the selected card, without the rim
+            let radius = SessionRowView.cardStyle(selected: false).radius
+            let path = CGPath(roundedRect: pill, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            NSGraphicsContext.current?.cgContext.addPath(path)
+            NSGraphicsContext.current?.cgContext.fillPath()
+        } else {
+            NSBezierPath(roundedRect: pill, xRadius: UI.Radius.large, yRadius: UI.Radius.large).fill()
+        }
     }
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
     override func updateTrackingAreas() {

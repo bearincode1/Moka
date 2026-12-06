@@ -239,4 +239,17 @@ final class SessionRowRoastTests: XCTestCase {
         snapshot(dark: false, width: 320, name: "cards-light-roast")
         snapshot(dark: true, width: 220, name: "cards-narrow-220")
     }
+
+    /// Hovering a card keeps the theme's own faint quiet fill: the alpha is scaled, never replaced (60% brown was the bug).
+    func testRoastHoverKeepsTheQuietFill() {
+        for dark in [false, true] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let t = ChromeTheme.current(for: nil)
+                let fill = PillRowView.hoverFill(t, roast: true)
+                XCTAssertEqual(fill.alphaComponent, t.hover.alphaComponent, accuracy: 0.001)
+                XCTAssertLessThan(fill.alphaComponent, 0.1)
+                XCTAssertLessThan(PillRowView.hoverFill(t, roast: false).alphaComponent, 0.1)
+            }
+        }
+    }
 }
