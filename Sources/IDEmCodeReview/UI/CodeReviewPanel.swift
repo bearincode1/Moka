@@ -939,6 +939,30 @@ import IDEmReview
 
     private var reviewProfile: AgentProfile? { settings.reviewAgentProfile }
 
+    /// Width of the alert's content column; the accessory must not be wider or it runs past the alert's edge.
+    static let alertAccessoryWidth: CGFloat = 220
+
+    /// The Run-review alert's accessory: a "Model" label above a combo box spanning the alert's content column.
+    static func modelAccessory(choices: [String], selected: String) -> (NSView, NSComboBox) {
+        let combo = NSComboBox()
+        combo.completes = true
+        combo.font = RV.sans(UI.Font.body)
+        combo.placeholderString = agentDefaultModel
+        combo.addItems(withObjectValues: choices)
+        combo.stringValue = selected
+        combo.translatesAutoresizingMaskIntoConstraints = false
+        let row = NSStackView(views: [lineLabel("Model", font: RV.sans(UI.Font.base), color: RV.text), combo])
+        row.orientation = .vertical
+        row.alignment = .leading
+        row.spacing = 4
+        combo.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.widthAnchor.constraint(equalToConstant: alertAccessoryWidth).isActive = true
+        row.frame = NSRect(origin: .zero, size: NSSize(width: alertAccessoryWidth, height: row.fittingSize.height))
+        row.translatesAutoresizingMaskIntoConstraints = true
+        return (row, combo)
+    }
+
     /// Asks which model the review should run with, then starts it. The configured default is preselected.
     private func askRunReview() {
         guard let sel = selected, let key = selectedKey, runningTasks[key] == nil else { return }
@@ -946,17 +970,8 @@ import IDEmReview
             showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
             return
         }
-        let combo = NSComboBox()
-        combo.completes = true
-        combo.font = RV.sans(UI.Font.body)
-        combo.placeholderString = Self.agentDefaultModel
-        combo.addItems(withObjectValues: Self.modelChoices(profileID: profile.id))
-        combo.stringValue = settings.reviewModel ?? ""
-        combo.translatesAutoresizingMaskIntoConstraints = false
-        combo.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        let row = NSStackView(views: [lineLabel("Model", font: RV.sans(UI.Font.base), color: RV.text), combo])
-        row.orientation = .horizontal
-        row.spacing = 8
+        let (row, combo) = Self.modelAccessory(choices: Self.modelChoices(profileID: profile.id),
+                                               selected: settings.reviewModel ?? "")
 
         let alert = NSAlert()
         alert.messageText = "Run an AI review of #\(sel.number)?"
