@@ -123,31 +123,42 @@ extension SessionDetailView {
     override var isOpaque: Bool { false }
     override func layout() { super.layout(); needsDisplay = true }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let anchor, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let band = SessionDetailView.glowRect(in: convert(anchor.bounds, from: anchor))
-        guard band.width > 1 else { return }
+    /// The blurred band, cached by size, scale and arc colours so typing (composer height changes) does not rebuild it.
+    private var cached: (key: String, image: CGImage, size: NSSize, pad: CGFloat)?
+    private static let ciContextShared = CIContext()
+
+    private func blurredBand(width: CGFloat, height: CGFloat, scale: CGFloat) -> (image: CGImage, size: NSSize, pad: CGFloat)? {
+        let key = "\(width)x\(height)@\(scale)|\(SessionDetailView.glowHex.joined())"
+        if let c = cached, c.key == key { return (c.image, c.size, c.pad) }
         let colours = SessionDetailView.glowHex.compactMap(ThemeColor.parse)
-        guard let gradient = NSGradient(colors: colours) else { return }
+        guard let gradient = NSGradient(colors: colours) else { return nil }
         let pad = SessionDetailView.glowBlur * 3
-        let size = NSSize(width: band.width + 2 * pad, height: band.height + 2 * pad)
-        let scale = window?.backingScaleFactor ?? 2
+        let size = NSSize(width: width + 2 * pad, height: height + 2 * pad)
         let pixels = NSSize(width: size.width * scale, height: size.height * scale)
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height), bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let gctx = NSGraphicsContext(bitmapImageRep: rep) else { return }
+              let gctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = gctx
         gctx.cgContext.scaleBy(x: scale, y: scale)
-        gradient.draw(in: NSRect(x: pad, y: pad, width: band.width, height: band.height), angle: 0)
+        gradient.draw(in: NSRect(x: pad, y: pad, width: width, height: height), angle: 0)
         NSGraphicsContext.restoreGraphicsState()
-        guard let source = rep.cgImage else { return }
+        guard let source = rep.cgImage else { return nil }
         let image = CIImage(cgImage: source).applyingGaussianBlur(sigma: Double(SessionDetailView.glowBlur * scale))
             .cropped(to: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+        guard let out = Self.ciContextShared.createCGImage(image, from: image.extent) else { return nil }
+        cached = (key, out, size, pad)
+        return (out, size, pad)
+    }
+    var glowCacheKeyForTesting: String? { cached?.key }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let anchor, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let band = SessionDetailView.glowRect(in: convert(anchor.bounds, from: anchor))
+        guard band.width > 1, let b = blurredBand(width: band.width, height: band.height, scale: window?.backingScaleFactor ?? 2) else { return }
         ctx.saveGState()
         ctx.setAlpha(SessionDetailView.glowOpacity)
-        CIContext(cgContext: ctx, options: nil).draw(image, in: NSRect(x: band.minX - pad, y: band.minY - pad, width: size.width, height: size.height),
-                                                     from: image.extent)
+        ctx.draw(b.image, in: CGRect(x: band.minX - b.pad, y: band.minY - b.pad, width: b.size.width, height: b.size.height))
         ctx.restoreGState()
     }
 }

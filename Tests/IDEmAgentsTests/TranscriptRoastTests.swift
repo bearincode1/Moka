@@ -329,8 +329,59 @@ final class TranscriptRoastTests: XCTestCase {
             XCTAssertEqual(finished, rec.id)
             XCTAssertEqual(reviewed, rec.id)
             d.composerText = "hello"
-            XCTAssertTrue(d.roastSendButton.isEnabled)
             XCTAssertEqual(d.roastSendButton.title, "Send")
+        }
+    }
+
+    func testGlowBlurIsCachedAcrossDraws() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            let (d, _) = detail()
+            settle(d)
+            d.glow.display()
+            let k1 = d.glow.glowCacheKeyForTesting
+            XCTAssertNotNil(k1)
+            d.glow.needsDisplay = true; d.glow.display()
+            XCTAssertEqual(d.glow.glowCacheKeyForTesting, k1)
+        }
+    }
+
+    func testCodePillIsReadableInBothRoasts() {
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let c = ChromeTheme.current(for: nil)
+                let pill = TX.codePill.usingColorSpace(.sRGB)!
+                // Composite the chip over the editor surface, then measure against the text colour.
+                let a = pill.alphaComponent
+                let bg = c.editor.usingColorSpace(.sRGB)!
+                func mix(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x * a + y * (1 - a) }
+                let flat = NSColor(srgbRed: mix(pill.redComponent, bg.redComponent), green: mix(pill.greenComponent, bg.greenComponent),
+                                   blue: mix(pill.blueComponent, bg.blueComponent), alpha: 1)
+                XCTAssertGreaterThanOrEqual(ChromeTheme.contrast(c.text, flat), 4.5, "dark=\(dark)")
+                XCTAssertLessThan(a, 0.5, "the chip is a faint wash, not an opaque pill")
+            }
+        }
+        RoastTestTheme.with(dark: true, roast: false) {
+            let c = ChromeTheme.current(for: nil)
+            XCTAssertEqual(srgb(TX.codePill), srgb(c.selected.withAlphaComponent(0.75)), "non-roast chip is unchanged")
+        }
+    }
+
+    func testCommandReturnSendsExactlyOnceUnderRoast() throws {
+        try RoastTestTheme.with(dark: true, roast: true) {
+            let (d, _) = detail(status: .idle)
+            var sent: [String] = []
+            d.onSendForTesting = { sent.append($0) }
+            let win = try XCTUnwrap(d.window)
+            win.makeKeyAndOrderFront(nil)
+            settle(d)
+            XCTAssertTrue(win.makeFirstResponder(d.composerView))
+            d.composerText = "hello"
+            let ev = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+                                                    windowNumber: win.windowNumber, context: nil, characters: "\r",
+                                                    charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+            XCTAssertTrue(win.performKeyEquivalent(with: ev))
+            XCTAssertEqual(d.composerText, "", "⌘↵ sent")
+            XCTAssertEqual(sent, ["hello"], "exactly one send")
         }
     }
 

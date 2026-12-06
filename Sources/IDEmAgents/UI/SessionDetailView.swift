@@ -674,6 +674,8 @@ import IDEmTasks
         Task { await manager.setMode(id, m) }
     }
 
+    /// Test hook: called with the text of every message sent.
+    var onSendForTesting: ((String) -> Void)?
     func send() {
         guard composer.isEditable, let id = sessionID else { return }
         let text = composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -685,6 +687,7 @@ import IDEmTasks
         attachments = []
         attachmentLabel.isHidden = true
         manager.setDraft(id, nil)
+        onSendForTesting?(text)
         Task { await manager.send(id, prompt: text, attachments: blocks) }
     }
 

@@ -28,7 +28,14 @@ enum TX {
     static let quoteBar = chrome { $0.secondaryText.withAlphaComponent(0.5) }
     static let panel = chrome { $0.panel }
     /// Inline `code` pill and fenced block panel.
-    static let codePill = chrome { $0.isDark ? $0.selected.withAlphaComponent(0.75) : $0.hover.blended(withFraction: 0.35, of: $0.selected) ?? $0.hover }
+    /// Under a Roast theme `selected` is a ~7 % wash, so forcing 75 % alpha onto it would make a cream pill under light
+    /// text; the Roast chip is the faint `fill` instead.
+    static let codePill = NSColor(name: nil) { ap in
+        let dark = ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let t = ThemeRegistry.shared.resolvedChrome(dark: dark)
+        if RoastStyle.for(ThemeRegistry.shared.resolvedTheme(dark: dark)) != nil { return t.fill }
+        return t.isDark ? t.selected.withAlphaComponent(0.75) : t.hover.blended(withFraction: 0.35, of: t.selected) ?? t.hover
+    }
     static let codeBlock = chrome { $0.isDark ? $0.panel : $0.panel }
 
     static let added = FileChangeStyle.color(.added)
