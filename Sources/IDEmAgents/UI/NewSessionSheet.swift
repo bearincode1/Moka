@@ -96,7 +96,7 @@ public final class NewSessionSheet: NSObject {
     private let initialPrompt: String
     private let branchTitle: String?
     private let taskOrigin: TaskOrigin?
-    private let panel: NSPanel
+    let panel: NSPanel
     private let agentPicker: AgentPickerView
     private let warning = NSTextField(wrappingLabelWithString: "")
     private let newRadio = FlatToggleButton(title: "New worktree — branch agent/<slug>", radio: true, target: nil, action: nil)
@@ -104,6 +104,10 @@ public final class NewSessionSheet: NSObject {
     private let isolationWarning = NSTextField(wrappingLabelWithString: "")
     private let isolationCaption = NSTextField(labelWithString: "")
     private let startButton: FlatButton
+    var startTwin: RoastButtonTwin!
+    var cancelTwin: RoastButtonTwin!
+    var headingLabel: NSTextField!
+    private var roastObserver: RoastAppearanceObserver?
     /// Controls only hold weak references to their target: keep the sheet alive while it is on screen.
     private static var presented: [NewSessionSheet] = []
     static var presentedSheets: [NewSessionSheet] { presented }
@@ -146,11 +150,14 @@ public final class NewSessionSheet: NSObject {
     // MARK: UI
 
     private func build() {
-        let root = ThemedView()
+        let root = RoastSheetRoot()
         root.fill = { $0.panel }
         panel.contentView = root
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
+        root.roastObserver = roastObserver
 
         let heading = label("New Agent Session", size: 15, weight: .semibold)
+        headingLabel = heading
 
         agentPicker.onSelect = { [weak self] _ in self?.refreshAgent() }
         nameField.placeholderString = "Session name (optional)"
@@ -168,12 +175,10 @@ public final class NewSessionSheet: NSObject {
         isolationCaption.stringValue = Self.newWorktreeCaption
 
         let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
-        cancel.keyEquivalent = "\u{1b}"
-        startButton.target = self
-        startButton.action = #selector(startTapped)
-        startButton.keyEquivalent = "\r"
-        startButton.keyEquivalentModifierMask = [.command]
-        let buttons = NSStackView(views: [NSView(), cancel, startButton])
+        cancelTwin = RoastButtonTwin(native: cancel, kind: .text(quiet: false), title: "Cancel", key: "\u{1b}", target: self, action: #selector(cancelTapped))
+        startTwin = RoastButtonTwin(native: startButton, kind: .primary(shortcut: "⌘↩"), title: "Start", key: "\r", modifiers: [.command],
+                                    target: self, action: #selector(startTapped))
+        let buttons = NSStackView(views: [NSView()] + cancelTwin.views + startTwin.views)
         buttons.spacing = 8
 
         let stack = NSStackView(views: [heading, label("Agent", size: 13, weight: .regular), agentPicker, warning, nameField, newRadio, currentRadio, isolationCaption, isolationWarning, buttons])
@@ -199,6 +204,7 @@ public final class NewSessionSheet: NSObject {
             root.layoutSubtreeIfNeeded()
             panel.setContentSize(root.fittingSize)
         }
+        refreshRoast()
     }
 
     private func label(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSTextField {
@@ -222,7 +228,7 @@ public final class NewSessionSheet: NSObject {
 
     private func updateStart() {
         let ok = selectedProfile.map(isInstalled) ?? false
-        startButton.isEnabled = ok
+        startTwin.isEnabled = ok
         startButton.needsDisplay = true
     }
 
@@ -243,7 +249,7 @@ public final class NewSessionSheet: NSObject {
     @objc private func cancelTapped() { close() }
 
     @objc private func startTapped() {
-        guard startButton.isEnabled, let r = request else { return }
+        guard startTwin.isEnabled, let r = request else { return }
         let handler = onStart
         close()
         handler?(r)
@@ -284,8 +290,8 @@ public final class NewSessionSheet: NSObject {
     func chooseCurrentWorktree(_ current: Bool) { isolationChanged(current ? currentRadio : newRadio) }
     var isolationWarningVisible: Bool { !isolationWarning.isHidden }
     var isolationWarningText: String { isolationWarning.stringValue }
-    var isStartEnabled: Bool { startButton.isEnabled }
+    var isStartEnabled: Bool { startTwin.isEnabled }
     var warningText: String { warning.stringValue }
     var attachmentLabels: [String] { attachments.map(\.label) }
-    func clickStart() { startButton.performClick(nil) }
+    func clickStart() { startTwin.visible.performClick(nil) }
 }
