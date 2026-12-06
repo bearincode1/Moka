@@ -262,12 +262,12 @@ extension ProjectWindowController {
             return Self.isWorkflowRunSession(id, runner: runner)
         }
         panel.onSendMessage = { [weak self] id in self?.workflowRunner?.markContinuedByUser(session: id) }
-        panel.showsWorkflowSessions = workflowRunner != nil
+        panel.workflowsAvailable = workflowRunner != nil
     }
 
-    /// The plugin came or went: the Agents tab lists the workflows' sessions or not, and re-reads their locks.
+    /// The plugin came or went: the Agents filter offers the workflows' sessions or not, and re-reads their locks.
     private func updateWorkflowSessions() {
-        agentsPanel?.showsWorkflowSessions = workflowRunner != nil
+        agentsPanel?.workflowsAvailable = workflowRunner != nil
         refreshWorkflowLocks()
     }
 

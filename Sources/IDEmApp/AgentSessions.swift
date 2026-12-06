@@ -343,6 +343,7 @@ extension ProjectWindowController {
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         p.detailView.onToggleInspector = { [weak self] in self?.toggleSessionDetails(nil) }
         configureWorkflowSessions(p)
+        p.flowsAvailable = flowOrchestrator != nil
         agentsPanel = p
         applyIslands()   // the conversation pane is created with the panel, so it is styled now, not on the next theme change
         return p

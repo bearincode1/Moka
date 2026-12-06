@@ -143,19 +143,15 @@ final class AgentsPanelRoastTests: XCTestCase {
 
     private func doneRecord() -> AgentSessionRecord { record("finished", .done, ago: 900) }
 
-    func testRoastTabsAreAQuietSegmentedControlAndSelectingDoneFilters() throws {
+    func testRoastSearchRowAndCollapsedDone() throws {
         try RoastTestTheme.with(dark: true, roast: true) {
             let panel = makePanel(seed() + [doneRecord()])
-            let tabs = panel.quietTabsForTesting
-            XCTAssertFalse(tabs.isHidden)
-            XCTAssertTrue(panel.flatTabsForTesting.isHidden)
-            XCTAssertEqual(tabs.segmentCount, 4)
-            XCTAssertEqual(tabs.selectedSegment, 0)
+            XCTAssertFalse(panel.searchFieldForTesting.isHiddenOrHasHiddenAncestor)
             XCTAssertFalse(panel.rowTitles.contains("finished"))
-            tabs.select(2)   // Done
+            XCTAssertEqual(panel.sectionTitles.last, "Done · 1")
+            panel.doneExpanded = true
             settle(panel)
-            XCTAssertEqual(panel.rowTitles, ["finished"])
-            XCTAssertEqual(tabs.selectedSegment, 2)
+            XCTAssertTrue(panel.rowTitles.contains("finished"))
         }
     }
 
@@ -168,22 +164,21 @@ final class AgentsPanelRoastTests: XCTestCase {
             settle(panel)
             XCTAssertEqual(panel.frame.width, 220, "the tabs must not force the panel wider")
             XCTAssertLessThanOrEqual(panel.listPane.frame.width, 220.5)
-            let tabs = panel.quietTabsForTesting
-            XCTAssertLessThanOrEqual(tabs.frame.width, 220)
-            XCTAssertGreaterThan(tabs.frame.width, 100)
+            let search = panel.searchFieldForTesting
+            XCTAssertLessThanOrEqual(search.frame.width, 220)
+            XCTAssertGreaterThan(search.frame.width, 100)
         }
     }
 
-    func testNonRoastKeepsTodaysTabBarAndHeader() throws {
+    func testNonRoastKeepsTodaysHeader() throws {
         try RoastTestTheme.with(dark: true, roast: false) {
             let panel = makePanel(seed())
-            XCTAssertFalse(panel.flatTabsForTesting.isHidden)
-            XCTAssertTrue(panel.quietTabsForTesting.isHidden)
+            XCTAssertFalse(panel.searchFieldForTesting.isHiddenOrHasHiddenAncestor)
             XCTAssertTrue(panel.bottomBarForTesting.isHidden)
             XCTAssertEqual(panel.titleFontForTesting.pointSize, 13)
             XCTAssertEqual(panel.titleFontForTesting, NSFont.systemFont(ofSize: 13, weight: .semibold))
             XCTAssertFalse(panel.headerPlusForTesting.isHidden)
-            XCTAssertTrue(panel.visibleFlowsButtonForTesting is FlatButton, "today's Flows toggle")
+            XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton, "today's sources filter")
             XCTAssertEqual(panel.groupHeaderForTesting("Idle")?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, NSFont.systemFont(ofSize: 11, weight: .medium))
         }
     }
@@ -206,7 +201,7 @@ final class AgentsPanelRoastTests: XCTestCase {
             XCTAssertEqual(h.string, "Ready for review  1")
             XCTAssertEqual(h.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, UI.Font.ui(12, .medium))
             XCTAssertEqual(h.attribute(.font, at: h.length - 1, effectiveRange: nil) as? NSFont, UI.Font.monoUI(11))
-            XCTAssertNotNil(panel.visibleFlowsButtonForTesting as? RoastButton, "the Flows toggle is a RoastButton under a roast")
+            XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton, "the sources filter is a RoastButton under a roast")
             let seedOnly = panel.sectionTitles
             XCTAssertTrue(seedOnly.contains("Ready for review") && seedOnly.contains("Idle"), "section keys keep their wording")
         }
@@ -228,23 +223,21 @@ final class AgentsPanelRoastTests: XCTestCase {
         }
     }
 
-    func testFlipBothWaysSwapsChromeAndKeepsSelectedTab() throws {
+    func testFlipBothWaysSwapsChromeAndKeepsSources() throws {
         try RoastTestTheme.with(dark: true, roast: true) {
             let panel = makePanel(seed() + [doneRecord()])
-            panel.quietTabsForTesting.select(1)   // Running
+            panel.sources = [.mine, .flows]
             setTheme(roast: false, panel)
-            XCTAssertEqual(panel.filter, .running)
-            XCTAssertEqual(panel.flatTabsForTesting.selectedIndex, 1)
-            XCTAssertTrue(panel.quietTabsForTesting.isHidden)
+            XCTAssertEqual(panel.sources, [.mine, .flows])
+            XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "2 sources ▾")
+            XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton)
             XCTAssertTrue(panel.bottomBarForTesting.isHidden)
             XCTAssertEqual(panel.titleFontForTesting, NSFont.systemFont(ofSize: 13, weight: .semibold))
             XCTAssertFalse(panel.headerPlusForTesting.isHidden)
-            panel.flatTabsForTesting.select(2)   // Done, picked under plain
+            panel.doneExpanded = true
             setTheme(roast: true, panel)
-            XCTAssertEqual(panel.filter, .done)
-            XCTAssertEqual(panel.quietTabsForTesting.selectedSegment, 2)
-            XCTAssertFalse(panel.quietTabsForTesting.isHidden)
-            XCTAssertTrue(panel.flatTabsForTesting.isHidden)
+            XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "2 sources ▾")
+            XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton)
             XCTAssertFalse(panel.bottomBarForTesting.isHidden)
             XCTAssertEqual(panel.titleFontForTesting, UI.Font.heading(19))
             XCTAssertEqual(panel.groupHeaderForTesting("Done")?.string, "Done  1", "headers are rebuilt in the roast style")
@@ -260,7 +253,7 @@ final class AgentsPanelRoastTests: XCTestCase {
                 let panel = makePanel(recs)
                 // A stored working/needs-input session is reset to idle on load, so these two are set live.
                 for r in recs where ["needs", "work"].contains(r.title) { managers.last?.setStatusForTesting(r.id, r.title == "needs" ? .needsInput : .working) }
-                panel.filter = .all
+                panel.doneExpanded = true
                 let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 960), styleMask: [.titled], backing: .buffered, defer: false)
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 host.contentView = panel.listPane

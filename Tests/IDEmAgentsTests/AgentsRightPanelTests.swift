@@ -1,0 +1,162 @@
+import XCTest
+import AppKit
+import IDEmCore
+@testable import IDEmAgents
+
+/// The Agents panel as the right-dock tool: list grouped by attention, a sources filter, search, a collapsed Done row,
+/// a stacked layout with a focus mode, and the conversation header.
+@MainActor
+final class AgentsRightPanelTests: XCTestCase {
+    private var root = ""
+    private var managers: [SessionManager] = []
+    private var windows: [NSWindow] = []
+
+    override func setUp() async throws {
+        root = canonicalPath(NSTemporaryDirectory() + "agents-right-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: root + "/proj", withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        for m in managers { m.shutdown() }
+        managers = []
+        for w in windows { w.orderOut(nil) }
+        windows = []
+        try? FileManager.default.removeItem(atPath: root)
+    }
+
+    func record(_ title: String, _ status: SessionStatus = .idle, origin: SessionOrigin? = nil, ago: TimeInterval = 60,
+                inPlace: Bool = false) -> AgentSessionRecord {
+        var r = AgentSessionRecord(title: title, profileID: "silent",
+                                   worktreePath: inPlace ? root + "/proj" : root + "/wt-" + title.prefix(4),
+                                   branch: inPlace ? "main" : "agent/" + BranchNaming.slug(title), baseBranch: "main", status: status)
+        r.startedFrom = origin
+        r.lastActivity = Date().addingTimeInterval(-ago)
+        return r
+    }
+
+    func manager(_ seed: [AgentSessionRecord]) -> SessionManager {
+        let store = SessionStore(directory: URL(fileURLWithPath: root + "/store"))
+        store.save(seed)
+        let m = SessionManager(projectRoot: root + "/proj", store: store, settings: AppSettings(),
+                               projectSettings: ProjectSettings(), profiles: [])
+        // A stored working or waiting session is reset to idle on load: those are set live.
+        for r in seed where r.status.isActive { m.setStatusForTesting(r.id, r.status) }
+        managers.append(m)
+        return m
+    }
+
+    @discardableResult
+    func host(_ panel: AgentsPanel, width: CGFloat = 420, height: CGFloat = 800) -> NSWindow {
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled, .resizable],
+                           backing: .buffered, defer: false)
+        win.contentView = panel
+        panel.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        windows.append(win)
+        settle(panel)
+        return win
+    }
+
+    func settle(_ v: NSView) {
+        for _ in 0..<3 {
+            v.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    func panel(_ seed: [AgentSessionRecord], hosted: Bool = true) -> (AgentsPanel, SessionManager) {
+        let m = manager(seed)
+        let p = AgentsPanel(manager: m, settings: AppSettings(), hosted: hosted, externalScanner: nil)
+        host(p)
+        return (p, m)
+    }
+
+    // MARK: List (Task 2)
+
+    func testDefaultListShowsOnlyMineGroupedWithDoneCollapsed() {
+        let (p, _) = panel([record("Ask", .needsInput), record("Busy", .working), record("Old", .done),
+                            record("Flow coder", .idle, origin: .flow)])
+        XCTAssertEqual(p.sectionTitles, ["Needs you", "Working", "Done · 1"])
+        XCTAssertEqual(p.rowTitles, ["Ask", "Busy"])
+    }
+
+    func testDoneToggleExpands() {
+        let (p, _) = panel([record("Busy", .working), record("Old", .done)])
+        p.doneExpanded = true
+        settle(p)
+        XCTAssertEqual(p.sectionTitles, ["Working", "Done"])
+        XCTAssertEqual(p.rowTitles, ["Busy", "Old"])
+    }
+
+    func testTurningOnWorkflowsAddsTheirSessionsWithBadge() throws {
+        let (p, _) = panel([record("Mine", .idle), record("Run · Code", .idle, origin: .workflow, ago: 10)])
+        XCTAssertEqual(p.rowTitles, ["Mine"])
+        p.sources = [.mine, .workflows]
+        settle(p)
+        XCTAssertEqual(p.rowTitles, ["Run · Code", "Mine"], "same groups, newest first")
+        XCTAssertTrue(try XCTUnwrap(p.sessionCellForTesting("Run · Code")).sourceBadgeVisibleForTesting)
+        XCTAssertFalse(try XCTUnwrap(p.sessionCellForTesting("Mine")).sourceBadgeVisibleForTesting)
+    }
+
+    func testSelectingHiddenWorkflowSessionRevealsIt() {
+        let wf = record("Run · Code", .idle, origin: .workflow)
+        let (p, _) = panel([record("Mine"), wf])
+        p.select(wf.id)
+        settle(p)
+        XCTAssertTrue(p.sources.contains(.workflows))
+        XCTAssertTrue(p.rowTitles.contains("Run · Code"))
+        XCTAssertEqual(p.detailView.sessionID, wf.id)
+        XCTAssertEqual(p.selectedSessionID, wf.id)
+    }
+
+    func testSelectingDoneSessionExpandsDone() {
+        let old = record("Old", .done)
+        let (p, _) = panel([record("Busy", .working), old])
+        p.select(old.id)
+        settle(p)
+        XCTAssertTrue(p.doneExpanded)
+        XCTAssertTrue(p.rowTitles.contains("Old"))
+    }
+
+    func testSearchFiltersRows() {
+        let (p, _) = panel([record("Fix rounding", .working), record("Rename DTOs", .working)])
+        p.searchText = "fix"
+        settle(p)
+        XCTAssertEqual(p.rowTitles, ["Fix rounding"])
+    }
+
+    func testWhereLabelHereForInPlaceAndWtForWorktree() throws {
+        let (p, _) = panel([record("Here one", inPlace: true), record("Tree one")])
+        XCTAssertEqual(try XCTUnwrap(p.sessionCellForTesting("Here one")).whereTextForTesting, "here")
+        XCTAssertEqual(try XCTUnwrap(p.sessionCellForTesting("Tree one")).whereTextForTesting, "wt")
+    }
+
+    func testOutsideSourceListsExternalSessionsLast() {
+        let (p, _) = panel([record("Mine")])
+        p.setExternalSessionsForTesting([ExternalSession(id: "abc", title: "CLI work", cwd: root, branch: nil,
+                                                         lastActivity: Date(), messageCount: 3, path: root + "/x.jsonl")])
+        XCTAssertEqual(p.sectionTitles, ["Idle"], "outside sessions are hidden by default")
+        p.sources = [.mine, .outside]
+        settle(p)
+        XCTAssertEqual(p.sectionTitles, ["Idle", "Outside IDEm"])
+        XCTAssertEqual(p.externalRowTitles, ["CLI work"])
+    }
+
+    func testOnSourcesChangeFiresFromMenu() throws {
+        let (p, _) = panel([record("Mine")])
+        var got: SessionSources?
+        p.onSourcesChange = { got = $0 }
+        let menu = p.sourcesMenuForTesting
+        let i = try XCTUnwrap(menu.items.firstIndex { $0.title == "Flows" })
+        menu.performActionForItem(at: i)
+        XCTAssertEqual(got, [.mine, .flows])
+        XCTAssertEqual(p.sources, [.mine, .flows])
+        XCTAssertEqual(menu.items.first { $0.title == "Mine" }?.state, .on)
+    }
+
+    func testSourcesMenuHidesUnavailablePlugins() {
+        let (p, _) = panel([record("Mine")])
+        p.flowsAvailable = false
+        p.workflowsAvailable = false
+        XCTAssertEqual(p.sourcesMenuForTesting.items.filter { !$0.isHidden }.map(\.title), ["Mine", "Outside IDEm"])
+    }
+}

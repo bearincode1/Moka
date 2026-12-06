@@ -450,14 +450,14 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(review.feedbackLockForTesting, ProjectWindowController.workflowComposerLockMessage)
     }
 
-    func testWorkflowSessionsListedWhileThePluginIsOn() throws {
+    func testWorkflowSourceOfferedWhileThePluginIsOn() throws {
         let s = try stepSessions(.completed)
-        XCTAssertTrue(s.panel.showsWorkflowSessions)
-        XCTAssertEqual(s.panel.originTitles, ["Direct sessions", "Workflow sessions"])
+        XCTAssertTrue(s.panel.workflowsAvailable)
+        XCTAssertEqual(s.panel.sourcesMenuForTesting.items.first { $0.title == "Workflows" }?.isHidden, false)
         XCTAssertNil(s.panel.contextMenuTitles(for: s.a).first { $0 == "Delete" || $0 == "Finish…" })
         s.controller.workflowsSettingsChanged(enabled: false)
-        XCTAssertFalse(s.panel.showsWorkflowSessions)
-        XCTAssertEqual(s.panel.originTitles, ["Direct sessions"])
+        XCTAssertFalse(s.panel.workflowsAvailable)
+        XCTAssertEqual(s.panel.sourcesMenuForTesting.items.first { $0.title == "Workflows" }?.isHidden, true)
         XCTAssertNil(s.panel.composerLock(s.a), "no runner, no lock")
     }
 

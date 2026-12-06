@@ -134,6 +134,7 @@ extension ProjectWindowController {
     func shutdownFlows() { removeFlows(stopRunning: false) }
 
     func updateFlowsStripe() {
+        agentsPanel?.flowsAvailable = flowOrchestrator != nil
         leftStripe.setHidden(.flows, flowOrchestrator == nil)
         leftStripe.setBadge(.flows, flowOrchestrator.map { Self.flowsNeedingUser($0.flows) } ?? 0)
     }

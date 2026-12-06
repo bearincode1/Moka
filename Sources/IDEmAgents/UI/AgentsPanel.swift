@@ -39,32 +39,37 @@ import IDEmGit
     /// The user sent a message to a session from its composer.
     public var onSendMessage: ((UUID) -> Void)? { didSet { applyHostRules() } }
 
-    public enum Filter: Int { case active, running, done, all }
-    var filter: Filter = .active { didSet { if filter != oldValue { filterBar.select(filter.rawValue, notify: false); roast.tabs.select(filter.rawValue, notify: false); refreshRows(force: true) } } }
-    /// Sessions started by a flow stay out of the list until the user asks for them: the list is for the sessions started here.
-    public var showsFlowSessions = false {
-        didSet { if showsFlowSessions != oldValue { applyFlowToggle(); refreshRows(force: true) } }
+    /// Which kinds of sessions are listed. The list is for the sessions started here; flows', workflows' and outside
+    /// ones are shown on demand. Selecting a session turns its source on.
+    public var sources: SessionSources = .default {
+        didSet { if sources != oldValue { applySourcesTitle(); refreshRows(force: true) } }
     }
-    /// Sessions started by a workflow are listed while the Workflows plugin is on (the host says so).
-    public var showsWorkflowSessions = false {
-        didSet { if showsWorkflowSessions != oldValue { refreshRows(force: true) } }
+    /// The user changed `sources` from the filter menu (the host remembers it).
+    public var onSourcesChange: ((SessionSources) -> Void)?
+    /// Whether the Done group is listed; collapsed it is one "Done · N" row.
+    public var doneExpanded = false { didSet { if doneExpanded != oldValue { refreshRows(force: true) } } }
+    /// Filters the listed sessions by title.
+    var searchText: String {
+        get { searchField.stringValue }
+        set { searchField.stringValue = newValue; refreshRows(force: true) }
     }
+    /// Whether the Flows / Workflows plugins are on: their sources are offered in the filter menu only then.
+    public var flowsAvailable = true
+    public var workflowsAvailable = true
+
+    static let outsideTitle = "Outside IDEm"
 
     private enum Row: Equatable {
-        case project(String)
-        /// Where the sessions below it came from: a flow's stage, or the Agents tool itself.
-        case origin(SessionOrigin, Int)
         case header(String, Int)
+        /// The collapsed Done group: one row with its count.
+        case doneToggle(Int)
         case file(UUID, PendingReviewFile)
         case session(AgentSessionRecord, PendingPermission?)
-        case externalHeader(Int, Bool)
         case external(ExternalSession)
         func height(roast: Bool) -> CGFloat {
             switch self {
-            case .project: return 36
-            case .origin: return 30
             case .header: return 26
-            case .externalHeader: return 30
+            case .doneToggle: return 28
             case .external: return 32
             case .file: return 24
             case .session(_, let p): return SessionRowView.height(roast: roast, approval: p != nil)
@@ -80,8 +85,10 @@ import IDEmGit
     let countsLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
     private var countsAfterTitle: NSLayoutConstraint!
     private var countsAtEdge: NSLayoutConstraint!
-    let filterBar = FlatTabBar(titles: ["Active", "Running", "Done", "All"])
-    var flowsButton: FlatButton!
+    /// The sources filter: today's flat button, or a roast text button (see `AgentsPanel+Roast.swift`).
+    var sourcesButton: FlatButton!
+    let sourcesMenu = NSMenu()
+    let searchField = NSSearchField()
     let table = NSTableView()
     let tableScroll = NSScrollView()
     let emptyLabel = NSTextField(wrappingLabelWithString: "")
@@ -104,7 +111,6 @@ import IDEmGit
     private var selectedExternalID: String?
     private let scanner: ExternalSessionScanner?
     private var externalSessions: [ExternalSession] = []
-    private var externalExpanded = false
     private var externalRefreshing = false
     private var lastFire: [UUID: Date] = [:]
     private var scheduled: Set<UUID> = []
@@ -164,25 +170,23 @@ import IDEmGit
     public var detailPane: NSView { rightPane }
     var isSideBySide: Bool { split.isVertical }
     var headerText: String { countsLabel.stringValue }
+    /// The group headers in display order; the collapsed Done group reads "Done · N".
     var sectionTitles: [String] {
         rows.compactMap {
             switch $0 {
             case .header(let t, _): return t
-            case .externalHeader: return Self.externalTitle
+            case .doneToggle(let n): return "Done · \(n)"
             default: return nil
             }
         }
     }
-    static let externalTitle = "Claude Code (outside IDEm)"
     var externalRowTitles: [String] { rows.compactMap { if case .external(let e) = $0 { return e.title }; return nil } }
-    /// The origin sections in the list ("Direct sessions", "Flow sessions", "Workflow sessions"), in display order.
-    var originTitles: [String] { rows.compactMap { if case .origin(let o, _) = $0 { return o.sectionTitle }; return nil } }
-    var externalExpandedState: Bool { get { externalExpanded } set { externalExpanded = newValue; refreshRows(force: true) } }
+    var sourcesMenuForTesting: NSMenu { rebuildSourcesMenu(); return sourcesMenu }
+    func setExternalSessionsForTesting(_ list: [ExternalSession]) { applyExternal(list) }
     var selectedExternalSessionID: String? { selectedExternalID }
     public var detailView: SessionDetailView { detail }
     var externalSessionsForTesting: [ExternalSession] { externalSessions }
     var fileRowNames: [String] { rows.compactMap { if case .file(_, let f) = $0 { return (f.path as NSString).lastPathComponent }; return nil } }
-    var projectRowTitles: [String] { rows.compactMap { if case .project(let n) = $0 { return n }; return nil } }
     func continueExternalSession(_ s: ExternalSession) async -> UUID? { await continueExternal(s) }
     /// The heights the table really lays its rows out with, top to bottom.
     var tableRowHeights: [CGFloat] { rows.indices.map { table.rect(ofRow: $0).height } }
@@ -216,13 +220,45 @@ import IDEmGit
         countsAtEdge.isActive = !showsTitle
     }
 
-    /// The toggle reads as pressed while flow sessions are listed.
-    private func applyFlowToggle() {
-        guard flowsButton != nil else { return }
-        flowsButton.style = showsFlowSessions ? .primary : .secondary
-        flowsButton.toolTip = showsFlowSessions ? "Hide sessions started by flows" : "Show sessions started by flows"
-        applyRoastFlowToggle()
+    /// "Mine" while only the panel's own sessions are listed, else how many sources are.
+    static func sourcesTitle(_ s: SessionSources) -> String {
+        if s == .default { return "Mine ▾" }
+        let n = [SessionSources.mine, .flows, .workflows, .outside].filter { s.contains($0) }.count
+        return "\(n) source\(n == 1 ? "" : "s") ▾"
     }
+
+    func applySourcesTitle() {
+        guard sourcesButton != nil else { return }
+        sourcesButton.title = Self.sourcesTitle(sources)
+        applyRoastSourcesTitle()
+    }
+
+    /// The filter menu: one checkable item per source; plugins that are off are not offered.
+    func rebuildSourcesMenu() {
+        sourcesMenu.removeAllItems()
+        let items: [(String, SessionSources, Bool)] = [("Mine", .mine, true), ("Flows", .flows, flowsAvailable),
+                                                       ("Workflows", .workflows, workflowsAvailable), (Self.outsideTitle, .outside, true)]
+        for (title, source, available) in items {
+            let it = NSMenuItem(title: title, action: #selector(toggleSource(_:)), keyEquivalent: "")
+            it.target = self
+            it.tag = source.rawValue
+            it.state = sources.contains(source) ? .on : .off
+            it.isHidden = !available
+            sourcesMenu.addItem(it)
+        }
+    }
+
+    @objc private func toggleSource(_ item: NSMenuItem) {
+        sources.formSymmetricDifference(SessionSources(rawValue: item.tag))
+        onSourcesChange?(sources)
+    }
+
+    @objc func showSourcesMenu(_ sender: NSView) {
+        rebuildSourcesMenu()
+        sourcesMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func searchChanged() { refreshRows(force: true) }
 
     // MARK: Build
 
@@ -230,16 +266,20 @@ import IDEmGit
         headerBox.fill = { $0.panel }
         titleLabel.stringValue = "Agents"
         let plus = ToolbarIconButton(symbol: "plus", tip: "New Agent Session", target: self, action: #selector(newSession))
-        flowsButton = FlatButton(title: "Flows", style: .secondary, size: .small, target: self, action: #selector(toggleFlowSessions))
-        applyFlowToggle()
-        for v in [titleLabel, countsLabel, flowsButton, plus] as [NSView] { headerBox.addSubview(v) }
+        sourcesButton = FlatButton(title: Self.sourcesTitle(sources), style: .secondary, size: .small, target: self, action: #selector(showSourcesMenu(_:)))
+        sourcesButton.toolTip = "Which sessions to list"
+        for v in [titleLabel, countsLabel, sourcesButton, plus] as [NSView] { headerBox.addSubview(v) }
         roast.plus = plus
-        filterBar.onSelect = { [weak self] i in self?.filter = Filter(rawValue: i) ?? .active }
-        filterBar.select(filter.rawValue, notify: false)
-        filterBar.translatesAutoresizingMaskIntoConstraints = false
+        searchField.placeholderString = "Search sessions"
+        searchField.controlSize = .small
+        searchField.font = UI.Font.ui(UI.Font.base)
+        searchField.sendsSearchStringImmediately = true
+        searchField.target = self
+        searchField.action = #selector(searchChanged)
+        searchField.translatesAutoresizingMaskIntoConstraints = false
         headerBox.translatesAutoresizingMaskIntoConstraints = false
         buildRoastChrome()
-        roast.countsPlainTrailing = countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: flowsButton.leadingAnchor, constant: -6)
+        roast.countsPlainTrailing = countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: sourcesButton.leadingAnchor, constant: -6)
 
         let col = NSTableColumn(identifier: .init("session"))
         col.resizingMask = .autoresizingMask
@@ -274,7 +314,7 @@ import IDEmGit
             titleLabel.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), titleLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             countsLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             roast.countsPlainTrailing,
-            flowsButton.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -4), flowsButton.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
+            sourcesButton.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -4), sourcesButton.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             plus.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -8), plus.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             tableScroll.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), tableScroll.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
             tableScroll.topAnchor.constraint(equalTo: roast.tabsHost.bottomAnchor, constant: 2), tableScroll.bottomAnchor.constraint(equalTo: roast.bottomBar.topAnchor),
@@ -355,10 +395,11 @@ import IDEmGit
 
     public func select(_ id: UUID, focusComposer: Bool = false) {
         guard let record = manager.sessions.first(where: { $0.id == id }) else { return }
-        if source(of: record, flowIDs: flowSessionIDs?() ?? []) == .flow { showsFlowSessions = true }   // a session that is not listed cannot be the selection
-        if filter == .active, manager.sessions.first(where: { $0.id == id })?.status == .done { filter = .all }
-        if filter == .running, manager.sessions.first(where: { $0.id == id })?.status.isActive != true { filter = .all }
-        if filter == .done, manager.sessions.first(where: { $0.id == id })?.status != .done { filter = .all }
+        // A session that is not listed cannot be the selection: its source is turned on, Done is opened, search cleared.
+        let revealed = listModel().sourcesRevealing(record)
+        if revealed != sources { sources = revealed; onSourcesChange?(revealed) }
+        if record.status == .done { doneExpanded = true }
+        if !listModel().groups().flatMap(\.1).contains(where: { $0.id == id }) { searchField.stringValue = "" }
         selectedID = id
         selectedExternalID = nil
         manager.markRead(id)
@@ -369,7 +410,6 @@ import IDEmGit
     }
 
     @objc func newSession() { onNewSession?() }
-    @objc func toggleFlowSessions() { showsFlowSessions.toggle() }
 
     /// The host's state behind `composerLock` changed (a workflow run paused or resumed): the open conversations
     /// re-read it.
@@ -443,49 +483,32 @@ import IDEmGit
         return nil
     }
 
+    /// The list's model over the manager's sessions, with the current sources and search.
+    func listModel() -> AgentListModel {
+        let flowIDs = flowSessionIDs?() ?? []
+        return AgentListModel(sessions: manager.sessions, source: { [unowned self] in self.source(of: $0, flowIDs: flowIDs) },
+                              sources: sources, search: searchField.stringValue)
+    }
+
     private func buildRows() -> [Row] {
-        let groups: [(String, [SessionStatus])] = [
-            ("Needs you", [.needsApproval, .needsInput]), ("Working", [.starting, .working]),
-            ("Ready for review", [.doneUnreviewed]), ("Idle", [.idle]), ("Failed", [.failed]), ("Done", [.done]),
-        ]
         var out: [Row] = []
         idleIndex = [:]
-        var projectAdded = false
-        let flowIDs = flowSessionIDs?() ?? []
-        // The sessions started here come first; a flow's stages follow only when the toggle asks for them.
-        let origins = SessionOrigin.allCases.sorted(by: { $0.sectionOrder < $1.sectionOrder })
-            .filter { (showsFlowSessions || $0 != .flow) && (showsWorkflowSessions || $0 != .workflow) }
-        for origin in origins {
-            var section: [Row] = []
-            var count = 0
-            for (title, statuses) in groups {
-                switch filter {
-                case .active: if title == "Done" { continue }
-                case .running: if !statuses.contains(where: \.isActive) { continue }
-                case .done: if title != "Done" { continue }
-                case .all: break
-                }
-                let recs = manager.sessions.filter { source(of: $0, flowIDs: flowIDs) == origin && statuses.contains($0.status) }
-                    .sorted { $0.lastActivity > $1.lastActivity }
-                if recs.isEmpty { continue }
-                section.append(.header(title, recs.count))
-                for (i, record) in recs.enumerated() {
-                    if title == "Idle" { idleIndex[record.id] = i }
-                    section.append(.session(record, pending(record)))
-                    count += 1
-                    guard expandedIDs.contains(record.id) else { continue }
-                    let files = manager.pendingFiles(record.id)
-                    section.append(contentsOf: (files.filter(\.isLastTurn) + files.filter { !$0.isLastTurn }).map { .file(record.id, $0) })
-                }
+        for (group, recs) in listModel().groups() {
+            if group == .done && !doneExpanded { out.append(.doneToggle(recs.count)); continue }
+            out.append(.header(group.rawValue, recs.count))
+            for (i, record) in recs.enumerated() {
+                if group == .idle { idleIndex[record.id] = i }
+                out.append(.session(record, pending(record)))
+                guard expandedIDs.contains(record.id) else { continue }
+                let files = manager.pendingFiles(record.id)
+                out.append(contentsOf: (files.filter(\.isLastTurn) + files.filter { !$0.isLastTurn }).map { .file(record.id, $0) })
             }
-            guard count > 0 else { continue }
-            if !projectAdded { out.append(.project((manager.projectRootPath as NSString).lastPathComponent)); projectAdded = true }
-            out.append(.origin(origin, count))
-            out.append(contentsOf: section)
         }
-        if !externalSessions.isEmpty {
-            out.append(.externalHeader(externalSessions.count, externalExpanded))
-            if externalExpanded { out.append(contentsOf: externalSessions.map { .external($0) }) }
+        let q = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let outside = externalSessions.filter { q.isEmpty || $0.title.localizedCaseInsensitiveContains(q) }
+        if sources.contains(.outside), !outside.isEmpty {
+            out.append(.header(Self.outsideTitle, outside.count))
+            out.append(contentsOf: outside.map { .external($0) })
         }
         return out
     }
@@ -565,12 +588,10 @@ import IDEmGit
         if new == rows, !force { return }
         let sameShape = new.count == rows.count && zip(new, rows).allSatisfy { a, b in
             switch (a, b) {
-            case (.project(let x), .project(let y)): return x == y
-            case (.origin(let x, _), .origin(let y, _)): return x == y
+            case (.doneToggle, .doneToggle): return true
             case (.file(let x, let f), .file(let y, let g)): return x == y && f.path == g.path
             case (.header(let x, _), .header(let y, _)): return x == y
             case (.session(let x, let p), .session(let y, let q)): return x.id == y.id && (p != nil) == (q != nil)
-            case (.externalHeader, .externalHeader): return true
             case (.external(let x), .external(let y)): return x.id == y.id
             default: return false
             }
@@ -604,35 +625,23 @@ import IDEmGit
     public func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { if case .header = rows[row] { return true }; return false }
     public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         switch rows[row] {
-        case .session, .external, .externalHeader: return true
+        case .session, .external, .doneToggle: return true
         default: return false
         }
     }
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         switch rows[row] {
-        case .header, .project, .origin, .file: return NSTableRowView()
+        case .header, .file: return NSTableRowView()
         default: return PillRowView()
         }
     }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch rows[row] {
-        case .project(let name):
-            return projectCell(name)
-        case .origin(let origin, let n):
-            return originCell(origin, count: n)
         case .header(let title, let n):
             return groupCell(title: title, count: n)
-        case .externalHeader(let n, let open):
-            let l = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
-            if IconCatalog.isRoast(for: table) { l.attributedStringValue = roastHeader("\(open ? "▾" : "▸") \(Self.externalTitle)", count: n) } else { l.stringValue = "\(open ? "▾" : "▸") \(Self.externalTitle.uppercased())  \(n)" }
-            let v = NSView()
-            v.addSubview(l)
-            NSLayoutConstraint.activate([
-                l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 18), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
-                l.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            ])
-            return v
+        case .doneToggle(let n):
+            return groupCell(title: "▸ Done", count: n)
         case .external(let e):
             return externalCell(e)
         case .file(_, let file):
@@ -656,8 +665,8 @@ import IDEmGit
             v.configure(r, agentName: profile?.name ?? r.profileID, iconName: profile?.icon ?? "sparkles",
                         permission: p.map { ($0.id, $0.allow, $0.reject, $0.title) },
                         expandable: hasFiles, expanded: expandedIDs.contains(r.id), showsCost: manager.sessions.contains { $0.costUSD != nil },
-                        flowStep: source(of: r, flowIDs: flowSessionIDs?() ?? []) == .flow ? "flow" : nil,
-                        idleIndex: idleIndex[r.id])
+                        flowStep: nil, idleIndex: idleIndex[r.id],
+                        whereText: manager.isInPlace(r) ? "here" : "wt", source: source(of: r, flowIDs: flowSessionIDs?() ?? []))
             v.onToggle = { [weak self] in
                 guard let self else { return }
                 if self.expandedIDs.contains(r.id) { self.expandedIDs.remove(r.id) } else { self.expandedIDs.insert(r.id) }
@@ -668,23 +677,6 @@ import IDEmGit
             }
             return v
         }
-    }
-
-    /// Project heading, dim like a sidebar section ("storefront  ⊕").
-    private func projectCell(_ name: String) -> NSView {
-        let isRoast = IconCatalog.isRoast(for: table)
-        let label = oneLineLabel(size: UI.Font.body, weight: .semibold, color: TX.secondary)
-        label.stringValue = name
-        if isRoast { label.font = UI.Font.ui(13, .semibold); label.textColor = TX.text }
-        let plus: NSButton = isRoast ? roastProjectPlus() : ToolbarIconButton(symbol: "plus.circle", tip: "New Agent Session", target: self, action: #selector(newSession))
-        let v = NSView()
-        v.addSubview(label); v.addSubview(plus)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 18), label.centerYAnchor.constraint(equalTo: v.centerYAnchor, constant: 2),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: plus.leadingAnchor, constant: -6),
-            plus.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10), plus.centerYAnchor.constraint(equalTo: label.centerYAnchor),
-        ])
-        return v
     }
 
     /// Status group: small caps-ish caption with its count.
@@ -699,25 +691,6 @@ import IDEmGit
         NSLayoutConstraint.activate([
             l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 18), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
             l.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -4),
-        ])
-        return v
-    }
-
-    /// Where the sessions below came from: the Flows or Agents symbol, the caption in caps and the session count.
-    private func originCell(_ origin: SessionOrigin, count: Int) -> NSView {
-        let icon = NSImageView(image: SessionFormat.symbol(origin.sectionSymbol) ?? NSImage())
-        icon.contentTintColor = .secondaryLabelColor
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        let l = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
-        if IconCatalog.isRoast(for: table) { l.attributedStringValue = roastHeader(origin.sectionTitle, count: count) } else { l.stringValue = "\(origin.sectionTitle.uppercased())  \(count)" }
-        let v = NSView()
-        v.toolTip = origin.sectionHint
-        v.addSubview(icon); v.addSubview(l)
-        NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 18), icon.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 14),
-            l.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6), l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
-            l.centerYAnchor.constraint(equalTo: v.centerYAnchor),
         ])
         return v
     }
@@ -777,9 +750,8 @@ import IDEmGit
         switch rows[i] {
         case .session(let r, _): select(r.id)
         case .external(let e): selectExternal(e)
-        case .externalHeader:
-            externalExpanded.toggle()
-            refreshRows(force: true)
+        case .doneToggle:
+            doneExpanded = true
         default: break
         }
     }
@@ -939,21 +911,6 @@ import IDEmGit
 
 /// How the list tells the two kinds of session apart.
 extension SessionOrigin {
-    /// Direct sessions first: the list is for the ones the user drives, a flow's stages and a workflow's steps follow.
-    var sectionOrder: Int {
-        switch self {
-        case .agents: return 0
-        case .flow: return 1
-        case .workflow: return 2
-        }
-    }
-    var sectionTitle: String {
-        switch self {
-        case .agents: return "Direct sessions"
-        case .flow: return "Flow sessions"
-        case .workflow: return "Workflow sessions"
-        }
-    }
     /// The same symbols the Flows, Workflows and Agents tools have in the tool window stripe.
     var sectionSymbol: String {
         switch self {
