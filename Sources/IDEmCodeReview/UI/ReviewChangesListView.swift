@@ -22,6 +22,10 @@ import IDEmGitUI
     /// The pouring pot above "Loading…" while a file's two versions are read.
     private let loadingArt = MokaLoadingView()
     var loadingArtAnimating: Bool { loadingArt.isAnimating }
+    var diffHiddenForTesting: Bool { diffView.isHidden }
+    /// The load the pot is waiting on. A quick local read finishes before `loadingArtDelay` and never shows it.
+    private var pendingLoad: Int?
+    static let loadingArtDelay: Duration = .milliseconds(200)
     private lazy var diffView = FileDiffView(title: "", leftTitle: "", left: "", rightTitle: "", right: "",
                                              language: .plain, settings: settings, showsToolbar: false)
     private let findingsBox = NSStackView()
@@ -236,6 +240,7 @@ import IDEmGitUI
             diffView.isHidden = true
             placeholder.stringValue = files.isEmpty ? "" : "Select a file to see its changes."
             placeholder.isHidden = placeholder.stringValue.isEmpty
+            pendingLoad = nil
             loadingArt.stopAnimation(nil)
             showFindings()
             return
@@ -250,16 +255,24 @@ import IDEmGitUI
             diffView.isHidden = true
             placeholder.stringValue = "Binary file: no text to compare."
             placeholder.isHidden = false
+            pendingLoad = nil
             loadingArt.stopAnimation(nil)
             return
         }
         placeholder.stringValue = "Loading…"
         placeholder.isHidden = false
-        loadingArt.startAnimation(nil)
+        pendingLoad = token
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.loadingArtDelay)
+            guard let self, self.pendingLoad == token, token == self.loadToken else { return }
+            self.diffView.isHidden = true   // the pot must not be drawn over the previous file's diff
+            self.loadingArt.startAnimation(nil)
+        }
         Task { [weak self] in
             guard let self else { return }
             let contents = await self.loadContents?(file)
             guard token == self.loadToken else { return }
+            self.pendingLoad = nil
             self.loadingArt.stopAnimation(nil)
             guard let contents else {
                 self.diffView.isHidden = true

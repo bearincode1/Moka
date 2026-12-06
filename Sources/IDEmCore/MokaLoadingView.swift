@@ -31,14 +31,25 @@ import QuartzCore
         art.bounds = CGRect(x: 0, y: 0, width: MokaArtwork.unit, height: MokaArtwork.unit)
         layer?.addSublayer(art)
         alphaValue = 0
-        setAccessibilityElement(true)
+        setAccessibilityElement(false)
         setAccessibilityRole(.progressIndicator)
         setAccessibilityLabel("Loading")
         observer = RoastAppearanceObserver { [weak self] in self?.recolour() }
+        // Reduce Motion can be switched while the app runs. The centre drops this observer when the view goes away.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(displayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
 
     public override var isFlipped: Bool { true }
+
+    @objc private func displayOptionsChanged() { refresh() }
+
+    // In a first-baseline stack a plain view's top edge sits on the text baseline; like the system spinner, sit on the
+    // line instead, with the bottom of the drawing just under the baseline.
+    public override var firstBaselineOffsetFromTop: CGFloat { max(0, bounds.height - 2) }
+    public override var lastBaselineOffsetFromBottom: CGFloat { min(2, bounds.height) }
 
     public func startAnimation(_ sender: Any?) {
         isAnimating = true
@@ -75,6 +86,17 @@ import QuartzCore
         if window == nil { removeAnimations() } else { refresh() }
     }
 
+    // Also reached when an ancestor is hidden or shown: a collapsed panel should not keep animating.
+    public override func viewDidHide() {
+        super.viewDidHide()
+        removeAnimations()
+    }
+
+    public override func viewDidUnhide() {
+        super.viewDidUnhide()
+        refresh()
+    }
+
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         observer?.appearanceChanged()
@@ -82,7 +104,11 @@ import QuartzCore
 
     /// Like `NSProgressIndicator`, a stopped indicator turns invisible but keeps its place in the layout, so a stack
     /// view does not shift when loading starts. `isHidden` stays the owner's to set.
-    private func syncHidden() { alphaValue = isAnimating || isDisplayedWhenStopped ? 1 : 0 }
+    private func syncHidden() {
+        let showing = isAnimating || isDisplayedWhenStopped
+        alphaValue = showing ? 1 : 0
+        setAccessibilityElement(showing)   // an invisible indicator must not be read out as "Loading"
+    }
 
     /// Brings the layers in line with the size and the running state. Safe to call at any time.
     private func refresh() {
@@ -94,7 +120,7 @@ import QuartzCore
         art.setAffineTransform(CGAffineTransform(scaleX: side / MokaArtwork.unit, y: side / MokaArtwork.unit))
         if builtVariant != variant { build(variant) }
         CATransaction.commit()
-        let shouldAnimate = isAnimating && window != nil && !reduceMotion()
+        let shouldAnimate = isAnimating && window != nil && !isHiddenOrHasHiddenAncestor && !reduceMotion()
         if shouldAnimate {
             if animatedLayerCount == 0 { addAnimations(variant) }
         } else {

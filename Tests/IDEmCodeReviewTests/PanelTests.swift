@@ -189,13 +189,36 @@ final class PanelTests: XCTestCase {
         }
         view.update(diff: diff, findings: [], message: nil)
         view.select(0)
+        XCTAssertFalse(view.loadingArtAnimating, "not at once: a quick read must not flash the pot")
+        for _ in 0..<100 where !view.loadingArtAnimating { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(view.loadingArtAnimating, "the pot pours while the file's contents load")
+        XCTAssertTrue(view.diffHiddenForTesting, "and is not drawn over the previous diff")
         await gate.release()
         for _ in 0..<100 where view.loadingArtAnimating { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertFalse(view.loadingArtAnimating, "and stops when the diff shows")
 
         view.select(nil)
         XCTAssertFalse(view.loadingArtAnimating)
+    }
+
+    func testChangesListSkipsThePotWhenAFileLoadsQuickly() async throws {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        let diff = ReviewDiffParser.parse("""
+        diff --git a/src/a.php b/src/a.php
+        index 1111111..2222222 100644
+        --- a/src/a.php
+        +++ b/src/a.php
+        @@ -1,2 +1,2 @@
+         <?php
+        -$old = 1;
+        +$new = 1;
+        """)
+        view.loadContents = { _ in ("<?php\n$old = 1;\n", "<?php\n$new = 1;\n") }
+        view.update(diff: diff, findings: [], message: nil)
+        view.select(0)
+        try await Task.sleep(nanoseconds: 350_000_000)
+        XCTAssertFalse(view.loadingArtAnimating)
+        XCTAssertFalse(view.diffHiddenForTesting)
     }
 
     func testChangesListOpensTheFileAtItsFirstChange() {

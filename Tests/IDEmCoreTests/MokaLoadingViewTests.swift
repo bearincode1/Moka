@@ -91,6 +91,51 @@ import AppKit
         }
     }
 
+    func testSitsOnTheTextLineInABaselineStack() {
+        let (view, _) = make(side: 12)
+        XCTAssertEqual(view.firstBaselineOffsetFromTop, 10)
+        XCTAssertEqual(view.lastBaselineOffsetFromBottom, 2)
+    }
+
+    func testOnlyAVisibleIndicatorIsAnAccessibilityElement() {
+        let (view, _) = make(side: 14)
+        XCTAssertFalse(view.isAccessibilityElement())
+        view.startAnimation(nil)
+        XCTAssertTrue(view.isAccessibilityElement())
+        view.stopAnimation(nil)
+        XCTAssertFalse(view.isAccessibilityElement())
+    }
+
+    func testReduceMotionSwitchedWhileRunningIsHonoured() {
+        var reduce = false
+        let view = MokaLoadingView(reduceMotion: { reduce })
+        view.frame = NSRect(x: 0, y: 0, width: 14, height: 14)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [], backing: .buffered, defer: true)
+        window.contentView?.addSubview(view)
+        view.startAnimation(nil)
+        XCTAssertGreaterThan(view.animatedLayerCount, 0)
+        let center = NSWorkspace.shared.notificationCenter
+        reduce = true
+        center.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        XCTAssertEqual(view.animatedLayerCount, 0)
+        reduce = false
+        center.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        XCTAssertGreaterThan(view.animatedLayerCount, 0)
+    }
+
+    func testHidingAnAncestorStopsTheAnimationAndShowingItResumes() {
+        let (view, window) = make(side: 14)
+        let panel = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        window.contentView?.addSubview(panel)
+        panel.addSubview(view)
+        view.startAnimation(nil)
+        XCTAssertGreaterThan(view.animatedLayerCount, 0)
+        panel.isHidden = true
+        XCTAssertEqual(view.animatedLayerCount, 0); XCTAssertTrue(view.isAnimating)
+        panel.isHidden = false
+        XCTAssertGreaterThan(view.animatedLayerCount, 0)
+    }
+
     func testStillSnapshots() {
         for (side, name) in [(14, "drop"), (32, "pot"), (64, "pour")] as [(CGFloat, String)] {
             for dark in [false, true] {
