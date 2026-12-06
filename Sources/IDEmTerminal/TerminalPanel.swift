@@ -110,7 +110,7 @@ public final class TerminalPanel: NSView {
         header.addSubview(tabBar)
 
         let title = NSTextField(labelWithString: "Terminal")
-        title.font = .systemFont(ofSize: 11, weight: .semibold)
+        title.font = UI.Font.ui(11, .semibold)
         title.textColor = .secondaryLabelColor
         title.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(title)
@@ -271,7 +271,7 @@ public final class TerminalPanel: NSView {
             b.isBordered = false
             let theme = ChromeTheme.current(for: self)
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: i == active ? .semibold : .regular),
+                .font: UI.Font.ui(12, i == active ? .semibold : .regular),
                 .foregroundColor: i == active ? theme.text : theme.secondaryText])
             if i == active {
                 let line = NSView()
@@ -314,7 +314,7 @@ public final class TerminalPanel: NSView {
             let title = session.title + (session.isRunning ? "" : " (exited)")
             button.title = title
             button.attributedTitle = NSAttributedString(string: title, attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: i == active ? .semibold : .regular),
+                .font: UI.Font.ui(12, i == active ? .semibold : .regular),
                 .foregroundColor: i == active ? theme.text : theme.secondaryText,
             ])
         }
