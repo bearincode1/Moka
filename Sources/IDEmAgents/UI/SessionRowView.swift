@@ -67,7 +67,7 @@ public enum SessionFormat {
 /// A label that always stays on one line and truncates its tail.
 @MainActor func oneLineLabel(size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
     let l = NSTextField(labelWithString: "")
-    l.font = .systemFont(ofSize: size, weight: weight)
+    l.font = UI.Font.ui(size, weight)
     l.textColor = color
     l.lineBreakMode = .byTruncatingTail
     l.maximumNumberOfLines = 1
@@ -94,7 +94,7 @@ final class BadgeView: NSView {
         wantsLayer = true
         layer?.cornerRadius = UI.Radius.large
         label.stringValue = text
-        label.font = .systemFont(ofSize: UI.Font.caption, weight: .semibold)
+        label.font = UI.Font.ui(UI.Font.caption, .semibold)
         label.textColor = .white
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
@@ -238,7 +238,7 @@ final class BadgeView: NSView {
         self.idleIndex = idleIndex
         setRoast(IconCatalog.isRoast(for: self))
         title.attributedStringValue = NSAttributedString(string: r.title, attributes: [
-            .font: NSFont.systemFont(ofSize: UI.Font.base, weight: r.unread ? .semibold : .regular),
+            .font: UI.Font.ui(UI.Font.base, r.unread ? .semibold : .regular),
             .foregroundColor: r.status == .done ? TX.secondary : TX.text])
         branch.stringValue = Self.shortBranch(r.branch)
         branch.isHidden = r.branch.isEmpty
@@ -281,7 +281,7 @@ final class BadgeView: NSView {
         }
         buttons.isHidden = permission == nil
         toolTip = "\(r.title)\n\(SessionFormat.subtitle(r, agent: agentName))\n\(r.branch)"
-        cost.font = .systemFont(ofSize: 11); cost.textColor = TX.dim
+        cost.font = UI.Font.ui(11); cost.textColor = TX.dim
         if isRoast { configureRoast(r, agentName: agentName, iconName: iconName, expandable: expandable, flowStep: flowStep, activity: activity) }
         else { setAccessibilityElement(false); setAccessibilityLabel(nil); icon.isHidden = false }
         applyFade()

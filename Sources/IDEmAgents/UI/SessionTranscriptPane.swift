@@ -49,7 +49,7 @@ import IDEmCore
     }
 
     private static var emptyContext: TranscriptContext {
-        TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular),
+        TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), // font-sweep: allow transcript code font
                           worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in })
     }
 

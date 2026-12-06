@@ -119,7 +119,7 @@ public final class FinishSessionSheet: NSObject {
         let root = ThemedView(); root.fill = { $0.panel }
         panel.contentView = root
         let heading = label("Finish Session", size: 21, weight: .semibold)
-        sessionLabel.font = .systemFont(ofSize: UI.Font.body)
+        sessionLabel.font = UI.Font.ui(UI.Font.body)
         sessionLabel.textColor = .secondaryLabelColor
         sessionLabel.lineBreakMode = .byTruncatingTail
         for (r, a) in [(requestRadio, #selector(optionChanged)), (mergeRadio, #selector(optionChanged)), (discardRadio, #selector(optionChanged))] {
@@ -128,7 +128,7 @@ public final class FinishSessionSheet: NSObject {
         for s in MergeStrategy.allCases { strategyPopup.addItem(withTitle: s.title) }
         strategyPopup.target = self; strategyPopup.action = #selector(optionChanged)
         titleField.placeholderString = "Title"
-        bodyView.isRichText = false; bodyView.font = .systemFont(ofSize: UI.Font.body); bodyView.textColor = .labelColor
+        bodyView.isRichText = false; bodyView.font = UI.Font.ui(UI.Font.body); bodyView.textColor = .labelColor
         bodyView.isVerticallyResizable = true; bodyView.autoresizingMask = [.width]; bodyView.textContainerInset = NSSize(width: 4, height: 4)
         let bodyScroll = FlatScrollView(); bodyScroll.documentView = bodyView; bodyScroll.hasVerticalScroller = true
         bodyScroll.borderType = .bezelBorder
@@ -136,11 +136,11 @@ public final class FinishSessionSheet: NSObject {
         bodyView.setAccessibilityLabel("Request description")
         bodyView.drawsBackground = false
         bodyScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
-        commitLabel.font = .systemFont(ofSize: UI.Font.body, weight: .semibold)
-        filesLabel.font = .systemFont(ofSize: UI.Font.caption); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
+        commitLabel.font = UI.Font.ui(UI.Font.body, .semibold)
+        filesLabel.font = UI.Font.ui(UI.Font.caption); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
         filesLabel.isSelectable = true
-        note.font = .systemFont(ofSize: UI.Font.caption); note.textColor = .secondaryLabelColor
-        errorLabel.font = .systemFont(ofSize: UI.Font.body); errorLabel.textColor = UI.Status.danger
+        note.font = UI.Font.ui(UI.Font.caption); note.textColor = .secondaryLabelColor
+        errorLabel.font = UI.Font.ui(UI.Font.body); errorLabel.textColor = UI.Status.danger
         errorLabel.isSelectable = true
         removeCheck.target = self; removeCheck.action = #selector(removeToggled)
         finishButton.target = self; finishButton.action = #selector(finishTapped)
@@ -226,7 +226,7 @@ public final class FinishSessionSheet: NSObject {
     }
 
     private func label(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSTextField {
-        let l = NSTextField(labelWithString: s); l.font = .systemFont(ofSize: size, weight: weight); return l
+        let l = NSTextField(labelWithString: s); l.font = UI.Font.ui(size, weight); return l
     }
 
     private func refresh() {
@@ -364,7 +364,7 @@ public final class FinishSessionSheet: NSObject {
             a.informativeText = "This \(error.operation) contains \(error.findings.count) secret values from your credential files. Publish anyway?"
             let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 130))
             text.string = error.findingLines.joined(separator: "\n")
-            text.isEditable = false; text.font = .systemFont(ofSize: UI.Font.caption)
+            text.isEditable = false; text.font = UI.Font.ui(UI.Font.caption)
             let scroll = NSScrollView(frame: text.frame)
             scroll.documentView = text; scroll.hasVerticalScroller = true; scroll.borderType = .noBorder
             a.accessoryView = scroll

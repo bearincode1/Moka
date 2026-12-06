@@ -154,17 +154,17 @@ public final class NewSessionSheet: NSObject {
 
         agentPicker.onSelect = { [weak self] _ in self?.refreshAgent() }
         nameField.placeholderString = "Session name (optional)"
-        warning.font = .systemFont(ofSize: UI.Font.body)
+        warning.font = UI.Font.ui(UI.Font.body)
         warning.maximumNumberOfLines = 3
 
         newRadio.target = self; newRadio.action = #selector(isolationChanged(_:))
         currentRadio.target = self; currentRadio.action = #selector(isolationChanged(_:))
         newRadio.state = .on
-        isolationWarning.font = .systemFont(ofSize: UI.Font.body)
+        isolationWarning.font = UI.Font.ui(UI.Font.body)
         isolationWarning.textColor = UI.Status.warning
         isolationWarning.stringValue = Self.currentWorktreeWarning
         isolationWarning.isHidden = true
-        isolationCaption.font = .systemFont(ofSize: UI.Font.caption); isolationCaption.textColor = .secondaryLabelColor
+        isolationCaption.font = UI.Font.ui(UI.Font.caption); isolationCaption.textColor = .secondaryLabelColor
         isolationCaption.stringValue = Self.newWorktreeCaption
 
         let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
@@ -203,7 +203,7 @@ public final class NewSessionSheet: NSObject {
 
     private func label(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSTextField {
         let l = NSTextField(labelWithString: s)
-        l.font = .systemFont(ofSize: size, weight: weight)
+        l.font = UI.Font.ui(size, weight)
         return l
     }
 

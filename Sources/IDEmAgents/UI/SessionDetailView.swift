@@ -177,7 +177,7 @@ import IDEmTasks
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); themeChanged() }
 
     private var editorFont: NSFont {
-        NSFont(name: settings.fontName, size: max(10, settings.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, settings.fontSize - 1), weight: .regular)
+        NSFont(name: settings.fontName, size: max(10, settings.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, settings.fontSize - 1), weight: .regular) // font-sweep: allow editor-derived code font
     }
 
     private func build() {
@@ -247,7 +247,7 @@ import IDEmTasks
             strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: UI.Space.s), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -UI.Space.xs),
         ])
 
-        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
+        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) }) // font-sweep: allow transcript code font
         transcriptView.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(transcriptView)
 
@@ -405,7 +405,7 @@ import IDEmTasks
                 for u in users.suffix(n) { queued.insert(u.id) }
             }
         }
-        return TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
+        return TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
                                  queuedUserIDs: queued,
                                  onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
                                  onAnswer: { [weak self] pid, opt in
@@ -550,7 +550,7 @@ import IDEmTasks
             let att = NSTextAttachment(); att.image = img.tinted(TX.secondary)
             s.append(NSAttributedString(attachment: att)); s.append(NSAttributedString(string: " "))
         }
-        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary]))
+        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: UI.Font.ui(UI.Font.body), .foregroundColor: TX.secondary]))
         b.attributedTitle = s
         b.invalidateIntrinsicContentSize()
         b.needsDisplay = true

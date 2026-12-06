@@ -161,7 +161,7 @@ import IDEmGitUI
         let diffBar = bar([prev, next, countLabel, separator(), pathIcon, pathLabel],
                           [modeButton, editButton, revertButton, separator(), keepButton], height: 34, fill: { $0.editor })
         countLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        placeholder.font = .systemFont(ofSize: UI.Font.base); placeholder.textColor = TX.secondary; placeholder.alignment = .center
+        placeholder.font = UI.Font.ui(UI.Font.base); placeholder.textColor = TX.secondary; placeholder.alignment = .center
         placeholder.setAccessibilityIdentifier("review-not-shown")
         diff.onStatusChange = { [weak self] in self?.countLabel.stringValue = $0 }
         diff.onNavigatePastEnd = { [weak self] forward in Task { await self?.step(forward) } }
@@ -187,7 +187,7 @@ import IDEmGitUI
         // Feedback for the agent.
         feedback.placeholderString = "Ask the agent for a change (e.g. a.php:12 should validate input)…"
         feedback.isBordered = false; feedback.drawsBackground = false; feedback.focusRingType = .none
-        feedback.font = .systemFont(ofSize: UI.Font.base)
+        feedback.font = UI.Font.ui(UI.Font.base)
         feedback.target = self; feedback.action = #selector(feedbackEntered)
         let box = FeedbackBox(field: feedback)
         let send = FlatButton(title: "Send", style: .secondary, size: .small, target: self, action: #selector(feedbackEntered))
@@ -288,7 +288,7 @@ import IDEmGitUI
         guard let keepButton else { return }
         let file = selectedFile
         pathLabel.attributedStringValue = file.map {
-            FileChangeStyle.attributed(path: $0.path, oldPath: $0.change.oldPath, kind: $0.change.kind, font: .systemFont(ofSize: UI.Font.body, weight: .medium))
+            FileChangeStyle.attributed(path: $0.path, oldPath: $0.change.oldPath, kind: $0.change.kind, font: UI.Font.ui(UI.Font.body, .medium))
         } ?? NSAttributedString(string: "")
         pathLabel.toolTip = file?.warning.map { "⚠︎ \($0)" } ?? file?.path
         pathIcon.image = file.map { FileIcons.icon(for: $0.path, size: 14) }
@@ -524,10 +524,10 @@ import IDEmGitUI
         icon.translatesAutoresizingMaskIntoConstraints = false
         let name = oneLineLabel(size: UI.Font.base)
         let base = NSMutableAttributedString(attributedString: FileChangeStyle.attributed(
-            path: (file.path as NSString).lastPathComponent, oldPath: nil, kind: file.change.kind, font: .systemFont(ofSize: UI.Font.base)))
+            path: (file.path as NSString).lastPathComponent, oldPath: nil, kind: file.change.kind, font: UI.Font.ui(UI.Font.base)))
         let dir = (file.path as NSString).deletingLastPathComponent
         if !dir.isEmpty {
-            base.append(NSAttributedString(string: "  " + dir, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: TX.dim]))
+            base.append(NSAttributedString(string: "  " + dir, attributes: [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: TX.dim]))
         }
         name.attributedStringValue = base
         name.lineBreakMode = .byTruncatingTail

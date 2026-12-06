@@ -116,9 +116,9 @@ extension AgentsPanel {
     func applyRoastChrome() {
         let isRoast = IconCatalog.isRoast(for: table)
         let r = roast
-        titleLabel.font = isRoast ? UI.Font.heading(19) : .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.font = isRoast ? UI.Font.heading(19) : UI.Font.ui(13, .semibold)
         titleLabel.textColor = isRoast ? TX.text : .labelColor
-        countsLabel.font = isRoast ? UI.Font.monoUI(11) : .systemFont(ofSize: 11)
+        countsLabel.font = isRoast ? UI.Font.monoUI(11) : UI.Font.ui(11)
         countsLabel.textColor = isRoast ? TX.secondary : .secondaryLabelColor
         r.countsPlainTrailing.isActive = !isRoast
         r.countsRoastTrailing.isActive = isRoast
@@ -186,7 +186,7 @@ extension AgentsPanel {
     var flatTabsForTesting: FlatTabBar { filterBar }
     var bottomBarForTesting: NSView { roast.bottomBar }
     var newSessionButtonForTesting: RoastButton? { roast.newButton }
-    var titleFontForTesting: NSFont { titleLabel.font ?? .systemFont(ofSize: 13) }
+    var titleFontForTesting: NSFont { titleLabel.font ?? UI.Font.ui(13) }
     var headerPlusForTesting: NSView { roast.plus ?? NSView() }
     var visibleFlowsButtonForTesting: NSView? { [flowsButton, roast.flowsQuiet, roast.flowsPlain].compactMap { $0 }.first { !$0.isHidden } }
     var emptyTitleForTesting: String { roast.emptyTitle.stringValue }

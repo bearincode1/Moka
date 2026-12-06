@@ -193,7 +193,7 @@ import IDEmCore
     private func caption(_ text: String, _ style: TranscriptStyle) -> NSTextField {
         let l = NSTextField(wrappingLabelWithString: text)
         if style.roast != nil { l.font = UI.Font.ui(12); l.textColor = style.chrome.secondaryText }
-        else { l.font = .systemFont(ofSize: UI.Font.caption); l.textColor = TX.secondary }
+        else { l.font = UI.Font.ui(UI.Font.caption); l.textColor = TX.secondary }
         return l
     }
 
@@ -225,7 +225,7 @@ import IDEmCore
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
         let l = NSTextField(wrappingLabelWithString: e.content)
-        l.font = style.roast != nil ? UI.Font.ui(13) : .systemFont(ofSize: UI.Font.body)
+        l.font = style.roast != nil ? UI.Font.ui(13) : UI.Font.ui(UI.Font.body)
         l.textColor = style.roast != nil ? (e.status == "completed" ? c.secondaryText : c.text) : (e.status == "completed" ? TX.secondary : TX.text)
         l.maximumNumberOfLines = 2
         l.lineBreakMode = .byTruncatingTail
@@ -243,7 +243,7 @@ import IDEmCore
         b.imageHugsTitle = true
         b.image = FileIcons.icon(for: f.path, size: 14)
         b.attributedTitle = FileChangeStyle.attributed(path: " " + (f.path as NSString).lastPathComponent, oldPath: nil, kind: f.change.kind,
-                                                        font: style.roast != nil ? UI.Font.ui(13) : .systemFont(ofSize: UI.Font.body))
+                                                        font: style.roast != nil ? UI.Font.ui(13) : UI.Font.ui(UI.Font.body))
         b.cell?.lineBreakMode = .byTruncatingMiddle
         b.toolTip = f.warning.map { "\(f.path)\n⚠︎ \($0)" } ?? f.path
         b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -254,7 +254,7 @@ import IDEmCore
         let b = NSButton(title: title, target: self, action: action)
         b.isBordered = false
         let attrs: [NSAttributedString.Key: Any] = style.roast != nil ? [.font: UI.Font.ui(12, .medium), .foregroundColor: style.chrome.text]
-                                                                      : [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: TX.accent]
+                                                                      : [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: TX.accent]
         b.attributedTitle = NSAttributedString(string: title, attributes: attrs)
         return b
     }

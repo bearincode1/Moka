@@ -90,8 +90,8 @@ struct TurnFile: Equatable {
     private func render() {
         guard let context = ctx else { return }
         let n = files.count
-        let t = NSMutableAttributedString(string: "\(n) file\(n == 1 ? "" : "s") changed", attributes: [.font: roast ? UI.Font.ui(13, .medium) : NSFont.systemFont(ofSize: UI.Font.base, weight: .medium), .foregroundColor: TX.text])
-        t.append(NSAttributedString(string: "  ·  Since last turn", attributes: [.font: roast ? UI.Font.ui(12) : NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary]))
+        let t = NSMutableAttributedString(string: "\(n) file\(n == 1 ? "" : "s") changed", attributes: [.font: roast ? UI.Font.ui(13, .medium) : UI.Font.ui(UI.Font.base, .medium), .foregroundColor: TX.text])
+        t.append(NSAttributedString(string: "  ·  Since last turn", attributes: [.font: roast ? UI.Font.ui(12) : UI.Font.ui(UI.Font.body), .foregroundColor: TX.secondary]))
         title.attributedStringValue = t
         list.arrangedSubviews.forEach { list.removeArrangedSubview($0); $0.removeFromSuperview() }
         let shown = expanded ? files : Array(files.prefix(Self.collapsedCount))
@@ -129,7 +129,7 @@ struct TurnFile: Equatable {
         more.isHidden = !needsMore
         moreHidden.isActive = !needsMore
         for c in moreShown { c.isActive = needsMore }
-        more.attributedTitle = NSAttributedString(string: expanded ? "Show less ⌃" : "Show more ⌄", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary])
+        more.attributedTitle = NSAttributedString(string: expanded ? "Show less ⌃" : "Show more ⌄", attributes: [.font: UI.Font.ui(UI.Font.body), .foregroundColor: TX.secondary])
         refresh()
     }
 

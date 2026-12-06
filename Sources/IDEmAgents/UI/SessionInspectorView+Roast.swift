@@ -27,7 +27,7 @@ extension SessionInspectorView {
         if style.roast != nil {
             titleLabel.font = UI.Font.heading(17); titleLabel.textColor = style.chrome.text
         } else {
-            titleLabel.font = .systemFont(ofSize: UI.Font.base, weight: .semibold); titleLabel.textColor = .labelColor
+            titleLabel.font = UI.Font.ui(UI.Font.base, .semibold); titleLabel.textColor = .labelColor
         }
     }
 
@@ -52,7 +52,7 @@ extension SessionInspectorView {
 
     var isRoastLook: Bool { TranscriptStyle.resolve(for: self).roast != nil }
     var titleText: String { titleLabel.stringValue }
-    var titleFont: NSFont { titleLabel.font ?? .systemFont(ofSize: 13) }
+    var titleFont: NSFont { titleLabel.font ?? UI.Font.ui(13) }
     private var headings: [SectionHeading] { stack.arrangedSubviews.compactMap { $0 as? SectionHeading } }
     var sectionHeaderStrings: [String] { headings.map { $0.label.stringValue } }
     var sectionHeaderFont: NSFont? { headings.first?.label.font }

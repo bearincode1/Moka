@@ -247,7 +247,7 @@ import IDEmGit
         emptyLabel.stringValue = "No agent sessions yet.\nClick + to start one."
         emptyLabel.alignment = .center
         emptyLabel.textColor = .secondaryLabelColor
-        emptyLabel.font = .systemFont(ofSize: UI.Font.body)
+        emptyLabel.font = UI.Font.ui(UI.Font.body)
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
         leftPane.fill = { $0.panel }
@@ -597,9 +597,9 @@ import IDEmGit
             button.imagePosition = .imageLeading
             button.image = FileIcons.icon(for: file.path, size: 15)
             button.imageHugsTitle = true
-            button.font = .systemFont(ofSize: UI.Font.base)
+            button.font = UI.Font.ui(UI.Font.base)
             button.cell?.lineBreakMode = .byTruncatingMiddle
-            button.attributedTitle = FileChangeStyle.attributed(path: (file.path as NSString).lastPathComponent, oldPath: nil, kind: file.change.kind, font: .systemFont(ofSize: UI.Font.base))
+            button.attributedTitle = FileChangeStyle.attributed(path: (file.path as NSString).lastPathComponent, oldPath: nil, kind: file.change.kind, font: UI.Font.ui(UI.Font.base))
             button.toolTip = file.path
             return childCell(button, inset: 52)
         case .session(let r, let p):
@@ -645,7 +645,7 @@ import IDEmGit
     /// Status group: small caps-ish caption with its count.
     private func groupCell(title: String, count: Int) -> NSView {
         let l = oneLineLabel(size: UI.Font.caption)
-        let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .medium), .foregroundColor: TX.dim])
+        let s = NSMutableAttributedString(string: title, attributes: [.font: UI.Font.ui(UI.Font.caption, .medium), .foregroundColor: TX.dim])
         s.append(NSAttributedString(string: "  \(count)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: UI.Font.caption, weight: .regular), .foregroundColor: TX.dim]))
         if IconCatalog.isRoast(for: table) { s.setAttributedString(roastHeader(title, count: count)) }
         l.attributedStringValue = s

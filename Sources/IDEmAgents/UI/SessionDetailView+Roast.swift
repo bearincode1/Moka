@@ -39,9 +39,9 @@ extension SessionDetailView {
         if appliedRoastKey != style.renderKey {
             appliedRoastKey = style.renderKey
             let c = style.chrome
-            titleLabel.font = roast ? UI.Font.heading(19) : .systemFont(ofSize: UI.Font.base, weight: .semibold)
+            titleLabel.font = roast ? UI.Font.heading(19) : UI.Font.ui(UI.Font.base, .semibold)
             titleLabel.textColor = roast ? c.text : .labelColor
-            subtitleLabel.font = roast ? UI.Font.monoUI(11) : .systemFont(ofSize: UI.Font.caption)
+            subtitleLabel.font = roast ? UI.Font.monoUI(11) : UI.Font.ui(UI.Font.caption)
             headerBadge.isHidden = roast
             roastBadge?.isHidden = !roast
             pillHeight.constant = roast ? 46 : 38
@@ -91,8 +91,8 @@ extension SessionDetailView {
 
     // MARK: Test hooks
 
-    var headerTitleFont: NSFont { titleLabel.font ?? .systemFont(ofSize: 13) }
-    var headerSubtitleFont: NSFont { subtitleLabel.font ?? .systemFont(ofSize: 11) }
+    var headerTitleFont: NSFont { titleLabel.font ?? UI.Font.ui(13) }
+    var headerSubtitleFont: NSFont { subtitleLabel.font ?? UI.Font.ui(11) }
     var roastBadgeDiameter: CGFloat { roastBadge?.diameter ?? 32 }
     var roastBadgeShown: Bool { roastBadge.map { !$0.isHidden } ?? false }
     var glowHidden: Bool { glow.isHidden }

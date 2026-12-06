@@ -88,11 +88,11 @@ enum TX {
             }
         }
         switch line {
-        case .toolUse, .read, .edit, .bash: return [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.secondary]
-        case .error: return [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: TX.deleted]
-        case .thinking, .system: return [.font: NSFont.systemFont(ofSize: UI.Font.body).italic(), .foregroundColor: TX.dim]
-        case .result: return [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: TX.dim]
-        case .prose: return [.font: NSFont.systemFont(ofSize: UI.Font.base), .foregroundColor: TX.text]
+        case .toolUse, .read, .edit, .bash: return [.font: UI.Font.ui(12), .foregroundColor: TX.secondary]
+        case .error: return [.font: UI.Font.ui(12), .foregroundColor: TX.deleted]
+        case .thinking, .system: return [.font: UI.Font.ui(UI.Font.body).italic(), .foregroundColor: TX.dim]
+        case .result: return [.font: UI.Font.ui(11), .foregroundColor: TX.dim]
+        case .prose: return [.font: UI.Font.ui(UI.Font.base), .foregroundColor: TX.text]
         }
     }
 
@@ -117,7 +117,7 @@ enum TX {
         }
     }
 
-    var bulletFont: NSFont { roast != nil ? UI.Font.monoUI(10) : NSFont.systemFont(ofSize: 8) }
+    var bulletFont: NSFont { roast != nil ? UI.Font.monoUI(10) : UI.Font.ui(8) }
     /// `⎿` today, `└` under a Roast.
     var resultMarker: String { roast != nil ? "└" : "⎿" }
     /// Added and deleted line colours of a diff.

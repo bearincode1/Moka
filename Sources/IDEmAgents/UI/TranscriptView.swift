@@ -42,7 +42,7 @@ import IDEmCore
 
 @MainActor private func wrappingLabel(_ size: CGFloat = 13) -> TextBlock {
     let l = TextBlock()
-    l.font = .systemFont(ofSize: size)
+    l.font = UI.Font.ui(size)
     l.textColor = TX.text
     return l
 }
@@ -69,7 +69,7 @@ import IDEmCore
 
 private func gutterGlyph(_ s: String, color: NSColor = TX.secondary, size: CGFloat = 10) -> NSTextField {
     let l = NSTextField(labelWithString: s)
-    l.font = .systemFont(ofSize: size)
+    l.font = UI.Font.ui(size)
     l.textColor = color
     l.alignment = .center
     l.translatesAutoresizingMaskIntoConstraints = false
@@ -180,9 +180,9 @@ func stripCodeFences(_ text: String) -> String {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         title.stringValue = "Thinking…"
-        title.font = .systemFont(ofSize: UI.Font.body).italic()
+        title.font = UI.Font.ui(UI.Font.body).italic()
         chevron.setContentHuggingPriority(.required, for: .horizontal)
-        chevron.font = .systemFont(ofSize: UI.Font.caption); chevron.alignment = .center
+        chevron.font = UI.Font.ui(UI.Font.caption); chevron.alignment = .center
         chevron.widthAnchor.constraint(equalToConstant: 12).isActive = true
         let row = NSStackView(views: [glyph, title, chevron])
         row.orientation = .horizontal; row.spacing = 0; row.alignment = .firstBaseline
@@ -253,7 +253,7 @@ func stripCodeFences(_ text: String) -> String {
         spinner.widthAnchor.constraint(equalToConstant: 12).isActive = true
         spinner.heightAnchor.constraint(equalToConstant: 12).isActive = true
         chevron.alignment = .center
-        chevron.font = .systemFont(ofSize: UI.Font.caption)
+        chevron.font = UI.Font.ui(UI.Font.caption)
         chevron.widthAnchor.constraint(equalToConstant: 12).isActive = true
         for l in [state, chevron] { l.setContentHuggingPriority(.required, for: .horizontal); l.setContentCompressionResistancePriority(.required, for: .horizontal) }
         name.setContentCompressionResistancePriority(.init(900), for: .horizontal)
@@ -419,7 +419,7 @@ func stripCodeFences(_ text: String) -> String {
             let label = loc.line.map { "\(shown):\($0)" } ?? shown
             let b = NSButton(title: label, target: self, action: #selector(openLink(_:)))
             b.isBordered = false; b.alignment = .left
-            b.attributedTitle = NSAttributedString(string: label, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: TX.accent])
+            b.attributedTitle = NSAttributedString(string: label, attributes: [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: TX.accent])
             b.lineBreakMode = .byTruncatingMiddle
             b.setContentCompressionResistancePriority(.init(100), for: .horizontal)
             linkTargets[label] = (abs, loc.line ?? 1)
@@ -452,7 +452,7 @@ func stripCodeFences(_ text: String) -> String {
         if total > cap, !showAll {
             let b = NSButton(title: "Show all \(total) lines", target: self, action: #selector(revealAll))
             b.isBordered = false; b.alignment = .left
-            b.attributedTitle = NSAttributedString(string: "Show all \(total) lines", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: TX.accent])
+            b.attributedTitle = NSAttributedString(string: "Show all \(total) lines", attributes: [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: TX.accent])
             add(b)
         }
         body.isHidden = body.arrangedSubviews.isEmpty
@@ -512,7 +512,7 @@ func stripCodeFences(_ text: String) -> String {
             }
             let l = wrappingLabel(12)
             l.attributedStringValue = NSAttributedString(string: e.content, attributes: [
-                .font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: color,
+                .font: UI.Font.ui(UI.Font.body), .foregroundColor: color,
                 .strikethroughStyle: e.status == "completed" ? NSUnderlineStyle.single.rawValue : 0])
             let row = NSView(); row.translatesAutoresizingMaskIntoConstraints = false
             installGutter(gutterGlyph(mark, color: markColor, size: 12), content: l, in: row, markerTop: 0)
@@ -559,8 +559,8 @@ func stripCodeFences(_ text: String) -> String {
         answered = answer != nil
         let what = req.toolCall.title.isEmpty ? req.toolCall.kind.rawValue : req.toolCall.title
         title.attributedStringValue = {
-            let s = NSMutableAttributedString(string: "Allow ", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body, weight: .semibold), .foregroundColor: TX.text])
-            s.append(NSAttributedString(string: what + "?", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.text]))
+            let s = NSMutableAttributedString(string: "Allow ", attributes: [.font: UI.Font.ui(UI.Font.body, .semibold), .foregroundColor: TX.text])
+            s.append(NSAttributedString(string: what + "?", attributes: [.font: UI.Font.ui(UI.Font.body), .foregroundColor: TX.text]))
             return s
         }()
         buttons.arrangedSubviews.forEach { buttons.removeArrangedSubview($0); $0.removeFromSuperview() }
