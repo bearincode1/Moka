@@ -5,7 +5,6 @@ import IDEmCore
 
 @MainActor
 final class ScreensRoastTests: XCTestCase {
-    private let snapDir = "/private/tmp/claude-502/s/971029333651/scratchpad/snaps"
 
     private func makeTree() -> (FileTreeView, String) {
         let dir = NSTemporaryDirectory() + "roast-tree-\(UUID().uuidString)"

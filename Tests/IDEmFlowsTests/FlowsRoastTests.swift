@@ -11,7 +11,6 @@ import IDEmTasks
 final class FlowsRoastTests: XCTestCase {
     private var store: FlowStore!
     private var orch: FlowOrchestrator!
-    private let snapDir = "/private/tmp/claude-502/s/971029333651/scratchpad/snaps"
     private let choice = FlowStageChoice(profileID: "claude", model: "m")
 
     override func setUp() async throws {
@@ -97,7 +96,6 @@ final class FlowsRoastTests: XCTestCase {
     }
 
     func testSnapshots() {
-        setenv("IDEM_SNAPSHOT_DIR", snapDir, 0)
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 store = FlowStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("roast-\(UUID().uuidString)"))

@@ -6,7 +6,6 @@ import IDEmCore
 /// Roast pass over the Git screens: the Commit panel's buttons, plus the Branches and Diff toolbars (which keep their
 /// tinted SF Symbols because no enamel `ToolIcon` matches their actions).
 @MainActor final class GitScreensRoastTests: XCTestCase {
-    private let snapDir = "/private/tmp/claude-502/s/971029333651/scratchpad/snaps"
 
     private func repo() throws -> String {
         let base = (NSTemporaryDirectory() + "idem-git-roast-\(UUID().uuidString)" as NSString).resolvingSymlinksInPath
@@ -68,7 +67,6 @@ import IDEmCore
 
     func testSnapshots() throws {
         let base = try repo(); defer { try? FileManager.default.removeItem(atPath: base) }
-        setenv("IDEM_SNAPSHOT_DIR", snapDir, 0)
         for dark in [true, false] {
             let tag = "\(dark ? "dark" : "light")-roast"
             RoastTestTheme.with(dark: dark, roast: true) {
