@@ -5,6 +5,17 @@ import IDEmTasks
 
 /// "Run <recipe>": the recipe's inputs, an optional title, the base commit, the agent for every role (overridable for
 /// this run), and the plan's issues. Start is disabled while the plan has errors.
+/// What a launch sheet hands the next one when the user picks another recipe in it.
+public struct LaunchCarry: Equatable, Sendable {
+    public var title: String
+    /// The text of the recipe's task input (`task`, else its first prompt).
+    public var task: String?
+    public var taskOrigin: TaskOrigin?
+    public init(title: String, task: String?, taskOrigin: TaskOrigin?) {
+        self.title = title; self.task = task; self.taskOrigin = taskOrigin
+    }
+}
+
 @MainActor public final class LaunchSheet: NSObject {
     /// Plans the launch for the entered inputs and this run's role choices (role id → profile and model).
     public typealias Planner = (_ inputs: [String: String], _ roleChoices: [String: FlowStageChoice]) -> LaunchPlan
@@ -36,10 +47,19 @@ import IDEmTasks
     private let startButton = FlatButton(title: "Start", style: .primary, target: nil, action: nil)
     private static var presented: [LaunchSheet] = []
 
-    public init(entry: RecipeEntry, planner: @escaping Planner, role: @escaping (String) -> WorkflowRole?,
+    /// Another recipe was chosen in the heading's menu: the host opens its sheet and applies the carry.
+    public var onSwitchRecipe: ((RecipeEntry, LaunchCarry) -> Void)?
+    public var entryID: String { entry.id }
+    /// The recipes the heading's menu offers (those that can run); empty when there is no choice to make.
+    private let recipes: [RecipeEntry]
+    private let recipeMenu = FlatPopUpButton()
+
+    public init(entry: RecipeEntry, recipes: [RecipeEntry] = [], planner: @escaping Planner, role: @escaping (String) -> WorkflowRole?,
                 profiles: [AgentProfile], advertisedModels: @escaping (String) -> [String],
                 isDirty: @escaping () async -> Bool, baseCommit: String) {
         self.entry = entry
+        let runnable = recipes.filter { $0.recipe != nil && !$0.isShadowed }
+        self.recipes = runnable.count > 1 ? runnable : []
         self.planner = planner
         self.role = role
         self.profiles = profiles
@@ -141,7 +161,36 @@ import IDEmTasks
         return first.count > 60 ? String(first.prefix(59)) + "…" : first
     }
 
+    /// Puts what another sheet carried into this one.
+    public func apply(_ carry: LaunchCarry) {
+        taskOrigin = carry.taskOrigin
+        titleField.stringValue = carry.title
+        if let task = carry.task, let name = Self.taskInputName(entry.recipe) { inputFields[name]?.value = task }
+        updateStart()
+    }
+
+    private var carry: LaunchCarry {
+        LaunchCarry(title: titleField.stringValue, task: Self.taskInputName(entry.recipe).flatMap { inputFields[$0]?.value },
+                    taskOrigin: taskOrigin)
+    }
+
+    @objc private func recipeChosen(_ sender: NSPopUpButton) {
+        guard let id = sender.selectedItem?.representedObject as? String, id != entry.id,
+              let next = recipes.first(where: { $0.id == id }) else { return }
+        let carried = carry
+        close()
+        onSwitchRecipe?(next, carried)
+    }
+
     // MARK: Test hooks
+
+    var recipeTitles: [String] { recipes.isEmpty ? [] : recipeMenu.itemArray.map(\.title) }
+    var selectedRecipeID: String? { recipes.isEmpty ? nil : recipeMenu.selectedItem?.representedObject as? String }
+    func chooseRecipeForTesting(_ id: String) {
+        guard let i = recipeMenu.itemArray.firstIndex(where: { $0.representedObject as? String == id }) else { return }
+        recipeMenu.selectItem(at: i)
+        recipeChosen(recipeMenu)
+    }
 
     var titleText: String { get { titleField.stringValue } set { titleField.stringValue = newValue; updateStart() } }
     var isStartEnabled: Bool { startButton.isEnabled }
@@ -182,6 +231,22 @@ import IDEmTasks
 
         let heading = lineLabel("Run \(entry.name)", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
         var views: [NSView] = [heading]
+        if !recipes.isEmpty {
+            // The quick start's recipe menu: "Run [quick-fix ▾]".
+            heading.stringValue = "Run"
+            for r in recipes {
+                recipeMenu.addItem(withTitle: r.name)
+                recipeMenu.lastItem?.representedObject = r.id
+                recipeMenu.lastItem?.toolTip = r.recipe?.description
+            }
+            recipeMenu.selectItem(at: recipes.firstIndex { $0.id == entry.id } ?? 0)
+            recipeMenu.size = .regular
+            recipeMenu.target = self; recipeMenu.action = #selector(recipeChosen(_:))
+            recipeMenu.setAccessibilityLabel("Recipe")
+            let row = NSStackView(views: [heading, recipeMenu])
+            row.spacing = 8
+            views = [row]
+        }
         if let d = entry.recipe?.description, !d.isEmpty {
             views.append(WrapLabel(d, font: RV.sans(UI.Font.body), color: RV.secondary))
         }

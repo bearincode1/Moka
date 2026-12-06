@@ -33,7 +33,29 @@ extension ProjectWindowController {
 
     /// nil = not a workflows action; otherwise whether the menu item is enabled.
     func workflowsMenuEnabled(_ action: Selector?) -> Bool? {
-        action == #selector(showWorkflowsTool(_:)) ? workflowRunner != nil : nil
+        action == #selector(showWorkflowsTool(_:)) || action == #selector(quickStartWorkflow(_:)) ? workflowRunner != nil : nil
+    }
+
+    /// The recipe the quick start opens with: the one last started in this project.
+    var workflowLastRecipeKey: String { "IDEmWorkflows.lastRecipe:\(project.id.uuidString)" }
+
+    /// Code › Start Workflow…: the quick start without a task.
+    @objc func quickStartWorkflow(_ sender: Any?) { quickStart(task: nil) }
+
+    /// The recipe the quick start opens: the last one started, else `quick-fix` (Flows' plan → code → review), else
+    /// the first that can run.
+    func quickStartEntry() -> RecipeEntry? {
+        guard let library = workflowLibrary else { return nil }
+        let runnable = library.recipes.filter { $0.recipe != nil && !$0.isShadowed }
+        let last = UserDefaults.standard.string(forKey: workflowLastRecipeKey)
+        return runnable.first { $0.id == last } ?? runnable.first { $0.name == "quick-fix" } ?? runnable.first
+    }
+
+    /// The Workflows tool, where the run will show, and the quick start's launch sheet.
+    private func quickStart(task: TaskRecord?) {
+        guard workflowRunner != nil, let entry = quickStartEntry() else { return }
+        showTool(.workflows)
+        presentWorkflowLaunch(entry, task: task)
     }
 
     @objc func showWorkflowsTool(_ sender: Any?) {
@@ -352,7 +374,7 @@ extension ProjectWindowController {
 
     /// ▶ on a recipe: the launch sheet, planned with this project's role settings; Start launches the run and selects it.
     /// From a task, the sheet is prefilled from it and the run keeps its origin.
-    private func presentWorkflowLaunch(_ entry: RecipeEntry, task: TaskRecord? = nil) {
+    private func presentWorkflowLaunch(_ entry: RecipeEntry, task: TaskRecord? = nil, carry: LaunchCarry? = nil) {
         guard let recipe = entry.recipe, let library = workflowLibrary, let git = workflowGit else { return }
         let profiles = settings.effectiveAgentProfiles
         let defaultProfile = Self.workflowDefaultProfile(settings)
@@ -364,7 +386,7 @@ extension ProjectWindowController {
         Task { @MainActor [weak self] in
             let base = (try? await git.headCommit()) ?? ""
             guard let self, let window = self.window else { return }
-            let sheet = LaunchSheet(entry: entry, planner: { inputs, choices in
+            let sheet = LaunchSheet(entry: entry, recipes: library.recipes, planner: { inputs, choices in
                 LaunchPlanner.plan(recipe: recipe, inputs: inputs, role: role,
                                    projectSettings: roleSettings.merging(choices) { $1 }, defaultProfile: defaultProfile,
                                    profileExists: { id in profiles.contains { $0.id == id } },
@@ -372,7 +394,13 @@ extension ProjectWindowController {
             }, role: role, profiles: profiles, advertisedModels: advertisedModels, isDirty: { await git.isDirty() },
                baseCommit: base)
             if let task { sheet.prefill(from: task) }
-            sheet.onStart = { [weak self] request in self?.launchWorkflow(request) }
+            if let carry { sheet.apply(carry) }
+            sheet.onSwitchRecipe = { [weak self] next, carried in self?.presentWorkflowLaunch(next, carry: carried) }
+            sheet.onStart = { [weak self] request in
+                guard let self else { return }
+                UserDefaults.standard.set(entry.id, forKey: self.workflowLastRecipeKey)
+                self.launchWorkflow(request)
+            }
             if let present = self.workflowLaunchPresenter { present(sheet) } else { sheet.present(in: window) }
         }
     }
@@ -401,13 +429,8 @@ extension ProjectWindowController {
         workflowsPanel?.select(run: id)
     }
 
-    /// "Start Workflow…" from a Task Manager task: the Workflows tool with the recipe chooser; the chosen recipe's launch
-    /// sheet is prefilled from the task.
-    func startWorkflow(from task: TaskRecord) {
-        guard workflowRunner != nil else { return }
-        showTool(.workflows)
-        workflowsPanel?.chooseRecipe { [weak self] entry in self?.presentWorkflowLaunch(entry, task: task) }
-    }
+    /// "Start Workflow…" from a Task Manager task: the quick start's launch sheet, prefilled from the task.
+    func startWorkflow(from task: TaskRecord) { quickStart(task: task) }
 
     // MARK: Notifications
 

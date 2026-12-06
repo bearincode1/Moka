@@ -197,7 +197,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         window.setFrameAutosaveName("")
         installMonitors()
         installAutoSave()
-        Task { await self.bootstrap() }
+        bootstrapTask = Task { await self.bootstrap() }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -600,6 +600,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     // MARK: Bootstrap
+
+    /// The start-up work (finding the repository, then the plugins that need it); tests await it.
+    private(set) var bootstrapTask: Task<Void, Never>?
 
     private func bootstrap() async {
         let root = project.rootPath
