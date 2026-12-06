@@ -41,6 +41,18 @@ final class StripeIconTests: XCTestCase {
         }
     }
 
+    func testIconButtonsHaveHumanAccessibilityLabelsInBothThemes() {
+        for roast in [true, false] {
+            RoastTestTheme.with(dark: true, roast: roast) {
+                for t in StatusBar.Tool.allCases {
+                    XCTAssertEqual(StripeButton(tool: t).accessibilityLabel(), t.rawValue, "\(t) roast=\(roast)")
+                }
+                let b = EnamelToolbarButton(icon: .run, symbol: "play.fill", tip: "Run (⌃R)", tint: nil)
+                XCTAssertEqual(b.accessibilityLabel(), "Run (⌃R)", "roast=\(roast)")
+            }
+        }
+    }
+
     func testEveryToolHasAnIcon() {
         RoastTestTheme.with(dark: false, roast: true) {
             for t in StatusBar.Tool.allCases {

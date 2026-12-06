@@ -1618,6 +1618,7 @@ final class EnamelToolbarButton: NSButton {
         self.icon = icon; self.symbol = symbol; self.tip = tip; self.tint = tint
         super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
         imagePosition = .imageOnly
+        setAccessibilityLabel(tip)
         refreshImage()
         themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshImage() }

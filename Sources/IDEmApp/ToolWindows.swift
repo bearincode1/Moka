@@ -92,6 +92,7 @@ final class StripeButton: NSButton {
         title = ""
         imagePosition = .imageOnly
         toolTip = "\(tool.rawValue)  \(tool.shortcutHint)"
+        setAccessibilityLabel(tool.rawValue)
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: roast ? 34 : 30).isActive = true
         heightAnchor.constraint(equalToConstant: roast ? 34 : UI.Control.regular).isActive = true
