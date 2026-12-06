@@ -88,6 +88,10 @@ final class ChangeCell: NSTableCellView {
     private let emptyView = NSView()
     private var commitButton: FlatButton!
     private var commitPushButton: FlatButton!
+    /// The Roast versions of the two commit buttons; they share the stack with the flat ones and the theme decides which shows.
+    private var roastCommitButton: RoastButton!
+    private var roastCommitPushButton: RoastButton!
+    private var themeToken: NSObjectProtocol?
     private var groupButton: ToolbarIconButton!
     private var monoButton: ToolbarIconButton!
     private let split = ThemedSplitView()
@@ -105,8 +109,26 @@ final class ChangeCell: NSTableCellView {
         build()
         applySettings()
         updateCommitEnabled()
+        applyRoastButtons()
+        themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyRoastButtons() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
+
+    /// Under a Roast theme Commit is the primary button and Commit and Push… the quiet text button; otherwise today's flat buttons.
+    func applyRoastButtons() {
+        guard roastCommitButton != nil else { return }
+        let roast = IconCatalog.isRoast(for: self)
+        for b in [commitButton, commitPushButton] as [NSButton] { b.isHidden = roast }
+        for b in [roastCommitButton, roastCommitPushButton] as [NSButton] { b.isHidden = !roast }
+        // Only the visible Commit button owns the shortcut.
+        commitButton.keyEquivalent = roast ? "" : "\r"
+        roastCommitButton.keyEquivalent = roast ? "\r" : ""
+        updateCommitEnabled()
+    }
+    var commitButtonsForTesting: [NSButton] { [commitPushButton, commitButton, roastCommitPushButton, roastCommitButton] }
 
     private func iconButton(_ symbol: String, _ tip: String, _ sel: Selector) -> ToolbarIconButton {
         ToolbarIconButton(symbol: symbol, tip: tip, target: self, action: sel)
@@ -196,9 +218,18 @@ final class ChangeCell: NSTableCellView {
         commitButton.keyEquivalent = "\r"
         commitButton.keyEquivalentModifierMask = [.command]
         commitPushButton = FlatButton(title: "Commit and Push…", style: .secondary, target: self, action: #selector(commitPushClicked))
+        // Today's Commit binding is Command-Return.
+        roastCommitButton = RoastButton(kind: .primary(shortcut: "\u{2318}\u{21A9}"), title: "Commit", target: self, action: #selector(commitClicked))
+        roastCommitButton.keyEquivalentModifierMask = [.command]
+        roastCommitPushButton = RoastButton(kind: .text(quiet: true), title: "Commit and Push…", target: self, action: #selector(commitPushClicked))
+        for b in [roastCommitButton, roastCommitPushButton] as [RoastButton] {
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            b.isHidden = true
+        }
         let leftRow = NSStackView(views: [amend, signoff, monoButton])
         leftRow.spacing = 10; leftRow.alignment = .centerY
-        let rightRow = NSStackView(views: [commitPushButton, commitButton])
+        let rightRow = NSStackView(views: [commitPushButton, roastCommitPushButton, roastCommitButton, commitButton])
         rightRow.spacing = 8; rightRow.alignment = .centerY
         let commitArea = ThemedView()
         for v in [box, leftRow, rightRow] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; commitArea.addSubview(v) }
@@ -247,6 +278,7 @@ final class ChangeCell: NSTableCellView {
         super.viewDidChangeEffectiveAppearance()
         applySettings()
         applyToggleStates()
+        applyRoastButtons()
         if outline.numberOfRows > 0 { outline.reloadData(forRowIndexes: IndexSet(0..<outline.numberOfRows), columnIndexes: IndexSet(integer: 0)) }
     }
 
@@ -361,6 +393,8 @@ final class ChangeCell: NSTableCellView {
         let ok = amend.state == .on || (hasChecked && msgOK)
         commitButton?.isEnabled = ok
         commitPushButton?.isEnabled = ok
+        roastCommitButton?.isEnabled = ok
+        roastCommitPushButton?.isEnabled = ok
     }
 
     func textDidChange(_ notification: Notification) { updateCommitEnabled(); message.needsDisplay = true }
