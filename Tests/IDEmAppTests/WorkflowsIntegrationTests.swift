@@ -140,7 +140,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         install(try runner([]), in: c)
         XCTAssertFalse(c.leftStripe.isToolHidden(.workflows))
         let top = c.leftStripe.topTools
-        XCTAssertEqual(Array(top.prefix(4)), [.agents, .flows, .workflows, .taskManager])
+        XCTAssertEqual(Array(top.prefix(3)), [.flows, .workflows, .taskManager], "Agents moved to the right stripe")
         let menuItem = try XCTUnwrap(MainMenu.build().items.lazy.compactMap { $0.submenu }
             .flatMap(\.items).first { $0.action == #selector(ProjectActions.showWorkflowsTool(_:)) })
         XCTAssertEqual(menuItem.title, "Workflows")

@@ -449,7 +449,7 @@ import IDEmGit
     @objc private func focusTapped() { setFocusMode(!focusMode) }
 
     /// Changes focus mode the way the user does: the host hears of it.
-    func setFocusMode(_ on: Bool) {
+    public func setFocusMode(_ on: Bool) {
         guard on != focusMode else { return }
         focusMode = on
         onFocusModeChange?(on)

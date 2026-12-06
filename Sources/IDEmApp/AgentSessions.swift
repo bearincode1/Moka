@@ -226,6 +226,7 @@ extension ProjectWindowController {
         switch action {
         case #selector(showAgentsTool(_:)): return agentsEnabled
         case #selector(toggleSessionDetails(_:)): return agentsEnabled && agentsPanel?.selectedSessionID != nil
+        case #selector(toggleAgentsFocusMode(_:)): return agentsEnabled
         case #selector(newAgentSession(_:)), #selector(launchClaudeCode(_:)), #selector(launchCodex(_:)): return agentsEnabled && repository != nil
         case #selector(askAgentAboutSelection(_:)): return agentsEnabled && repository != nil && current?.activeDocument != nil
         default: return nil
@@ -256,18 +257,37 @@ extension ProjectWindowController {
         return m
     }
 
-    func displayConversation(_ visible: Bool) {
-        workspace.isHidden = false
-        agentReview?.removeFromSuperview()
-        agentReview = nil
-        editorSplit.isHidden = visible && agentsPanel?.detailPane != nil
-        guard let pane = agentsPanel?.detailPane else { return }
-        if visible && pane.superview == nil {
-            pane.translatesAutoresizingMaskIntoConstraints = false
-            workspace.addSubview(pane)
-            NSLayoutConstraint.activate([pane.leadingAnchor.constraint(equalTo: workspace.leadingAnchor), pane.trailingAnchor.constraint(equalTo: workspace.trailingAnchor), pane.topAnchor.constraint(equalTo: workspace.topAnchor), pane.bottomAnchor.constraint(equalTo: workspace.bottomAnchor)])
+    /// Per-project memory of the panel: its sources filter, focus mode and list height.
+    var agentsSourcesKey: String { "IDEmAgents.sources:\(project.id.uuidString)" }
+    var agentsFocusKey: String { "IDEmAgents.focus:\(project.id.uuidString)" }
+    var agentsListHeightKey: String { "IDEmAgents.listHeight:\(project.id.uuidString)" }
+
+    /// Hides the side docks while a review is maximized, remembering which were open.
+    private func setDocksHiddenForReview(_ on: Bool) {
+        if on {
+            reviewHiddenDocks = [leftDock, rightDock].filter { !$0.isHidden }
+            reviewHiddenDocks.forEach { $0.isHidden = true }
+        } else {
+            reviewHiddenDocks.forEach { $0.isHidden = false }
+            reviewHiddenDocks = []
         }
-        pane.isHidden = !visible
+        mainSplit.adjustSubviews()
+    }
+
+    /// Closes a session review shown in place of the editor.
+    func closeAgentReview() {
+        guard let review = agentReview else { return }
+        if review.isMaximized { review.setMaximized(false) }
+        review.removeFromSuperview()
+        agentReview = nil
+        editorSplit.isHidden = false
+    }
+
+    /// Where the bottom terminal opens while the Agents panel shows a session: that session's worktree.
+    func agentTerminalPath() -> String? {
+        guard rightTool == .agents, let id = agentsPanel?.selectedSessionID,
+              let session = agentManager?.sessions.first(where: { $0.id == id }), !session.worktreeRemoved else { return nil }
+        return session.worktreePath
     }
 
     /// The session's details for the conversation header's popover: a fresh inspector, kept up to date while shown.
@@ -276,10 +296,18 @@ extension ProjectWindowController {
         let i = SessionInspectorView(manager: m)
         i.onReview = { [weak self] id in self?.showAgentReview(id) }
         i.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
-        i.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
+        i.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
         i.show(id)
         sessionInspector = i
         return i
+    }
+
+    /// View › Agents Focus Mode: opens the panel if needed, then swaps the list for session tabs (or back).
+    @objc func toggleAgentsFocusMode(_ sender: Any?) {
+        guard agentsEnabled else { return }
+        if rightTool != .agents { showTool(.agents) }
+        guard let p = agentsPanel else { return }
+        p.setFocusMode(!p.focusMode)
     }
 
     /// ⌥⌘I: the selected session's details popover.
@@ -293,20 +321,24 @@ extension ProjectWindowController {
         guard let m = ensureAgentManager() else { return nil }
         let p = AgentsPanel(manager: m, settings: settings, hosted: true)
         p.showsTitle = false   // the tool window dock already shows "Agents"
-        p.onActivate = { [weak self] _ in
-            // Selecting a session only shows its conversation; "Open Worktree" switches worktrees.
-            self?.displayConversation(true)
-        }
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
-        p.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
+        p.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
         p.onNewSession = { [weak self] in self?.presentNewSession() }
         p.flowSessionIDs = { [weak self] in Set((self?.flowSessionIDs ?? [:]).values.flatMap { $0 }) }
-        p.onActivateExternal = { [weak self] _ in self?.displayConversation(true) }
         p.onResumeExternal = { [weak self] session in self?.resumeInTerminal(session) }
         p.onReview = { [weak self] id in self?.showAgentReview(id) }
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         p.detailView.makeDetails = { [weak self] id in self?.makeSessionDetails(id) }
+        p.detailView.onOpenTerminal = { [weak self] id in self?.openAgentTerminal(id) }
+        // The panel's own memory, per project.
+        let d = UserDefaults.standard
+        if d.object(forKey: agentsSourcesKey) != nil { p.sources = SessionSources(rawValue: d.integer(forKey: agentsSourcesKey)) }
+        p.focusMode = d.bool(forKey: agentsFocusKey)
+        if d.double(forKey: agentsListHeightKey) > 100 { p.listHeight = d.double(forKey: agentsListHeightKey) }
+        p.onSourcesChange = { [weak self] s in guard let self else { return }; d.set(s.rawValue, forKey: self.agentsSourcesKey) }
+        p.onFocusModeChange = { [weak self] on in guard let self else { return }; d.set(on, forKey: self.agentsFocusKey) }
+        p.onListHeightChange = { [weak self] h in guard let self else { return }; d.set(Double(h), forKey: self.agentsListHeightKey) }
         configureWorkflowSessions(p)
         p.flowsAvailable = flowOrchestrator != nil
         agentsPanel = p
@@ -318,46 +350,48 @@ extension ProjectWindowController {
     func resumeInTerminal(_ session: ExternalSession) {
         let dir = FileManager.default.fileExists(atPath: session.cwd) ? session.cwd : current.path
         let id = session.id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" } ? session.id : shellQuote(session.id)
-        displayConversation(false)
         setBottomTool(.terminal)
         terminalPanel.show(worktreePath: dir, createIfEmpty: false)
         terminalPanel.runInDedicatedTab(named: "Claude", command: "claude --resume \(id)", reuse: false)
     }
 
-    private func showAgentReview(_ id: UUID, file: PendingReviewFile? = nil) {
+    /// Opens the session's review in place of the editor; the conversation stays in the right dock.
+    func showAgentReview(_ id: UUID, file: PendingReviewFile? = nil) {
         guard let manager = agentManager else { return }
         let review: ReviewChangesView
         if let current = agentReview, current.sessionID == id {
             review = current
         } else {
+            closeAgentReview()
             if agentsPanel?.selectedSessionID != id { agentsPanel?.select(id) }
-            displayConversation(true)
             review = ReviewChangesView(manager: manager, sessionID: id, settings: settings)
             review.onEdit = { [weak self] path in self?.openAgentFile(path, line: 1) }
-            review.onClose = { [weak self] in self?.displayConversation(true) }
+            review.onClose = { [weak self] in self?.closeAgentReview() }
+            // Maximize: the review takes the whole width; the side docks come back as they were on restore.
+            review.onMaximizeChange = { [weak self] on in self?.setDocksHiddenForReview(on) }
             // The feedback line messages the session like the composer: same lock, same "continued by you".
             if let panel = agentsPanel {
                 review.composerLock = panel.composerLock
                 review.onSend = panel.onSendMessage
             }
-            let split = conversationReviewSplit
-            split.isVertical = split.bounds.width >= 780
-            var previousPosition: CGFloat = 0
-            review.onMaximizeChange = { [weak self, weak split] focused in
-                guard let self, let split else { return }
-                if focused { previousPosition = split.isVertical ? self.workspace.frame.width : self.workspace.frame.height }
-                self.workspace.isHidden = focused
-                split.adjustSubviews()
-                if !focused { split.setPosition(previousPosition, ofDividerAt: 0) }
-            }
-            split.addArrangedSubview(review)
-            split.adjustSubviews()
-            split.setPosition((split.isVertical ? split.bounds.width : split.bounds.height) * (split.isVertical ? 0.40 : 0.48), ofDividerAt: 0)
+            review.translatesAutoresizingMaskIntoConstraints = false
+            workspace.addSubview(review)
+            NSLayoutConstraint.activate([
+                review.leadingAnchor.constraint(equalTo: editorSplit.leadingAnchor), review.trailingAnchor.constraint(equalTo: editorSplit.trailingAnchor),
+                review.topAnchor.constraint(equalTo: editorSplit.topAnchor), review.bottomAnchor.constraint(equalTo: editorSplit.bottomAnchor),
+            ])
+            editorSplit.isHidden = true
             agentReview = review
             applyIslands()
         }
         if let file { Task { await review.open(file) } }
+    }
 
+    /// The header's Open Terminal: the bottom terminal, in the session's worktree.
+    func openAgentTerminal(_ id: UUID) {
+        guard let s = agentManager?.sessions.first(where: { $0.id == id }), !s.worktreeRemoved else { return }
+        setBottomTool(.terminal)
+        terminalPanel.show(worktreePath: s.worktreePath, createIfEmpty: true)
     }
 
     func shutdownAgents() {
@@ -370,8 +404,8 @@ extension ProjectWindowController {
     /// Plugin toggled or profiles edited in Settings.
     func agentSettingsChanged() {
         if !agentsEnabled, agentManager != nil {
-            if leftTool == .agents { showTool(.project) }
-            agentsPanel?.detailPane.removeFromSuperview()
+            if rightTool == .agents { hideDock(.right) }
+            closeAgentReview()
             shutdownAgents()
             agentManager = nil
             taskManagerController?.updateActivity()
@@ -385,9 +419,9 @@ extension ProjectWindowController {
     }
 
     func updateAgentsStripe() {
-        leftStripe.setHidden(.agents, !agentsEnabled)
+        rightStripe.setHidden(.agents, !agentsEnabled)
         let n = agentManager?.counts.needsUser ?? 0
-        leftStripe.setBadge(.agents, n)
+        rightStripe.setBadge(.agents, n)
         agentCenter.report(project: project.id, needsUser: n)
     }
 
@@ -460,7 +494,7 @@ extension ProjectWindowController {
         let run = workflowRun(forSession: id)
         noteWorkflowSessionWait(id, status: rec.status, run: run)
         if let run, rec.status == .doneUnreviewed || rec.status == .failed, isDrivenByWorkflow(id, run: run) { return }
-        let showingAgent = leftTool == .agents && editorSplit.isHidden && !mainSplit.isHidden
+        let showingAgent = rightTool == .agents && !mainSplit.isHidden
             && window?.isKeyWindow == true && agentsPanel?.selectedSessionID == id
         let showingFlow = flow.map { window?.isKeyWindow == true && displayedFlowID == $0.id } ?? false
         let showingRun = run.map { window?.isKeyWindow == true && displayedWorkflowRunID == $0.id } ?? false
@@ -588,13 +622,13 @@ extension ProjectWindowController {
         let parts = arg.split(separator: " ", maxSplits: 1).map(String.init)
         switch parts.first ?? "" {
         case "open":
-            if leftTool != .agents { showTool(.agents) }
+            if rightTool != .agents { showTool(.agents) }
         case "new-fake":
             guard let fixture = ProcessInfo.processInfo.environment["IDEM_FAKE_AGENT"], let m = ensureAgentManager() else { return }
             let scenario = parts.count > 1 ? parts[1] : "basic"
             let id = "fake-\(scenario)"
             m.addProfile(AgentProfile(id: id, name: "Fake (\(scenario))", icon: "sparkles", command: "python3", args: [fixture, scenario]))
-            if leftTool != .agents { showTool(.agents) }
+            if rightTool != .agents { showTool(.agents) }
             Task { @MainActor in
                 if let sid = try? await m.start(title: nil, prompt: "Fake agent task (\(scenario))", attachments: [], profileID: id) {
                     if let repo = self.repository { self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
@@ -605,7 +639,7 @@ extension ProjectWindowController {
             // new <profileID> <prompt…>: starts a real session with a built-in/configured profile (automation only).
             let rest = parts.count > 1 ? parts[1].split(separator: " ", maxSplits: 1).map(String.init) : []
             guard rest.count == 2, let m = ensureAgentManager() else { return }
-            if leftTool != .agents { showTool(.agents) }
+            if rightTool != .agents { showTool(.agents) }
             Task { @MainActor in
                 do {
                     let sid = try await m.start(title: nil, prompt: rest[1], attachments: [], profileID: rest[0])

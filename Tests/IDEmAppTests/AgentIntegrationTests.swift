@@ -22,7 +22,7 @@ final class AgentIntegrationTests: XCTestCase {
         stripe.setHidden(.agents, true)
         XCTAssertTrue(stripe.isToolHidden(.agents))
         XCTAssertFalse(stripe.isToolHidden(.project))
-        XCTAssertEqual(StatusBar.Tool.agents.anchor, .left)
+        XCTAssertEqual(StatusBar.Tool.agents.anchor, .right)
         XCTAssertEqual(StatusBar.Tool.agents.shortcutHint, "⌘9")
     }
 
@@ -93,7 +93,7 @@ final class AgentIntegrationTests: XCTestCase {
     func testFreshProjectDefaultsToProjectTool() {
         XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: nil, agentsAvailable: true), .project)
         XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: "garbage", agentsAvailable: true), .project)
-        XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: "Agents", agentsAvailable: true), .agents)
+        XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: "Agents", agentsAvailable: true), .project, "Agents moved to the right dock")
         XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: "Agents", agentsAvailable: false), .project)
         XCTAssertNil(ProjectWindowController.initialLeftTool(saved: "", agentsAvailable: true))
     }
