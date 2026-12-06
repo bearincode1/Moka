@@ -107,7 +107,11 @@ final class BadgeView: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
-    private func refresh() { layer?.backgroundColor = ChromeTheme.current(for: self).accent.cgColor }
+    private func refresh() {
+        layer?.backgroundColor = ChromeTheme.current(for: self).accent.cgColor
+        // Half the 16-pt height under a roast (radiusLarge is 16 there and would deform the pill); today's value otherwise.
+        layer?.cornerRadius = IconCatalog.isRoast(for: self) ? 8 : UI.Radius.large
+    }
 }
 
 /// One session in the sidebar: a coloured provider tile, the title with its branch dimmed on the line under it, then

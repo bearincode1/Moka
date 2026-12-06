@@ -279,3 +279,22 @@ final class AgentsPanelRoastTests: XCTestCase {
         }
     }
 }
+
+@MainActor final class NeedsYouPillShapeTests: XCTestCase {
+    func testPillRadiusIsHalfItsHeightUnderRoastAndUnchangedOtherwise() {
+        for roast in [true, false] {
+            RoastTestTheme.with(dark: true, roast: roast) {
+                let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+                let host = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
+                win.contentView = host
+                let pill = BadgeView(text: "Needs you")
+                host.addSubview(pill)
+                pill.leadingAnchor.constraint(equalTo: host.leadingAnchor).isActive = true
+                pill.topAnchor.constraint(equalTo: host.topAnchor).isActive = true
+                host.layoutSubtreeIfNeeded()
+                XCTAssertEqual(pill.frame.height, 16)
+                XCTAssertEqual(pill.layer?.cornerRadius, roast ? 8 : UI.Radius.large, "roast=\(roast)")
+            }
+        }
+    }
+}
