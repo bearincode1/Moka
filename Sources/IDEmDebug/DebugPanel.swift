@@ -48,6 +48,12 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     private let firstLineCheck = FlatToggleButton(title: "Break at first line", target: nil, action: nil)
     private let mappingsButton = FlatButton(title: "Path Mappings…", style: .secondary, size: .small, target: nil, action: nil)
     private let helpButton = NSButton()
+    // Roast twins (resume, stop, path mappings, context tabs); `applyRoastToolbar()` shows one set and hides the other.
+    private lazy var roastResumeButton = RoastButton(kind: .icon(.run, fallbackSymbol: "play.fill"), title: "", target: self, action: #selector(doResume))
+    private lazy var roastStopButton = RoastButton(kind: .icon(.stop, fallbackSymbol: "stop.fill"), title: "", target: self, action: #selector(doStop))
+    private lazy var roastMappingsButton = RoastButton(kind: .text(quiet: true), title: "Path Mappings…", target: self, action: #selector(openMappings))
+    private let roastContextControl = QuietSegmentedControl(titles: ["Locals", "Superglobals", "Constants"])
+    private var roastObserver: RoastAppearanceObserver?
     private let statusLabel = NSTextField(labelWithString: "Not listening")
 
     private let framesTable = NSTableView()
@@ -117,8 +123,15 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let bar = NSStackView(views: [listenButton, NSBox.separatorView(), resumeButton, overButton, intoButton, outButton, stopButton,
-                                      firstLineCheck, mappingsButton, helpButton, statusLabel])
+        roastResumeButton.toolTip = resumeButton.toolTip; roastStopButton.toolTip = stopButton.toolTip
+        roastContextControl.onSelect = { [weak self] i in
+            guard let self else { return }
+            self.contextControl.selectedSegment = i
+            self.contextChanged()
+        }
+        roastContextControl.setAccessibilityLabel("Variable scope")
+        let bar = NSStackView(views: [listenButton, NSBox.separatorView(), resumeButton, roastResumeButton, overButton, intoButton, outButton, stopButton, roastStopButton,
+                                      firstLineCheck, mappingsButton, roastMappingsButton, helpButton, statusLabel])
         bar.orientation = .horizontal; bar.spacing = 6; bar.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
         bar.setHuggingPriority(.defaultHigh, for: .vertical)
 
@@ -140,12 +153,12 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         outline.dataSource = self; outline.delegate = self
         outline.rowSizeStyle = .small
         outline.target = self; outline.doubleAction = #selector(editValue)
-        let varsBox = NSStackView(views: [contextControl, scroll(outline)])
+        let varsBox = NSStackView(views: [contextControl, roastContextControl, scroll(outline)])
         varsBox.orientation = .vertical; varsBox.spacing = 4; varsBox.alignment = .leading
         varsBox.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 0, right: 0)
-        varsBox.arrangedSubviews[1].setContentHuggingPriority(.defaultLow, for: .vertical)
-        varsBox.arrangedSubviews[1].translatesAutoresizingMaskIntoConstraints = false
-        varsBox.arrangedSubviews[1].widthAnchor.constraint(equalTo: varsBox.widthAnchor).isActive = true
+        varsBox.arrangedSubviews[2].setContentHuggingPriority(.defaultLow, for: .vertical)
+        varsBox.arrangedSubviews[2].translatesAutoresizingMaskIntoConstraints = false
+        varsBox.arrangedSubviews[2].widthAnchor.constraint(equalTo: varsBox.widthAnchor).isActive = true
 
         // Evaluate + watches
         evalField.placeholderString = "Evaluate expression (Enter)"
@@ -206,7 +219,34 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
             varsBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 260),
             rightSplit.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.applyRoastToolbar() }
+        applyRoastToolbar()
     }
+
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
+
+    /// Shows the Roast buttons and quiet context tabs under a Roast theme and today's controls otherwise. Step buttons
+    /// and the listen toggle have no matching enamel icon and stay as they are.
+    func applyRoastToolbar() {
+        let isRoast = IconCatalog.isRoast(for: self)
+        for b in [resumeButton, stopButton, mappingsButton] as [NSView] { b.isHidden = isRoast }
+        for b in [roastResumeButton, roastStopButton, roastMappingsButton] as [NSView] { b.isHidden = !isRoast }
+        contextControl.isHidden = isRoast
+        roastContextControl.isHidden = !isRoast
+        roastContextControl.select(max(0, contextControl.selectedSegment), notify: false)
+        syncRoastEnabled()
+    }
+
+    private func syncRoastEnabled() {
+        roastResumeButton.isEnabled = resumeButton.isEnabled
+        roastStopButton.isEnabled = stopButton.isEnabled
+    }
+
+    /// Resume, stop and path mappings, whichever look is showing.
+    var visibleActionButtonsForTesting: [NSButton] {
+        [resumeButton, roastResumeButton, stopButton, roastStopButton, mappingsButton, roastMappingsButton].filter { !$0.isHidden }
+    }
+    var visibleContextControlForTesting: NSView { roastContextControl.isHidden ? contextControl : roastContextControl }
 
     // MARK: State
 
@@ -225,6 +265,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         case .failed(let m): statusLabel.stringValue = "Error: \(m)"
         }
         stopButton.isEnabled = { switch s { case .connected, .running, .paused: return true; default: return false } }()
+        syncRoastEnabled()
         if paused {
             refreshAll()
             if case .paused(let p, let l) = s { onNavigate?(p, l) }
