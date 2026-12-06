@@ -52,7 +52,7 @@ final class CommitOutlineView: NSOutlineView {
 final class ChangeCell: NSTableCellView {
     let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let icon = NSImageView()
-    let name = NSTextField(labelWithString: "")
+    let name = NSTextField(wrappingLabelWithString: "")
     let secondary = ThemedLabel("", size: 11, role: .secondary)
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -61,17 +61,24 @@ final class ChangeCell: NSTableCellView {
         check.allowsMixedState = true
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        name.lineBreakMode = .byTruncatingMiddle
+        name.setContentCompressionResistancePriority(.required, for: .vertical)
         secondary.lineBreakMode = .byTruncatingHead
+        secondary.maximumNumberOfLines = 1
         secondary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let st = NSStackView(views: [check, icon, name, secondary])
+        st.alignment = .centerY
         st.spacing = 4
         st.translatesAutoresizingMaskIntoConstraints = false
         addSubview(st)
+        // Prefer the standard row height whenever the wrapped name fits.
+        let compactHeight = heightAnchor.constraint(equalToConstant: UI.Control.row)
+        compactHeight.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
+            compactHeight,
             st.leadingAnchor.constraint(equalTo: leadingAnchor),
             st.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
-            st.centerYAnchor.constraint(equalTo: centerYAnchor),
+            st.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            st.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -146,6 +153,7 @@ final class ChangeCell: NSTableCellView {
         outline.dataSource = self
         outline.delegate = self
         GitKit.themeTable(outline)
+        outline.usesAutomaticRowHeights = true
         outline.indentationPerLevel = 14
         outline.allowsMultipleSelection = true
         outline.target = self
