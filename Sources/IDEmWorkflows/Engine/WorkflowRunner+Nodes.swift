@@ -390,10 +390,11 @@ extension WorkflowRunner {
             (sid, begun) = (existing, false)
         } else {
             let prompt = (store.prompt(run: id, key: stepKey) ?? "") + "\n\n" + text
+            let paths = await contextPaths(self.run(id) ?? run, step: step)
             do {
                 sid = try await sessions.startSession(
                     title: "\(run.title) · \(step.title ?? step.id)", prompt: prompt, agent: agent, worktree: worktree,
-                    readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin)
+                    readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin, contextPaths: paths)
             } catch {
                 guard launches[ref] == token else { throw CancellationError() }
                 throw fail(error.localizedDescription)

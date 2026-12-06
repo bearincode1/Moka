@@ -189,6 +189,8 @@ extension WorkflowRunner {
             guard launches[ref] == token, !(error is CancellationError) else { throw CancellationError() }
             throw fail(error.localizedDescription)
         }
+        // Read before the launch so nothing suspends between marking the step launched and starting its session.
+        let paths = await contextPaths(run, step: step, artifacts: artifacts.map(\.path))
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
         let sid: UUID
@@ -244,7 +246,7 @@ extension WorkflowRunner {
                 do {
                     sid = try await sessions.startSession(
                         title: title, prompt: prompt, agent: agent, worktree: worktree,
-                        readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin)
+                        readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin, contextPaths: paths)
                 } catch {
                     guard launches[ref] == token else { throw CancellationError() }
                     throw fail(error.localizedDescription)
@@ -333,10 +335,11 @@ extension WorkflowRunner {
             e.replyBaseline = nil
         }
         let sid: UUID
+        let paths = await contextPaths(run, step: step)
         do {
             sid = try await sessions.startSession(
                 title: title, prompt: (store.prompt(run: id, key: key) ?? prompt) + "\n\n" + text, agent: agent,
-                worktree: worktree, readOnly: readOnly, taskOrigin: run.taskOrigin)
+                worktree: worktree, readOnly: readOnly, taskOrigin: run.taskOrigin, contextPaths: paths)
         } catch {
             guard launches[ref] == token else { throw CancellationError() }
             throw fail(error.localizedDescription)

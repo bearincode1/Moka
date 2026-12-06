@@ -1,4 +1,5 @@
 import XCTest
+import IDEmCore
 import AppKit
 import CryptoKit
 import IDEmCodeReview
@@ -810,5 +811,32 @@ final class RunViewTests: XCTestCase {
         XCTAssertTrue(review.reviewAgainEnabled)
         XCTAssertTrue(review.skipEnabled)
         XCTAssertFalse(review.waitingNoteShown)
+    }
+
+    // MARK: Project instructions
+
+    func testPromptTabShowsInjectedInstructionsLine() throws {
+        var run = designRun()
+        let session = UUID()
+        run.executions["design-loop[2]/design-review"]?.sessionID = session
+        for r in [run] { try store.save(r) }
+        let host = FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws"))
+        host.instructionsBySession[session] = InjectedInstructions(text: "BLOCK", files: ["AGENTS.md"])
+        let runner = makeRunner(store: store, host: host)
+        try store.writePrompt("Review it.", run: run.id, key: "design-loop[2]/design-review")
+        XCTAssertEqual(runner.instructions(run.id, key: "design-loop[2]/design-review")?.files, ["AGENTS.md"])
+        let view = RunView(runner: runner, runID: run.id, git: FakeGit())
+        view.select(node: "design-review")
+        let detail = try XCTUnwrap(view.detailView as? StepDetailView)
+        detail.selectTab(1)
+        XCTAssertEqual(detail.promptInstructionsLine, "+ project instructions (1 file)")
+        XCTAssertEqual(detail.shownPrompt, "Review it.")
+        detail.toggleInstructions()
+        XCTAssertEqual(detail.shownPrompt, "BLOCK\n\nReview it.")
+
+        view.select(node: "requirements")
+        let other = try XCTUnwrap(view.detailView as? StepDetailView)
+        other.selectTab(1)
+        XCTAssertNil(other.promptInstructionsLine, "no session, no block")
     }
 }

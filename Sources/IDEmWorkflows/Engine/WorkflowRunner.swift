@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import IDEmAgents
 import IDEmCodeReview
+import IDEmCore
 import os
 
 public enum RunnerError: Error, LocalizedError, Equatable {
@@ -183,6 +184,23 @@ public final class WorkflowRunner {
 
     /// The prompt an execution's session was started with.
     public func prompt(_ id: UUID, key: String) -> String? { store.prompt(run: id, key: key) }
+
+    /// The project-instructions block the execution's session got before its first prompt.
+    public func instructions(_ id: UUID, key: String) -> InjectedInstructions? {
+        run(id)?.executions[key]?.sessionID.flatMap { sessions.instructions($0) }
+    }
+
+    /// What decides a step's file-specific steering rules: the run's changed files, then the step's artifact paths
+    /// (`artifacts` when given, else those the run recorded for the step's artifact names).
+    func contextPaths(_ run: WorkflowRun, step: StepNode, artifacts: [String]? = nil) async -> [String] {
+        var paths: [String] = []
+        if let worktree = run.worktree {
+            paths = await git.changedFiles(base: run.baseCommit, worktree: worktree).map(\.path)
+        }
+        let declared = artifacts ?? step.artifacts.keys.sorted().compactMap { run.artifacts[$0] }
+        for p in declared where !paths.contains(p) { paths.append(p) }
+        return paths
+    }
 
     // MARK: - Controls
 
