@@ -17,9 +17,14 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
     /// Every follow-up session → its logical session id, superseded follow-ups included (the Agents tab lists them all).
     public static let followUpsKey = "IDEm.workflowSessionFollowUps"
 
+    /// The defaults key of one of the maps above for a project: each project keeps its own, so opening one project
+    /// never prunes another's.
+    public static func key(_ base: String, projectID: String) -> String { "\(base).\(projectID)" }
+
     private let manager: SessionManager
     private let defaultProfile: () -> String
     private let defaults: UserDefaults
+    private let projectID: String
     private var aliases: [UUID: UUID]
     private var models: [UUID: String]
     private var followUps: [UUID: UUID]
@@ -28,22 +33,32 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
     private var sendErrors: [UUID: String] = [:]
     private var callbacks: [(UUID) -> Void] = []
 
-    public init(manager: SessionManager, defaultProfile: @escaping () -> String, defaults: UserDefaults = .standard) {
+    public init(manager: SessionManager, projectID: String, defaultProfile: @escaping () -> String,
+                defaults: UserDefaults = .standard) {
         self.manager = manager
         self.defaultProfile = defaultProfile
         self.defaults = defaults
-        aliases = Self.loadMap(defaults, Self.aliasesKey).reduce(into: [:]) { m, kv in
+        self.projectID = projectID
+        // This manager's sessions: the project's maps are pruned to them, and the old global maps give up theirs.
+        let existing = Set(manager.sessions.map(\.id))
+        let load = { (base: String, owned: (String, String) -> Bool) -> [String: String] in
+            Self.loadMap(defaults, base, projectID: projectID, owned: owned)
+        }
+        let mine = { (k: String, v: String) in
+            UUID(uuidString: k).map(existing.contains) == true || UUID(uuidString: v).map(existing.contains) == true
+        }
+        aliases = load(Self.aliasesKey, mine).reduce(into: [:]) { m, kv in
             if let k = UUID(uuidString: kv.key), let v = UUID(uuidString: kv.value) { m[k] = v }
         }
-        models = Self.loadMap(defaults, Self.modelsKey).reduce(into: [:]) { m, kv in
-            if let k = UUID(uuidString: kv.key) { m[k] = kv.value }
-        }
-        followUps = Self.loadMap(defaults, Self.followUpsKey).reduce(into: [:]) { m, kv in
+        models = load(Self.modelsKey) { k, _ in UUID(uuidString: k).map(existing.contains) == true }
+            .reduce(into: [:]) { m, kv in
+                if let k = UUID(uuidString: kv.key) { m[k] = kv.value }
+            }
+        followUps = load(Self.followUpsKey, mine).reduce(into: [:]) { m, kv in
             if let k = UUID(uuidString: kv.key), let v = UUID(uuidString: kv.value) { m[k] = v }
         }
         // Forget sessions deleted since: a follow-up that is gone, an alias whose step session and current follow-up
         // are both gone. (An alias whose follow-up alone is gone stays: the step's session must not answer for it.)
-        let existing = Set(manager.sessions.map(\.id))
         let followUpCount = followUps.count, aliasCount = aliases.count
         followUps = followUps.filter { existing.contains($0.key) }
         aliases = aliases.filter { existing.contains($0.key) || existing.contains($0.value) }
@@ -139,6 +154,22 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
         followUps[id] ?? aliases.first { $0.value == id }?.key ?? id
     }
 
+    public func followUps(of id: UUID) -> [UUID] {
+        Array(Set(followUps.filter { $0.value == id }.map(\.key) + [aliases[id]].compactMap { $0 }).subtracting([id]))
+    }
+
+    public func forget(_ ids: [UUID]) {
+        let gone = Set(ids)
+        guard !gone.isEmpty else { return }
+        aliases = aliases.filter { !gone.contains($0.key) && !gone.contains($0.value) }
+        followUps = followUps.filter { !gone.contains($0.key) && !gone.contains($0.value) }
+        models = models.filter { !gone.contains($0.key) }
+        failures.subtract(gone)
+        for id in gone { sendErrors[id] = nil }
+        saveAliases()
+        saveModels()
+    }
+
     /// The credential files IDEm copied into the session worktree at `worktree`. For a worktree no session owns,
     /// the project's copy patterns, so a user's own .env never slips through.
     public func copiedFiles(worktree: String) -> CopiedFileSet {
@@ -212,18 +243,31 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
         return t
     }
 
-    private static func loadMap(_ d: UserDefaults, _ key: String) -> [String: String] {
-        d.dictionary(forKey: key) as? [String: String] ?? [:]
+    /// The project's map under `base`. Before projects kept their own, every project shared the global key: the first
+    /// load takes the entries this project `owned` from there (saving them under the project's key and leaving the
+    /// global key the other projects' entries), so no project's entries are lost.
+    private static func loadMap(_ d: UserDefaults, _ base: String, projectID: String,
+                                owned: (String, String) -> Bool) -> [String: String] {
+        let key = Self.key(base, projectID: projectID)
+        if let map = d.dictionary(forKey: key) as? [String: String] { return map }
+        let global = d.dictionary(forKey: base) as? [String: String] ?? [:]
+        let mine = global.filter { owned($0.key, $0.value) }
+        guard !mine.isEmpty else { return [:] }
+        d.set(mine, forKey: key)
+        let rest = global.filter { !owned($0.key, $0.value) }
+        if rest.isEmpty { d.removeObject(forKey: base) } else { d.set(rest, forKey: base) }
+        return mine
     }
 
     private func saveAliases() {
         defaults.set(Dictionary(uniqueKeysWithValues: aliases.map { ($0.key.uuidString, $0.value.uuidString) }),
-                     forKey: Self.aliasesKey)
+                     forKey: Self.key(Self.aliasesKey, projectID: projectID))
         defaults.set(Dictionary(uniqueKeysWithValues: followUps.map { ($0.key.uuidString, $0.value.uuidString) }),
-                     forKey: Self.followUpsKey)
+                     forKey: Self.key(Self.followUpsKey, projectID: projectID))
     }
 
     private func saveModels() {
-        defaults.set(Dictionary(uniqueKeysWithValues: models.map { ($0.key.uuidString, $0.value) }), forKey: Self.modelsKey)
+        defaults.set(Dictionary(uniqueKeysWithValues: models.map { ($0.key.uuidString, $0.value) }),
+                     forKey: Self.key(Self.modelsKey, projectID: projectID))
     }
 }

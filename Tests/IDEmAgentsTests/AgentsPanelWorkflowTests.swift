@@ -92,6 +92,31 @@ final class AgentsPanelWorkflowTests: XCTestCase {
         XCTAssertNil(visibleButton(panel.detailPane, "Finish…"))
     }
 
+    func testWorkflowSessionNoRunOwnsShowsFinishAndDelete() throws {
+        let step = record("Run · Code", origin: .workflow)
+        let orphan = record("Deleted run", origin: .workflow)
+        let panel = AgentsPanel(manager: manager([step, orphan]), settings: AppSettings(), externalScanner: nil)
+        panel.showsWorkflowSessions = true
+        host(panel)
+        panel.workflowSessionOwned = { $0 == step.id }
+
+        XCTAssertEqual(panel.contextMenuTitles(for: orphan.id).filter { ["Finish…", "Delete"].contains($0) }, ["Finish…", "Delete"])
+        XCTAssertFalse(panel.contextMenuTitles(for: step.id).contains("Delete"))
+        panel.select(orphan.id)
+        settle(panel)
+        XCTAssertNotNil(visibleButton(panel.detailPane, "Finish…"))
+
+        // The run's state changed (the host re-reads its rules): the open session follows.
+        panel.select(step.id)
+        settle(panel)
+        XCTAssertNil(visibleButton(panel.detailPane, "Finish…"))
+        var owned = true
+        panel.workflowSessionOwned = { _ in owned }
+        owned = false
+        panel.refreshComposerLock()
+        XCTAssertNotNil(visibleButton(panel.detailPane, "Finish…"))
+    }
+
     func testDeleteAndFinishAreRefusedForWorkflowSessionsByMenuValidation() throws {
         let step = record("Run · Code", origin: .workflow)
         let direct = record("Started here", origin: .agents)

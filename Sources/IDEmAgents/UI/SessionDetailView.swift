@@ -86,8 +86,10 @@ import IDEmTasks
     var onContinueExternal: ((ExternalSession) -> Void)?
     /// Why the user cannot message a session now (shown in place of the composer's placeholder), or nil.
     var composerLock: (UUID) -> String? = { _ in nil }
-    /// Whether the host lets the user finish a session; a workflow's sessions never show Finish.
+    /// Whether the host lets the user finish a session.
     var canFinish: (UUID) -> Bool = { _ in true }
+    /// Whether a workflow's run owns the workflow session (its Finish and delete do): such a session never shows Finish.
+    var workflowSessionOwned: (UUID) -> Bool = { _ in true }
     /// The user sent a message to the session.
     var onSend: ((UUID) -> Void)?
     private(set) var externalSession: ExternalSession?
@@ -450,7 +452,7 @@ import IDEmTasks
         let isXal = manager.profile(rec.profileID)?.runner == .xalHeadless
         modeButton.isEnabled = !rec.worktreeRemoved && !isXal
         applyComposerState(rec)
-        finishButton.isHidden = !Self.allowsFinishAndDelete(rec, canFinish)
+        finishButton.isHidden = !Self.allowsFinishAndDelete(rec, canFinish, workflowSessionOwned)
         finishButton.isEnabled = !rec.worktreeRemoved && (rec.finish == .none || rec.status != .done)
         let active = rec.status.isActive
         cancelButton.isHidden = !active
@@ -480,14 +482,18 @@ import IDEmTasks
         sendButton.needsDisplay = true
     }
 
-    /// Re-reads the host's composer lock (its state changed, not the session's).
+    /// Re-reads the host's composer lock and Finish rule (their state changed, not the session's).
     func refreshComposerLock() {
-        if let rec = record { applyComposerState(rec) }
+        guard let rec = record else { return }
+        applyComposerState(rec)
+        finishButton.isHidden = !Self.allowsFinishAndDelete(rec, canFinish, workflowSessionOwned)
     }
 
-    /// Finish and Delete belong to whoever owns the worktree: a workflow's run, not its sessions.
-    static func allowsFinishAndDelete(_ rec: AgentSessionRecord, _ canFinish: (UUID) -> Bool) -> Bool {
-        rec.origin != .workflow && canFinish(rec.id)
+    /// Finish and Delete belong to whoever owns the worktree: a workflow's run, not its sessions. A workflow session no
+    /// run owns (its run was deleted) is the user's.
+    static func allowsFinishAndDelete(_ rec: AgentSessionRecord, _ canFinish: (UUID) -> Bool,
+                                      _ workflowSessionOwned: (UUID) -> Bool) -> Bool {
+        (rec.origin != .workflow || !workflowSessionOwned(rec.id)) && canFinish(rec.id)
     }
 
     private func refreshModes() {

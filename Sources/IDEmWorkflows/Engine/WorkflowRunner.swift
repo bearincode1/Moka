@@ -25,6 +25,19 @@ enum WalkStop: Error {
     case awaitingUser(NeedsUserReason)
 }
 
+/// What deleting a run leaves to the app: the sessions the run's steps worked in (Xal follow-ups included), to delete
+/// from Agents, and its anchor, whose deletion removes the worktree and branch when `removeWorktree`. A run deleted
+/// without its worktree keeps its anchor, which then belongs to no run: the Agents tab finishes or deletes it.
+public struct WorkflowRunDeletion: Equatable, Sendable {
+    public var anchor: UUID?
+    public var sessions: [UUID]
+    public var removeWorktree: Bool
+
+    public init(anchor: UUID?, sessions: [UUID], removeWorktree: Bool) {
+        self.anchor = anchor; self.sessions = sessions; self.removeWorktree = removeWorktree
+    }
+}
+
 /// Identifies an observer added with `WorkflowRunner.addObserver`.
 public final class ObserverToken {
     init() {}
@@ -100,11 +113,14 @@ public final class WorkflowRunner {
         sessions.onSessionChange { [weak self] id in
             MainActor.assumeIsolated { self?.sessionChanged(id) }
         }
-        // A run that was not active may have been left with an unwritable worktree. An active one, or one with an
-        // interrupted execution (suspended: its read-only session may still be working), is resumed by the user, and
-        // its walker sets the worktree as its next node needs.
+        // A run that was not active and is marked protected was left with an unwritable worktree (a restore that
+        // failed). An active one, or one with an interrupted execution (suspended: its read-only session may still be
+        // working), is resumed by the user, and its walker sets the worktree as its next node needs.
         let idle = runs
-            .filter { run in !run.status.isActive && !run.executions.values.contains { $0.state == .interrupted } }
+            .filter { run in
+                run.worktreeProtected == true && !run.status.isActive
+                    && !run.executions.values.contains { $0.state == .interrupted }
+            }
             .compactMap { run in run.worktree.map { (run.id, $0) } }
         // Whatever was running when the app quit is interrupted; the user resumes it.
         for run in runs { interrupt(run.id) }
@@ -124,16 +140,20 @@ public final class WorkflowRunner {
     public func removeObserver(_ t: ObserverToken) { observers[ObjectIdentifier(t)] = nil }
 
     /// Creates the run's worktree and branch from HEAD, and the run's folder (`{{run.dir}}`) in it while it is still
-    /// writable, saves the run and starts walking it in the background.
+    /// writable, saves the run with the roles its recipe uses as they are now, and starts walking it in the background.
     public func launch(_ r: LaunchRequest) async throws -> UUID {
         let base = try await git.headCommit()
         let workspace = try await sessions.createWorkspace(title: r.title, baseCommit: base, taskOrigin: r.taskOrigin)
         let t = now()
+        var snapshot: [String: WorkflowRole] = [:]
+        for node in r.recipe.allNodes {
+            if let id = LaunchPlanner.roleID(node), snapshot[id] == nil, let role = roles(id) { snapshot[id] = role }
+        }
         let run = WorkflowRun(
             title: r.title, slug: uniqueSlug(StepText.slug(r.title)), recipe: r.recipe, recipeText: r.recipeText,
             recipeScope: r.scope, inputs: r.inputs, agents: r.agents, baseCommit: base, branch: workspace.branch,
             worktree: workspace.worktree, anchorSession: workspace.anchorSession, taskOrigin: r.taskOrigin,
-            createdAt: t, updatedAt: t, status: .running)
+            createdAt: t, updatedAt: t, status: .running, roles: snapshot, worktreeProtected: false)
         let runDir = URL(fileURLWithPath: workspace.worktree).appendingPathComponent(Self.runDir(run.slug))
         do { try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true) } catch {
             log.error("Could not create the run's folder: \(error.localizedDescription)")
@@ -147,6 +167,12 @@ public final class WorkflowRunner {
     }
 
     public func run(_ id: UUID) -> WorkflowRun? { runs.first { $0.id == id } }
+
+    /// The role `id` as the run launched with it. A run saved before roles were snapshotted reads the library's.
+    func role(_ id: String, of run: WorkflowRun) -> WorkflowRole? {
+        guard let snapshot = run.roles else { return roles(id) }
+        return snapshot[id]
+    }
 
     /// Whether the run's walker is live (walking, or held at a pause). While it is, the user's answers wait (a node in
     /// a parallel branch waits for its siblings); observers are notified when it ends.
@@ -427,7 +453,7 @@ public final class WorkflowRunner {
         let order = Dictionary(run.recipe.allNodes.enumerated().map { ($1.id, $0) }) { first, _ in first }
         let writes = run.executions.values.filter { e in
             guard e.sessionID != nil, case .step(let step)? = run.recipe.node(e.nodeID) else { return false }
-            return roles(step.role)?.access == .write
+            return role(step.role, of: run)?.access == .write
         }
         let latest = writes.max { Self.runOrder($0.key, order).lexicographicallyPrecedes(Self.runOrder($1.key, order)) }
         return latest?.sessionID
@@ -501,16 +527,36 @@ public final class WorkflowRunner {
     }
 
     /// Stops the run if it is active, removes its reviews, makes its worktree writable again and deletes its record.
-    /// Removing the worktree and branch is up to the app.
-    public func delete(_ id: UUID) async {
-        guard let run = run(id) else { return }
+    /// Returns the sessions the run owned (`ownedSessions`), which the host forgets: deleting them, the anchor and the
+    /// worktree and branch is up to the app.
+    @discardableResult
+    public func delete(_ id: UUID) async -> [UUID] {
+        guard let run = run(id) else { return [] }
         _ = halt(id)
         reviewer.removeReviews(runID: id)
         if let worktree = run.worktree { await restoreWritable(id, worktree: worktree) }
+        let owned = ownedSessions(self.run(id) ?? run)
         do { try store.delete(id) } catch { log.error("Could not delete run: \(error.localizedDescription)") }
         runs.removeAll { $0.id == id }
         worktreeWritable[id] = nil
+        sessions.forget(owned)
         notify(id)
+        return owned
+    }
+
+    /// Every session the run's steps worked in: each execution's session and each continued step's, with the Xal
+    /// follow-ups that answered for them. Not the anchor.
+    func ownedSessions(_ run: WorkflowRun) -> [UUID] {
+        let logical = Set(run.executions.values.compactMap(\.sessionID)).union(run.stepSessions.values)
+        let all = logical.union(logical.flatMap { sessions.followUps(of: $0) })
+        return all.subtracting([run.anchorSession].compactMap { $0 }).sorted { $0.uuidString < $1.uuidString }
+    }
+
+    /// Before the finish sheet opens: makes the run's worktree writable again, always asking the host, so committing,
+    /// merging or removing it never meets a file the run left read-only.
+    public func prepareForFinish(_ id: UUID) async {
+        guard let worktree = run(id)?.worktree else { return }
+        await restoreWritable(id, worktree: worktree)
     }
 
     /// Records the outcome of the user's Finish. A walker still running is let go of and its running executions
@@ -605,13 +651,15 @@ public final class WorkflowRunner {
             try Task.checkCancellation()
             guard worktreeWritable[id] != writable else { return }
             worktreeWritable[id] = nil
+            if !writable { markProtected(id, true) } // saved first: a call that fails half-way may leave it unwritable
             try await git.setWritable(worktree, writable)
             worktreeWritable[id] = writable
+            if writable { markProtected(id, false) }
         }
     }
 
     /// Makes the run's worktree writable again, always asking the host, unless the run was deleted meanwhile. A failure
-    /// is logged, never thrown.
+    /// is logged, never thrown, and leaves the run marked protected.
     func restoreWritable(_ id: UUID, worktree: String) async {
         await withPermissions(id) {
             guard run(id) != nil else { return }
@@ -619,10 +667,25 @@ public final class WorkflowRunner {
             do {
                 try await git.setWritable(worktree, true)
                 worktreeWritable[id] = true
+                markProtected(id, false)
             } catch {
                 log.error("Could not make the worktree writable: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// A run that ended (completed or failed) gives write access back, so Finish can commit, merge and remove the
+    /// worktree. Asks the host only when the worktree may be unwritable: marked protected, or unknown (a run saved
+    /// before the mark existed). The mark is set before any call that takes write access away, so `false` is certain.
+    func restoreWritableAtEnd(_ id: UUID) async {
+        guard let run = run(id), let worktree = run.worktree, run.worktreeProtected != false else { return }
+        await restoreWritable(id, worktree: worktree)
+    }
+
+    /// Saves whether the run's worktree may be unwritable, when that changes.
+    private func markProtected(_ id: UUID, _ protected: Bool) {
+        guard let run = run(id), run.worktreeProtected != protected else { return }
+        update(id) { $0.worktreeProtected = protected }
     }
 
     /// Runs `body` once the run's earlier permission changes have ended, so the host's calls for one run never
@@ -676,12 +739,36 @@ public final class WorkflowRunner {
         return result
     }
 
-    /// The artifact's file in the run's worktree, at its path as `declaredArtifacts` gives it.
+    /// The artifact's file in the run's worktree, at its path as `declaredArtifacts` gives it; nil for a path that
+    /// leaves the worktree.
     static func artifactURL(_ run: WorkflowRun, _ name: String) -> URL? {
         guard let worktree = run.worktree,
-              let path = run.artifacts[name] ?? declaredArtifacts(run).first(where: { $0.name == name })?.path
+              let declared = run.artifacts[name] ?? declaredArtifacts(run).first(where: { $0.name == name })?.path,
+              let path = containedPath(declared, within: nil)
         else { return nil }
         return URL(fileURLWithPath: worktree).appendingPathComponent(path)
+    }
+
+    /// A rendered artifact path, relative to the worktree, with its `.` and `..` segments resolved, when it stays
+    /// inside the worktree, and inside `folder` (relative to the worktree) when one is given; nil when it is absolute,
+    /// leaves them or names the folder itself. Lexical: a symbolic link inside the worktree is not followed.
+    static func containedPath(_ path: String, within folder: String?) -> String? {
+        guard !path.hasPrefix("/") else { return nil }
+        var parts: [Substring] = []
+        for part in path.split(separator: "/") {
+            switch part {
+            case ".": continue
+            case "..":
+                guard !parts.isEmpty else { return nil }
+                parts.removeLast()
+            default: parts.append(part)
+            }
+        }
+        if let folder {
+            let prefix = folder.split(separator: "/")
+            guard parts.count > prefix.count, Array(parts.prefix(prefix.count)) == prefix else { return nil }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "/")
     }
 
     /// Lowercase hex SHA-256.

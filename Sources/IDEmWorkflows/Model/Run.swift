@@ -184,6 +184,13 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
     /// Artifact → number of approval revisions.
     public var revisions: [String: Int]
     public var events: [RunEvent]
+    /// Role id → the role as it was at launch, for every role the recipe uses: editing or deleting a role later does
+    /// not change the run. Nil for runs saved before roles were snapshotted (they read the library's roles).
+    public var roles: [String: WorkflowRole]?
+    /// Whether the run's worktree may be unwritable: set before the runner takes write permission away, cleared once
+    /// it is given back. A relaunch reads it to know which worktrees to restore. Nil for runs saved before it existed
+    /// (unknown).
+    public var worktreeProtected: Bool?
 
     public init(id: UUID = UUID(), title: String, slug: String, recipe: WorkflowRecipe, recipeText: String,
                 recipeScope: WorkflowScope, inputs: [String: String], agents: [String: ResolvedAgent],
@@ -191,13 +198,46 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
                 taskOrigin: TaskOrigin? = nil, createdAt: Date, updatedAt: Date, status: RunStatus,
                 executions: [String: NodeExecution] = [:], latest: [String: String] = [:],
                 artifacts: [String: String] = [:], approvals: [ApprovalRecord] = [],
-                stepSessions: [String: UUID] = [:], revisions: [String: Int] = [:], events: [RunEvent] = []) {
+                stepSessions: [String: UUID] = [:], revisions: [String: Int] = [:], events: [RunEvent] = [],
+                roles: [String: WorkflowRole]? = nil, worktreeProtected: Bool? = nil) {
         self.id = id; self.title = title; self.slug = slug; self.recipe = recipe; self.recipeText = recipeText
         self.recipeScope = recipeScope; self.inputs = inputs; self.agents = agents; self.baseCommit = baseCommit
         self.branch = branch; self.worktree = worktree; self.anchorSession = anchorSession
         self.taskOrigin = taskOrigin; self.createdAt = createdAt; self.updatedAt = updatedAt; self.status = status
         self.executions = executions; self.latest = latest; self.artifacts = artifacts; self.approvals = approvals
         self.stepSessions = stepSessions; self.revisions = revisions; self.events = events
+        self.roles = roles; self.worktreeProtected = worktreeProtected
+    }
+
+    /// The run's identity, recipe and status are required; collections and fields added later may be missing (a run
+    /// saved before they existed), so a schema addition never hides an older run. Encoding is synthesized.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        slug = try c.decode(String.self, forKey: .slug)
+        recipe = try c.decode(WorkflowRecipe.self, forKey: .recipe)
+        recipeText = try c.decodeIfPresent(String.self, forKey: .recipeText) ?? ""
+        recipeScope = try c.decode(WorkflowScope.self, forKey: .recipeScope)
+        inputs = try c.decodeIfPresent([String: String].self, forKey: .inputs) ?? [:]
+        agents = try c.decodeIfPresent([String: ResolvedAgent].self, forKey: .agents) ?? [:]
+        baseCommit = try c.decode(String.self, forKey: .baseCommit)
+        branch = try c.decodeIfPresent(String.self, forKey: .branch)
+        worktree = try c.decodeIfPresent(String.self, forKey: .worktree)
+        anchorSession = try c.decodeIfPresent(UUID.self, forKey: .anchorSession)
+        taskOrigin = try c.decodeIfPresent(TaskOrigin.self, forKey: .taskOrigin)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+        status = try c.decode(RunStatus.self, forKey: .status)
+        executions = try c.decodeIfPresent([String: NodeExecution].self, forKey: .executions) ?? [:]
+        latest = try c.decodeIfPresent([String: String].self, forKey: .latest) ?? [:]
+        artifacts = try c.decodeIfPresent([String: String].self, forKey: .artifacts) ?? [:]
+        approvals = try c.decodeIfPresent([ApprovalRecord].self, forKey: .approvals) ?? []
+        stepSessions = try c.decodeIfPresent([String: UUID].self, forKey: .stepSessions) ?? [:]
+        revisions = try c.decodeIfPresent([String: Int].self, forKey: .revisions) ?? [:]
+        events = try c.decodeIfPresent([RunEvent].self, forKey: .events) ?? []
+        roles = try c.decodeIfPresent([String: WorkflowRole].self, forKey: .roles)
+        worktreeProtected = try c.decodeIfPresent(Bool.self, forKey: .worktreeProtected)
     }
 }
 

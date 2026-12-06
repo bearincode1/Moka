@@ -23,6 +23,8 @@ struct SessionFailure: Error {
 /// side effects, so a run continues by walking again from the root.
 extension WorkflowRunner {
     /// Walks the run's root sequence; the run completes when it does. `generation` identifies this walker in `walkers`.
+    /// A run that completes or fails gets write access back before the walker ends (`restoreWritableAtEnd`): every
+    /// branch has settled, and Finish may follow.
     func drive(_ id: UUID, generation: UUID) async {
         defer {
             // A cancelled walker may unwind after a new one replaced it; only the current one clears its entry.
@@ -37,6 +39,7 @@ extension WorkflowRunner {
             try await walk(recipe.steps, prefix: nil, run: id, loop: nil)
             try Task.checkCancellation()
             update(id, event: ("✓ Run completed", "ok")) { $0.status = .completed }
+            await restoreWritableAtEnd(id)
         } catch is CancellationError {
             // Superseded: whoever cancelled owns the run's state.
         } catch is WalkStop {
@@ -45,6 +48,7 @@ extension WorkflowRunner {
             guard !Task.isCancelled else { return }
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             update(id, event: ("✗ Run failed · \(message)", "error")) { $0.status = .failed(message) }
+            await restoreWritableAtEnd(id)
         }
     }
 
@@ -153,7 +157,7 @@ extension WorkflowRunner {
             }
             throw WalkStop.awaitingUser(.questions)
         }
-        guard let role = roles(step.role) else { throw fail("Unknown role \(step.role)") }
+        guard let role = self.role(step.role, of: run) else { throw fail("Unknown role \(step.role)") }
         guard let agent = run.agents[LaunchPlanner.stepKey(step.id)] ?? run.agents[step.role] else {
             throw fail("No agent resolved for role \(step.role)")
         }
@@ -161,10 +165,20 @@ extension WorkflowRunner {
 
         let ctx = context(run, previousID: previousID, loop: loop)
         let rendered: String
-        let artifacts: [(name: String, path: String)]
+        var artifacts: [(name: String, path: String)] = []
         do {
             rendered = try TemplateRenderer.render(step.prompt, ctx)
-            artifacts = try step.artifacts.sorted { $0.key < $1.key }.map { ($0.key, try TemplateRenderer.render($0.value, ctx)) }
+            for (name, template) in step.artifacts.sorted(by: { $0.key < $1.key }) {
+                let path = try TemplateRenderer.render(template, ctx)
+                // An input may carry `..` or an absolute path: nothing is written outside the run's place.
+                let runDir = role.access == .readOnly ? Self.runDir(run.slug) : nil
+                guard let contained = Self.containedPath(path, within: runDir) else {
+                    throw fail("Artifact \"\(name)\" (\(path)) is outside \(runDir == nil ? "the worktree" : "the run's folder")")
+                }
+                artifacts.append((name, contained))
+            }
+        } catch let error as RunnerError {
+            throw error
         } catch {
             throw fail(Self.describe(error))
         }

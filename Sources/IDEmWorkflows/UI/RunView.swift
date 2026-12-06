@@ -11,11 +11,11 @@ import IDEmTasks
     var onOpenSession: ((UUID) -> Void)?
     /// Open a file (absolute path) at a 1-based line.
     var onOpenFile: ((String, Int) -> Void)?
-    /// Finish the run: receives its anchor session.
+    /// Finish the run: receives its anchor session, once the run's worktree is writable again.
     var onFinish: ((UUID) -> Void)?
     var makeSessionView: ((UUID) -> NSView?)?
-    /// Remove the run's worktree and branch: receives its anchor session, after the run is deleted.
-    var onDeleteWorktree: ((UUID) -> Void)?
+    /// After the run is deleted: its sessions to delete, and whether to remove its worktree and branch.
+    var onDeleted: ((WorkflowRunDeletion) -> Void)?
     /// Asks whether to also remove the worktree and branch: true yes, false no; not called back on Cancel. Tests
     /// replace it.
     var confirmDelete: (@escaping (Bool) -> Void) -> Void = { _ in }
@@ -334,9 +334,19 @@ import IDEmTasks
                 .max { $0.key.split(separator: "/").count < $1.key.split(separator: "/").count }
             if let failed { runner.retry(runID, key: failed.key) } else { runner.resume(runID) }
         case .finish:
-            if let anchor = run.anchorSession { onFinish?(anchor) }
+            // The finish sheet commits, merges or removes the worktree: write access comes back first.
+            guard let anchor = run.anchorSession, !finishing else { return }
+            finishing = true
+            Task { @MainActor [weak self, runner, runID] in
+                await runner.prepareForFinish(runID)
+                self?.finishing = false
+                self?.onFinish?(anchor)
+            }
         }
     }
+
+    /// Set while Finish… waits for the worktree to be writable again.
+    private var finishing = false
 
     /// Deleting the run drops this view (the panel lets go of a deleted run's view), so everything the deletion needs
     /// afterwards is captured strongly. The button stays disabled from the confirmation on, so the run is deleted once.
@@ -345,10 +355,10 @@ import IDEmTasks
         confirmDelete { [weak self, runner, runID] removeWorktree in
             guard let self, !self.deleting else { return }
             self.deleting = true
-            let onDeleteWorktree = self.onDeleteWorktree
+            let onDeleted = self.onDeleted
             Task { @MainActor in
-                await runner.delete(runID)
-                if removeWorktree, let anchor { onDeleteWorktree?(anchor) }
+                let sessions = await runner.delete(runID)
+                onDeleted?(WorkflowRunDeletion(anchor: anchor, sessions: sessions, removeWorktree: removeWorktree))
             }
         }
     }

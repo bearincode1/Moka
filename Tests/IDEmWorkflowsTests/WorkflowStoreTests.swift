@@ -95,6 +95,32 @@ final class WorkflowStoreTests: XCTestCase {
         XCTAssertFalse(names.contains("run.json"))
     }
 
+    func testRunSavedBeforeLaterFieldsStillLoads() throws {
+        let dir = tempDir()
+        let store = WorkflowStore(directory: dir)
+        var run = try sampleRun(status: .completed)
+        run.roles = ["coder": WorkflowRole(id: "coder", name: "Coder", description: "", access: .write, instructions: "x")]
+        run.worktreeProtected = true
+        try store.save(run)
+        XCTAssertEqual(store.loadAll(), [run], "the new fields round-trip")
+
+        // The same run as an older version saved it: no roles, no protection flag, no collections.
+        let file = dir.appendingPathComponent("runs/\(run.id.uuidString)/run.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        for key in ["roles", "worktreeProtected", "inputs", "agents", "executions", "latest", "artifacts", "approvals",
+                    "stepSessions", "revisions", "events"] {
+            json[key] = nil
+        }
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        let loaded = try XCTUnwrap(store.loadAll().first, "an older run is not backed up and hidden")
+        XCTAssertEqual(loaded.id, run.id)
+        XCTAssertNil(loaded.roles)
+        XCTAssertNil(loaded.worktreeProtected)
+        XCTAssertEqual(loaded.executions, [:])
+        XCTAssertEqual(loaded.events, [])
+        XCTAssertEqual(loaded.status, .completed)
+    }
+
     func testDistinctValidKeysGetDistinctFileNames() {
         XCTAssertNotEqual(WorkflowStore.fileName(for: "a/b"), WorkflowStore.fileName(for: "a-b"))
         XCTAssertNotEqual(WorkflowStore.fileName(for: "l[1]/x"), WorkflowStore.fileName(for: "l[1]-x"))

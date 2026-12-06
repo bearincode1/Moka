@@ -98,6 +98,10 @@ final class FakeSessionHost: WorkflowSessionHost {
     func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }
     func currentSession(_ id: UUID) -> UUID { currentIDs[id] ?? id }
     func logicalSession(_ id: UUID) -> UUID { logicalIDs[id] ?? id }
+    func followUps(of id: UUID) -> [UUID] { logicalIDs.filter { $0.value == id }.map(\.key) }
+    /// The sessions the runner asked to forget, in order.
+    var forgotten: [[UUID]] = []
+    func forget(_ ids: [UUID]) { forgotten.append(ids) }
 
     /// Ends the session's current turn with `reply`; a queued turn then starts in the same synchronous run.
     func complete(_ id: UUID, _ reply: String) {
@@ -264,12 +268,13 @@ extension XCTestCase {
     /// A runner over an existing store and host, as when the app relaunches.
     @MainActor
     func makeRunner(store: WorkflowStore, host: FakeSessionHost, git: FakeGit? = nil, reviewer: FakeReviewer? = nil,
-                    commands: FakeCommands = FakeCommands()) -> WorkflowRunner {
+                    commands: FakeCommands = FakeCommands(),
+                    roles lookup: ((String) -> WorkflowRole?)? = nil) -> WorkflowRunner {
         let roles = (try? BuiltInResources.roles()) ?? []
         // Whole seconds, so runs survive the store's ISO 8601 dates unchanged.
         return WorkflowRunner(store: store, sessions: host, reviewer: reviewer ?? FakeReviewer(), git: git ?? FakeGit(),
                               commands: commands,
-                              roles: { id in roles.first { $0.id == id } },
+                              roles: lookup ?? { id in roles.first { $0.id == id } },
                               now: { Date(timeIntervalSince1970: 1_700_000_000) })
     }
 }

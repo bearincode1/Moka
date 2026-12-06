@@ -353,7 +353,7 @@ extension WorkflowRunner {
         guard let run = run(id) else { throw CancellationError() }
         guard case .step(let step)? = run.recipe.node(node.reviseStep), let stepKey = run.latest[step.id],
               let stepExecution = run.executions[stepKey] else { throw fail("\(node.reviseStep) has not run") }
-        guard let role = roles(step.role) else { throw fail("Unknown role \(step.role)") }
+        guard let role = self.role(step.role, of: run) else { throw fail("Unknown role \(step.role)") }
         guard let agent = run.agents[LaunchPlanner.stepKey(step.id)] ?? run.agents[step.role] else {
             throw fail("No agent resolved for role \(step.role)")
         }

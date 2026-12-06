@@ -50,7 +50,7 @@ extension ProjectWindowController {
         if enabled ?? workflowsEnabled {
             if workflowRunner == nil, let manager = ensureAgentManager() {
                 let root = project.rootPath
-                let host = SessionManagerWorkflowHost(manager: manager, defaultProfile: {
+                let host = SessionManagerWorkflowHost(manager: manager, projectID: project.id.uuidString, defaultProfile: {
                     Self.workflowDefaultProfile(AppEnvironment.shared.settings)
                 })
                 let excluding = Self.workflowCopiedFiles(host: host, manager: manager)
@@ -175,20 +175,31 @@ extension ProjectWindowController {
         }
     }
 
-    /// After a run is deleted: removes its worktree and branch by deleting its anchor session, as the Agents tab does.
-    private func deleteWorkflowWorktree(anchor: UUID) {
-        guard let manager = agentManager, manager.sessions.contains(where: { $0.id == anchor }) else { return }
-        Task { @MainActor [weak self] in
-            do {
-                let warnings = try await manager.delete(anchor, removeWorktree: true)
-                if !warnings.isEmpty {
-                    let alert = NSAlert()
-                    alert.messageText = "Run deleted with warnings"
-                    alert.informativeText = warnings.joined(separator: "\n")
-                    self?.presentWorkflowAlert(alert)
+    /// After a run is deleted: deletes the sessions its steps worked in (records only: they work in place in the run's
+    /// worktree), then, when the user chose to remove the worktree, its anchor session with the worktree and branch, as
+    /// the Agents tab does. A run deleted on its own keeps its anchor: the worktree stays reachable in the Agents tab,
+    /// which finishes or deletes a session no run owns. Returns once everything is deleted (tests).
+    @discardableResult
+    func deleteWorkflowRunSessions(_ deletion: WorkflowRunDeletion) -> Task<Void, Never>? {
+        guard let manager = agentManager else { return nil }
+        return Task { @MainActor [weak self] in
+            var warnings: [String] = []
+            for id in deletion.sessions where manager.sessions.contains(where: { $0.id == id }) {
+                do { _ = try await manager.delete(id, removeWorktree: false) } catch {
+                    warnings.append(error.localizedDescription)
                 }
-            } catch {
-                self?.presentWorkflowAlert(NSAlert(error: error))
+            }
+            if deletion.removeWorktree, let anchor = deletion.anchor, manager.sessions.contains(where: { $0.id == anchor }) {
+                do { warnings += try await manager.delete(anchor, removeWorktree: true) } catch {
+                    self?.presentWorkflowAlert(NSAlert(error: error))
+                    return
+                }
+            }
+            if !warnings.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = "Run deleted with warnings"
+                alert.informativeText = warnings.joined(separator: "\n")
+                self?.presentWorkflowAlert(alert)
             }
         }
     }
@@ -237,13 +248,18 @@ extension ProjectWindowController {
     static let workflowComposerLockMessage = "This run is active. Pause it to talk to this step."
 
     /// The Agents tab's rules for the sessions workflows start: listed while the plugin is on, their composer locked
-    /// while their run is active (`workflowComposerLock`), "continued by you" when the user talks to a finished step.
-    /// Finish and Delete are the panel's own rule (never for a workflow's session).
+    /// while their run is active (`workflowComposerLock`), "continued by you" when the user talks to a finished step,
+    /// Finish and Delete only for one no run owns (`isWorkflowRunSession`).
     func configureWorkflowSessions(_ panel: AgentsPanel) {
         panel.composerLock = { [weak self] id in
             guard let self, let runner = self.workflowRunner,
                   self.agentManager?.sessions.first(where: { $0.id == id })?.origin == .workflow else { return nil }
             return Self.workflowComposerLock(session: id, runner: runner)
+        }
+        // Without the plugin no run is known: every workflow session stays the runs'.
+        panel.workflowSessionOwned = { [weak self] id in
+            guard let runner = self?.workflowRunner else { return true }
+            return Self.isWorkflowRunSession(id, runner: runner)
         }
         panel.onSendMessage = { [weak self] id in self?.workflowRunner?.markContinuedByUser(session: id) }
         panel.showsWorkflowSessions = workflowRunner != nil
@@ -259,6 +275,12 @@ extension ProjectWindowController {
     private func refreshWorkflowLocks() {
         agentsPanel?.refreshComposerLock()
         agentReview?.refreshComposerLock()
+    }
+
+    /// Whether a run owns `session`: one of its steps' sessions (a Xal step's follow-ups included) or its anchor.
+    static func isWorkflowRunSession(_ session: UUID, runner: WorkflowRunner) -> Bool {
+        runner.runAndKey(forSession: session) != nil
+            || runner.runs.contains { $0.anchorSession == session || $0.stepSessions.values.contains(session) }
     }
 
     /// A session of a run that is working (running, or waiting in a step's session) takes no messages unless a step's
@@ -284,7 +306,7 @@ extension ProjectWindowController {
         panel.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
         // The sheet's outcome comes back through the anchor session's `finish` (see `mirrorFinish`).
         panel.onFinish = { [weak self] anchor in self?.presentFinishSession(anchor) }
-        panel.onDeleteWorktree = { [weak self] anchor in self?.deleteWorkflowWorktree(anchor: anchor) }
+        panel.onDeleted = { [weak self] deletion in _ = self?.deleteWorkflowRunSessions(deletion) }
         panel.onLaunch = { [weak self] entry in self?.presentWorkflowLaunch(entry) }
         panel.onOpenJSON = { [weak self] url in self?.openFile(url.path) }
         panel.onEditRoles = { [weak self] in self?.presentWorkflowRoles() }
@@ -316,7 +338,7 @@ extension ProjectWindowController {
     }
 
     /// Roles… : the roles sheet, with this project's role settings for its override note. The panel follows its writes
-    /// as it does the panel's own (a folder that did not exist yet when the watcher started is not watched).
+    /// right away, as it does the panel's own, without waiting for the library's watcher.
     private func presentWorkflowRoles() {
         guard let library = workflowLibrary, let window else { return }
         let sheet = RolesSheet(library: library, profiles: settings.effectiveAgentProfiles,

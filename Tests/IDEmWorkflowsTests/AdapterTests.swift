@@ -62,8 +62,68 @@ final class AdapterTests: XCTestCase {
         return m
     }
 
-    private func host(_ m: SessionManager) -> SessionManagerWorkflowHost {
-        SessionManagerWorkflowHost(manager: m, defaultProfile: { "fake" }, defaults: defaults)
+    private func host(_ m: SessionManager, project: String = "project") -> SessionManagerWorkflowHost {
+        SessionManagerWorkflowHost(manager: m, projectID: project, defaultProfile: { "fake" }, defaults: defaults)
+    }
+
+    /// The defaults key of a host map for the tests' project.
+    private func projectKey(_ base: String, project: String = "project") -> String {
+        SessionManagerWorkflowHost.key(base, projectID: project)
+    }
+
+    /// A manager over `project` whose store already holds idle workflow sessions with these ids.
+    private func manager(project: String, sessions ids: [UUID]) -> SessionManager {
+        let store = SessionStore(directory: URL(fileURLWithPath: tempRoot + "/sessions-\(project)"))
+        store.save(ids.map { id in
+            var r = AgentSessionRecord(id: id, title: "s", profileID: "none", worktreePath: tempRoot + "/wt-\(project)",
+                                       branch: "wf/s", baseBranch: "main", status: .idle)
+            r.startedFrom = .workflow
+            return r
+        })
+        let m = SessionManager(projectRoot: tempRoot + "/\(project)", store: store, settings: AppSettings(),
+                               projectSettings: ProjectSettings(), profiles: [])
+        managers.append(m)
+        return m
+    }
+
+    func testEachProjectKeepsItsOwnAliasesAcrossAReload() throws {
+        let (a1, a2, b1, b2, c1, c2) = (UUID(), UUID(), UUID(), UUID(), UUID(), UUID())
+        // Saved before projects kept their own maps: one global map with both projects' entries and a third one's.
+        defaults.set([a1.uuidString: a2.uuidString, b1.uuidString: b2.uuidString, c1.uuidString: c2.uuidString],
+                     forKey: SessionManagerWorkflowHost.aliasesKey)
+        defaults.set([a2.uuidString: a1.uuidString, b2.uuidString: b1.uuidString, c2.uuidString: c1.uuidString],
+                     forKey: SessionManagerWorkflowHost.followUpsKey)
+        defaults.set([a1.uuidString: "ma", b1.uuidString: "mb"], forKey: SessionManagerWorkflowHost.modelsKey)
+        let ma = manager(project: "a", sessions: [a1, a2]), mb = manager(project: "b", sessions: [b1, b2])
+
+        let hostA = host(ma, project: "a")
+        XCTAssertEqual(hostA.currentSession(a1), a2, "project a takes its own entries from the global map")
+        XCTAssertEqual(hostA.logicalSession(a2), a1)
+        XCTAssertEqual(hostA.currentSession(b1), b1, "not another project's")
+        XCTAssertEqual(defaults.dictionary(forKey: projectKey(SessionManagerWorkflowHost.modelsKey, project: "a")) as? [String: String],
+                       [a1.uuidString: "ma"])
+        let globalAfterA = defaults.dictionary(forKey: SessionManagerWorkflowHost.aliasesKey) as? [String: String]
+        XCTAssertEqual(globalAfterA, [b1.uuidString: b2.uuidString, c1.uuidString: c2.uuidString],
+                       "the other projects' entries stay")
+
+        let hostB = host(mb, project: "b")
+        XCTAssertEqual(hostB.currentSession(b1), b2)
+        XCTAssertEqual(hostB.logicalSession(b2), b1)
+
+        // Reloading either project keeps the other's.
+        let againA = host(ma, project: "a"), againB = host(mb, project: "b")
+        XCTAssertEqual(againA.currentSession(a1), a2)
+        XCTAssertEqual(againB.currentSession(b1), b2)
+        XCTAssertEqual(defaults.dictionary(forKey: SessionManagerWorkflowHost.aliasesKey) as? [String: String],
+                       [c1.uuidString: c2.uuidString], "a project not opened yet keeps its entries")
+
+        // A deleted run's sessions are forgotten, in this project only.
+        XCTAssertEqual(againA.followUps(of: a1), [a2])
+        againA.forget([a1, a2])
+        XCTAssertEqual(againA.currentSession(a1), a1)
+        XCTAssertEqual(host(ma, project: "a").currentSession(a1), a1)
+        XCTAssertEqual(defaults.dictionary(forKey: projectKey(SessionManagerWorkflowHost.modelsKey, project: "a")) as? [String: String], [:])
+        XCTAssertEqual(host(mb, project: "b").currentSession(b1), b2)
     }
 
     private func waitFor(_ what: String, timeout: Double = 15, _ cond: () -> Bool) async throws {
@@ -160,7 +220,8 @@ final class AdapterTests: XCTestCase {
                                              worktree: repo, readOnly: true, taskOrigin: nil)
         try await waitFor("turn end") { !(host.status(id)?.isActive ?? true) }
         XCTAssertEqual(m.configOptions(id).first { $0.category == "model" }?.currentValue, "model-a")
-        XCTAssertEqual(defaults.dictionary(forKey: "IDEm.workflowSessionModels") as? [String: String], [id.uuidString: "model-a"])
+        XCTAssertEqual(defaults.dictionary(forKey: projectKey(SessionManagerWorkflowHost.modelsKey)) as? [String: String],
+                       [id.uuidString: "model-a"])
         m.shutdown()
 
         let m2 = manager([try acpProfile("config")])
@@ -188,7 +249,7 @@ final class AdapterTests: XCTestCase {
         let fix = try XCTUnwrap(m.sessions.first { $0.title == "Run · Code · fix 1" })
         XCTAssertEqual(fix.origin, .workflow)
         XCTAssertEqual(canonicalPath(fix.worktreePath), canonicalPath(info.worktree))
-        let stored = defaults.dictionary(forKey: "IDEm.workflowSessionAliases") as? [String: String]
+        let stored = defaults.dictionary(forKey: projectKey(SessionManagerWorkflowHost.aliasesKey)) as? [String: String]
         XCTAssertEqual(stored?[id.uuidString], fix.id.uuidString)
         changes = []   // notifications before the alias exists are under the new id
         try await waitFor("fix turn") { !(host.status(id)?.isActive ?? true) }
@@ -227,20 +288,20 @@ final class AdapterTests: XCTestCase {
 
         // Sessions deleted since are forgotten at the next launch; an alias whose step session still exists stays.
         let goneFix = UUID(), goneStep = UUID(), goneCurrent = UUID()
-        var followUps = try XCTUnwrap(defaults.dictionary(forKey: SessionManagerWorkflowHost.followUpsKey) as? [String: String])
+        var followUps = try XCTUnwrap(defaults.dictionary(forKey: projectKey(SessionManagerWorkflowHost.followUpsKey)) as? [String: String])
         followUps[goneFix.uuidString] = id.uuidString
-        defaults.set(followUps, forKey: SessionManagerWorkflowHost.followUpsKey)
-        var aliases = try XCTUnwrap(defaults.dictionary(forKey: SessionManagerWorkflowHost.aliasesKey) as? [String: String])
+        defaults.set(followUps, forKey: projectKey(SessionManagerWorkflowHost.followUpsKey))
+        var aliases = try XCTUnwrap(defaults.dictionary(forKey: projectKey(SessionManagerWorkflowHost.aliasesKey)) as? [String: String])
         aliases[goneStep.uuidString] = goneCurrent.uuidString
-        defaults.set(aliases, forKey: SessionManagerWorkflowHost.aliasesKey)
+        defaults.set(aliases, forKey: projectKey(SessionManagerWorkflowHost.aliasesKey))
         let pruned = self.host(m)
         XCTAssertEqual(pruned.logicalSession(goneFix), goneFix)
         XCTAssertEqual(pruned.currentSession(goneStep), goneStep)
         XCTAssertEqual(pruned.logicalSession(fix1), id)
         XCTAssertEqual(pruned.currentSession(id), fix2)
-        let storedFollowUps = defaults.dictionary(forKey: SessionManagerWorkflowHost.followUpsKey) as? [String: String]
+        let storedFollowUps = defaults.dictionary(forKey: projectKey(SessionManagerWorkflowHost.followUpsKey)) as? [String: String]
         XCTAssertEqual(storedFollowUps.map { Set($0.keys) }, [fix1.uuidString, fix2.uuidString])
-        let storedAliases = defaults.dictionary(forKey: SessionManagerWorkflowHost.aliasesKey) as? [String: String]
+        let storedAliases = defaults.dictionary(forKey: projectKey(SessionManagerWorkflowHost.aliasesKey)) as? [String: String]
         XCTAssertEqual(storedAliases, [id.uuidString: fix2.uuidString])
     }
 
@@ -258,6 +319,23 @@ final class AdapterTests: XCTestCase {
         do { try await git.setWritable(repo, false); XCTFail("expected a refusal") } catch {}
         do { try await git.setWritable(repo + "/../proj", false); XCTFail("expected a refusal") } catch {}
         XCTAssertTrue(FileManager.default.isWritableFile(atPath: repo + "/README.md"))
+        // A folder holding the checkout is refused as well: its permissions would reach the checkout.
+        do { try await git.setWritable(tempRoot, false); XCTFail("expected a refusal") } catch {}
+        XCTAssertTrue(FileManager.default.isWritableFile(atPath: repo + "/README.md"))
+        XCTAssertTrue(FileManager.default.isWritableFile(atPath: wt + "/README.md"))
+    }
+
+    func testSetWritableRefusesTheCheckoutItsAncestorsAndHome() {
+        let refused = { (path: String) in
+            GitWorkflowWorkspace.refusesPermissions(of: path, projectRoot: "/Users/me/code/app", home: "/Users/me")
+        }
+        for path in ["/Users/me/code/app", "/Users/me/code/app/", "/Users/me/code", "/Users/me", "/Users", "/",
+                     "/Users/me/code/app/../app", "/Users/me/code/x/.."] {
+            XCTAssertTrue(refused(path), path)
+        }
+        for path in ["/Users/me/code/app-worktrees/run", "/Users/me/code/app-worktrees", "/tmp/wt"] {
+            XCTAssertFalse(refused(path), path)
+        }
     }
 
     func testHeadDirtyAndChangedFilesHideCopiedFiles() async throws {

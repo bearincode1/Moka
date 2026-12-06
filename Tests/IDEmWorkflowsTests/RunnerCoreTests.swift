@@ -63,6 +63,40 @@ final class RunnerCoreTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: run.worktree! + "/.idem/specs/my-run/requirements.md"), "# Requirements\nAC-1")
     }
 
+    func testArtifactPathFromAnInputMayNotLeaveTheRunFolderOrWorktree() async throws {
+        // A read-only step's artifact must stay in the run's folder, a write step's in the worktree.
+        let cases: [(role: String, template: String, name: String, message: String)] = [
+            ("spec-writer", "{{run.dir}}/{{name}}.md", "../../escape",
+             "Artifact \"x\" (.idem/specs/my-run/../../escape.md) is outside the run's folder"),
+            ("coder", "{{name}}", "../../../escape.md", "Artifact \"x\" (../../../escape.md) is outside the worktree"),
+            ("coder", "{{name}}", "/tmp/escape.md", "Artifact \"x\" (/tmp/escape.md) is outside the worktree"),
+        ]
+        for c in cases {
+            let (runner, host, _, _, _, _) = makeRunner()
+            let id = try await runner.launch(request(recipe(step("s", role: c.role, artifacts: ["x": c.template])),
+                                                     inputs: ["name": c.name]))
+            await settle()
+            XCTAssertTrue(host.starts.isEmpty, "\(c.name): the step never starts")
+            XCTAssertEqual(runner.run(id)?.executions["s"]?.state, .failed, c.name)
+            XCTAssertEqual(runner.run(id)?.executions["s"]?.error, c.message)
+            XCTAssertEqual(runner.run(id)?.status, .failed("s: \(c.message)"))
+            XCTAssertNil(runner.run(id)?.artifacts["x"], "nothing is recorded")
+        }
+        let escaped = FileManager.default.temporaryDirectory.appendingPathComponent("escape.md")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: escaped.path), "nothing is written")
+    }
+
+    func testArtifactPathInsideTheRunFolderMayUseDotDot() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("s", role: "spec-writer", artifacts: ["x": "{{run.dir}}/{{name}}.md"])),
+                                                 inputs: ["name": "drafts/../final"]))
+        await settle()
+        host.complete(host.starts[0].id, "# Final"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+        XCTAssertEqual(try String(contentsOfFile: runner.run(id)!.worktree! + "/.idem/specs/my-run/final.md", encoding: .utf8),
+                       "# Final")
+    }
+
     func testWriteStepMissingArtifactFails() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(step("d", role: "designer", artifacts: ["design": "{{run.dir}}/design.md"]))))
@@ -209,5 +243,78 @@ final class RunnerCoreTests: XCTestCase {
         seen = []
         host.complete(host.starts[0].id, "ok"); await settle()
         XCTAssertEqual(seen, [])
+    }
+}
+
+// MARK: - Roles snapshot
+
+@MainActor
+final class RunnerRoleSnapshotTests: XCTestCase {
+    private var library: [String: WorkflowRole] = [:]
+
+    private func role(_ id: String, _ access: RoleAccess, _ instructions: String) -> WorkflowRole {
+        WorkflowRole(id: id, name: id, description: "", access: access, instructions: instructions)
+    }
+
+    private func makeRunner(store: WorkflowStore, host: FakeSessionHost) -> WorkflowRunner {
+        makeRunner(store: store, host: host, roles: { [unowned self] id in self.library[id] })
+    }
+
+    private func tempRoot() -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("wfroles-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
+    }
+
+    func testEditingOrDeletingARoleAfterLaunchDoesNotChangeTheRun() async throws {
+        let root = tempRoot()
+        library = ["first": role("first", .write, "FIRST ROLE"), "auditor": role("auditor", .readOnly, "OLD AUDITOR")]
+        let host = FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws"))
+        let runner = makeRunner(store: WorkflowStore(directory: root.appendingPathComponent("store")), host: host)
+        let id = try await runner.launch(request(recipe(step("one", role: "first"), step("two", role: "auditor"),
+                                                        step("three", role: "first"))))
+        XCTAssertEqual(runner.run(id)?.roles?["auditor"], role("auditor", .readOnly, "OLD AUDITOR"),
+                       "the launch snapshots every role the recipe uses")
+        XCTAssertEqual(Set(runner.run(id)?.roles?.keys.map { $0 } ?? []), ["first", "auditor"])
+
+        // The user edits one role and deletes the other while the run is under way.
+        library["auditor"] = role("auditor", .write, "NEW AUDITOR")
+        library["first"] = nil
+        await settle()
+        host.complete(host.starts[0].id, "one"); await settle()
+        XCTAssertEqual(host.starts.count, 2)
+        XCTAssertTrue(host.starts[1].prompt.contains("OLD AUDITOR"), host.starts[1].prompt)
+        XCTAssertFalse(host.starts[1].prompt.contains("NEW AUDITOR"))
+        XCTAssertTrue(host.starts[1].readOnly, "the access is the launch's")
+        host.complete(host.starts[1].id, "two"); await settle()
+        XCTAssertEqual(host.starts.count, 3)
+        XCTAssertTrue(host.starts[2].prompt.contains("FIRST ROLE"), "a deleted role still runs as it was")
+        host.complete(host.starts[2].id, "three"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+        XCTAssertEqual(runner.latestWriteSession(id), host.starts[2].id, "the write session follows the launch's roles")
+    }
+
+    func testRunSavedWithoutRolesReadsTheLibrary() async throws {
+        let root = tempRoot()
+        let store = WorkflowStore(directory: root.appendingPathComponent("store"))
+        let worktree = root.appendingPathComponent("wt")
+        try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
+        let t = Date(timeIntervalSince1970: 1_700_000_000)
+        let old = WorkflowRun(title: "Old", slug: "old", recipe: recipe(step("a", role: "auditor")), recipeText: "",
+                              recipeScope: .project, inputs: [:],
+                              agents: ["auditor": ResolvedAgent(profileID: "p", model: nil, warning: nil)],
+                              baseCommit: "b", branch: "wf/old", worktree: worktree.path, anchorSession: UUID(),
+                              createdAt: t, updatedAt: t, status: .paused(nil))
+        XCTAssertNil(old.roles)
+        try store.save(old)
+        library = ["auditor": role("auditor", .readOnly, "LIBRARY AUDITOR")]
+        let host = FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws"))
+        let runner = makeRunner(store: store, host: host)
+        runner.resume(old.id); await settle()
+        XCTAssertEqual(host.starts.count, 1)
+        XCTAssertTrue(host.starts[0].prompt.contains("LIBRARY AUDITOR"))
+        XCTAssertTrue(host.starts[0].readOnly)
+        host.complete(host.starts[0].id, "done"); await settle()
+        XCTAssertEqual(runner.run(old.id)?.status, .completed)
     }
 }

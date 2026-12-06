@@ -26,7 +26,8 @@ final class WriteProtectionTests: XCTestCase {
         XCTAssertEqual(calls(git, worktree: wt), ["wt false"], "the worktree is unwritable before the session starts")
 
         host.complete(host.starts[0].id, "# Spec"); await settle()
-        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt/.idem/specs/my-run true", "wt/.idem/specs/my-run false"])
+        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt/.idem/specs/my-run true", "wt/.idem/specs/my-run false",
+                                                  "wt true"], "the completed run gives write access back")
         XCTAssertEqual(try String(contentsOfFile: wt + "/.idem/specs/my-run/spec.md", encoding: .utf8), "# Spec")
         XCTAssertEqual(runner.run(id)?.status, .completed)
     }
@@ -53,7 +54,8 @@ final class WriteProtectionTests: XCTestCase {
         await settle(); host.complete(host.starts[0].id, "one"); await settle()
         host.complete(host.starts[1].id, "two"); await settle()
         XCTAssertEqual(runner.run(id)?.status, .completed)
-        XCTAssertEqual(calls(git, worktree: wt), ["wt false"])
+        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt true"],
+                       "one call for both read-only steps, then the completion's restore")
     }
 
     func testLaunchStartsWritable() async throws {
@@ -101,7 +103,11 @@ final class WriteProtectionTests: XCTestCase {
     func testRelaunchRestoresWritableForStoppedRun() async throws {
         let (runner, host, git, _, _, store) = makeRunner()
         let stopped = try await runner.launch(request(recipe(step("plan", role: "planner")), title: "Stopped"))
-        await settle(); runner.stop(stopped); await settle()
+        await settle()
+        git.setWritableFailure = "chmod failed"
+        runner.stop(stopped); await settle()
+        git.setWritableFailure = nil
+        XCTAssertEqual(runner.run(stopped)?.worktreeProtected, true, "the stop's restore failed")
         let running = try await runner.launch(request(recipe(step("code", role: "coder")), title: "Running"))
         await settle()
         let stoppedWT = try worktree(runner, stopped)
@@ -113,7 +119,8 @@ final class WriteProtectionTests: XCTestCase {
         let git2 = FakeGit()
         let relaunched = makeRunner(store: store, host: host, git: git2)
         await settle()
-        XCTAssertEqual(git2.setWritableCalls.map(\.path), [stoppedWT], "only the run that was not active is restored")
+        XCTAssertEqual(git2.setWritableCalls.map(\.path), [stoppedWT],
+                       "only the run that was not active and is marked protected is restored")
         XCTAssertEqual(git2.setWritableCalls.map(\.writable), [true])
 
         // The interrupted run's state is unknown: its first ensure asks the host even for the launch-time value.
@@ -147,10 +154,11 @@ final class WriteProtectionTests: XCTestCase {
     }
 
     func testCancelledWalkerQueuedEnsureMakesNoCall() async throws {
-        let (runner, _, _, _, _, store) = makeRunner()
+        let (runner, _, git, _, _, store) = makeRunner()
         let id = try await runner.launch(request(recipe(step("plan", role: "planner"))))
         await settle()
         let wt = try worktree(runner, id)
+        git.setWritableFailure = "chmod failed" // the stop's restore fails: the relaunch restores it
         runner.stop(id); await settle()
 
         let git2 = FakeGit()
@@ -193,8 +201,11 @@ final class WriteProtectionTests: XCTestCase {
         XCTAssertEqual(calls(git, worktree: wt), ["wt false", "\(dir) true", "\(dir) false", "\(dir) true"])
         git.releaseSetWritable(); await settle()
         git.releaseSetWritable(); await settle()
-        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "\(dir) true", "\(dir) false", "\(dir) true", "\(dir) false"])
+        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "\(dir) true", "\(dir) false", "\(dir) true", "\(dir) false",
+                                                  "wt true"], "then the completed run's restore")
         XCTAssertEqual(runner.run(id)?.status, .completed)
+        git.releaseSetWritable(); await settle()
+        XCTAssertEqual(git.writable[wt], true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: wt + "/.idem/specs/my-run/a.md"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: wt + "/.idem/specs/my-run/b.md"))
     }
@@ -210,11 +221,101 @@ final class WriteProtectionTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.executions["plan"]?.error, "chmod: Operation not permitted")
         XCTAssertEqual(runner.run(id)?.status, .failed("plan: chmod: Operation not permitted"))
 
-        // The failed call leaves the state unknown: the retry asks the host again.
+        // The failed run's restore fails as well; the state stays unknown: the retry asks the host again.
+        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt true"])
         git.setWritableFailure = nil
         runner.retry(id, key: "plan"); await settle()
-        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt false"])
+        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt true", "wt false"])
         XCTAssertEqual(host.starts.count, 1)
+    }
+
+    // MARK: Runs that end, Finish and relaunch
+
+    func testRunThatCompletesReadOnlyEndsWritable() async throws {
+        let (runner, host, git, _, _, store) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("code", role: "coder"), step("plan", role: "planner"))))
+        let wt = try worktree(runner, id)
+        XCTAssertEqual(runner.run(id)?.worktreeProtected, false, "a new worktree is writable")
+        await settle()
+        host.complete(host.starts[0].id, "code"); await settle()
+        XCTAssertEqual(git.writable[wt], false)
+        XCTAssertEqual(runner.run(id)?.worktreeProtected, true)
+        XCTAssertEqual(store.loadAll().first?.worktreeProtected, true, "the protection is saved with the run")
+
+        host.complete(host.starts[1].id, "plan"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt true"], "a completed run gives write access back")
+        XCTAssertEqual(git.writable[wt], true)
+        XCTAssertEqual(store.loadAll().first?.worktreeProtected, false)
+        XCTAssertFalse(runner.isWalking(id))
+    }
+
+    func testRunThatFailsReadOnlyEndsWritable() async throws {
+        let (runner, host, git, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("plan", role: "planner"))))
+        let wt = try worktree(runner, id)
+        await settle()
+        host.errors[host.starts[0].id] = "agent exited"
+        host.set(host.starts[0].id, .failed); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .failed("plan: agent exited"))
+        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt true"])
+        XCTAssertEqual(runner.run(id)?.worktreeProtected, false)
+    }
+
+    func testRunThatEndsWritableAsksNothingMore() async throws {
+        let (runner, host, git, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("plan", role: "planner"), step("code", role: "coder"))))
+        let wt = try worktree(runner, id)
+        await settle()
+        host.complete(host.starts[0].id, "plan"); await settle()
+        host.complete(host.starts[1].id, "code"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt true"], "no restore for a worktree known writable")
+    }
+
+    func testPrepareForFinishRestoresWriteAccess() async throws {
+        let (runner, host, git, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("plan", role: "planner"))))
+        let wt = try worktree(runner, id)
+        await settle()
+        git.setWritableFailure = "chmod failed" // the completion's restore fails: the worktree stays read-only
+        host.complete(host.starts[0].id, "plan"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+        XCTAssertEqual(git.writable[wt], false)
+        XCTAssertEqual(runner.run(id)?.worktreeProtected, true, "a failed restore leaves the run marked protected")
+
+        git.setWritableFailure = nil
+        await runner.prepareForFinish(id)
+        XCTAssertEqual(git.writable[wt], true)
+        XCTAssertEqual(runner.run(id)?.worktreeProtected, false)
+    }
+
+    func testRelaunchRestoresOnlyRunsMarkedProtected() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("wfprot-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = WorkflowStore(directory: root.appendingPathComponent("store"))
+        let t = Date(timeIntervalSince1970: 1_700_000_000)
+        func saved(_ title: String, _ status: RunStatus, protected: Bool?, interrupted: Bool = false) throws -> String {
+            let wt = root.appendingPathComponent(title).path
+            try FileManager.default.createDirectory(atPath: wt, withIntermediateDirectories: true)
+            var run = WorkflowRun(title: title, slug: title, recipe: recipe(step("a", role: "planner")), recipeText: "",
+                                  recipeScope: .project, inputs: [:], agents: [:], baseCommit: "b", worktree: wt,
+                                  createdAt: t, updatedAt: t, status: status, worktreeProtected: protected)
+            if interrupted { run.executions["a"] = NodeExecution(key: "a", nodeID: "a", state: .interrupted) }
+            try store.save(run)
+            return wt
+        }
+        let protectedWT = try saved("protected", .completed, protected: true)
+        _ = try saved("writable", .stopped, protected: false)
+        _ = try saved("unknown", .completed, protected: nil)
+        _ = try saved("suspended", .paused("Interrupted by quit"), protected: true, interrupted: true)
+
+        let git = FakeGit()
+        _ = makeRunner(store: store, host: FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws")), git: git)
+        await settle()
+        XCTAssertEqual(git.setWritableCalls.map(\.path), [protectedWT],
+                       "only an idle run marked protected is restored; a suspended one may still have a session working")
+        XCTAssertEqual(git.setWritableCalls.map(\.writable), [true])
     }
 
     func testArtifactWindowFailureFailsTheStep() async throws {

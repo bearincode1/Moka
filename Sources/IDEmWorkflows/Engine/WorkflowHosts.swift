@@ -42,12 +42,18 @@ public protocol WorkflowSessionHost: AnyObject {
     /// The id the runner knows a session by: the step's first session for any of its Xal follow-ups (superseded ones
     /// included), else `id` itself.
     func logicalSession(_ id: UUID) -> UUID
+    /// Every follow-up session that answered for the step's session `id` (Xal), superseded ones included.
+    func followUps(of id: UUID) -> [UUID]
+    /// The run that owned these sessions was deleted: the host drops what it keeps about them (aliases, models).
+    func forget(_ ids: [UUID])
 }
 
 extension WorkflowSessionHost {
     /// Hosts without follow-up sessions: every session answers for itself.
     public func currentSession(_ id: UUID) -> UUID { id }
     public func logicalSession(_ id: UUID) -> UUID { id }
+    public func followUps(of id: UUID) -> [UUID] { [] }
+    public func forget(_ ids: [UUID]) {}
 }
 
 public struct WorkflowChangedFile: Equatable, Sendable {

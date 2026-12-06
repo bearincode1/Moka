@@ -222,7 +222,7 @@ final class ContinueSessionTests: XCTestCase {
     }
 
     func testRelaunchCapturesAPass2TurnThatFinishedWhileClosed() async throws {
-        let (runner, host, store, id, s0) = try await relaunchMidPass2 { host, s0 in
+        let (runner, host, store, id, _) = try await relaunchMidPass2 { host, s0 in
             host.statuses[s0] = .idle
             host.replies[s0] = "impl 2"
         }

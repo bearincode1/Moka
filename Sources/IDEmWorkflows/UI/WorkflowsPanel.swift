@@ -13,8 +13,9 @@ import IDEmCore
     public var onFinish: ((UUID) -> Void)?
     /// Builds the live transcript of a session (the app supplies `SessionTranscriptPane`).
     public var makeSessionView: ((UUID) -> NSView?)?
-    /// Remove a deleted run's worktree and branch: receives its anchor session, after the run is deleted.
-    public var onDeleteWorktree: ((UUID) -> Void)?
+    /// After a run is deleted: the sessions it owned to delete, and its anchor, whose deletion removes the worktree and
+    /// branch when the user chose so.
+    public var onDeleted: ((WorkflowRunDeletion) -> Void)?
     /// ▶ on a recipe row, or Run… in the recipe editor.
     public var onLaunch: ((RecipeEntry) -> Void)? { didSet { sidebar.onLaunch = onLaunch } }
     /// Open JSON in the recipe editor: the recipe's file.
@@ -184,7 +185,7 @@ import IDEmCore
         view.onOpenFile = { [weak self] path, line in self?.onOpenFile?(path, line) }
         view.onFinish = { [weak self] in self?.onFinish?($0) }
         view.makeSessionView = { [weak self] in self?.makeSessionView?($0) }
-        view.onDeleteWorktree = { [weak self] in self?.onDeleteWorktree?($0) }
+        view.onDeleted = { [weak self] in self?.onDeleted?($0) }
         fillRight(with: view)
         return view
     }

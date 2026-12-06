@@ -368,14 +368,24 @@ final class RunViewTests: XCTestCase {
         XCTAssertEqual(opened, [session, session])
     }
 
-    func testFinishCallsBackWithAnchorSession() throws {
-        let run = designRun()
-        let runner = try runner([run])
-        let view = RunView(runner: runner, runID: run.id, git: FakeGit())
-        var finished: [UUID] = []
-        view.onFinish = { finished.append($0) }
+    func testFinishMakesTheWorktreeWritableThenCallsBackWithAnchorSession() async throws {
+        var run = designRun()
+        run.worktreeProtected = true // the run ended read-only and its restore failed
+        try store.save(run)
+        let git = FakeGit()
+        git.setWritableFailure = "chmod failed" // the relaunch's restore fails too
+        let runner = makeRunner(store: store, host: FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws")), git: git)
+        await settle()
+        git.setWritableFailure = nil
+        git.writable[worktree.path] = false
+        let view = RunView(runner: runner, runID: run.id, git: git)
+        var finished: [(UUID, Bool?)] = []
+        view.onFinish = { finished.append(($0, git.writable[self.worktree.path])) }
         view.tapHeaderButton("Finish…")
-        XCTAssertEqual(finished, [anchor])
+        for _ in 0..<50 where finished.isEmpty { await settle() }
+        XCTAssertEqual(finished.map(\.0), [anchor])
+        XCTAssertEqual(finished.first?.1, true, "the worktree is writable before the finish sheet opens")
+        XCTAssertEqual(runner.run(run.id)?.worktreeProtected, false)
 
         // The controls act on the run.
         runner.update(run.id) { $0.status = .paused(nil) }
@@ -383,30 +393,41 @@ final class RunViewTests: XCTestCase {
         XCTAssertEqual(runner.run(run.id)?.status, .stopped)
     }
 
-    func testDeleteRemovesTheRunThenItsWorktree() async throws {
-        let run = designRun()
+    func testDeleteRemovesTheRunThenHandsOverItsSessions() async throws {
+        let (s1, s2, s3, followUp) = (UUID(), UUID(), UUID(), UUID())
+        var run = designRun()
+        run.executions["requirements"]?.sessionID = s1
+        run.executions["design-loop[1]/design-draft"]?.sessionID = s2
+        run.executions["design-loop[2]/design-draft"]?.sessionID = s2
+        run.stepSessions = ["design-review": s3]
         let kept = designRun()
-        let runner = try runner([run, kept])
+        for r in [run, kept] { try store.save(r) }
+        let host = FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws"))
+        host.logicalIDs[followUp] = s1 // a Xal follow-up that answered for the requirements step
+        let runner = makeRunner(store: store, host: host)
         let view = RunView(runner: runner, runID: run.id, git: FakeGit())
-        var removed: [(UUID, Bool)] = []
-        view.onDeleteWorktree = { removed.append(($0, runner.run(run.id) == nil)) }
+        var deleted: [(WorkflowRunDeletion, Bool)] = []
+        view.onDeleted = { deleted.append(($0, runner.run(run.id) == nil)) }
 
-        // No: only the run goes.
+        // Run only: the run and its sessions go, its anchor (with the worktree) stays.
         let keep = RunView(runner: runner, runID: kept.id, git: FakeGit())
-        keep.onDeleteWorktree = { removed.append(($0, false)) }
+        keep.onDeleted = { deleted.append(($0, true)) }
         keep.confirmDelete = { $0(false) }
         keep.tapDelete()
-        for _ in 0..<50 where runner.run(kept.id) != nil { await settle() }
+        for _ in 0..<50 where deleted.isEmpty { await settle() }
         XCTAssertNil(runner.run(kept.id))
-        XCTAssertTrue(removed.isEmpty)
+        XCTAssertEqual(deleted.map(\.0), [WorkflowRunDeletion(anchor: anchor, sessions: [], removeWorktree: false)])
 
-        // Yes: the run first, then its worktree and branch through the app.
+        // Run and worktree: the run first, then its sessions, anchor, worktree and branch through the app.
+        deleted = []
         view.confirmDelete = { $0(true) }
         view.tapDelete()
-        for _ in 0..<50 where removed.isEmpty { await settle() }
+        for _ in 0..<50 where deleted.isEmpty { await settle() }
         XCTAssertNil(runner.run(run.id))
-        XCTAssertEqual(removed.map(\.0), [anchor])
-        XCTAssertEqual(removed.first?.1, true, "the run is deleted before its worktree")
+        let owned = [s1, s2, s3, followUp].sorted { $0.uuidString < $1.uuidString }
+        XCTAssertEqual(deleted.map(\.0), [WorkflowRunDeletion(anchor: anchor, sessions: owned, removeWorktree: true)])
+        XCTAssertEqual(deleted.first?.1, true, "the run is deleted before its sessions and worktree")
+        XCTAssertEqual(host.forgotten.last, owned, "the host forgets the deleted run's sessions")
     }
 
     func testDeleteRunsOnceWhileItIsUnderWay() async throws {
@@ -421,7 +442,7 @@ final class RunViewTests: XCTestCase {
         var confirmations = 0
         var removed: [UUID] = []
         view.confirmDelete = { confirmations += 1; $0(true) }
-        view.onDeleteWorktree = { removed.append($0) }
+        view.onDeleted = { if let anchor = $0.anchor, $0.removeWorktree { removed.append(anchor) } }
 
         view.tapDelete()
         for _ in 0..<50 where git.pendingSetWritable.isEmpty { await settle() }

@@ -37,7 +37,7 @@ final class WorkflowsPanelTests: XCTestCase {
 
     private func frame(_ view: NSView, in panel: NSView) -> NSRect { panel.convert(view.bounds, from: view) }
 
-    func testSidebarListsRunsAboveRecipesWithNeedsYouFirst() throws {
+    func testSidebarListsRunsAboveRecipesWithNeedsYouFirst() async throws {
         let oldest = run("Flaky cart test", minutesAgo: 60)
         let middle = run("a11y fixes", minutesAgo: 30)
         let newest = run("Coupon codes", minutesAgo: 1)
@@ -75,6 +75,7 @@ final class WorkflowsPanelTests: XCTestCase {
         panel.onFinish = { finished.append($0) }
         runner.update(middle.id) { $0.anchorSession = middle.id }
         runView.tapHeaderButton("Finish…")
+        for _ in 0..<50 where finished.isEmpty { await settle() } // once the worktree is writable again
         XCTAssertEqual(finished, [middle.id])
 
         // Selecting a recipe leaves the runs.
@@ -241,7 +242,7 @@ final class WorkflowsPanelTests: XCTestCase {
                                 git: git)
         let panel = WorkflowsPanel(runner: runner, library: library(), git: git)
         var removed: [UUID] = []
-        panel.onDeleteWorktree = { removed.append($0) }
+        panel.onDeleted = { if let anchor = $0.anchor, $0.removeWorktree { removed.append(anchor) } }
         panel.select(run: doomed.id)
         weak var shown: RunView?
         autoreleasepool {

@@ -27,9 +27,12 @@ import IDEmGit
     public var flowSessionIDs: (() -> Set<UUID>)? { didSet { refreshRows(force: true) } }
     /// An outside session was brought into IDEm (the host may want to refresh worktrees).
     public var onContinuedExternal: ((UUID) -> Void)?
-    /// Whether the host lets the user finish (and delete) a session. Never for a workflow's sessions: the run's Finish
-    /// and delete own their branch and worktree.
+    /// Whether the host lets the user finish (and delete) a session.
     public var canFinish: (UUID) -> Bool = { _ in true } { didSet { applyHostRules() } }
+    /// Whether a workflow's run owns a workflow session (a step's, or its anchor): the run's Finish and delete own their
+    /// branch and worktree, so the session has neither. A workflow session no run owns (its run was deleted) has both.
+    /// Every workflow session is owned unless the host says otherwise.
+    public var workflowSessionOwned: (UUID) -> Bool = { _ in true } { didSet { applyHostRules() } }
     /// Why the user cannot message a session now (the composer shows it instead of taking text), or nil. Re-read on
     /// every session change and on `refreshComposerLock()`.
     public var composerLock: (UUID) -> String? = { _ in nil } { didSet { applyHostRules() } }
@@ -336,13 +339,14 @@ import IDEmGit
 
     private func configure(_ view: SessionDetailView) {
         view.canFinish = canFinish
+        view.workflowSessionOwned = workflowSessionOwned
         view.composerLock = composerLock
         view.onSend = onSendMessage
     }
 
-    /// Finish and Delete: not for a workflow's sessions, nor for those the host withholds.
+    /// Finish and Delete: not for the sessions a workflow's run owns, nor for those the host withholds.
     private func allowsFinishAndDelete(_ r: AgentSessionRecord) -> Bool {
-        SessionDetailView.allowsFinishAndDelete(r, canFinish)
+        SessionDetailView.allowsFinishAndDelete(r, canFinish, workflowSessionOwned)
     }
 
     /// Where a session came from: what it stored, or the flow's session ids for records from before `startedFrom` existed.

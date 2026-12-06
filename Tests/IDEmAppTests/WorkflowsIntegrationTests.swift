@@ -220,7 +220,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         install(r, in: c)
         let panel = try XCTUnwrap(c.makeWorkflowsPanel())
         XCTAssertNotNil(panel.onFinish)
-        XCTAssertNotNil(panel.onDeleteWorktree)
+        XCTAssertNotNil(panel.onDeleted)
     }
 
     func testDisablingPluginSuspendsRuns() throws {
@@ -266,8 +266,10 @@ final class WorkflowsIntegrationTests: XCTestCase {
         let run: UUID
         let anchor: UUID
         let panel: AgentsPanel
-        /// The sessions of step `a` (done) and step `b` (running), and a session started in the Agents tab.
-        let a: UUID, b: UUID, direct: UUID
+        /// The sessions of step `a` (done) and step `b` (running), a session started in the Agents tab, and a workflow
+        /// session no run owns (its run was deleted).
+        let a: UUID, b: UUID, direct: UUID, orphan: UUID
+        let manager: SessionManager
     }
 
     /// A run of steps `a` (done) and `b` (running) in `status`, its sessions in the project's Agents tab.
@@ -281,9 +283,9 @@ final class WorkflowsIntegrationTests: XCTestCase {
             return r
         }
         let anchor = session("Run", .workflow), a = session("Run · a", .workflow), b = session("Run · b", .workflow)
-        let direct = session("Started here", .agents)
+        let direct = session("Started here", .agents), orphan = session("Deleted run", .workflow)
         let sessionStore = SessionStore(directory: storeDir.appendingPathComponent("sessions"))
-        sessionStore.save([anchor, a, b, direct])
+        sessionStore.save([anchor, a, b, direct, orphan])
         let manager = SessionManager(projectRoot: root, store: sessionStore, settings: AppSettings(),
                                      projectSettings: ProjectSettings(), profiles: [])
         managers.append(manager)
@@ -303,7 +305,43 @@ final class WorkflowsIntegrationTests: XCTestCase {
         }
         let panel = try XCTUnwrap(c.makeAgentsPanel())
         return StepSessions(controller: c, runner: r, run: seeded.id, anchor: anchor.id, panel: panel,
-                            a: a.id, b: b.id, direct: direct.id)
+                            a: a.id, b: b.id, direct: direct.id, orphan: orphan.id, manager: manager)
+    }
+
+    func testWorkflowSessionNoRunOwnsCanBeFinishedAndDeleted() throws {
+        let s = try stepSessions(.completed)
+        func actions(_ id: UUID) -> [String] { s.panel.contextMenuTitles(for: id).filter { ["Finish…", "Delete"].contains($0) } }
+        XCTAssertEqual(actions(s.a), [], "a step's session belongs to its run")
+        XCTAssertEqual(actions(s.anchor), [], "the run's anchor belongs to its run")
+        XCTAssertEqual(actions(s.orphan), ["Finish…", "Delete"], "no run owns it")
+
+        // Once the run is gone, its anchor (kept with the worktree) is the user's.
+        s.runner.update(s.run) { $0.anchorSession = nil }
+        XCTAssertEqual(actions(s.anchor), ["Finish…", "Delete"])
+
+        // Without the plugin, no run is known: workflow sessions stay hidden from Finish and Delete.
+        s.controller.workflowsSettingsChanged(enabled: false)
+        XCTAssertEqual(actions(s.orphan), [])
+    }
+
+    func testDeletingARunDeletesItsSessions() async throws {
+        let s = try stepSessions(.completed)
+        func exists(_ id: UUID) -> Bool { s.manager.sessions.contains { $0.id == id } }
+
+        // Run only: the steps' sessions go, the anchor stays with the worktree.
+        let runOnly = WorkflowRunDeletion(anchor: s.anchor, sessions: [s.a, s.b], removeWorktree: false)
+        await s.controller.deleteWorkflowRunSessions(runOnly)?.value
+        XCTAssertFalse(exists(s.a))
+        XCTAssertFalse(exists(s.b))
+        XCTAssertTrue(exists(s.anchor), "kept: the worktree stays reachable in the Agents tab")
+        XCTAssertTrue(exists(s.direct))
+
+        // Run and worktree: the anchor goes too.
+        let all = WorkflowRunDeletion(anchor: s.anchor, sessions: [s.a, s.b], removeWorktree: true)
+        await s.controller.deleteWorkflowRunSessions(all)?.value
+        XCTAssertFalse(exists(s.anchor))
+        XCTAssertTrue(exists(s.direct))
+        XCTAssertTrue(exists(s.orphan))
     }
 
     func testComposerLockedForNonRunningStepWhileRunActive() throws {

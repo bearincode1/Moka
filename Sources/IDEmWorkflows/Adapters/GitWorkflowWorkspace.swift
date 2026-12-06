@@ -6,7 +6,8 @@ public enum GitWorkflowWorkspaceError: Error, LocalizedError {
     case projectRoot(String)
     public var errorDescription: String? {
         switch self {
-        case .projectRoot(let p): return "Refusing to change the permissions of the project checkout (\(p))."
+        case .projectRoot(let p):
+            return "Refusing to change the permissions of the project checkout, a folder holding it or the home folder (\(p))."
         }
     }
 }
@@ -33,10 +34,21 @@ public final class GitWorkflowWorkspace: WorkflowGit {
         return !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// `chmod -R a-w` / `chmod -R u+w`. Never the project checkout itself.
+    /// `chmod -R a-w` / `chmod -R u+w`. Never the project checkout, a folder holding it, or the user's home.
     public func setWritable(_ path: String, _ writable: Bool) async throws {
-        guard canonicalPath(path) != canonicalPath(projectRoot) else { throw GitWorkflowWorkspaceError.projectRoot(path) }
+        guard !Self.refusesPermissions(of: path, projectRoot: projectRoot, home: NSHomeDirectory()) else {
+            throw GitWorkflowWorkspaceError.projectRoot(path)
+        }
         _ = try await Shell.output("chmod", ["-R", writable ? "u+w" : "a-w", path])
+    }
+
+    /// Whether `path` is the project checkout, one of its ancestors (whose permissions would reach the checkout) or
+    /// the user's home folder.
+    static func refusesPermissions(of path: String, projectRoot: String, home: String) -> Bool {
+        let target = canonicalPath(path)
+        let root = canonicalPath(projectRoot)
+        if target == root || target == canonicalPath(home) { return true }
+        return root.hasPrefix(target == "/" ? "/" : target + "/")
     }
 
     public func changedFiles(base: String, worktree: String) async -> [WorkflowChangedFile] {
