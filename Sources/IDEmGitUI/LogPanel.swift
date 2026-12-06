@@ -22,7 +22,7 @@ final class SubjectCell: NSView {
         let t = ChromeTheme.current(for: self)
         let dark = GitStyle.isDark(self)
         var x: CGFloat = 2
-        let pillFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+        let pillFont = UI.Font.ui(10.5, .medium)
         let limit = bounds.width * 0.6
         for l in labels {
             let attrs: [NSAttributedString.Key: Any] = [.font: pillFont, .foregroundColor: l.color(dark: dark)]
@@ -35,7 +35,7 @@ final class SubjectCell: NSView {
             x += w + 4
         }
         let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
-        let font = NSFont.systemFont(ofSize: UI.Font.base)
+        let font = UI.Font.ui(UI.Font.base)
         let h = ceil(font.ascender - font.descender)
         (subject as NSString).draw(in: NSRect(x: x + 2, y: bounds.midY - h / 2, width: max(0, bounds.width - x - 4), height: h),
                                    withAttributes: [.font: font, .foregroundColor: t.text, .paragraphStyle: para])
@@ -105,7 +105,7 @@ final class FileRowCell: NSTableCellView {
         filter.translatesAutoresizingMaskIntoConstraints = false
         filter.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
         branchPopup.isBordered = false
-        branchPopup.font = .systemFont(ofSize: UI.Font.body)
+        branchPopup.font = UI.Font.ui(UI.Font.body)
         branchPopup.target = self
         branchPopup.action = #selector(branchChanged)
         let refresh = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshClicked))
@@ -136,7 +136,7 @@ final class FileRowCell: NSTableCellView {
         subjectLabel.isSelectable = true
         bodyLabel.lineBreakMode = .byWordWrapping; bodyLabel.maximumNumberOfLines = 0
         bodyLabel.isSelectable = true
-        hashLabel.font = .monospacedSystemFont(ofSize: UI.Font.caption, weight: .regular)
+        hashLabel.font = UI.Font.monoUI(UI.Font.caption)
         hashLabel.lineBreakMode = .byTruncatingMiddle
         hashLabel.isSelectable = true
         copyButton = FlatButton(title: "Copy", style: .secondary, target: self, action: #selector(copyHash))
@@ -269,7 +269,7 @@ final class FileRowCell: NSTableCellView {
         let uid = NSUserInterfaceItemIdentifier(id)
         if let c = tv.makeView(withIdentifier: uid, owner: self) as? NSTextField { return c }
         let c = ThemedLabel("", size: mono ? 11 : 12, role: .secondary)
-        if mono { c.font = .monospacedSystemFont(ofSize: UI.Font.caption, weight: .regular) }
+        if mono { c.font = UI.Font.monoUI(UI.Font.caption) }
         c.identifier = uid
         return c
     }

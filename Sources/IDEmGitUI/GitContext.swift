@@ -56,7 +56,7 @@ import IDEmGit
         let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 220))
         tv.isEditable = false
         tv.string = text
-        tv.font = .monospacedSystemFont(ofSize: UI.Font.caption, weight: .regular)
+        tv.font = .monospacedSystemFont(ofSize: UI.Font.caption, weight: .regular) // font-sweep: allow git output body
         tv.autoresizingMask = [.width]
         let sc = GitKit.scroll(tv)
         sc.frame = NSRect(x: 0, y: 0, width: 520, height: 220)
