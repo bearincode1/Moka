@@ -11,7 +11,12 @@ final class TabItemView: NSView {
     private let label = NSTextField(labelWithString: "")
     private let close = NSButton()
     private let dirtyDot = NSView()
-    var isActive = false { didSet { needsDisplay = true; label.textColor = isActive ? .labelColor : .secondaryLabelColor; close.alphaValue = isActive ? 1 : 0 } }
+    var isActive = false { didSet { needsDisplay = true; applyLabelColor(); close.alphaValue = isActive ? 1 : 0 } }
+    /// Roast look: ui 13 pt text, the selected tab on `fill` with a 1-px `rim`, radius 10, and a taller tab.
+    var roast = false { didSet { if roast != oldValue { applyRoast() } } }
+    static let roastRadius: CGFloat = 10
+    static let roastHeight: CGFloat = 36
+    private var heightConstraint: NSLayoutConstraint!
     var isDirty = false { didSet { dirtyDot.isHidden = !isDirty } }
     private var tracking: NSTrackingArea?
     private var hovering = false { didSet { close.alphaValue = (hovering || isActive) ? 1 : 0.0; needsDisplay = true } }
@@ -34,12 +39,13 @@ final class TabItemView: NSView {
         dirtyDot.layer?.cornerRadius = UI.Radius.small
         dirtyDot.isHidden = true
         for v in [label, close, dirtyDot] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        heightConstraint = heightAnchor.constraint(equalToConstant: UI.Control.regular)
         let icon = NSImageView()
         icon.image = Self.icon(for: path)
         icon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(icon)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: UI.Control.regular),
+            heightConstraint,
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 14),
@@ -56,6 +62,27 @@ final class TabItemView: NSView {
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    private func applyLabelColor() {
+        if roast { let t = ChromeTheme.current(for: self); label.textColor = isActive ? t.text : t.secondaryText }
+        else { label.textColor = isActive ? .labelColor : .secondaryLabelColor }
+    }
+
+    private func applyRoast() {
+        label.font = roast ? UI.Font.ui(13) : UI.Font.ui(UI.Font.base)
+        heightConstraint.constant = roast ? Self.roastHeight : UI.Control.regular
+        applyLabelColor()
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); applyLabelColor(); needsDisplay = true }
+
+    var labelFontForTesting: NSFont { label.font ?? UI.Font.ui(UI.Font.base) }
+    var cornerRadiusForTesting: CGFloat { roast ? Self.roastRadius : UI.Radius.small }
+    var drawsRimForTesting: Bool { roast && isActive }
+    var closeButtonForTesting: NSButton { close }
+    var dirtyDotVisibleForTesting: Bool { !dirtyDot.isHidden }
 
     static func icon(for path: String) -> NSImage? {
         let (symbol, color): (String, NSColor) = {
@@ -95,6 +122,12 @@ final class TabItemView: NSView {
     // New UI tabs: no separators, hover background, accent underline on the selected tab.
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
+        if roast {
+            let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.5, dy: 3.5), xRadius: Self.roastRadius, yRadius: Self.roastRadius)
+            if isActive { t.fill.setFill(); pill.fill(); t.rim.setStroke(); pill.lineWidth = 1; pill.stroke() }
+            else if hovering { t.fill.withAlphaComponent(0.6).setFill(); pill.fill() }
+            return
+        }
         if hovering && !isActive {
             t.hover.setFill()
             NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 4), xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
@@ -124,6 +157,8 @@ final class EditorArea: ThemedView {
     private let doc = FlippedView()
     private var current: NSView?
     private var overlay: NSView?
+    private var stripHeight: NSLayoutConstraint!
+    private var roastObserver: RoastAppearanceObserver?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -157,11 +192,12 @@ final class EditorArea: ThemedView {
         }
         container.addSubview(emptyState)
 
+        stripHeight = tabScroll.heightAnchor.constraint(equalToConstant: UI.Control.regular)
         NSLayoutConstraint.activate([
+            stripHeight,
             tabScroll.topAnchor.constraint(equalTo: topAnchor),
             tabScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             tabScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            tabScroll.heightAnchor.constraint(equalToConstant: UI.Control.regular),
             sep.topAnchor.constraint(equalTo: tabScroll.bottomAnchor),
             sep.leadingAnchor.constraint(equalTo: leadingAnchor),
             sep.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -172,8 +208,26 @@ final class EditorArea: ThemedView {
             emptyState.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             emptyState.centerYAnchor.constraint(equalTo: container.centerYAnchor),
         ])
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    private var isRoast: Bool { IconCatalog.isRoast(for: self) }
+    private var tabHeight: CGFloat { isRoast ? TabItemView.roastHeight : 30 }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
+
+    /// Applies the Roast tab look (or today's) to every tab and the strip after a theme flip. The editor text is untouched.
+    func refreshRoast() {
+        let r = isRoast
+        stripHeight.constant = r ? TabItemView.roastHeight : UI.Control.regular
+        for t in tabs { t.roast = r }
+        layoutTabs()
+        needsLayout = true
+    }
+
+    var tabViewsForTesting: [TabItemView] { tabs }
+    var stripHeightForTesting: CGFloat { stripHeight.constant }
 
     /// Rebuilds the tab strip from the documents and shows the active one.
     func show(documents: [Document], active: Int, editorFor: (Document) -> NSView = { $0.editor }) {
@@ -181,6 +235,7 @@ final class EditorArea: ThemedView {
         tabs = []
         for (i, d) in documents.enumerated() {
             let t = TabItemView(path: d.path, title: disambiguatedName(d, in: documents))
+            t.roast = isRoast
             t.isActive = i == active
             t.isDirty = d.isDirty
             t.onSelect = { [weak self] in self?.onSelect?(i) }
@@ -220,6 +275,7 @@ final class EditorArea: ThemedView {
             current = next
         }
         emptyState.isHidden = next != nil
+        stripHeight.constant = isRoast ? TabItemView.roastHeight : UI.Control.regular
         layoutTabs()
         if tabs.indices.contains(active) {
             tabs[active].scrollToVisible(tabs[active].bounds)
@@ -228,8 +284,8 @@ final class EditorArea: ThemedView {
 
     private func layoutTabs() {
         let size = tabStack.fittingSize
-        tabStack.frame = NSRect(x: 0, y: 0, width: size.width, height: 30)
-        doc.frame = NSRect(x: 0, y: 0, width: max(size.width, tabScroll.contentSize.width), height: 30)
+        tabStack.frame = NSRect(x: 0, y: 0, width: size.width, height: tabHeight)
+        doc.frame = NSRect(x: 0, y: 0, width: max(size.width, tabScroll.contentSize.width), height: tabHeight)
         tabStack.layoutSubtreeIfNeeded()
         // Manually framed, layer-backed views must be told to repaint after their frames change.
         doc.needsDisplay = true
