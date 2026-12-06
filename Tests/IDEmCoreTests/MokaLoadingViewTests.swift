@@ -1,0 +1,105 @@
+import XCTest
+import AppKit
+@testable import IDEmCore
+
+@MainActor final class MokaLoadingViewTests: XCTestCase {
+    private func make(side: CGFloat, reduceMotion: Bool = false) -> (MokaLoadingView, NSWindow) {
+        let view = MokaLoadingView(reduceMotion: { reduceMotion })
+        view.frame = NSRect(x: 0, y: 0, width: side, height: side)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [], backing: .buffered, defer: true)
+        window.contentView?.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        return (view, window)
+    }
+
+    func testHiddenUntilStartedAndAgainWhenStopped() {
+        let (view, _) = make(side: 14)
+        XCTAssertTrue(view.isHidden)
+        view.startAnimation(nil)
+        XCTAssertFalse(view.isHidden); XCTAssertTrue(view.isAnimating); XCTAssertGreaterThan(view.animatedLayerCount, 0)
+        view.stopAnimation(nil)
+        XCTAssertTrue(view.isHidden); XCTAssertFalse(view.isAnimating); XCTAssertEqual(view.animatedLayerCount, 0)
+    }
+
+    func testStaysVisibleWhenAskedTo() {
+        let (view, _) = make(side: 14); view.isDisplayedWhenStopped = true
+        view.stopAnimation(nil)
+        XCTAssertFalse(view.isHidden)
+    }
+
+    func testVariantFollowsSize() {
+        XCTAssertEqual(make(side: 14).0.variant, .drop)
+        XCTAssertEqual(make(side: 32).0.variant, .pot)
+        XCTAssertEqual(make(side: 64).0.variant, .pour)
+    }
+
+    func testEveryVariantAnimates() {
+        for side in [14, 32, 64] as [CGFloat] {
+            let (view, _) = make(side: side); view.startAnimation(nil)
+            XCTAssertGreaterThan(view.animatedLayerCount, 0, "side \(side)")
+        }
+    }
+
+    func testReduceMotionShowsStillDrawing() {
+        let (view, _) = make(side: 32, reduceMotion: true)
+        view.startAnimation(nil)
+        XCTAssertFalse(view.isHidden); XCTAssertTrue(view.isAnimating); XCTAssertEqual(view.animatedLayerCount, 0)
+    }
+
+    func testResizeAcrossThresholdSwitchesVariantAndKeepsAnimating() {
+        let (view, _) = make(side: 20); view.startAnimation(nil)
+        view.setFrameSize(NSSize(width: 30, height: 30)); view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.variant, .pot); XCTAssertGreaterThan(view.animatedLayerCount, 0)
+    }
+
+    func testStartTwiceAndStopWithoutStartAreHarmless() {
+        let (view, _) = make(side: 14)
+        view.stopAnimation(nil)
+        view.startAnimation(nil); let once = view.animatedLayerCount
+        view.startAnimation(nil)
+        XCTAssertEqual(view.animatedLayerCount, once)
+    }
+
+    func testZeroSizeDoesNotCrash() {
+        let (view, _) = make(side: 0)
+        view.startAnimation(nil)
+        XCTAssertEqual(view.animatedLayerCount, 0)
+    }
+
+    func testLeavingAndRejoiningAWindowResumes() {
+        let (view, window) = make(side: 14); view.startAnimation(nil)
+        view.removeFromSuperview()
+        XCTAssertEqual(view.animatedLayerCount, 0); XCTAssertTrue(view.isAnimating)
+        window.contentView?.addSubview(view); view.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(view.animatedLayerCount, 0)
+    }
+
+    func testColoursFollowTheTheme() {
+        var light: (CGColor?, CGColor?) = (nil, nil), dark: (CGColor?, CGColor?) = (nil, nil)
+        RoastTestTheme.with(dark: false, roast: false) { let v = make(side: 64).0; v.startAnimation(nil); light = (v.potColor, v.coffeeColor) }
+        RoastTestTheme.with(dark: true, roast: false) { let v = make(side: 64).0; v.startAnimation(nil); dark = (v.potColor, v.coffeeColor) }
+        XCTAssertNotNil(light.0); XCTAssertNotNil(light.1)
+        XCTAssertNotEqual(light.0, dark.0)
+    }
+
+    func testAppearanceChangeRecolours() {
+        RoastTestTheme.with(dark: false, roast: false) {
+            let (view, _) = make(side: 32); view.startAnimation(nil)
+            let before = view.potColor
+            view.appearance = NSAppearance(named: .darkAqua)
+            XCTAssertNotEqual(view.potColor, before)
+        }
+    }
+
+    func testStillSnapshots() {
+        for (side, name) in [(14, "drop"), (32, "pot"), (64, "pour")] as [(CGFloat, String)] {
+            for dark in [false, true] {
+                RoastTestTheme.with(dark: dark, roast: false) {
+                    let view = MokaLoadingView(reduceMotion: { true })
+                    view.startAnimation(nil)
+                    ViewSnapshot.write(view, size: NSSize(width: side, height: side), dark: dark, name: "moka-\(name)-\(dark ? "dark" : "light")")
+                }
+            }
+        }
+    }
+}

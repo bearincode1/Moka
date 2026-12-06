@@ -87,25 +87,26 @@ public enum MokaArtwork {
     }()
 
     /// Three open wisps above the lid, in the pot's own position, stroked at `steamWidth` with round caps.
-    public static let steam: [CGPath] = [(102, -5), (114, 5), (126, -5)].map { (x: CGFloat, bend: CGFloat) in
+    public static let steam: [CGPath] = [100, 114, 128].map { (x: CGFloat) in
         let path = CGMutablePath()
         path.move(to: CGPoint(x: x, y: 22))
-        path.addQuadCurve(to: CGPoint(x: x, y: 8), control: CGPoint(x: x + bend * 2, y: 15))
+        path.addQuadCurve(to: CGPoint(x: x, y: 6), control: CGPoint(x: x - 7, y: 14))
         return path
     }
     public static let steamWidth: CGFloat = 4
 
-    /// The drop variant's teardrop, centred on x = 90.
+    /// The drop variant's teardrop, centred on x = 90. Drawn large: this variant is shown at 12 to 23 pt.
     public static let fallingDrop: CGPath = {
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: 90, y: 30))
-        path.addCurve(to: CGPoint(x: 90, y: 80), control1: CGPoint(x: 74, y: 56), control2: CGPoint(x: 76, y: 80))
-        path.addCurve(to: CGPoint(x: 90, y: 30), control1: CGPoint(x: 104, y: 80), control2: CGPoint(x: 106, y: 56))
+        path.move(to: CGPoint(x: 90, y: 14))
+        path.addCurve(to: CGPoint(x: 90, y: 116), control1: CGPoint(x: 52, y: 70), control2: CGPoint(x: 56, y: 116))
+        path.addCurve(to: CGPoint(x: 90, y: 14), control1: CGPoint(x: 124, y: 116), control2: CGPoint(x: 128, y: 70))
         path.closeSubpath()
         return path
     }()
     /// The drop variant's pool.
-    public static let pool: CGPath = CGPath(ellipseIn: CGRect(x: 64, y: 143, width: 52, height: 14), transform: nil)
+    public static let poolCentre = CGPoint(x: 90, y: 158)
+    public static let pool: CGPath = CGPath(ellipseIn: CGRect(x: 40, y: 148, width: 100, height: 20), transform: nil)
 
     private static func polygon(_ points: [(CGFloat, CGFloat)]) -> CGPath {
         let path = CGMutablePath()
