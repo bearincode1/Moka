@@ -179,6 +179,16 @@ cannot stop the agent from running `git push` itself, because the agent has your
 **Agent privacy.** IDEm runs no model. Agent login, API keys and billing stay with the agent's own CLI; IDEm only exchanges
 ACP messages with the subprocess you chose.
 
+## Workflows
+
+Run multi-step agent recipes in the background, such as requirements → design → approved spec → code with parallel
+reviews → validation, in one worktree per run. Recipes are JSON files in `.idem/workflows/`, edited as an outline
+that is also the live run view. Steps run as roles (spec-writer, coder, reviewer…) with read-only access enforced.
+Spec documents are written to `.idem/specs/<run>/` and approved at gates, and loops repeat until a review approves or
+a check passes. Runs survive quitting and resume where they stopped. There are 8 built-in recipes: feature-pipeline,
+explore-plan-build, tdd, openspec-change, bugfix, quick-fix, goal and investigate.
+Enable it in Settings › Plugins. See **[docs/workflows.md](docs/workflows.md)** for the full guide.
+
 ## Task Manager and Jira
 
 Open **Task Manager** from the left tool stripe. The Local board stores tasks under
