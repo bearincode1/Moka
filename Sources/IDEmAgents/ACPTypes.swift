@@ -78,7 +78,7 @@ public enum SessionUpdate {
     case plan([(content: String, status: String)])
     case currentMode(String)
     case configOptions([AgentConfigOption])
-    case usage(cost: Double?, currency: String?)
+    case usage(UsageReport)
     case other(String)
 
     /// Parses the `update` object of a `session/update` notification. Never fails.
@@ -104,8 +104,7 @@ public enum SessionUpdate {
         case "config_option_update":
             return .configOptions(AgentConfigOption.parse(u["configOptions"] as? [[String: Any]] ?? []))
         case "usage_update":
-            let cost = u["cost"] as? [String: Any]
-            return .usage(cost: (cost?["amount"] as? NSNumber)?.doubleValue, currency: cost?["currency"] as? String)
+            return .usage(UsageReport(json: u))
         default: return .other(kind)
         }
     }

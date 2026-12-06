@@ -54,6 +54,7 @@ import IDEmGitUI
         fileScroll.hasVerticalScroller = true
         fileScroll.autohidesScrollers = true
         fileScroll.drawsBackground = false
+        fileScroll.borderType = .noBorder
         fileScroll.translatesAutoresizingMaskIntoConstraints = false
         note.isHidden = true
         let left = NSView()
@@ -106,6 +107,7 @@ import IDEmGitUI
         findingsScroll.hasVerticalScroller = true
         findingsScroll.autohidesScrollers = true
         findingsScroll.drawsBackground = false
+        findingsScroll.borderType = .noBorder
         findingsScroll.translatesAutoresizingMaskIntoConstraints = false
         let findingsPane = ThemedView()
         findingsPane.fill = { $0.panel }

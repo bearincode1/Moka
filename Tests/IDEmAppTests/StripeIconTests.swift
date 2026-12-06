@@ -78,7 +78,7 @@ final class StripeIconTests: XCTestCase {
 
     func testRoastRailButtonsAreFullSizeAndDoNotOverlap() {
         RoastTestTheme.with(dark: true, roast: true) {
-            let top: [StatusBar.Tool] = [.agents, .project, .git, .review, .structure, .taskManager, .flows]
+            let top: [StatusBar.Tool] = [.agents, .project, .git, .review, .taskManager, .flows]
             let bottom: [StatusBar.Tool] = [.terminal, .find, .problems, .tests, .debug]
             let stripe = ToolStripe(top: top, bottom: bottom, edge: .minX)
             stripe.frame = NSRect(x: 0, y: 0, width: 48, height: 560)
@@ -96,7 +96,7 @@ final class StripeIconTests: XCTestCase {
     func testSnapshots() {
         func rail(_ dark: Bool, _ roast: Bool, _ name: String) {
             RoastTestTheme.with(dark: dark, roast: roast) {
-                let stripe = ToolStripe(top: [.agents, .project, .git, .review, .structure, .taskManager, .flows],
+                let stripe = ToolStripe(top: [.agents, .project, .git, .review, .taskManager, .flows],
                                         bottom: [.terminal, .find, .problems, .tests, .debug], edge: .minX)
                 stripe.setActive([.git]); stripe.setBadge(.agents, 3)
                 ViewSnapshot.write(stripe, size: NSSize(width: 48, height: 560), dark: dark, name: name)

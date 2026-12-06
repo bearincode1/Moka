@@ -42,7 +42,10 @@ import IDEmTasks
     let titleLabel = lineLabel("", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
     private let metaLabel = lineLabel("", font: RV.mono(11), color: RV.dim)
     let rail = FlowStageRail()
+    /// The selected flow's reported token usage, per stage and in total; stays visible whichever tab is open.
+    let usageView = FlowUsageView()
     private let notice = NSStackView()
+    private let noticeStatus = FlowStatusView()
     private let noticeLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.orange)
     let noticeButton = FlatButton(title: "Open Session", style: .secondary, size: .small, target: nil, action: nil)
     let askButton = FlatButton(title: "Ask the Coder…", style: .secondary, size: .small, target: nil, action: nil)
@@ -212,7 +215,10 @@ import IDEmTasks
         list.onSelect = { [weak self] id in self?.select(id) }
         list.menuFor = { [weak self] id in self?.menu(for: id) }
         fill = { _ in .clear }
-        let left = NSView()
+        // The list pane: a rounded surface of its own, like the detail pane beside it.
+        let left = ThemedView()
+        left.fill = { $0.panel }
+        left.cornerRadius = UI.Radius.large
         for v in [newRow, list] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; left.addSubview(v) }
         NSLayoutConstraint.activate([
             newRow.topAnchor.constraint(equalTo: left.topAnchor, constant: 8),
@@ -240,15 +246,16 @@ import IDEmTasks
         titleRow.setCustomSpacing(10, after: roastActionViews.last!)
         noticeButton.target = self; noticeButton.action = #selector(noticeTapped)
         askButton.target = self; askButton.action = #selector(askCoderTapped)
-        notice.setViews([noticeLabel, noticeButton, roast.openSession!, askButton, roast.askCoder!], in: .leading)
+        notice.setViews([noticeStatus, noticeLabel, noticeButton, roast.openSession!, askButton, roast.askCoder!], in: .leading)
         notice.orientation = .horizontal
         notice.alignment = .centerY
         notice.spacing = 10
-        let headerStack = NSStackView(views: [titleRow, metaLabel, rail, notice])
+        let headerStack = NSStackView(views: [titleRow, metaLabel, usageView, rail, notice])
         headerStack.orientation = .vertical
         headerStack.alignment = .leading
         headerStack.spacing = 6
         headerStack.setCustomSpacing(12, after: metaLabel)
+        headerStack.setCustomSpacing(12, after: usageView)
         headerStack.edgeInsets = NSEdgeInsets(top: 10, left: 16, bottom: 12, right: 10)
         headerStack.translatesAutoresizingMaskIntoConstraints = false
         header.fill = { $0.panel }
@@ -259,6 +266,7 @@ import IDEmTasks
             headerStack.leadingAnchor.constraint(equalTo: header.leadingAnchor), headerStack.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             titleRow.widthAnchor.constraint(equalTo: headerStack.widthAnchor, constant: -26),
             metaLabel.widthAnchor.constraint(lessThanOrEqualTo: headerStack.widthAnchor, constant: -26),
+            usageView.widthAnchor.constraint(equalTo: headerStack.widthAnchor, constant: -26),
             rail.widthAnchor.constraint(equalTo: headerStack.widthAnchor, constant: -26),
             notice.widthAnchor.constraint(equalTo: headerStack.widthAnchor, constant: -26),
         ])
@@ -294,8 +302,10 @@ import IDEmTasks
 
         let content = ThemedView()
         content.fill = { $0.editor }
+        // The detail pane: header, tabs and tab content on one rounded surface, which clips them at its corners.
         let right = ThemedView()
         right.fill = { $0.editor }
+        right.cornerRadius = UI.Radius.large
         buildRoastTabsHost()
         for v in [header, roast.tabsHost, content, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; right.addSubview(v) }
         for v in [specView, codeView, reviewView, activityView] as [NSView] {
@@ -322,6 +332,7 @@ import IDEmTasks
 
         split.isVertical = true
         split.delegate = self
+        split.islandGap = UI.Space.s
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(left)
         split.addArrangedSubview(right)
@@ -329,8 +340,10 @@ import IDEmTasks
         split.setHoldingPriority(.init(240), forSubviewAt: 1)
         addSubview(split)
         NSLayoutConstraint.activate([
-            split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
-            split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
+            split.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UI.Space.s),
+            split.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -UI.Space.s),
+            split.topAnchor.constraint(equalTo: topAnchor, constant: UI.Space.s),
+            split.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -UI.Space.s),
             left.widthAnchor.constraint(equalToConstant: 250).withPriority(.init(400)),
         ])
     }
@@ -356,6 +369,7 @@ import IDEmTasks
         if f.pauseBetweenStages { meta += " · pauses between stages" }
         if let origin = f.taskOrigin { meta += " · \(origin.source == .jira ? "Jira" : "Task") \(origin.key)" }
         metaLabel.stringValue = meta
+        usageView.update(flow: f)
         rail.update(flow: f, profiles: profiles, reportedModel: reportedModel)
 
         let running = FlowFormat.isRunning(f)
@@ -414,24 +428,29 @@ import IDEmTasks
         noticeSession = nil
         var text: String?
         var color = RV.orange
+        var cue: FlowStatusCue?
         switch f.status {
         case .needsUser(.agentWaiting):
             let stage = f.stages.first { $0.state == .running && $0.sessionID != nil }
             noticeSession = stage?.sessionID.map(orchestrator.currentSession)
-            text = "▲  The \(stage?.kind.agentName ?? "agent") is asking for permission or input."
+            text = "The \(stage?.kind.agentName ?? "agent") is asking for permission or input."
+            cue = FlowFormat.stageCue(.needsUser)
         case .needsUser(.roundLimit):
-            text = "▲  Review still finds blocking problems after \(f.maxRounds) round\(f.maxRounds == 1 ? "" : "s"). Send it back again, fix it by hand, or finish."
+            text = "Review still finds blocking problems after \(f.maxRounds) round\(f.maxRounds == 1 ? "" : "s"). Send it back again, fix it by hand, or finish."
+            cue = FlowFormat.stageCue(.needsUser)
         case .needsUser(.nothingToReview):
-            text = "▲  The coder changed no files, so there is nothing to review. Ask the coder to make the change, or Resume to review again."
+            text = "The coder changed no files, so there is nothing to review. Ask the coder to make the change, or Resume to review again."
+            cue = FlowFormat.stageCue(.needsUser)
         case .failed(let message):
-            text = "✗  \(message)"; color = RV.red
+            text = message; color = RV.red; cue = FlowFormat.statusCue(f.status)
         case .stopped:
-            text = "■  Stopped. Resume restarts the interrupted stage."; color = RV.secondary
+            text = "Stopped. Resume restarts the interrupted stage."; color = RV.secondary; cue = FlowFormat.statusCue(f.status)
         default: break
         }
         notice.isHidden = text == nil
         noticeLabel.stringValue = text ?? ""
         noticeLabel.textColor = color
+        if let cue { noticeStatus.show(cue) }
         roast.wantsOpenSession = noticeSession != nil
         roast.wantsAsk = f.status == .needsUser(.nothingToReview)
         applyRoastHeader()

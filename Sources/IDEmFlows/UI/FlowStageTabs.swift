@@ -168,6 +168,7 @@ import IDEmCore
     var onStatus: ((String, String, FindingStatus) -> Void)?
     let overview = ReviewOverviewView(frame: .zero)
     private let picker = FlatPopUpButton()
+    private let status = FlowStatusView()
     private let caption = lineLabel(font: RV.mono(11), color: RV.secondary)
     private let fixFindings = FlatButton(title: "Fix review findings", style: .primary, size: .small, target: nil, action: nil)
     private let sendBack = FlatButton(title: "Send back again", style: .primary, size: .small, target: nil, action: nil)
@@ -192,7 +193,7 @@ import IDEmCore
         sendBack.toolTip = "Send the blocking findings to the coder for one more round"
         fixFindings.target = self
         fixFindings.action = #selector(fixFindingsTapped)
-        let bar = tabBar([picker, caption], [sendBack, fixFindings])
+        let bar = tabBar([picker, status, caption], [sendBack, fixFindings])
         let body = NSView()
         pinBelow(bar, body, in: self)
         for v in [overview, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; body.addSubview(v) }
@@ -238,15 +239,22 @@ import IDEmCore
         picker.isHidden = rounds.isEmpty
         sendBack.isHidden = flow?.status != .needsUser(.roundLimit)
         if flow?.stage(.review)?.state == .running {
-            caption.stringValue = "◐ round \(rounds.count + 1) running" + (progress.map { " · \($0)" } ?? "…")
+            status.isHidden = false
+            status.show(FlowFormat.stageCue(.running))
+            caption.stringValue = "round \(rounds.count + 1) running" + (progress.map { " · \($0)" } ?? "…")
             caption.textColor = RV.accent
         } else if flow?.status == .needsUser(.roundLimit) {
+            status.isHidden = false
+            status.show(FlowFormat.stageCue(.needsUser))
             caption.stringValue = "round limit reached (\(flow?.maxRounds ?? 0))"
             caption.textColor = RV.orange
         } else if flow?.status == .needsUser(.nothingToReview) {
+            status.isHidden = false
+            status.show(FlowFormat.stageCue(.needsUser))
             caption.stringValue = "the coder changed no files"
             caption.textColor = RV.orange
         } else {
+            status.isHidden = true
             caption.stringValue = ""
         }
         show()

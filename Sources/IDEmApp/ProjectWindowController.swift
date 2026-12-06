@@ -59,9 +59,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let rightDock = ToolDock(anchor: .right)
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
-    let leftStripe = ToolStripe(top: [.agents, .flows, .taskManager, .project, .git, .review, .structure], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
+    let leftStripe = ToolStripe(top: [.agents, .flows, .taskManager, .project, .git, .review], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
     let rightStripe = ToolStripe(top: [.database], bottom: [], edge: .maxX)
-    let structurePanel = StructurePanel()
+    private var structureTask: Task<Void, Never>?
+    private weak var structureDocument: Document?
     var terminalPanel: TerminalPanel!
     let findPanel = ResultsPanel()
     let problemsPanel = ResultsPanel()
@@ -303,7 +304,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         findPanel.onSearch = { [weak self] q, cs, re in self?.runProjectSearch(q, caseSensitive: cs, regex: re) }
         problemsPanel.onOpen = findPanel.onOpen
         problemsPanel.onClose = findPanel.onClose
-        structurePanel.onOpen = { [weak self] sym in
+        fileTree.onToggleStructure = { [weak self] in self?.showStructureTool(nil) }
+        fileTree.structurePanel.onOpen = { [weak self] sym in
             self?.openFile(sym.location.path, line: sym.location.range.start.line, column: sym.location.range.start.character)
         }
 
@@ -577,6 +579,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         taskManagerSettingsChanged()
         flowsSettingsChanged()   // flows need the repository found above
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
+        if saved == "Structure" { state.structureExpanded = true }
+        fileTree.setStructureExpanded(state.structureExpanded ?? false)
         let restored = saved == "Pull Requests" ? StatusBar.Tool.review.rawValue : saved   // the tool was renamed
         if let tool = Self.initialLeftTool(saved: restored, agentsAvailable: agentsEnabled && repository != nil,
                                            taskManagerAvailable: taskManagerEnabled,
@@ -770,7 +774,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         updateWindowTitle()
         updateStatusBar()
         updateBlame()
-        if leftTool == .structure { refreshStructure() }
+        refreshStructure()
     }
 
     func activateTab(_ i: Int) {
@@ -891,9 +895,6 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     private func view(for tool: StatusBar.Tool) -> NSView {
         switch tool {
         case .project: return fileTree
-        case .structure:
-            refreshStructure()
-            return structurePanel
         case .terminal:
             if let current {
                 let path: String
@@ -1025,7 +1026,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
         if tool == .terminal { terminalPanel.focusActive() }
 
-        if tool == .project { fileTree.focus() }
+        if tool == .project {
+            refreshStructure()
+            fileTree.focus()
+        }
     }
 
     var flowDocuments: [Document] {
@@ -1083,6 +1087,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             taskManagerController?.panel.removeFromSuperview()
         }
         mainSplit.isHidden = false
+        refreshStructure()
         if let sizes = workspaceDockSizes, restoreDocks {
             mainSplit.superview?.layoutSubtreeIfNeeded()
             if !leftDock.isHidden {
@@ -1149,11 +1154,17 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         rightStripe.setActive(active)
     }
 
-    /// Structure tool window content for the active file.
+    /// Load symbols only while the Project outline is expanded.
     func refreshStructure() {
-        guard leftTool == .structure || structurePanel.window == nil, let doc = current?.activeDocument else { return }
-        let ctx = current!
-        Task {
+        structureTask?.cancel()
+        guard visibleTool(at: .left) == .project, fileTree.structureExpanded else { return }
+        let doc = current?.activeDocument
+        if doc == nil || doc !== structureDocument {
+            fileTree.structurePanel.update(symbols: [])
+            structureDocument = doc
+        }
+        guard let ctx = current, let doc else { return }
+        structureTask = Task {
             var syms: [SymbolInfo] = []
             if let client = await ctx.lsp.client(for: doc.language), doc.lspOpened {
                 syms = (try? await client.documentSymbols(path: doc.path)) ?? []
@@ -1161,7 +1172,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             if syms.isEmpty, doc.language == .php {
                 syms = PHPSymbolExtractor.extract(source: doc.text, path: doc.path).symbolInfos(path: doc.path)
             }
-            structurePanel.update(symbols: syms)
+            guard !Task.isCancelled, visibleTool(at: .left) == .project,
+                  fileTree.structureExpanded, current?.activeDocument === doc else { return }
+            fileTree.structurePanel.update(symbols: syms)
         }
     }
 
@@ -1432,6 +1445,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func shutdown() {
         didShutdown = true
+        structureTask?.cancel()
         saveState()
         watcher?.stop()
         terminalPanel.terminateAll()

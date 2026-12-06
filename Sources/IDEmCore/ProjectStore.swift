@@ -25,6 +25,7 @@ public struct WorktreeState: Codable, Equatable, Sendable {
 public struct ProjectState: Codable, Equatable, Sendable {
     public var activeWorktreePath: String? = nil
     public var worktrees: [String: WorktreeState] = [:]
+    public var structureExpanded: Bool?
     public var sidebarWidth: Double = 260
     public var terminalHeight: Double = 220
     public var terminalVisible: Bool = false

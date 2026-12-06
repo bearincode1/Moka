@@ -8,7 +8,7 @@ enum ToolAnchor { case left, bottom, right }
 extension StatusBar.Tool {
     var anchor: ToolAnchor {
         switch self {
-        case .agents, .project, .git, .review, .structure, .taskManager, .flows: return .left
+        case .agents, .project, .git, .review, .taskManager, .flows: return .left
         case .database: return .right
         default: return .bottom
         }
@@ -19,7 +19,6 @@ extension StatusBar.Tool {
         case .project: return "folder"
         case .git: return "checkmark.circle"
         case .review: return "arrow.triangle.pull"
-        case .structure: return "list.bullet.indent"
         case .terminal: return "apple.terminal"
         case .find: return "magnifyingglass"
         case .problems: return "exclamationmark.circle"
@@ -38,7 +37,6 @@ extension StatusBar.Tool {
         case .project: return .project
         case .git: return .git
         case .review: return .review
-        case .structure: return .structure
         case .terminal: return .terminal
         case .find: return .find
         case .problems: return .problems
@@ -55,7 +53,6 @@ extension StatusBar.Tool {
         case .project: return "⌘1"
         case .git: return "⌘0"
         case .review: return "⌃⌘P"
-        case .structure: return "⌘7"
         case .terminal: return "⌥F12"
         case .find: return "⌘3"
         case .problems: return "⌘6"
@@ -274,7 +271,7 @@ final class ToolDock: ThemedView {
 
 // MARK: - Structure tool window
 
-/// Outline of the symbols in the active file (PhpStorm's Structure tool window, ⌘7).
+/// Outline of the active file, displayed below the Project file list.
 final class StructurePanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var onOpen: ((SymbolInfo) -> Void)?
     private let outline = NSOutlineView()
@@ -371,7 +368,17 @@ final class StructurePanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
 
 
 extension ProjectWindowController {
-    @objc func showStructureTool(_ sender: Any?) { toggleTool(.structure) }
+    @objc func showStructureTool(_ sender: Any?) {
+        let expanded = visibleTool(at: .left) != .project || !fileTree.structureExpanded
+        fileTree.setStructureExpanded(expanded)
+        state.structureExpanded = expanded
+        scheduleStateSave()
+        if visibleTool(at: .left) == .project {
+            refreshStructure()
+        } else {
+            showTool(.project)
+        }
+    }
     @objc func showFindTool(_ sender: Any?) { toggleTool(.find) }
     /// ⇧⌘F12: hide every tool window (maximise the editor), again to restore — like PhpStorm.
     @objc func hideActiveToolWindows(_ sender: Any?) {

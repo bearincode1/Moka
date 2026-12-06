@@ -101,7 +101,8 @@ public struct ReviewEngine: Sendable {
     }
 
     public func run(number: Int, summary request: PullRequestSummary,
-                    onProgress: @escaping @Sendable (ReviewProgress) -> Void) async throws -> StoredReview {
+                    onProgress: @escaping @Sendable (ReviewProgress) -> Void,
+                    onUsage: @escaping @Sendable (TokenUsage) -> Void = { _ in }) async throws -> StoredReview {
         guard let backend else { throw ReviewEngineError.fetchFailed("No forge for this project.") }
         let startedAt = Date()
         let runID = UUID().uuidString
@@ -141,7 +142,7 @@ public struct ReviewEngine: Sendable {
             let stored = try await review(rawDiff: raw, key: StoredReview.key(provider: provider.rawValue, number: number),
                                           provider: provider.rawValue, number: number, head: head, base: base,
                                           worktree: worktree, ciStatus: request.checksStatus, isolated: true,
-                                          startedAt: startedAt, runID: runID, onProgress: onProgress)
+                                          startedAt: startedAt, runID: runID, onProgress: onProgress, onUsage: onUsage)
             await Self.cleanup(repo: repo, worktree: worktree)
             return stored
         } catch {
@@ -154,9 +155,12 @@ public struct ReviewEngine: Sendable {
     /// `worktree` itself: no extra worktree is made and nothing in the checkout, index included, is modified.
     /// `excluding`: credential files IDEm copied into the worktree (.env, auth.json …). They are not the agent's work
     /// and their contents never reach the review model or the stored review, committed or not.
+    /// `onUsage`: the token counts the review agent reported so far, after every prompt — corrective ones and failed
+    /// batches included — so a caller keeps them even when the review does not finish.
     public func runLocal(key: String, title: String, base: String, worktree: String,
                          excluding: CopiedFileSet = .none,
-                         onProgress: @escaping @Sendable (ReviewProgress) -> Void) async throws -> StoredReview {
+                         onProgress: @escaping @Sendable (ReviewProgress) -> Void,
+                         onUsage: @escaping @Sendable (TokenUsage) -> Void = { _ in }) async throws -> StoredReview {
         let startedAt = Date()
         onProgress(ReviewProgress(stage: .preparing, message: "Collecting changes"))
         let changed = try await Self.git(["diff", "--name-only", "--no-renames", "-z", base], cwd: worktree) { .diffFailed($0) }
@@ -178,14 +182,15 @@ public struct ReviewEngine: Sendable {
         }
         return try await review(rawDiff: raw, key: key, provider: "flow", number: 0, head: "worktree", base: base,
                                 worktree: worktree, ciStatus: nil, isolated: false, startedAt: startedAt, runID: UUID().uuidString,
-                                onProgress: onProgress)
+                                onProgress: onProgress, onUsage: onUsage)
     }
 
     // MARK: The run
 
     private func review(rawDiff raw: String, key: String, provider: String, number: Int, head: String, base: String,
                         worktree: String, ciStatus: String?, isolated: Bool, startedAt: Date, runID: String,
-                        onProgress: @escaping @Sendable (ReviewProgress) -> Void) async throws -> StoredReview {
+                        onProgress: @escaping @Sendable (ReviewProgress) -> Void,
+                        onUsage: @escaping @Sendable (TokenUsage) -> Void) async throws -> StoredReview {
         let diff = ReviewDiffParser.parse(raw)
         let plan = Self.plan(diff, budget: batchBudget)
         guard !plan.batches.isEmpty else { throw ReviewEngineError.noReviewableFiles }
@@ -197,6 +202,14 @@ public struct ReviewEngine: Sendable {
         }
         defer { session.close() }
         let usedModel = await session.model
+        var reported = TokenUsage()
+        /// Reports the session's counts whenever they grew: after every prompt, corrective ones and failed batches
+        /// included, so a run that fails or is interrupted still leaves what its agent reported.
+        func report() async {
+            guard let usage = await session.usage, usage != reported else { return }
+            reported = usage
+            onUsage(usage)
+        }
 
         var candidates: [FindingCandidate] = []
         var summaries: [ReviewSummary] = []
@@ -216,13 +229,16 @@ public struct ReviewEngine: Sendable {
             inputCharacters += prompt.count
             do {
                 let reply = try await Self.reply(session: session, prompt: prompt)
+                await report()
                 candidates += reply.findings
                 summaries.append(reply.summary)
                 risks.append(reply.risk)
                 if !reply.riskRationale.isEmpty { rationales.append(reply.riskRationale) }
             } catch is CancellationError {
+                await report()
                 throw CancellationError()
             } catch {
+                await report()
                 failed.append("Batch \(index + 1): \(error.localizedDescription)")
             }
         }
