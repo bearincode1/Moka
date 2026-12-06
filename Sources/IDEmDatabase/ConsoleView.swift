@@ -97,7 +97,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         limitField.stringValue = "500"
         limitBox.widthAnchor.constraint(equalToConstant: 64).isActive = true
         let limitLabel = NSTextField(labelWithString: "Limit")
-        limitLabel.font = .systemFont(ofSize: UI.Font.body)
+        limitLabel.font = UI.Font.ui(UI.Font.body)
         limitLabel.textColor = DBChrome.secondary
 
         let spacer = NSView()
@@ -119,7 +119,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         ])
 
         statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.font = .systemFont(ofSize: UI.Font.caption)
+        statusLabel.font = UI.Font.ui(UI.Font.caption)
         statusLabel.textColor = DBChrome.secondary
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         let statusBox = ThemedView()

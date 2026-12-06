@@ -32,7 +32,7 @@ final class FlatTextBox: NSView {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: UI.Font.base)
+        field.font = UI.Font.ui(UI.Font.base)
         field.placeholderString = placeholder
         field.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
@@ -101,7 +101,7 @@ final class FlatMenuButton: NSButton {
     private var shownTitle: String { items.indices.contains(selectedIndex) ? items[selectedIndex].title : "" }
     private var attrs: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-        return [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: isEnabled ? DBChrome.text : DBChrome.secondary, .paragraphStyle: p]
+        return [.font: UI.Font.ui(UI.Font.body), .foregroundColor: isEnabled ? DBChrome.text : DBChrome.secondary, .paragraphStyle: p]
     }
     override var intrinsicContentSize: NSSize {
         let w = (shownTitle as NSString).size(withAttributes: attrs).width
@@ -162,7 +162,7 @@ final class FlatHeaderCell: NSTableHeaderCell {
         NSRect(x: cellFrame.minX, y: bottomY, width: cellFrame.width, height: 1).fill()
         NSRect(x: cellFrame.maxX - 1, y: cellFrame.minY + 4, width: 1, height: max(0, cellFrame.height - 8)).fill()
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .medium), .foregroundColor: t.secondaryText, .paragraphStyle: p]
+        let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.caption, .medium), .foregroundColor: t.secondaryText, .paragraphStyle: p]
         let h: CGFloat = 14
         (stringValue as NSString).draw(in: NSRect(x: cellFrame.minX + 6, y: cellFrame.minY + (cellFrame.height - h) / 2, width: max(0, cellFrame.width - 12), height: h), withAttributes: attrs)
     }
@@ -252,7 +252,7 @@ private final class TabItemView: NSView {
     init(title: String) { self.title = title; super.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError() }
 
-    var preferredWidth: CGFloat { ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: UI.Font.body, weight: .semibold)]).width) + 52 }
+    var preferredWidth: CGFloat { ceil((title as NSString).size(withAttributes: [.font: UI.Font.ui(UI.Font.body, .semibold)]).width) + 52 }
     private var closeRect: NSRect { NSRect(x: bounds.width - 24, y: (bounds.height - 18) / 2, width: 18, height: 18) }
 
     override func updateTrackingAreas() {
@@ -271,7 +271,7 @@ private final class TabItemView: NSView {
         if hovering && !isSelectedTab { t.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 3), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: UI.Font.body, weight: isSelectedTab ? .semibold : .regular),
+            .font: UI.Font.ui(UI.Font.body, isSelectedTab ? .semibold : .regular),
             .foregroundColor: isSelectedTab ? t.text : t.secondaryText, .paragraphStyle: p]
         (title as NSString).draw(in: NSRect(x: 12, y: (bounds.height - 15) / 2, width: max(0, bounds.width - 40), height: 15), withAttributes: attrs)
         if isSelectedTab || hovering {

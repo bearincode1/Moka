@@ -50,9 +50,9 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         panel.contentView = root
 
         let heading = NSTextField(labelWithString: title)
-        heading.font = .systemFont(ofSize: UI.Font.title, weight: .semibold)
+        heading.font = UI.Font.ui(UI.Font.title, .semibold)
         let hint = NSTextField(wrappingLabelWithString: "Only the checked schemas are shown in the database tree. With “All schemas”, new schemas appear automatically.")
-        hint.font = .systemFont(ofSize: UI.Font.body)
+        hint.font = UI.Font.ui(UI.Font.body)
         hint.textColor = .secondaryLabelColor
 
         allBox.target = self
@@ -82,7 +82,7 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         box.layer?.borderWidth = 1
         box.layer?.borderColor = NSColor.separatorColor.cgColor
 
-        countLabel.font = .systemFont(ofSize: UI.Font.body)
+        countLabel.font = UI.Font.ui(UI.Font.body)
         countLabel.textColor = .secondaryLabelColor
         let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
         cancel.keyEquivalent = "\u{1b}"
@@ -176,7 +176,7 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         let b = (tableView.makeView(withIdentifier: id, owner: nil) as? NSButton) ?? {
             let b = NSButton(checkboxWithTitle: "", target: nil, action: nil)
             b.identifier = id
-            b.font = .systemFont(ofSize: UI.Font.base)
+            b.font = UI.Font.ui(UI.Font.base)
             b.lineBreakMode = .byTruncatingTail
             return b
         }()

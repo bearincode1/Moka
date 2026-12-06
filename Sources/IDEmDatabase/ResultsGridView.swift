@@ -43,7 +43,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private let table = GridTableView()
     private(set) var result = QueryResult()
     var tableNameHint: String = "table_name"
-    private var font: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    private var font: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular) // font-sweep: allow result-grid data font
     private var popover: NSPopover?
 
     // Editing
@@ -126,7 +126,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         bar.alignment = .centerY
         bar.spacing = 6
         bar.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
-        noteLabel.font = .systemFont(ofSize: 12)
+        noteLabel.font = UI.Font.ui(12)
         noteLabel.textColor = DBChrome.secondary
         noteLabel.lineBreakMode = .byTruncatingTail
         noteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -136,7 +136,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     func applySettings(_ s: AppSettings) {
-        font = NSFont(name: s.fontName, size: max(10, s.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, s.fontSize - 1), weight: .regular)
+        font = NSFont(name: s.fontName, size: max(10, s.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, s.fontSize - 1), weight: .regular) // font-sweep: allow result-grid data font
         table.rowHeight = max(24, ceil(font.boundingRectForFont.height) + 6)
         table.reloadData()
     }
@@ -223,7 +223,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             }
         case .modified:
             cell.stringValue = text
-            cell.font = NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .bold)
+            cell.font = NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .bold) // font-sweep: allow result-grid data font
             cell.textColor = UI.Status.info
             cell.drawsBackground = true
             cell.backgroundColor = UI.Status.info.withAlphaComponent(0.10)
