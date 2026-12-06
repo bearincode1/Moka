@@ -68,6 +68,25 @@ import IDEmReview
     private var searchText = ""
     private let split = ThemedSplitView()
     private var listPane: NSView!
+    /// The rounded surface holding the detail pane (tests).
+    private(set) var detailSurface: ThemedView!
+
+    /// `content` on a rounded surface filled with `fill`, which clips it at its corners.
+    private static func surface(_ content: NSView, fill: @escaping (ChromeTheme) -> NSColor) -> ThemedView {
+        let v = ThemedView()
+        v.fill = fill
+        v.cornerRadius = UI.Radius.large
+        v.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        v.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: v.leadingAnchor), content.trailingAnchor.constraint(equalTo: v.trailingAnchor),
+            content.topAnchor.constraint(equalTo: v.topAnchor), content.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+        ])
+        v.setContentHuggingPriority(.defaultLow, for: .horizontal); v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        v.setContentHuggingPriority(.defaultLow, for: .vertical); v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        return v
+    }
     private var didPositionSplit = false
     private var listWidthPref: NSLayoutConstraint!
     private var listHeightPref: NSLayoutConstraint!
@@ -216,6 +235,7 @@ import IDEmReview
     /// Lists `list` as if the backend had returned it (tests and snapshots).
     func showRequestsForTesting(_ list: [PullRequestSummary]) { requests = list; reloadListUI() }
     var listPaneForTesting: NSView { listPane }
+    var splitForTesting: NSSplitView { split }
     var listRowViewsForTesting: [NSView] { listRows.rowViewsForTesting }
     var roastCountsForTesting: String { roastHeader.counts }
 
@@ -452,20 +472,27 @@ import IDEmReview
             st.setHuggingPriority(.defaultLow, for: .vertical); st.setClippingResistancePriority(.defaultLow, for: .vertical)
         }
 
+        // The list and the detail are rounded surfaces of their own with a gap between them, like the Flows tool.
+        let leftSurface = Self.surface(left, fill: { $0.panel })
+        let rightSurface = Self.surface(right, fill: { $0.editor })
+        detailSurface = rightSurface
         split.isVertical = true
         split.delegate = self
+        split.islandGap = UI.Space.s
         split.translatesAutoresizingMaskIntoConstraints = false
-        split.addArrangedSubview(left)
-        split.addArrangedSubview(right)
+        split.addArrangedSubview(leftSurface)
+        split.addArrangedSubview(rightSurface)
         split.setHoldingPriority(.init(260), forSubviewAt: 0)
         split.setHoldingPriority(.init(240), forSubviewAt: 1)
-        listPane = left
+        listPane = leftSurface
         addSubview(split)
-        listWidthPref = left.widthAnchor.constraint(equalToConstant: 320).withPriority(.init(400))
-        listHeightPref = left.heightAnchor.constraint(equalToConstant: 220).withPriority(.init(400))
+        listWidthPref = leftSurface.widthAnchor.constraint(equalToConstant: 320).withPriority(.init(400))
+        listHeightPref = leftSurface.heightAnchor.constraint(equalToConstant: 220).withPriority(.init(400))
         NSLayoutConstraint.activate([
-            split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
-            split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
+            split.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UI.Space.s),
+            split.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -UI.Space.s),
+            split.topAnchor.constraint(equalTo: topAnchor, constant: UI.Space.s),
+            split.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -UI.Space.s),
             listWidthPref,
         ])
         updateButtons()

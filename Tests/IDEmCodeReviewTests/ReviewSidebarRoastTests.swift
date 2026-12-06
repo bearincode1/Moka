@@ -52,6 +52,23 @@ final class ReviewSidebarRoastTests: XCTestCase {
         }
     }
 
+    func testListAndDetailAreRoundedSurfacesWithAGap() {
+        for dark in [false, true] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let p = panel()
+                XCTAssertEqual(p.detailSurface.cornerRadius, UI.Radius.large)
+                XCTAssertEqual((p.listPaneForTesting as? ThemedView)?.cornerRadius, UI.Radius.large)
+                XCTAssertEqual(p.splitForTesting.dividerThickness, UI.Space.s, "a gap, not a hairline, between list and detail")
+                XCTAssertEqual(p.splitForTesting.frame.minX, UI.Space.s, "inset from the window like the Flows tool")
+                // The panel sits straight on the window backdrop in the app; give the snapshot one.
+                let backdrop = ThemedView(frame: p.frame)
+                p.removeFromSuperview()
+                backdrop.addSubview(p)
+                ViewSnapshot.write(backdrop, size: p.frame.size, dark: dark, name: "review-panel-\(dark ? "dark" : "light")-roast")
+            }
+        }
+    }
+
     func testOtherThemesKeepTodaysRows() {
         RoastTestTheme.with(dark: false, roast: false) {
             let p = panel()
