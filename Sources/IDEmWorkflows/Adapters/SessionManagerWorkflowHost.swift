@@ -135,6 +135,10 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
         manager.sessions.first { $0.id == id }?.costUSD
     }
 
+    public func tokens(_ id: UUID) -> TokenUsage? {
+        manager.sessions.first { $0.id == id }?.tokenUsage
+    }
+
     public func wasInterrupted(_ id: UUID) -> Bool {
         let current = resolve(id)
         return manager.sessions.first { $0.id == current }?.interrupted ?? false

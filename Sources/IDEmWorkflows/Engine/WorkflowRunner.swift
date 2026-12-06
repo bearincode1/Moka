@@ -567,6 +567,37 @@ public final class WorkflowRunner {
         return WorkflowRunCost(usd: known.reduce(0, +), complete: !stepCosts.contains(nil))
     }
 
+    /// The run's tokens per step and in all; nil before any agent step or review has run.
+    /// Agent steps add up their sessions (Xal follow-ups included, the anchor not); reviews what their agent reported.
+    /// Nil until some of the run's work reports counts.
+    public func usage(_ id: UUID) -> WorkflowRunUsage? {
+        guard let run = run(id) else { return nil }
+        var counted = Set([run.anchorSession].compactMap { $0 })
+        var steps: [WorkflowStepUsage] = []
+        var total = WorkflowUsage()
+        for node in run.recipe.allNodes {
+            let executions = run.executions.values.filter { $0.nodeID == node.id }
+            var usage = WorkflowUsage()
+            switch node {
+            case .step:
+                let logical = Set(executions.compactMap(\.sessionID) + [run.stepSessions[node.id]].compactMap { $0 })
+                let all = logical.union(logical.flatMap { sessions.followUps(of: $0) })
+                for s in all.sorted(by: { $0.uuidString < $1.uuidString }) where counted.insert(s).inserted {
+                    usage.add(sessions.tokens(s))
+                }
+            case .review:
+                // A review counts once it reported or ended; one still under way that reported nothing yet does not.
+                for e in executions where e.tokens != nil || [.done, .failed].contains(e.state) { usage.add(e.tokens) }
+            default:
+                continue
+            }
+            guard !usage.isEmpty else { continue }
+            steps.append(WorkflowStepUsage(nodeID: node.id, title: node.title ?? node.id, usage: usage))
+            total.add(usage)
+        }
+        return total.reported == 0 ? nil : WorkflowRunUsage(steps: steps, total: total)
+    }
+
     /// Before the finish sheet opens: makes the run's worktree writable again, always asking the host, so committing,
     /// merging or removing it never meets a file the run left read-only.
     public func prepareForFinish(_ id: UUID) async {
