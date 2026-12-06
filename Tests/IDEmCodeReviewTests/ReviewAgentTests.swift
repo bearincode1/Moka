@@ -1,4 +1,5 @@
 import XCTest
+import IDEmAgents
 import IDEmCore
 @testable import IDEmCodeReview
 
@@ -47,6 +48,31 @@ final class ReviewAgentTests: XCTestCase {
         XCTAssertEqual(progress.text, "Read a.php")
         let model = await session.model
         XCTAssertEqual(model, "m1")
+    }
+
+    func testAcpSessionReportsWhatTheAgentSpentOnEveryPrompt() async throws {
+        let session = try await agent("review").open(cwd: dir) { _ in }
+        defer { session.close() }
+        _ = try await session.ask("review this change")
+        let first = await session.usage
+        XCTAssertEqual(first, TokenUsage(input: 500, output: 50, cachedInput: 0), "the cumulative snapshot, counted once")
+        _ = try await session.ask("review it again")
+        let second = await session.usage
+        XCTAssertEqual(second, TokenUsage(input: 1000, output: 100, cachedInput: 0))
+    }
+
+    func testXalSessionAddsUpEachRunsCounts() async throws {
+        let script = #"printf '%s\n' '{"type":"assistant_message","text":"final"}' '{"type":"turn_ended","usage":{"totalInputTokens":120,"cacheReadInputTokens":80,"outputTokens":15}}'"#
+        let profile = AgentProfile(id: "xal", name: "Xal", icon: "x", command: "/bin/sh", args: ["-c", script, "sh"],
+                                   runner: .xalHeadless)
+        let session = try await XalReviewAgent(profile: profile).open(cwd: dir) { _ in }
+        defer { session.close() }
+        _ = try await session.ask("review this")
+        let first = await session.usage
+        XCTAssertEqual(first, TokenUsage(input: 120, output: 15, cachedInput: 80))
+        _ = try await session.ask("review it again")
+        let second = await session.usage
+        XCTAssertEqual(second, TokenUsage(input: 240, output: 30, cachedInput: 160))
     }
 
     func testChosenModelIsSelectedWhenTheAgentAdvertisesIt() async throws {

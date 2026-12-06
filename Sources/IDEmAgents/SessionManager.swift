@@ -84,6 +84,8 @@ public final class SessionManager {
         /// Earlier exchanges, replayed into each new headless run because `xal run` keeps no session between invocations.
         var xalHistory: [(user: String, reply: String)] = []
         var xalReply = ""
+        /// Token counts per turn, from what the agent reports (seeded with the record's totals after a relaunch).
+        var usage = TokenUsageTracker()
         var connecting: Task<ACPClient, Error>?
         var connectingClient: ACPClient?
         var pendingPermissions: [UUID: CheckedContinuation<String?, Never>] = [:]
@@ -121,6 +123,7 @@ public final class SessionManager {
         for i in loaded.indices {
             let rt = Runtime()
             rt.review = loaded[i].worktreeRemoved ? FileReview() : store.review(loaded[i].id)
+            rt.usage = TokenUsageTracker(snapshot: loaded[i].reportedTokens, total: loaded[i].tokenUsage ?? TokenUsage())
             if loaded[i].status == .idle, !rt.review.pending.isEmpty { loaded[i].status = .doneUnreviewed; repaired = true }
             if loaded[i].status.isActive {
                 loaded[i].status = rt.review.pending.isEmpty ? .idle : .doneUnreviewed
@@ -186,6 +189,21 @@ public final class SessionManager {
     /// The model / mode the connected agent reports (nil until connected or when it does not report them).
     public func currentModel(_ id: UUID) -> String? { runtimes[id]?.client?.currentModel }
     public func currentMode(_ id: UUID) -> String? { runtimes[id]?.client?.currentMode }
+
+    /// Token counts the session's agent reported for its latest turn; nil when it reported none.
+    public func turnUsage(_ id: UUID) -> TokenUsage? {
+        guard let usage = runtimes[id]?.usage.turn, !usage.isEmpty else { return nil }
+        return usage
+    }
+
+    /// Token counts the session's agent reported so far; nil when it never reported any.
+    public func tokenUsage(_ id: UUID) -> TokenUsage? {
+        guard let usage = sessions.first(where: { $0.id == id })?.tokenUsage, !usage.isEmpty else { return nil }
+        return usage
+    }
+
+    /// Context-window occupancy the agent last reported; nil when it reported none.
+    public func contextUsage(_ id: UUID) -> ContextUsage? { sessions.first(where: { $0.id == id })?.contextUsage }
 
     /// Session config options advertised by the connected ACP agent.
     public func configOptions(_ id: UUID) -> [AgentConfigOption] { runtimes[id]?.client?.configOptions ?? [] }
@@ -479,6 +497,7 @@ public final class SessionManager {
         var turn = rt.queued.removeFirst()
         rt.turnActive = true
         rt.stopRequested = false
+        rt.usage.beginTurn()
         if !turn.connectOnly { setStatus(id, nextStatus(status(id) ?? .idle, .promptSent, hasChanges: false)) }
         rt.turnTask = Task { [weak self] in
             guard let self else { return }
@@ -617,15 +636,33 @@ public final class SessionManager {
             case .toolFinished(let callID, _, _, let output, _):
                 record(id, .update(["sessionUpdate": "tool_call_update", "toolCallId": callID, "status": "completed",
                                     "content": [["type": "content", "content": ["type": "text", "text": output]]]]))
-            case .turnFailed(let message), .error(let message):
+            case .turnFailed(let message, let usage, let context):
+                rt.xalFailedMessage = message
+                rt.xalFailureRecorded = true
+                applyXalUsage(usage, context: context, id: id, runtime: rt)
+                record(id, .error(text: message))
+            case .error(let message):
                 rt.xalFailedMessage = message
                 rt.xalFailureRecorded = true
                 record(id, .error(text: message))
-            case .sessionStarted, .userMessage, .stateChanged, .turnEnded, .turnInterrupted, .ignored:
+            case .turnEnded(let usage, let context):
+                applyXalUsage(usage, context: context, id: id, runtime: rt)
+            case .sessionStarted, .userMessage, .stateChanged, .turnInterrupted, .ignored:
                 break
             }
         } catch {
             record(id, .error(text: error.localizedDescription))
+        }
+    }
+
+    /// A Xal turn's own counts (reported even when the turn failed) and the context-window occupancy of its last
+    /// provider request, kept apart: only the former is work done.
+    private func applyXalUsage(_ usage: TokenUsage?, context: ContextUsage?, id: UUID, runtime rt: Runtime) {
+        guard usage != nil || context != nil else { return }
+        if let usage { rt.usage.apply(turn: usage) }
+        mutate(id, save: true, touch: false) { r in
+            r.tokenUsage = rt.usage.total
+            if let context { r.contextUsage = context }
         }
     }
 
@@ -712,12 +749,11 @@ public final class SessionManager {
         client.readFile = { [weak self] p in self?.fileProvider?(p) }
         client.writeFile = { [weak self] p, _ in self?.fileWritten?(p) }
         client.onRawUpdate = { [weak self, weak rt] raw in
-            guard let self, let rt, !rt.replaySuppressed else { return }
-            if raw["sessionUpdate"] as? String == "usage_update", let cost = raw["cost"] as? [String: Any],
-               let amount = (cost["amount"] as? Double) ?? (cost["amount"] as? Int).map(Double.init),
-               (cost["currency"] as? String ?? "USD") == "USD" {
-                self.mutate(id, save: true, touch: false) { $0.costUSD = amount }
+            guard let self, let rt else { return }
+            if raw["sessionUpdate"] as? String == "usage_update", case .usage(let report) = SessionUpdate.parse(raw) {
+                self.applyUsage(report, id: id, rt: rt, counting: !rt.replaySuppressed)
             }
+            guard !rt.replaySuppressed else { return }
             self.record(id, .update(raw))
         }
         client.onConfigOptionsChanged = { [weak self] _ in self?.changed(id) }
@@ -760,6 +796,25 @@ public final class SessionManager {
         }
         rt.client = client
         return client
+    }
+
+    /// An ACP `usage_update`: the cumulative session cost, the context-window occupancy and, when the agent reports
+    /// them, cumulative session token counts — of which only what they gained since the previous snapshot is this
+    /// turn's. Replayed history (`counting == false`) only moves the baseline, so a resumed session never counts its
+    /// past again.
+    private func applyUsage(_ report: UsageReport, id: UUID, rt: Runtime, counting: Bool) {
+        guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        var record = sessions[i]
+        if counting, let cost = report.cost, (report.currency ?? "USD") == "USD" { record.costUSD = cost }
+        if counting, let context = report.context { record.contextUsage = context }
+        if let cumulative = report.tokens {
+            if counting { rt.usage.apply(cumulative: cumulative) } else { rt.usage.rebase(cumulative) }
+            record.reportedTokens = cumulative
+            record.tokenUsage = rt.usage.total
+        }
+        // A snapshot that repeats what is already known changes nothing, and must not save or notify again.
+        guard record != sessions[i] else { return }
+        mutate(id, save: true, touch: false) { $0 = record }
     }
 
     private func summary(_ id: UUID) -> String {

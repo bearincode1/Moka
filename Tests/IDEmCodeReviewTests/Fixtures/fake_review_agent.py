@@ -10,6 +10,7 @@ scenario = sys.argv[1] if len(sys.argv) > 1 else "review"
 cwd = os.getcwd()
 caps = {}
 next_id = 1000
+usage_calls = 0
 current_model = "model-b"
 
 REVIEW = {
@@ -78,6 +79,9 @@ while True:
     elif method == "session/prompt":
         if scenario == "silent":
             continue
+        usage_calls += 1
+        update({"sessionUpdate": "usage_update", "used": 900 * usage_calls, "size": 200000,
+                "input_tokens": 500 * usage_calls, "output_tokens": 50 * usage_calls})
         if scenario == "write":
             resp = call_client("fs/write_text_file", {"sessionId": "s1",
                                                       "path": os.path.join(cwd, "written.txt"), "content": "x"})

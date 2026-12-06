@@ -1,4 +1,5 @@
 import Foundation
+import IDEmAgents
 import IDEmCodeReview
 import IDEmCore
 import IDEmTasks
@@ -46,7 +47,8 @@ public final class FlowOrchestrator {
     /// The session turn a flow is waiting on.
     /// `begun` turns true once the session is seen starting/working (or waiting on the user) after the prompt, so a
     /// stale idle status from the previous turn never ends the new one.
-    struct Awaited { let session: UUID; let stage: FlowStageKind; var begun: Bool }
+    /// `turn` is the stage's usage entry for the turn.
+    struct Awaited { let session: UUID; let stage: FlowStageKind; var begun: Bool; let turn: String }
     var awaiting: [UUID: Awaited] = [:]
     /// The current launch (session start or prompt send) per flow. A start or send whose token is no longer current —
     /// the flow was stopped, resumed, failed or deleted meanwhile — is dropped (and a started session cancelled).
@@ -332,6 +334,7 @@ public final class FlowOrchestrator {
     }
 
     func fail(_ id: UUID, _ kind: FlowStageKind, _ message: String) {
+        if let a = awaiting[id], a.begun { recordTurnUsage(id, a) }
         awaiting[id] = nil
         reviewProgress[id] = nil
         launches[id] = nil
@@ -347,7 +350,56 @@ public final class FlowOrchestrator {
         launches[id] = nil
         reviewProgress[id] = nil
         reviewTasks.removeValue(forKey: id)?.cancel()
-        if let a = awaiting.removeValue(forKey: id) { sessions.cancel(a.session) }
+        if let a = awaiting.removeValue(forKey: id) {
+            // Only a turn that got going has counts of its own: until then the session still reports its previous turn.
+            if a.begun { recordTurnUsage(id, a) }
+            sessions.cancel(a.session)
+        }
+    }
+
+    /// Records the turn a stage starts awaiting; what the session reports for it is filled in under the same id, so
+    /// a turn that reports more than once, or is cut off after it reported, is never counted twice.
+    func beginTurn(_ id: UUID, _ kind: FlowStageKind, session: UUID) -> String {
+        var turn = ""
+        update(id) { f in f.update(kind) { s in
+            turn = "\(session.uuidString)#\(s.usage.filter { $0.id.hasPrefix(session.uuidString + "#") }.count + 1)"
+            s.usage.append(FlowUsageEntry(id: turn))
+        } }
+        return turn
+    }
+
+    /// Fills in what the session reported for the awaited turn; a turn that reported nothing stays without counts.
+    /// Counts are replaced, never added, so reading them again cannot count the turn twice.
+    func recordTurnUsage(_ id: UUID, _ a: Awaited) {
+        guard let tokens = sessions.turnUsage(a.session),
+              let i = flow(id)?.stage(a.stage)?.usage.firstIndex(where: { $0.id == a.turn }),
+              flow(id)?.stage(a.stage)?.usage[i].tokens != tokens else { return }
+        update(id) { f in f.update(a.stage) { $0.usage[i].tokens = tokens } }
+    }
+
+    /// Drops the entry of a turn that never ran (a send overtaken by a stop or resume) and reported nothing.
+    func discardTurn(_ id: UUID, _ kind: FlowStageKind, _ turn: String) {
+        guard let i = flow(id)?.stage(kind)?.usage.firstIndex(where: { $0.id == turn }),
+              flow(id)?.stage(kind)?.usage[i].tokens == nil else { return }
+        update(id) { f in f.update(kind) { $0.usage.remove(at: i) } }
+    }
+
+    /// Records the review attempt that is about to run; what the review agent reports replaces the entry's counts.
+    func beginReviewAttempt(_ id: UUID, key: String) -> String {
+        var attempt = ""
+        update(id) { f in f.update(.review) { s in
+            attempt = "\(key)#\(s.usage.filter { $0.id.hasPrefix(key + "#") }.count + 1)"
+            s.usage.append(FlowUsageEntry(id: attempt))
+        } }
+        return attempt
+    }
+
+    /// The counts the review agent has reported so far for an attempt (it reports a running total after every
+    /// prompt, so they replace what was there rather than add up).
+    func recordReviewUsage(_ id: UUID, attempt: String, tokens: TokenUsage) {
+        guard let i = flow(id)?.stage(.review)?.usage.firstIndex(where: { $0.id == attempt }),
+              flow(id)?.stage(.review)?.usage[i].tokens != tokens else { return }
+        update(id) { f in f.update(.review) { $0.usage[i].tokens = tokens } }
     }
 
     func newLaunch(_ id: UUID) -> UUID {

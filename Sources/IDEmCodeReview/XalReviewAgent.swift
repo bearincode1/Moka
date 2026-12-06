@@ -29,10 +29,16 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
     private let lock = NSLock()
     private var current: XalRunner?
     private var reportedModel: String?
+    private let reported = TokenUsageBox()
 
     /// The model asked for, else the one Xal reported when its last run started.
     var model: String? {
         get async { lock.lock(); defer { lock.unlock() }; return requestedModel ?? reportedModel }
+    }
+
+    /// Every run's own counts so far; nil when Xal reported none.
+    var usage: TokenUsage? {
+        get async { let total = reported.total; return total.isEmpty ? nil : total }
     }
 
     init(profile: AgentProfile, cwd: String, model: String?, timeout: TimeInterval,
@@ -51,7 +57,7 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
         let runner = XalRunner(command: profile.command, arguments: args, cwd: cwd)
         lock.lock(); current = runner; lock.unlock()
         let replies = TextBuffer(), failure = TextBuffer(), streamed = TextBuffer()
-        let progress = onProgress
+        let progress = onProgress, reported = self.reported
         let status = try await withThrowingTimeout(timeout, onTimeout: { runner.cancel() }) {
             try await withTaskCancellationHandler {
                 try await runner.run { line in
@@ -60,7 +66,11 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
                     case .assistantMessage(let text): replies.reset(); replies.append(text)
                     case .textDelta(let text): streamed.append(text)
                     case .toolStarted(_, _, let title, _) where !title.isEmpty: progress(title)
-                    case .turnFailed(let message), .error(let message): failure.append(message)
+                    case .turnEnded(let counts, _): if let counts { reported.apply(turn: counts) }
+                    case .turnFailed(let message, let counts, _):
+                        if let counts { reported.apply(turn: counts) }
+                        failure.append(message)
+                    case .error(let message): failure.append(message)
                     default: break
                     }
                 }

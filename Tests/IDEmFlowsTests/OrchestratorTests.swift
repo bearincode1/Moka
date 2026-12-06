@@ -41,6 +41,8 @@ final class FakeSessionHost: FlowSessionHost {
     var aliases: [UUID: UUID] = [:]
     /// The model each session's agent reports.
     var models: [UUID: String] = [:]
+    /// Token counts each session's agent reported for its latest turn; a session that is not listed reported none.
+    var turnUsages: [UUID: TokenUsage] = [:]
     /// Every agent message of the session's last turn; defaults to `[replies[id]]`.
     var turnReplies: [UUID: [String]] = [:]
     private var callbacks: [(UUID) -> Void] = []
@@ -68,6 +70,7 @@ final class FakeSessionHost: FlowSessionHost {
     func lastError(_ id: UUID) -> String? { errors[id] }
     func currentSession(_ id: UUID) -> UUID { aliases[id] ?? id }
     func currentModel(_ id: UUID) -> String? { models[id] }
+    func turnUsage(_ id: UUID) -> TokenUsage? { turnUsages[aliases[id] ?? id] }
     func worktreePath(_ id: UUID) -> String? { "/wt/\(id.uuidString)" }
     func cancel(_ id: UUID) { cancelled.append(id); statuses[id] = .idle }
     func close(_ id: UUID) { closed.append(id) }
@@ -112,14 +115,18 @@ final class FakeReviewer: FlowReviewer {
     func releaseReview() { pendingReviews.removeFirst().resume() }
     /// Progress lines each review reports before it finishes.
     var progress: [String] = []
+    /// The running totals each review reports, in order (the last one is what the attempt spent); empty = none.
+    var usageReports: [TokenUsage] = []
     var removedFlows: [UUID] = []
 
     func removeReviews(flowID: UUID) { removedFlows.append(flowID) }
 
     func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice,
-                onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
+                onProgress: @escaping @MainActor (String) -> Void,
+                onUsage: @escaping @MainActor (TokenUsage) -> Void) async throws -> StoredReview {
         calls.append(Call(key: key, title: title, base: base, worktree: worktree, choice: choice))
         for line in progress { onProgress(line) }
+        for usage in usageReports { onUsage(usage) }
         if holdReviews { await withCheckedContinuation { pendingReviews.append($0) } }
         if hang {
             do { while true { try await Task.sleep(nanoseconds: 2_000_000) } } catch { cancellations += 1; throw error }
@@ -943,6 +950,190 @@ final class OrchestratorTests: XCTestCase {
         reviewer.releaseReview()
         await waitUntil("passed") { flow(id).status == .passed }
         XCTAssertNil(orch.reviewProgress(id))
+    }
+
+    // MARK: Token usage
+
+    private func tokens(_ input: Int, _ output: Int, cached: Int = 0) -> TokenUsage {
+        TokenUsage(input: input, output: output, cachedInput: cached)
+    }
+
+    /// The tokens each stage's entries hold (nil = a turn or review that reported none).
+    private func stageTokens(_ id: UUID, _ kind: FlowStageKind) -> [TokenUsage?] {
+        flow(id).stage(kind)?.usage.map(\.tokens) ?? []
+    }
+
+    func testUsageTotalsCoverPlannerFollowUpsCoderFixesAndReviewRounds() async throws {
+        reviewer.results = [.success([high()]), .success([])]
+        reviewer.usageReports = [tokens(300, 30), tokens(500, 50)] // two batches, as a running total
+        let id = try await create()
+        host.turnUsages[host.planner] = tokens(1000, 100)
+        await writeSpec(id, "spec one")
+        orch.requestChanges(id, feedback: "shorter")
+        await waitUntil("revise sent") { host.sends.count == 1 }
+        host.turnUsages[host.planner] = tokens(400, 40)
+        host.complete(host.planner, "spec two")
+        await waitUntil("v2") { flow(id).specVersions == 2 && flow(id).status == .needsUser(.specApproval) }
+        orch.approveSpec(id)
+        await waitUntil("coder start") { host.starts.count == 2 }
+        host.turnUsages[host.coder] = tokens(2000, 200)
+        finishCoderTurn(id)
+        await waitUntil("fix prompt") { host.sends.count == 2 }
+        host.turnUsages[host.coder] = tokens(600, 60)
+        finishCoderTurn(id)
+        await waitUntil("passed") { flow(id).status == .passed }
+
+        XCTAssertEqual(stageTokens(id, .plan), [tokens(1000, 100), tokens(400, 40)])
+        XCTAssertEqual(stageTokens(id, .code), [tokens(2000, 200), tokens(600, 60)])
+        XCTAssertEqual(stageTokens(id, .review), [tokens(500, 50), tokens(500, 50)],
+                       "each round keeps the running total its batches reported, not their sum")
+        XCTAssertEqual(flow(id).usage(.plan).total, 1540)
+        XCTAssertEqual(flow(id).usage(.code).total, 2860)
+        XCTAssertEqual(flow(id).usage(.review).total, 1100)
+        let total = flow(id).totalUsage
+        XCTAssertEqual(total.total, 5500)
+        XCTAssertEqual(total.reported, 6)
+        XCTAssertFalse(total.isPartial)
+        XCTAssertFalse(total.isUnavailable)
+    }
+
+    func testUsageOfAXalFixRoundComesFromTheSessionThatAnswered() async throws {
+        host.xalProfiles = ["p-code"]
+        reviewer.results = [.success([high()]), .success([])]
+        let id = try await create()
+        await reachCoding(id)
+        host.turnUsages[host.coder] = tokens(2000, 200)
+        finishCoderTurn(id)
+        await waitUntil("fix prompt") { host.sends.count == 1 }
+        // The fix round runs in a new session that answers for the coder.
+        let fix = UUID()
+        host.aliases[host.coder] = fix
+        host.turnUsages[fix] = tokens(600, 60)
+        finishCoderTurn(id)
+        await waitUntil("passed") { flow(id).status == .passed }
+        XCTAssertEqual(stageTokens(id, .code), [tokens(2000, 200), tokens(600, 60)])
+        XCTAssertEqual(flow(id).usage(.code).total, 2860)
+    }
+
+    func testRepeatedReportsOfTheSameWorkAreNotCountedTwice() async throws {
+        reviewer.results = [.success([])]
+        reviewer.usageReports = [tokens(300, 30), tokens(300, 30), tokens(300, 30)] // one batch, the same total again
+        let id = try await create()
+        // The same turn's counts, read again after the agent reported more, replace the entry instead of adding to it.
+        let turn = try XCTUnwrap(orch.awaiting[id])
+        host.turnUsages[host.planner] = tokens(1000, 100)
+        orch.recordTurnUsage(id, turn)
+        host.turnUsages[host.planner] = tokens(1200, 120)
+        orch.recordTurnUsage(id, turn)
+        XCTAssertEqual(stageTokens(id, .plan), [tokens(1200, 120)])
+        XCTAssertEqual(flow(id).stage(.plan)?.usage.map(\.id), ["\(host.planner.uuidString)#1"], "one entry per turn")
+
+        await writeSpec(id, "spec")
+        orch.approveSpec(id)
+        await waitUntil("coder start") { host.starts.count == 2 }
+        host.turnUsages[host.coder] = tokens(2000, 200)
+        reviewer.holdReviews = true
+        finishCoderTurn(id)
+        await waitUntil("review running") { reviewer.pendingReviews.count == 1 }
+        orch.stop(id) // the review is cut off with the total it had reported
+        reviewer.releaseReview()
+        await settle()
+        XCTAssertEqual(stageTokens(id, .code), [tokens(2000, 200)])
+        XCTAssertEqual(stageTokens(id, .review), [tokens(300, 30)])
+        XCTAssertEqual(flow(id).stage(.review)?.usage.map(\.id), ["flow|\(id.uuidString)|1#1"])
+        XCTAssertEqual(flow(id).totalUsage.total, 3850)
+    }
+
+    func testInterruptedTurnsAndReviewsKeepWhatTheyReported() async throws {
+        let id = try await create()
+        await reachCoding(id)
+        host.turnUsages[host.coder] = tokens(2000, 200)
+        orch.stop(id) // the coder's turn is cut off
+        XCTAssertEqual(stageTokens(id, .code), [tokens(2000, 200)])
+
+        // A review stopped half way keeps the counts its first batch had reported.
+        orch.resume(id)
+        await waitUntil("resent") { host.sends.count == 1 }
+        host.turnUsages[host.coder] = tokens(500, 50)
+        finishCoderTurn(id)
+        reviewer.usageReports = [tokens(100, 10), tokens(250, 25)]
+        reviewer.holdReviews = true
+        await waitUntil("review running") { reviewer.pendingReviews.count == 1 }
+        orch.stop(id)
+        XCTAssertEqual(stageTokens(id, .code), [tokens(2000, 200), tokens(500, 50)])
+        XCTAssertEqual(stageTokens(id, .review), [tokens(250, 25)])
+        XCTAssertFalse(flow(id).usage(.review).isPartial)
+        reviewer.releaseReview()
+        await settle()
+    }
+
+    func testMissingCountsReadAsUnavailableAndMarkTheTotalPartial() async throws {
+        reviewer.results = [.success([])]
+        let id = try await create()
+        await writeSpec(id, "spec")          // the planner reported nothing
+        orch.approveSpec(id)
+        await waitUntil("coder start") { host.starts.count == 2 }
+        host.turnUsages[host.coder] = tokens(2000, 200)
+        finishCoderTurn(id)                  // nor did the reviewer
+        await waitUntil("passed") { flow(id).status == .passed }
+
+        XCTAssertEqual(stageTokens(id, .plan), [nil])
+        XCTAssertEqual(stageTokens(id, .review), [nil])
+        XCTAssertTrue(flow(id).usage(.plan).isUnavailable)
+        XCTAssertTrue(flow(id).usage(.review).isUnavailable)
+        XCTAssertEqual(flow(id).usage(.code).total, 2200)
+        XCTAssertFalse(flow(id).usage(.code).isPartial)
+        let total = flow(id).totalUsage
+        XCTAssertEqual(total.total, 2200)
+        XCTAssertEqual(total.reported, 1)
+        XCTAssertEqual(total.unreported, 2)
+        XCTAssertTrue(total.isPartial)
+        XCTAssertFalse(total.isUnavailable)
+    }
+
+    func testUsageIsSavedAndKeptAcrossAReload() async throws {
+        reviewer.results = [.success([])]
+        reviewer.usageReports = [tokens(300, 30)]
+        let id = try await create()
+        host.turnUsages[host.planner] = tokens(1000, 100)
+        await writeSpec(id, "spec")
+        orch.approveSpec(id)
+        await waitUntil("coder start") { host.starts.count == 2 }
+        host.turnUsages[host.coder] = tokens(2000, 200)
+        finishCoderTurn(id)
+        await waitUntil("passed") { flow(id).status == .passed }
+
+        let saved = try XCTUnwrap(store.load().first { $0.id == id })
+        XCTAssertEqual(saved.stage(.plan)?.usage, [FlowUsageEntry(id: "\(host.planner.uuidString)#1", tokens: tokens(1000, 100))])
+        XCTAssertEqual(saved.stage(.review)?.usage.map(\.id), ["flow|\(id.uuidString)|1#1"])
+        XCTAssertEqual(saved.totalUsage.total, 3630)
+
+        host = FakeSessionHost(); reviewer = FakeReviewer()
+        orch = makeOrchestrator()
+        XCTAssertEqual(flow(id).totalUsage.total, 3630)
+        XCTAssertFalse(flow(id).totalUsage.isPartial)
+    }
+
+    func testASendThatNeverRanLeavesNoEntry() async throws {
+        let id = try await create()
+        await reachCoding(id)
+        host.set(host.coder, .failed)
+        await waitUntil("failed") { if case .failed = flow(id).status { return true }; return false }
+        // A resume is held, the flow is stopped and resumed again, and the stale send is released.
+        host.holdSends = true
+        orch.resume(id)
+        await waitUntil("first send held") { host.pendingSends.count == 1 }
+        orch.stop(id)
+        orch.resume(id)
+        await waitUntil("second send held") { host.pendingSends.count == 2 }
+        host.releaseSend() // the stale send: its turn never ran
+        await settle()
+        host.releaseSend()
+        await settle()
+        host.complete(host.coder, "done")
+        await waitUntil("passed") { flow(id).status == .passed }
+        XCTAssertEqual(flow(id).stage(.code)?.usage.count, 2, "the initial turn and the live one, not the stale send")
+        XCTAssertEqual(stageTokens(id, .code), [nil, nil])
     }
 
     func testAskTheCoderWhenThereIsNothingToReview() async throws {

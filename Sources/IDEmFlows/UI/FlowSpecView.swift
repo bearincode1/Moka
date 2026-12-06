@@ -44,6 +44,8 @@ import IDEmCore
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        // The pane it fills is rounded: a system bezel would draw squared corners over them.
+        scroll.borderType = .noBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
         NSLayoutConstraint.activate([
@@ -99,9 +101,9 @@ import IDEmCore
         } else if flow.specVersions > 0 {
             buildSpec(flow)
         } else if case .planning = flow.status {
-            put(bulletRow("The planner is reading the code and writing the spec…", color: RV.accent, textColor: RV.secondary, symbol: "◐"))
+            put(statusRow("The planner is reading the code and writing the spec…", FlowFormat.stageCue(.running), textColor: RV.secondary))
         } else {
-            put(bulletRow("No spec yet.", color: RV.dim, textColor: RV.secondary, symbol: "○"))
+            put(statusRow("No spec yet.", FlowFormat.stageCue(.pending), textColor: RV.secondary))
         }
         column.layoutSubtreeIfNeeded()
     }
@@ -195,7 +197,7 @@ import IDEmCore
         showsUnlikelySpecWarning = awaiting && latest && !FlowPrompts.looksLikeSpec(spec)
         if showsUnlikelySpecWarning {
             put(ReviewIsland([
-                bulletRow("This doesn't look like a spec", color: RV.orange, textColor: RV.text, symbol: "▲"),
+                statusRow("This doesn't look like a spec", FlowFormat.stageCue(.needsUser)),
                 WrapLabel("The planner's reply has no Goal, Approach or Changes section. It may have written the spec to a file instead. Ask for changes to get the spec here.",
                           font: RV.sans(UI.Font.body), color: RV.secondary),
             ], spacing: 6))
@@ -208,7 +210,7 @@ import IDEmCore
             let (box, text) = inputBox(placeholder: "Answer the open questions; the planner revises the spec with your answers.")
             openAnswersView = text
             let island = ReviewIsland([
-                bulletRow("Answer the open questions", color: RV.orange, textColor: RV.text, symbol: "▲"), box,
+                statusRow("Answer the open questions", FlowFormat.stageCue(.needsUser)), box,
                 buttonRow([FlatButton(title: "Send answers", style: .primary, size: .small, target: self, action: #selector(sendOpenAnswersTapped))]),
             ], spacing: 8)
             put(island)

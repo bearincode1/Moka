@@ -55,6 +55,13 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var readOnly: Bool?
     /// Spend reported by the agent (`usage_update` cost, USD); nil when the agent reports none.
     public var costUSD: Double?
+    /// Token counts the agent reported for the session so far; nil when it never reported any.
+    public var tokenUsage: TokenUsage?
+    /// The last cumulative token snapshot the agent reported (`usage_update`), the baseline per-turn counts are
+    /// taken from; nil when it reports no token counts.
+    public var reportedTokens: TokenUsage?
+    /// Context-window occupancy the agent last reported; a separate metric that never adds to `tokenUsage`.
+    public var contextUsage: ContextUsage?
     /// Set once the worktree was removed after finishing (the record stays as history). Optional so older stores decode.
     var worktreeGone: Bool?
     public var worktreeRemoved: Bool { worktreeGone ?? false }

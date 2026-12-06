@@ -27,7 +27,7 @@ public enum SessionFormat {
     static func diffText(_ d: DiffStat) -> String { "+\(d.added) −\(d.removed)" }
 
     /// 1,076 (thousands separators, locale independent).
-    static func grouped(_ n: Int) -> String {
+    public static func grouped(_ n: Int) -> String {
         let s = String(abs(n))
         var out = ""
         for (i, c) in s.reversed().enumerated() { if i > 0, i % 3 == 0 { out.append(",") }; out.append(c) }

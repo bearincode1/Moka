@@ -606,4 +606,91 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(branches, ["agent/x", "agent/x-2"])
         for r in m.sessions { XCTAssertTrue(FileManager.default.fileExists(atPath: r.worktreePath + "/.git")) }
     }
+
+    // MARK: Token usage
+
+    /// The `usage` scenario keeps its cumulative counts in `state` across agent processes, like an agent whose
+    /// session outlives the process.
+    private func usageManager(state: String) throws -> SessionManager {
+        let path = try XCTUnwrap(Bundle.module.path(forResource: "fake_acp_agent", ofType: "py", inDirectory: "Fixtures"))
+        let profile = AgentProfile(id: "fake", name: "Fake", icon: "x", command: "/usr/bin/env",
+                                   args: ["python3", path, "usage", state])
+        let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
+                               settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [profile])
+        managers.append(m)
+        return m
+    }
+
+    private func xalManager(_ scenario: String) throws -> SessionManager {
+        let path = try XCTUnwrap(Bundle.module.path(forResource: "fake_xal", ofType: "py", inDirectory: "Fixtures"))
+        let profile = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "/usr/bin/env",
+                                   args: ["python3", path, scenario], runner: .xalHeadless)
+        let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
+                               settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [profile])
+        managers.append(m)
+        return m
+    }
+
+    private func turnEnded(_ m: SessionManager, _ id: UUID) -> Bool { !(status(m, id)?.isActive ?? true) }
+
+    func testAcpUsageIsNormalizedPerTurnAndKeptAcrossRelaunch() async throws {
+        let state = tempRoot + "/usage-state"
+        let m = try usageManager(state: state)
+        let perTurn = TokenUsage(input: 1000, output: 100, cachedInput: 400)
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("first turn") { self.turnEnded(m, id) }
+        XCTAssertEqual(m.turnUsage(id), perTurn, "the snapshot the agent repeated must not count twice")
+        XCTAssertEqual(m.tokenUsage(id), perTurn)
+        XCTAssertEqual(m.contextUsage(id), ContextUsage(used: 2200, size: 200000), "context occupancy is its own metric")
+        XCTAssertEqual(m.sessions.first { $0.id == id }?.costUSD, 0.01)
+
+        await m.send(id, prompt: "again", attachments: [])
+        try await waitFor("second turn") { self.turnEnded(m, id) && texts(m.transcript(id)).user == 2 }
+        XCTAssertEqual(m.turnUsage(id), perTurn, "only what the session's cumulative counts gained")
+        XCTAssertEqual(m.tokenUsage(id), perTurn + perTurn)
+        XCTAssertEqual(m.sessions.first { $0.id == id }?.costUSD, 0.02)
+
+        // Relaunch: the totals and the last snapshot are on the record; the snapshot the agent replays while the
+        // session loads only moves the baseline, so the third turn counts what it added.
+        m.shutdown()
+        let relaunched = try usageManager(state: state)
+        XCTAssertEqual(relaunched.tokenUsage(id), perTurn + perTurn)
+        await relaunched.send(id, prompt: "third", attachments: [])
+        try await waitFor("third turn") { self.turnEnded(relaunched, id) && texts(relaunched.transcript(id)).user == 3 }
+        XCTAssertEqual(relaunched.turnUsage(id), perTurn)
+        XCTAssertEqual(relaunched.tokenUsage(id), perTurn + perTurn + perTurn)
+        XCTAssertEqual(relaunched.contextUsage(id), ContextUsage(used: 4200, size: 200000))
+    }
+
+    func testSessionThatReportsNoUsageHasNone() async throws {
+        let m = try manager("basic")
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("turn") { self.turnEnded(m, id) }
+        XCTAssertNil(m.turnUsage(id))
+        XCTAssertNil(m.tokenUsage(id))
+        XCTAssertNil(m.contextUsage(id))
+    }
+
+    func testXalTurnReportsItsOwnCounts() async throws {
+        let m = try xalManager("success")
+        let id = try await m.start(title: nil, prompt: "say hello", attachments: [], profileID: "xal",
+                                   isolate: false, inPlaceRoot: repo)
+        try await waitFor("first run") { self.status(m, id) == .idle }
+        XCTAssertEqual(m.turnUsage(id), TokenUsage(input: 120, output: 15, cachedInput: 80))
+        XCTAssertEqual(m.contextUsage(id), ContextUsage(used: 135, size: nil))
+
+        await m.send(id, prompt: "again", attachments: [])
+        try await waitFor("second run") { self.status(m, id) == .idle && texts(m.transcript(id)).user == 2 }
+        XCTAssertEqual(m.turnUsage(id), TokenUsage(input: 120, output: 15, cachedInput: 80))
+        XCTAssertEqual(m.tokenUsage(id), TokenUsage(input: 240, output: 30, cachedInput: 160))
+    }
+
+    func testXalFailedTurnStillReportsWhatItSpent() async throws {
+        let m = try xalManager("fail")
+        let id = try await m.start(title: nil, prompt: "say hello", attachments: [], profileID: "xal",
+                                   isolate: false, inPlaceRoot: repo)
+        try await waitFor("failure") { self.status(m, id) == .failed }
+        XCTAssertEqual(m.turnUsage(id), TokenUsage(input: 60, output: 5, cachedInput: 20))
+        XCTAssertEqual(m.tokenUsage(id), TokenUsage(input: 60, output: 5, cachedInput: 20))
+    }
 }

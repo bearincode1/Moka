@@ -108,10 +108,63 @@ final class FlowsPanelTests: XCTestCase {
         XCTAssertTrue(labels[2].contains("Review"), labels[2])
         XCTAssertTrue(labels[2].contains("2/3"), labels[2])
         XCTAssertTrue(labels[1].contains("code-model"), labels[1])
-        XCTAssertTrue(labels[0].hasPrefix("●"), labels[0])
-        XCTAssertTrue(labels[2].hasPrefix("◐"), labels[2])
-        XCTAssertTrue(labels[3].hasPrefix("○"), labels[3])
+        let nodes = p.rail.nodes
+        XCTAssertEqual(nodes[0].cue.symbol, "checkmark.circle")
+        XCTAssertEqual(nodes[0].cue.label, "Done")
+        XCTAssertEqual(nodes[2].cue.symbol, "gearshape")
+        XCTAssertTrue(nodes[2].cue.spins, "a running stage shows the spinner")
+        XCTAssertEqual(nodes[3].cue.symbol, "circle")
         XCTAssertTrue(p.headerButtonTitles.contains("Stop"))
+    }
+
+    func testRailShowsTheSharedCueOfEveryStageState() {
+        let expected: [FlowStageState: (String, Bool)] = [
+            .pending: ("circle", false), .running: ("gearshape", true), .done: ("checkmark.circle", false),
+            .needsUser: ("exclamationmark.triangle", false), .failed: ("xmark.circle", false), .interrupted: ("stop.circle", false),
+        ]
+        for (state, cue) in expected {
+            let status = FlowStatusView()
+            status.show(FlowFormat.stageCue(state), reduceMotion: false)
+            XCTAssertEqual(status.cue?.symbol, cue.0)
+            XCTAssertEqual(status.spinner.isHidden, !cue.1)
+            XCTAssertEqual(status.icon.isHidden, cue.1)
+            XCTAssertEqual(status.icon.image?.accessibilityDescription, status.cue?.label)
+            if cue.1 { status.show(FlowFormat.stageCue(state), reduceMotion: true); XCTAssertFalse(status.icon.isHidden) }
+        }
+        for status in [FlowStatus.planning, .coding, .reviewing] {
+            XCTAssertTrue(FlowFormat.statusCue(status).spins)
+        }
+        for status in [FlowStatus.needsUser(.questions), .paused, .passed, .finished("Merged"), .stopped, .failed("boom")] {
+            XCTAssertFalse(FlowFormat.statusCue(status).spins, "\(status)")
+        }
+    }
+
+    func testUsageOverviewShowsEveryStageAndTheTotal() {
+        var f = flow("Tokens", .passed, code: .done, review: .done, specVersions: 1)
+        f.update(.plan) { $0.usage = [FlowUsageEntry(id: "p#1", tokens: TokenUsage(input: 1000, output: 100))] }
+        // The coder's first turn reported nothing, the second did.
+        f.update(.code) { $0.usage = [FlowUsageEntry(id: "c#1"), FlowUsageEntry(id: "c#2", tokens: TokenUsage(input: 2000, output: 200))] }
+        f.update(.review) { $0.usage = [FlowUsageEntry(id: "r#1", tokens: TokenUsage(input: 300, output: 30))] }
+        let p = panel(seed([f]))
+        p.select(f.id)
+        XCTAssertEqual(p.usageView.text, "Plan 1,100  ·  Code 2,200 (partial)  ·  Review 330  ·  Total 3,630 (partial)")
+        XCTAssertTrue(p.usageView.isPartial)
+        // It lives in the header: the same line whichever tab is open.
+        for tab in 0..<4 {
+            p.showTab(tab)
+            XCTAssertEqual(p.usageView.text, "Plan 1,100  ·  Code 2,200 (partial)  ·  Review 330  ·  Total 3,630 (partial)")
+        }
+    }
+
+    func testUsageOverviewShowsUnavailableAndNotStartedStages() {
+        let older = flow("Older", .stopped, plan: .done, code: .pending)   // ran before counts were kept
+        let fresh = flow("Fresh", .planning, plan: .running)
+        let p = panel(seed([older, fresh]))
+        p.select(older.id)
+        XCTAssertEqual(p.usageView.text, "Plan Unavailable  ·  Code —  ·  Review —  ·  Total Unavailable")
+        XCTAssertFalse(p.usageView.isPartial)
+        p.select(fresh.id)
+        XCTAssertEqual(p.usageView.text, "Plan Unavailable  ·  Code —  ·  Review —  ·  Total Unavailable")
     }
 
     func testSpecTabShowsApproveForPendingSpec() {
@@ -387,7 +440,7 @@ final class FlowsPanelTests: XCTestCase {
         let p = panel(o)
         p.select(f.id)
         p.showTab(2)
-        XCTAssertEqual(p.reviewView.captionText, "◐ round 1 running · Analyzing batch 2 of 4")
+        XCTAssertEqual(p.reviewView.captionText, "round 1 running · Analyzing batch 2 of 4")
     }
 
     func testApprovingAReplyThatIsNotASpecAsksFirst() async throws {
@@ -450,9 +503,10 @@ final class RecordingReviewer: FlowReviewer {
     init(inner: FakeReviewer, store: ReviewStore) { self.inner = inner; self.store = store }
     func removeReviews(flowID: UUID) { inner.removeReviews(flowID: flowID) }
     func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice,
-                onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
+                onProgress: @escaping @MainActor (String) -> Void,
+                onUsage: @escaping @MainActor (TokenUsage) -> Void) async throws -> StoredReview {
         let r = try await inner.review(key: key, title: title, base: base, worktree: worktree, choice: choice,
-                                       onProgress: onProgress)
+                                       onProgress: onProgress, onUsage: onUsage)
         try store.save(r)
         return r
     }
