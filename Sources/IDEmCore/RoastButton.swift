@@ -170,6 +170,11 @@ public enum ButtonKind {
     }
     public override func mouseEntered(with event: NSEvent) { hovering = true }
     public override func mouseExited(with event: NSEvent) { hovering = false }
+    /// A button hidden (or moved off screen) under the cursor never gets `mouseExited`; drop the stale hover.
+    public override func viewDidHide() { super.viewDidHide(); hovering = false }
+    public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); hovering = false }
+
+    var isHoveringForTesting: Bool { get { hovering } set { hovering = newValue } }
 
     public override var isEnabled: Bool { didSet { needsDisplay = true } }
     public override var isHighlighted: Bool { didSet { needsDisplay = true } }

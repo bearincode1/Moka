@@ -100,4 +100,15 @@ import AppKit
             }
         }
     }
+
+    func testHoverClearsWhenTheButtonIsHidden() {
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+        let b = RoastButton(kind: .text(quiet: true), title: "Cancel", target: nil, action: nil)
+        win.contentView?.addSubview(b)
+        b.isHoveringForTesting = true
+        b.isHidden = true
+        XCTAssertFalse(b.isHoveringForTesting, "a hidden button keeps no hover")
+        b.isHidden = false
+        XCTAssertFalse(b.isHoveringForTesting)
+    }
 }
