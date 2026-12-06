@@ -24,7 +24,7 @@ public struct NewFlowRequest: Equatable {
     private var modelRefreshes: [FlowStageKind: Task<Void, Never>] = [:]
     private static let agentDefault = "Agent default"
     private let taskOrigin: TaskOrigin?
-    private let panel: NSPanel
+    let panel: NSPanel
     private let titleField = NSTextField()
     private let taskView = PlaceholderTextView()
     private(set) var popups: [FlowStageKind: FlatPopUpButton] = [:]
@@ -34,6 +34,10 @@ public struct NewFlowRequest: Equatable {
     private let pauseToggle = FlatToggleButton(title: "Pause between stages", target: nil, action: nil)
     private let warning = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.orange)
     private let startButton = FlatButton(title: "Start Flow", style: .primary, target: nil, action: nil)
+    var startTwin: RoastButtonTwin!
+    var cancelTwin: RoastButtonTwin!
+    var headingLabel: NSTextField!
+    private var roastObserver: RoastAppearanceObserver?
     private static var presented: [NewFlowSheet] = []
 
     static let stages: [FlowStageKind] = [.plan, .code, .review]
@@ -82,7 +86,7 @@ public struct NewFlowRequest: Equatable {
     var taskText: String { get { taskView.string } set { taskView.string = newValue; updateStart() } }
     var maxRounds: Int { stepper.integerValue }
     var warningVisible: Bool { !warning.isHidden }
-    var isStartEnabled: Bool { startButton.isEnabled }
+    var isStartEnabled: Bool { startTwin.isEnabled }
 
     public var request: NewFlowRequest? {
         let task = taskView.string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -105,11 +109,14 @@ public struct NewFlowRequest: Equatable {
     // MARK: UI
 
     private func build(defaults: [String: FlowStageChoice], maxRounds: Int) {
-        let root = ThemedView()
+        let root = RoastSheetRoot()
         root.fill = { $0.panel }
         panel.contentView = root
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
+        root.roastObserver = roastObserver
 
         let heading = lineLabel("New Flow", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
+        headingLabel = heading
         let blurb = WrapLabel("A planner writes a short spec for your OK, a coder implements it in its own worktree, and a reviewer checks it until it passes.",
                               font: RV.sans(UI.Font.body), color: RV.secondary)
 
@@ -183,13 +190,11 @@ public struct NewFlowRequest: Equatable {
 
         warning.isHidden = true
         let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
-        cancel.keyEquivalent = "\u{1b}"
-        startButton.target = self
-        startButton.action = #selector(startTapped)
-        startButton.keyEquivalent = "\r"
-        startButton.keyEquivalentModifierMask = [.command]
+        cancelTwin = RoastButtonTwin(native: cancel, kind: .text(quiet: false), title: "Cancel", key: "\u{1b}", target: self, action: #selector(cancelTapped))
+        startTwin = RoastButtonTwin(native: startButton, kind: .primary(shortcut: "⌘↩"), title: "Start Flow", key: "\r", modifiers: [.command],
+                                    target: self, action: #selector(startTapped))
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let buttons = NSStackView(views: [spacer, cancel, startButton])
+        let buttons = NSStackView(views: [spacer] + cancelTwin.views + startTwin.views)
         buttons.spacing = 8
 
         let stack = NSStackView(views: [heading, blurb, titleField, taskScroll, grid, roundsRow, pauseToggle, pauseNote, warning, buttons])
@@ -214,6 +219,7 @@ public struct NewFlowRequest: Equatable {
             warning.widthAnchor.constraint(equalTo: stack.widthAnchor),
             buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
+        refreshRoast()
     }
 
     private func caption(_ s: String) -> NSTextField { lineLabel(s, font: RV.sans(UI.Font.caption, .semibold), color: RV.secondary) }
@@ -241,7 +247,7 @@ public struct NewFlowRequest: Equatable {
     }
 
     private func updateStart() {
-        startButton.isEnabled = request != nil
+        startTwin.isEnabled = request != nil
         startButton.needsDisplay = true
     }
 
