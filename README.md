@@ -160,6 +160,16 @@ comes from Xal's own settings. A live response needs network access to the selec
    Uncommitted changes are committed first. The worktree is removed afterwards.
 5. **History.** Finished sessions stay in the Done tab with their transcript.
 
+**Project instructions.** Agents read different files on their own (Claude Code reads `CLAUDE.md`, Codex reads `AGENTS.md`,
+Gemini reads `GEMINI.md`, and so on). IDEm gives every agent it starts the project's other instruction files before its first
+prompt: `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `GEMINI.md` and `.github/copilot-instructions.md` at the project root,
+skipping the ones the agent already reads, imports with `@path`, or that repeat one it reads. You can also add rules in
+`.idem/steering/*.md`: by default a rule goes to every session; one with front matter `inclusion: fileMatch` and
+`fileMatchPattern: "app/Models/**"` is included in full only when the session's attached files match, and listed as a pointer
+otherwise. The whole block is capped at 32 KiB; a file that does not fit is named instead. The transcript shows the block as a
+collapsed "Project instructions" line. Settings › Agents shows what was found and has the project's on/off switch (saved in
+`.idem/project.json`), and each profile lists the files its agent reads natively.
+
 **Where things are stored.** Worktrees live in `<project>.worktrees/`. Session records and transcripts are in
 `~/Library/Application Support/IDEm/projects/<project-id>-agents/`. Settings (profiles, concurrency limit, default finish action)
 are in Settings › Agents.

@@ -37,6 +37,9 @@ which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code →
      run only);
    - any validation problems. **Start** stays disabled until there are none.
 4. IDEm creates a worktree and branch (`agent/<title>`) from the base commit and starts the first step.
+5. Each step's session gets the project's instructions before its prompt, like any Agents session (see "Project
+   instructions" in the README). File-specific rules in `.idem/steering/` are included when the run's changed files or
+   the step's artifacts match them. The step's Prompt tab shows "+ project instructions (N files)" to see the block.
 
 ### The run view
 

@@ -93,6 +93,20 @@ extension ProjectWindowController {
             })
     }
 
+    /// Settings › Agents › Project instructions for this project.
+    func projectInstructionsSettings() -> ProjectInstructionsSettingsModel {
+        ProjectInstructionsSettingsModel(projectName: project.name, root: project.rootPath,
+                                         enabled: projectSettings.projectInstructions, save: { [weak self] on in
+            guard let self, !self.didShutdown else { throw ProjectInstructionsSettingsModel.ProjectClosed() }
+            guard self.projectSettings.projectInstructions != on else { return }
+            var next = self.projectSettings
+            next.projectInstructions = on
+            try AppEnvironment.shared.store.saveProjectSettings(next, root: self.project.rootPath)
+            self.projectSettings = next
+            self.agentManager?.setProjectInstructions(on)
+        })
+    }
+
     /// Writes `.idem/project.json`; the in-memory settings change only once the file is written.
     private func saveWorkflowRoleAgents(_ choices: [String: FlowStageChoice]) throws {
         guard projectSettings.workflowRoleAgents != choices else { return }

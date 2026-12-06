@@ -828,4 +828,14 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertTrue(reply.hasPrefix("<project-instructions source=\"IDEm\">"))
         XCTAssertTrue(reply.hasSuffix("say hello"))
     }
+
+    func testTurningProjectInstructionsOffAppliesToTheNextSession() async throws {
+        try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
+        try await commitAll()
+        let m = try manager("echo")
+        m.setProjectInstructions(false)
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
+        XCTAssertEqual(m.lastAgentReply(id), "go")
+    }
 }

@@ -110,7 +110,7 @@ public final class SessionManager {
     public var projectRootPath: String { projectRoot }
     private let store: SessionStore
     private var settings: AppSettings
-    private let projectSettings: ProjectSettings
+    private var projectSettings: ProjectSettings
     private var profiles: [AgentProfile]
     private var runtimes: [UUID: Runtime] = [:]
     private var waiting: [UUID] = []
@@ -168,6 +168,9 @@ public final class SessionManager {
     }
 
     /// Applies edited settings and profiles. Affects sessions started or connected from now on (and the run limit).
+    /// The project's instructions switch (Settings › Agents); applies to first prompts sent from now on.
+    public func setProjectInstructions(_ on: Bool) { projectSettings.projectInstructions = on }
+
     public func updateConfiguration(settings: AppSettings, profiles: [AgentProfile]) {
         self.settings = settings
         let extra = extraProfiles.filter { e in !profiles.contains { $0.id == e.id } }
