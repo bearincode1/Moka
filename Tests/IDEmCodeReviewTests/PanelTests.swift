@@ -169,6 +169,35 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(view.shownFindingCount, 0)
     }
 
+    func testChangesListShowsThePouringPotWhileAFileLoads() async throws {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        let diff = ReviewDiffParser.parse("""
+        diff --git a/src/a.php b/src/a.php
+        index 1111111..2222222 100644
+        --- a/src/a.php
+        +++ b/src/a.php
+        @@ -1,2 +1,2 @@
+         <?php
+        -$old = 1;
+        +$new = 1;
+        """)
+        XCTAssertFalse(view.loadingArtAnimating)
+        let gate = Gate()
+        view.loadContents = { _ in
+            while await !gate.open { try? await Task.sleep(nanoseconds: 5_000_000) }
+            return ("<?php\n$old = 1;\n", "<?php\n$new = 1;\n")
+        }
+        view.update(diff: diff, findings: [], message: nil)
+        view.select(0)
+        XCTAssertTrue(view.loadingArtAnimating, "the pot pours while the file's contents load")
+        await gate.release()
+        for _ in 0..<100 where view.loadingArtAnimating { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(view.loadingArtAnimating, "and stops when the diff shows")
+
+        view.select(nil)
+        XCTAssertFalse(view.loadingArtAnimating)
+    }
+
     func testChangesListOpensTheFileAtItsFirstChange() {
         let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 380, height: 400))
         var opened: (String, Int)?
@@ -310,4 +339,9 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(prompt.contains("src/a.php:4"))
         XCTAssertTrue(prompt.contains("Use a prepared statement"))
     }
+}
+
+private actor Gate {
+    private(set) var open = false
+    func release() { open = true }
 }
