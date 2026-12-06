@@ -41,14 +41,14 @@ final class StatusBar: ThemedView {
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         server.isBordered = false
-        server.font = .systemFont(ofSize: UI.Font.body)
+        server.font = UI.Font.ui(UI.Font.body)
         server.target = self; server.action = #selector(serverTapped)
-        breadcrumb.font = .systemFont(ofSize: UI.Font.body)
+        breadcrumb.font = UI.Font.ui(UI.Font.body)
         breadcrumb.textColor = .secondaryLabelColor
         breadcrumb.lineBreakMode = .byTruncatingHead
         breadcrumb.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for l in [progress, blame, problems, position, lineSeparator, encoding, language, indent] {
-            l.font = .systemFont(ofSize: UI.Font.body)
+            l.font = UI.Font.ui(UI.Font.body)
             l.textColor = .secondaryLabelColor
         }
         blame.lineBreakMode = .byTruncatingTail
@@ -74,9 +74,9 @@ final class StatusBar: ThemedView {
         let s = NSMutableAttributedString()
         let t = ChromeTheme.current(for: self)
         for (i, p) in parts.enumerated() {
-            if i > 0 { s.append(NSAttributedString(string: "  ›  ", attributes: [.foregroundColor: t.secondaryText, .font: NSFont.systemFont(ofSize: UI.Font.body)])) }
+            if i > 0 { s.append(NSAttributedString(string: "  ›  ", attributes: [.foregroundColor: t.secondaryText, .font: UI.Font.ui(UI.Font.body)])) }
             let last = i == parts.count - 1
-            s.append(NSAttributedString(string: p, attributes: [.foregroundColor: last ? t.text : t.secondaryText, .font: NSFont.systemFont(ofSize: UI.Font.body)]))
+            s.append(NSAttributedString(string: p, attributes: [.foregroundColor: last ? t.text : t.secondaryText, .font: UI.Font.ui(UI.Font.body)]))
         }
         breadcrumb.attributedStringValue = s
     }

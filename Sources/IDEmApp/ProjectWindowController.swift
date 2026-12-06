@@ -322,6 +322,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
     }
 
+    /// The painted Roast backdrop is built-in only and needs islands.
+    static func roastForWindow(theme: Theme, style: ThemeStyle) -> RoastStyle? {
+        style.islands ? RoastStyle.for(theme) : nil
+    }
+
     /// Applies the active theme's islands style (with the Settings overrides) to this window.
     func applyIslands() {
         guard let window, let islandLayout else { return }
@@ -350,7 +355,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         reviewBanner.bottomBorder = !style.islands
         updateReviewBannerGap()
         let opaque = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
-        vibrancy?.apply(style, opaqueBackground: opaque)
+        vibrancy?.apply(style, opaqueBackground: opaque, roast: Self.roastForWindow(theme: theme, style: style))
     }
 
     private var didInitialLayout = false
@@ -392,12 +397,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         return items + [.init("settings")]
     }
 
-    private func toolbarButton(_ symbol: String, _ tip: String, _ action: Selector, tint: NSColor? = nil) -> NSButton {
-        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!.withSymbolConfiguration(.init(pointSize: 14, weight: .regular))!,
-                         target: self, action: action)
+    private func toolbarButton(_ icon: ToolIcon, _ symbol: String, _ tip: String, _ action: Selector, tint: NSColor? = nil) -> NSButton {
+        let b = EnamelToolbarButton(icon: icon, symbol: symbol, tip: tip, tint: tint)
+        b.target = self
+        b.action = action
         b.isBordered = false
         b.toolTip = tip
-        if let tint { b.contentTintColor = tint }
         b.widthAnchor.constraint(equalToConstant: 28).isActive = true
         return b
     }
@@ -407,7 +412,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         switch id.rawValue {
         case "project":
             projectButton.title = project.name
-            projectButton.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
+            projectButton.font = UI.Font.ui(UI.Font.base, .semibold)
             projectButton.image = Self.projectBadge(project.name)
             projectButton.imagePosition = .imageLeading
             projectButton.isBordered = false
@@ -417,7 +422,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             item.view = projectButton
         case "vcs":
             worktreeButton.isBordered = false
-            worktreeButton.font = .systemFont(ofSize: UI.Font.base)
+            worktreeButton.font = UI.Font.ui(UI.Font.base)
             worktreeButton.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)
             worktreeButton.imagePosition = .imageLeading
             worktreeButton.target = self
@@ -428,18 +433,18 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             runConfigPopup.removeAllItems()
             runConfigPopup.addItems(withTitles: ["Current File", "Test at Cursor", "Tests in File", "All Tests"])
             runConfigPopup.isBordered = false
-            runConfigPopup.font = .systemFont(ofSize: UI.Font.base)
+            runConfigPopup.font = UI.Font.ui(UI.Font.base)
             runConfigPopup.toolTip = "Run configuration"
             item.view = runConfigPopup
-        case "run": item.view = toolbarButton("play.fill", "Run (⌃R)", #selector(runSelectedConfiguration(_:)), tint: ChromeTheme.hex(0x5FB865))
-        case "debug": item.view = toolbarButton("ladybug.fill", "Debug (⌃D)", #selector(debugCurrentFile(_:)), tint: ChromeTheme.hex(0x5FB865))
-        case "stop": item.view = toolbarButton("stop.fill", "Stop", #selector(stopRunning(_:)), tint: ChromeTheme.hex(0xE55765))
-        case "search": item.view = toolbarButton("magnifyingglass", "Search Everywhere (⇧⇧)", #selector(searchEverywhere(_:)))
+        case "run": item.view = toolbarButton(.run, "play.fill", "Run (⌃R)", #selector(runSelectedConfiguration(_:)), tint: ChromeTheme.hex(0x5FB865))
+        case "debug": item.view = toolbarButton(.debug, "ladybug.fill", "Debug (⌃D)", #selector(debugCurrentFile(_:)), tint: ChromeTheme.hex(0x5FB865))
+        case "stop": item.view = toolbarButton(.stop, "stop.fill", "Stop", #selector(stopRunning(_:)), tint: ChromeTheme.hex(0xE55765))
+        case "search": item.view = toolbarButton(.search, "magnifyingglass", "Search Everywhere (⇧⇧)", #selector(searchEverywhere(_:)))
         case "newTask":
-            let button = toolbarButton("square.and.pencil", "New Task", #selector(newTask(_:)))
+            let button = toolbarButton(.compose, "square.and.pencil", "New Task", #selector(newTask(_:)))
             button.setAccessibilityLabel("New Task")
             item.view = button
-        case "settings": item.view = toolbarButton("gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
+        case "settings": item.view = toolbarButton(.settings, "gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
         default: return nil
         }
         return item
@@ -455,7 +460,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             color.setFill()
             NSBezierPath(roundedRect: r, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
             let s = NSAttributedString(string: letters.isEmpty ? "P" : letters, attributes: [
-                .font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .bold), .foregroundColor: NSColor.white])
+                .font: UI.Font.ui(UI.Font.caption, .bold), .foregroundColor: NSColor.white])
             let sz = s.size()
             s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2))
             return true
@@ -1501,16 +1506,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 extension ProjectWindowController: @MainActor ProjectActions {
     @objc func newFile(_ sender: Any?) {
         let base = current.activeDocument.map { ($0.path as NSString).deletingLastPathComponent } ?? current.path
-        let a = NSAlert()
-        a.messageText = "New File"
-        a.informativeText = "In \(relativePath(base).isEmpty ? "." : relativePath(base))"
-        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        tf.placeholderString = "name.php (sub/folders allowed)"
-        a.accessoryView = tf
-        a.addButton(withTitle: "Create"); a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = tf
-        guard a.runModal() == .alertFirstButtonReturn, !tf.stringValue.isEmpty else { return }
-        let path = (base as NSString).appendingPathComponent(tf.stringValue)
+        let form = FormPanel(title: "New File", message: "In \(relativePath(base).isEmpty ? "." : relativePath(base))",
+                             fields: [.text("Name", placeholder: "name.php (sub/folders allowed)")], confirm: "Create")
+        guard let r = form.runModal(), !r[0].isEmpty else { return }
+        let path = (base as NSString).appendingPathComponent(r[0])
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: path) {
             FileManager.default.createFile(atPath: path, contents: Data(FileTemplates.content(for: path, root: current.path).utf8))
@@ -1614,5 +1613,39 @@ struct DoubleShiftTracker {
         }
         if !shift && !none { dirty = true; shiftDown = false }
         return false
+    }
+}
+
+/// A borderless toolbar button that shows the enamel icon under a Roast theme (untinted) and today's SF Symbol (with the
+/// optional tint) otherwise. The image follows appearance and theme changes.
+final class EnamelToolbarButton: NSButton {
+    private let icon: ToolIcon, symbol: String, tip: String, tint: NSColor?
+    private var themeObserver: NSObjectProtocol?
+
+    init(icon: ToolIcon, symbol: String, tip: String, tint: NSColor?) {
+        self.icon = icon; self.symbol = symbol; self.tip = tip; self.tint = tint
+        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        imagePosition = .imageOnly
+        setAccessibilityLabel(tip)
+        refreshImage()
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshImage() }
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
+
+    func refreshImage() {
+        let enamel = IconCatalog.isRoast(for: self)
+        let img = IconCatalog.image(icon, fallbackSymbol: symbol, for: self, pointSize: 14)
+            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+        if enamel { img?.isTemplate = false }
+        image = img
+        contentTintColor = enamel ? nil : tint
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshImage()
     }
 }

@@ -36,11 +36,14 @@ enum Fuzzy {
 /// Floating command palette (Go to File / Class / Symbol / Search Everywhere / File Structure).
 @MainActor
 final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
-    private let panel: NSPanel
+    let panel: NSPanel
     private let field = NSTextField()
-    private let table = NSTableView()
+    let table = NSTableView()
+    let effect = PaletteBackdropView()
+    let roastBackdrop = ThemedView()
+    var roastObserver: RoastAppearanceObserver?
     private let hint = NSTextField(labelWithString: "")
-    private var items: [PaletteItem] = []
+    var items: [PaletteItem] = []
     private var provider: ((String) async -> [PaletteItem])?
     private var searchTask: Task<Void, Never>?
 
@@ -56,20 +59,19 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         panel.delegate = self
         panel.isReleasedWhenClosed = false
 
-        let effect = NSVisualEffectView()
         effect.material = .popover
         effect.state = .active
         panel.contentView = effect
 
         field.placeholderString = "Search"
-        field.font = .systemFont(ofSize: UI.Font.title)
+        field.font = UI.Font.ui(UI.Font.title)
         field.focusRingType = .none
         field.isBordered = false
         field.drawsBackground = false
         field.delegate = self
         field.translatesAutoresizingMaskIntoConstraints = false
 
-        hint.font = .systemFont(ofSize: UI.Font.caption)
+        hint.font = UI.Font.ui(UI.Font.caption)
         hint.textColor = .secondaryLabelColor
         hint.translatesAutoresizingMaskIntoConstraints = false
 
@@ -90,8 +92,13 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         scroll.translatesAutoresizingMaskIntoConstraints = false
         let sep = NSBox(); sep.boxType = .separator; sep.translatesAutoresizingMaskIntoConstraints = false
 
+        roastBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        roastBackdrop.isHidden = true
+        effect.addSubview(roastBackdrop)
         effect.addSubview(field); effect.addSubview(hint); effect.addSubview(sep); effect.addSubview(scroll)
         NSLayoutConstraint.activate([
+            roastBackdrop.topAnchor.constraint(equalTo: effect.topAnchor), roastBackdrop.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+            roastBackdrop.leadingAnchor.constraint(equalTo: effect.leadingAnchor), roastBackdrop.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
             hint.topAnchor.constraint(equalTo: effect.topAnchor, constant: 10),
             hint.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 16),
             field.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 4),
@@ -105,6 +112,9 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
         ])
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
+        effect.onAppearanceChange = { [weak self] in self?.roastObserver?.appearanceChanged() }
+        refreshRoast()
     }
 
     func show(over window: NSWindow?, title: String, placeholder: String, initialQuery: String = "",
@@ -114,6 +124,7 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         field.placeholderString = placeholder
         field.stringValue = initialQuery
         items = []
+        refreshRoast()
         table.reloadData()
         if let window {
             let f = window.frame
@@ -179,16 +190,20 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        IconCatalog.isRoast(for: effect) ? PaletteRoastRowView() : nil
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let item = items[row]
         let v = NSTableCellView()
         let icon = NSImageView(image: NSImage(systemSymbolName: item.icon, accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = .secondaryLabelColor
         let title = NSTextField(labelWithString: item.title)
-        title.font = .systemFont(ofSize: UI.Font.base, weight: .medium)
+        title.font = UI.Font.ui(UI.Font.base, .medium)
         title.lineBreakMode = .byTruncatingTail
         let sub = NSTextField(labelWithString: item.subtitle)
-        sub.font = .systemFont(ofSize: UI.Font.caption)
+        sub.font = UI.Font.ui(UI.Font.caption)
         sub.textColor = .secondaryLabelColor
         sub.lineBreakMode = .byTruncatingHead
         for x in [icon, title, sub] as [NSView] { x.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(x) }

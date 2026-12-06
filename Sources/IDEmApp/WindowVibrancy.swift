@@ -10,6 +10,7 @@ final class WindowVibrancy {
     private let content: NSView
     private let translucent: [ThemedView]
     private var effect: NSVisualEffectView?
+    private var backdropView: PaintedBackdropView?
 
     init(window: NSWindow, content: NSView, translucent: [ThemedView]) {
         self.window = window; self.content = content; self.translucent = translucent
@@ -25,10 +26,14 @@ final class WindowVibrancy {
         }
     }
 
-    /// - Parameter opaqueBackground: the window background to use when no material is set.
-    func apply(_ style: ThemeStyle, opaqueBackground: NSColor) {
+    /// - Parameters:
+    ///   - opaqueBackground: the window background to use when no material is set.
+    ///   - roast: the built-in Roast extras; its painted backdrop is installed only when no material is set.
+    func apply(_ style: ThemeStyle, opaqueBackground: NSColor, roast: RoastStyle?) {
         guard let window else { return }
-        guard let material = Self.material(style.material) else {
+        let material = Self.material(style.material)
+        if roast == nil || material != nil { removeBackdrop() }
+        guard let material else {
             if let effect {
                 content.removeFromSuperview()
                 window.contentView = content
@@ -37,6 +42,13 @@ final class WindowVibrancy {
             }
             window.isOpaque = true
             window.backgroundColor = opaqueBackground
+            if let roast {
+                installBackdrop(roast.backdrop)
+                for v in translucent { v.fillAlpha = CGFloat(style.chromeOpacity) }
+                (content as? ThemedView)?.fillAlpha = 0   // after the loop: the backdrop shows through the content
+                setEditorOpacity(CGFloat(style.editorOpacity))
+                return
+            }
             for v in translucent { v.fillAlpha = 1 }
             setEditorOpacity(1)
             return
@@ -60,6 +72,23 @@ final class WindowVibrancy {
         window.backgroundColor = .clear
         for v in translucent { v.fillAlpha = CGFloat(style.chromeOpacity) }
         setEditorOpacity(CGFloat(style.editorOpacity))
+    }
+
+    private func installBackdrop(_ recipe: RoastBackdrop) {
+        if let backdropView {
+            if backdropView.backdrop != recipe { backdropView.backdrop = recipe }
+            return
+        }
+        let v = PaintedBackdropView(backdrop: recipe)
+        v.frame = content.bounds
+        v.autoresizingMask = [.width, .height]
+        content.addSubview(v, positioned: .below, relativeTo: nil)
+        backdropView = v
+    }
+
+    private func removeBackdrop() {
+        backdropView?.removeFromSuperview()
+        backdropView = nil
     }
 
     private func setEditorOpacity(_ a: CGFloat) {

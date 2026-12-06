@@ -46,6 +46,16 @@ import IDEmTasks
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
     func refresh() {
         let t = ChromeTheme.current(for: self)
+        if IconCatalog.isRoast(for: self) {
+            // Roast: radius 16 on the composer colour, a hairline rim that turns plum (the accent) with focus.
+            layer?.cornerRadius = 16
+            layer?.cornerCurve = .continuous
+            layer?.backgroundColor = t.composer.cgColor
+            layer?.borderWidth = 1
+            layer?.borderColor = (focused ? t.accent : t.rim).cgColor
+            return
+        }
+        layer?.cornerRadius = UI.Radius.large
         layer?.backgroundColor = t.editor.cgColor
         layer?.borderWidth = focused ? 1.5 : 1
         layer?.borderColor = (focused ? t.accent : t.selected).cgColor
@@ -90,19 +100,35 @@ import IDEmTasks
 
     private let manager: SessionManager
     private let settings: AppSettings
-    private let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold)
-    private let subtitleLabel = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
-    private let headerBadge = ProviderBadge(size: 26)
+    let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold)
+    let subtitleLabel = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
+    let headerBadge = ProviderBadge(size: 26)
     private let headerSpinner = NSProgressIndicator()
-    private let headerPill = SessionPill()
+    let headerPill = SessionPill()
+    // Roast look (see SessionDetailView+Roast.swift): the controls below replace today's under a Roast theme.
+    let pillContent = NSStackView()
+    var pillHeight: NSLayoutConstraint!
+    var roastBadge: SessionBadgeView?
+    var roastBadgeSpec: (provider: String, status: SessionStatus, symbol: String)?
+    var isRoastLayout = false
+    var appliedRoastKey: String?
+    /// Gap under the chips; a Roast leaves more so the glow under the composer is not cut off.
+    lazy var chipsBottom = chips.bottomAnchor.constraint(equalTo: composerBox.bottomAnchor, constant: -10)
+    var roastObserver: NSObjectProtocol?
+    let roastChangesButton = RoastButton(kind: .text(quiet: false), title: "Changes", target: nil, action: nil)
+    /// Finish has no key binding, so it shows no shortcut either.
+    let roastFinishButton = RoastButton(kind: .primary(shortcut: nil), title: "Finish…", target: nil, action: nil)
+    /// Send answers to ⌘↵ (a bare Return sends too, from the text view), so ⌘↵ is the shortcut it shows.
+    let roastSendButton = RoastButton(kind: .primary(shortcut: "⌘↵"), title: "Send", target: nil, action: nil)
+    let glow = ComposerGlowView()
     private let moreButton: ToolbarIconButton
     private let inspectorButton: ToolbarIconButton
     /// Shows / hides the session details sidebar; nil (detached windows) hides the toggle.
     public var onToggleInspector: (() -> Void)? { didSet { inspectorButton.isHidden = onToggleInspector == nil } }
     /// Tints the toggle while the details sidebar is open.
     public var inspectorShown = false { didSet { inspectorButton.contentTintColor = inspectorShown ? TX.accent : nil; inspectorButton.needsDisplay = true } }
-    private let reviewButton = FlatButton(title: "All Changes", style: .secondary, size: .small, target: nil, action: nil)
-    private let finishButton = FlatButton(title: "Finish…", style: .primary, size: .small, target: nil, action: nil)
+    let reviewButton = FlatButton(title: "All Changes", style: .secondary, size: .small, target: nil, action: nil)
+    let finishButton = FlatButton(title: "Finish…", style: .primary, size: .small, target: nil, action: nil)
     private let worktreeButton: ToolbarIconButton
     private let stopButton: ToolbarIconButton
     private let windowButton: ToolbarIconButton
@@ -110,10 +136,10 @@ import IDEmTasks
     private let placeholder = oneLineLabel(size: 13, color: .secondaryLabelColor)
     private let headerBox = ThemedView()
     private let content: ThemedView = { let v = ThemedView(); v.fill = { $0.editor }; return v }()
-    private let composerBox = ThemedView()
-    private let composerFrame = ComposerFrame()
+    let composerBox = ThemedView()
+    let composerFrame = ComposerFrame()
     private let composerScroll = NSScrollView()
-    private let composer = ComposerTextView()
+    let composer = ComposerTextView()
     private var composerHeight: NSLayoutConstraint!
     private let attachButton = ToolbarIconButton(symbol: "plus", tip: "Attach files", target: nil, action: nil)
     private let attachmentLabel = oneLineLabel(size: 12, color: TX.secondary)
@@ -125,7 +151,7 @@ import IDEmTasks
     private let effortButton = FlatChipButton()
     private var modeNames: [String] = []
     private var modeIndex = 0
-    private let sendButton = SendButton()
+    let sendButton = SendButton()
     private let cancelButton = ToolbarIconButton(symbol: "stop.circle", tip: "Cancel the running turn (⎋)", target: nil, action: nil)
     private var transcriptView: TranscriptView!
     private var modeIDs: [String] = []
@@ -142,11 +168,16 @@ import IDEmTasks
         inspectorButton = ToolbarIconButton(symbol: "sidebar.right", tip: "Show / Hide Session Details (⌥⌘I)", target: nil, action: nil)
         super.init(frame: .zero)
         build()
+        roastObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.themeChanged() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let o = roastObserver { NotificationCenter.default.removeObserver(o) } }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); themeChanged() }
 
     private var editorFont: NSFont {
-        NSFont(name: settings.fontName, size: max(10, settings.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, settings.fontSize - 1), weight: .regular)
+        NSFont(name: settings.fontName, size: max(10, settings.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, settings.fontSize - 1), weight: .regular) // font-sweep: allow editor-derived code font
     }
 
     private func build() {
@@ -170,15 +201,16 @@ import IDEmTasks
         titles.translatesAutoresizingMaskIntoConstraints = false
         titles.setContentHuggingPriority(.init(100), for: .horizontal)
         titles.setContentCompressionResistancePriority(.init(100), for: .horizontal)
-        let pillContent = NSStackView(views: [headerBadge, titles, headerSpinner])
+        for v in [headerBadge, titles, headerSpinner] as [NSView] { pillContent.addArrangedSubview(v) }
         pillContent.orientation = .horizontal; pillContent.spacing = UI.Space.s; pillContent.alignment = .centerY
         pillContent.translatesAutoresizingMaskIntoConstraints = false
         headerPill.addSubview(pillContent)
         NSLayoutConstraint.activate([
             pillContent.leadingAnchor.constraint(equalTo: headerPill.leadingAnchor, constant: 6), pillContent.trailingAnchor.constraint(equalTo: headerPill.trailingAnchor, constant: -14),
-            pillContent.centerYAnchor.constraint(equalTo: headerPill.centerYAnchor), headerPill.heightAnchor.constraint(equalToConstant: 38),
+            pillContent.centerYAnchor.constraint(equalTo: headerPill.centerYAnchor),
             headerSpinner.widthAnchor.constraint(equalToConstant: 14), headerSpinner.heightAnchor.constraint(equalToConstant: 14),
         ])
+        pillHeight = headerPill.heightAnchor.constraint(equalToConstant: 38); pillHeight.isActive = true
         headerPill.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         let pillMin = headerPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 200)
         pillMin.priority = .init(800); pillMin.isActive = true
@@ -192,9 +224,14 @@ import IDEmTasks
         inspectorButton.isHidden = true
         // Stop / worktree / window live in the "…" menu; the buttons stay as state for the menu items.
         for b in [worktreeButton, stopButton, windowButton] { b.isHidden = true }
-        let controls = NSStackView(views: [continueButton, resumeButton, reviewButton, finishButton, divider, moreButton, inspectorButton])
+        let controls = NSStackView(views: [continueButton, resumeButton, reviewButton, roastChangesButton, finishButton, roastFinishButton, divider, moreButton, inspectorButton])
         controls.orientation = .horizontal; controls.spacing = UI.Space.xs; controls.alignment = .centerY
-        controls.setCustomSpacing(UI.Space.s, after: finishButton); controls.setCustomSpacing(UI.Space.s, after: divider)
+        controls.setCustomSpacing(UI.Space.s, after: finishButton); controls.setCustomSpacing(UI.Space.s, after: roastFinishButton)
+        controls.setCustomSpacing(UI.Space.s, after: divider)
+        for b in [roastChangesButton, roastFinishButton, roastSendButton] { b.isHidden = true }
+        roastChangesButton.target = self; roastChangesButton.action = #selector(review)
+        roastFinishButton.target = self; roastFinishButton.action = #selector(finish)
+        roastSendButton.target = self; roastSendButton.action = #selector(sendTapped)
         controls.translatesAutoresizingMaskIntoConstraints = false
         controls.setContentHuggingPriority(.required, for: .horizontal)
         controls.setContentCompressionResistancePriority(.init(900), for: .horizontal)
@@ -210,7 +247,7 @@ import IDEmTasks
             strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: UI.Space.s), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -UI.Space.xs),
         ])
 
-        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
+        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) }) // font-sweep: allow transcript code font
         transcriptView.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(transcriptView)
 
@@ -254,14 +291,20 @@ import IDEmTasks
         attachmentLabel.isHidden = true
         let barSpacer = NSView(); barSpacer.translatesAutoresizingMaskIntoConstraints = false
         barSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bar = NSStackView(views: [attachButton, attachmentLabel, barSpacer, cancelButton, sendButton])
+        let bar = NSStackView(views: [attachButton, attachmentLabel, barSpacer, cancelButton, sendButton, roastSendButton])
         bar.orientation = .horizontal; bar.spacing = 6; bar.alignment = .centerY
         bar.translatesAutoresizingMaskIntoConstraints = false
         chips.orientation = .horizontal; chips.spacing = 14; chips.alignment = .centerY
         chips.translatesAutoresizingMaskIntoConstraints = false
         for button in [modelChip, modelButton, effortButton, modeButton] { chips.addArrangedSubview(button) }
         composerFrame.addSubview(composerScroll); composerFrame.addSubview(bar)
-        composerBox.addSubview(composerFrame); composerBox.addSubview(chips)
+        composerBox.addSubview(glow); composerBox.addSubview(composerFrame); composerBox.addSubview(chips)
+        glow.anchor = composerFrame
+        glow.isHidden = true
+        NSLayoutConstraint.activate([
+            glow.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor), glow.trailingAnchor.constraint(equalTo: composerBox.trailingAnchor),
+            glow.topAnchor.constraint(equalTo: composerBox.topAnchor), glow.bottomAnchor.constraint(equalTo: composerBox.bottomAnchor),
+        ])
         composerHeight = composerScroll.heightAnchor.constraint(equalToConstant: Self.composerMinHeight)
 
         NSLayoutConstraint.activate([
@@ -281,7 +324,7 @@ import IDEmTasks
             bar.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 10), bar.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -10),
             bar.topAnchor.constraint(equalTo: composerScroll.bottomAnchor, constant: 6), bar.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -10),
             chips.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 8),
-            chips.topAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: 8), chips.bottomAnchor.constraint(equalTo: composerBox.bottomAnchor, constant: -10),
+            chips.topAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: 8), chipsBottom,
             placeholder.centerXAnchor.constraint(equalTo: centerXAnchor), placeholder.centerYAnchor.constraint(equalTo: centerYAnchor),
             placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
         ])
@@ -293,6 +336,7 @@ import IDEmTasks
         let bottomPin = composerBox.bottomAnchor.constraint(equalTo: bottomAnchor)
         bottomPin.priority = .init(750)
         bottomPin.isActive = true
+        applyRoast()
         show(nil)
     }
 
@@ -361,7 +405,7 @@ import IDEmTasks
                 for u in users.suffix(n) { queued.insert(u.id) }
             }
         }
-        return TranscriptContext(font: .systemFont(ofSize: UI.Font.base), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
+        return TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
                                  queuedUserIDs: queued,
                                  onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
                                  onAnswer: { [weak self] pid, opt in
@@ -370,7 +414,7 @@ import IDEmTasks
                                  })
     }
 
-    private var record: AgentSessionRecord? { sessionID.flatMap { id in manager.sessions.first { $0.id == id } } }
+    var record: AgentSessionRecord? { sessionID.flatMap { id in manager.sessions.first { $0.id == id } } }
 
     /// Shows a session (nil clears the view).
     public func show(_ id: UUID?) {
@@ -388,6 +432,7 @@ import IDEmTasks
         placeholder.isHidden = has
         if changed { transcriptView.reset(); restoreDraft() }
         refresh(forceBottom: changed)
+        syncRoastControls()
     }
 
     /// Shows a Claude Code CLI session read-only, with a Resume in Terminal button instead of the composer.
@@ -403,9 +448,12 @@ import IDEmTasks
         titleLabel.stringValue = session.title
         subtitleLabel.stringValue = "Ran in Claude Code CLI · read-only" + (session.branch.map { " · \($0)" } ?? "")
         headerBadge.profileID = "claude"; headerBadge.symbol = "terminal"; headerBadge.muted = false
+        roastBadgeSpec = ("claude", .idle, "terminal")
+        applyRoast()
         headerSpinner.stopAnimation(nil)
         transcriptView.reset()
         transcriptView.update(items, forceBottom: true)
+        syncRoastControls()
     }
 
     var headerNote: String { subtitleLabel.stringValue }
@@ -425,7 +473,13 @@ import IDEmTasks
         let profile = manager.profile(rec.profileID) ?? AgentProfile.builtIns.first { $0.id == rec.profileID }
         let agent = profile?.name ?? rec.profileID
         let task = rec.taskOrigin.map { " · \($0.source == .jira ? "Jira" : "Task") \($0.key)" } ?? ""
-        subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status)) · \(rec.branch)\(task)"
+        roastBadgeSpec = (rec.profileID, rec.status, profile?.icon ?? "sparkles")
+        applyRoast()
+        if isRoastLayout {
+            subtitleLabel.stringValue = "\(agent) · \(rec.branch) · \(SessionFormat.relative(rec.createdAt))\(task)"
+        } else {
+            subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status)) · \(rec.branch)\(task)"
+        }
         headerBadge.profileID = rec.profileID; headerBadge.symbol = profile?.icon ?? "sparkles"; headerBadge.muted = rec.status == .done
         if rec.status == .working || rec.status == .starting { headerSpinner.startAnimation(nil) } else { headerSpinner.stopAnimation(nil) }
         headerPill.toolTip = "\(rec.title)\n\(rec.worktreePath)"
@@ -463,6 +517,7 @@ import IDEmTasks
         if !modelButton.isHidden { modelChip.isHidden = true }
         chips.isHidden = [modelChip, modelButton, effortButton, modeButton].allSatisfy(\.isHidden)
         transcriptView.update(manager.transcript(rec.id).items, forceBottom: forceBottom, running: active)
+        syncRoastControls()
     }
 
     private func refreshModes() {
@@ -495,7 +550,7 @@ import IDEmTasks
             let att = NSTextAttachment(); att.image = img.tinted(TX.secondary)
             s.append(NSAttributedString(attachment: att)); s.append(NSAttributedString(string: " "))
         }
-        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary]))
+        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: UI.Font.ui(UI.Font.body), .foregroundColor: TX.secondary]))
         b.attributedTitle = s
         b.invalidateIntrinsicContentSize()
         b.needsDisplay = true
@@ -554,7 +609,8 @@ import IDEmTasks
         guard let r = record else { return }
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(r.branch, forType: .string)
     }
-    @objc private func sendTapped() { send() }
+    /// The key equivalent (⌘↵ under a roast) reaches the window before the composer's `keyDown`, so repeat its IME guard here.
+    @objc private func sendTapped() { guard !composer.hasMarkedText() else { return }; send() }
     @objc private func cancelTapped() { cancelTurn() }
     @objc private func showModeMenu() {
         let menu = NSMenu()
@@ -619,6 +675,8 @@ import IDEmTasks
         Task { await manager.setMode(id, m) }
     }
 
+    /// Test hook: called with the text of every message sent.
+    var onSendForTesting: ((String) -> Void)?
     func send() {
         guard composer.isEditable, let id = sessionID else { return }
         let text = composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -630,6 +688,7 @@ import IDEmTasks
         attachments = []
         attachmentLabel.isHidden = true
         manager.setDraft(id, nil)
+        onSendForTesting?(text)
         Task { await manager.send(id, prompt: text, attachments: blocks) }
     }
 
@@ -663,6 +722,11 @@ import IDEmTasks
         let t = ChromeTheme.current(for: self)
         layer?.cornerRadius = 19
         layer?.cornerCurve = .continuous
+        if IconCatalog.isRoast(for: self) {  // Roast: no capsule, the header sits straight on the surface
+            layer?.backgroundColor = NSColor.clear.cgColor
+            layer?.borderWidth = 0
+            return
+        }
         layer?.backgroundColor = (t.isDark ? t.hover.withAlphaComponent(0.55) : t.hover.withAlphaComponent(0.7)).cgColor
         layer?.borderWidth = 1
         layer?.borderColor = t.selected.withAlphaComponent(0.6).cgColor

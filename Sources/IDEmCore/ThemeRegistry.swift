@@ -53,6 +53,9 @@ public final class ThemeRegistry: @unchecked Sendable {
         }
     }
 
+    /// The theme ids currently selected for light and dark appearance.
+    public var selection: (light: String, dark: String) { lock.withLock { _selection } }
+
     /// Tells the registry which themes the settings select (call whenever settings load or change).
     public func apply(settings: AppSettings) {
         let changed = lock.withLock { () -> Bool in
@@ -87,9 +90,9 @@ public final class ThemeRegistry: @unchecked Sendable {
     }
 
     /// Slider ranges for the style overrides (also applied to theme values).
-    public static let cornerRadiusRange = 0.0...16.0
+    public static let cornerRadiusRange = 0.0...24.0
     public static let gapRange = 0.0...12.0
-    public static let opacityRange = 0.6...1.0
+    public static let opacityRange = 0.5...1.0
     /// Background materials a theme or the settings may name.
     public static let materials = ["none", "sidebar", "underWindow", "headerView", "popover"]
 

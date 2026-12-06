@@ -118,7 +118,7 @@ final class DataSourceChooserView: ThemedView, NSTableViewDataSource, NSTableVie
         switch rows[row] {
         case .header(let s):
             tf.stringValue = s
-            tf.font = .systemFont(ofSize: UI.Font.caption, weight: .semibold)
+            tf.font = UI.Font.ui(UI.Font.caption, .semibold)
             tf.textColor = DBChrome.secondary
             NSLayoutConstraint.activate([tf.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 14), tf.centerYAnchor.constraint(equalTo: cell.centerYAnchor, constant: 4)])
         case .tech(let t):
@@ -126,7 +126,7 @@ final class DataSourceChooserView: ThemedView, NSTableViewDataSource, NSTableVie
             iv.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(iv); cell.imageView = iv
             tf.stringValue = t.name
-            tf.font = .systemFont(ofSize: UI.Font.base)
+            tf.font = UI.Font.ui(UI.Font.base)
             tf.textColor = t.isAvailable ? DBChrome.text : DBChrome.secondary
             NSLayoutConstraint.activate([
                 iv.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 14), iv.centerYAnchor.constraint(equalTo: cell.centerYAnchor),

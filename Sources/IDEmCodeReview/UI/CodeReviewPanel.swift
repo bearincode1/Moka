@@ -51,10 +51,42 @@ import IDEmReview
     private var tab = 0
 
     private let filterControl = FlatPopUpButton(pullsDown: false)
+    // Roast sidebar: the heading with counts, the quiet filter tabs and a rounded search box. Today's filter row and
+    // search field stay in the stack and swap with them when the theme changes.
+    private let roastSpinner = NSProgressIndicator()
+    private lazy var roastRefresh = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
+    private lazy var roastHeader = SidebarHeader(title: "Reviews", accessories: [roastSpinner, roastRefresh])
+    private let roastTabs = QuietSegmentedControl(titles: ReviewListFilter.allCases.map(CodeReviewPanel.shortTitle))
+    private let roastSearch = FieldTextBox(placeholder: "Search or #number", height: 34, leadingSymbol: "magnifyingglass")
+    private var roastTop: NSStackView!
+    private var plainTop: [NSView] = []
+    private var themeObserver: NSObjectProtocol?
+    private(set) var sidebarIsRoast = false
+    /// The look the list rows were built for: Roast cards carry their theme's colours, so a light/dark flip rebuilds them.
+    private var sidebarLook: (roast: Bool, dark: Bool)?
     private let searchField = NSSearchField()
     private var searchText = ""
     private let split = ThemedSplitView()
     private var listPane: NSView!
+    /// The rounded surface holding the detail pane (tests).
+    private(set) var detailSurface: ThemedView!
+
+    /// `content` on a rounded surface filled with `fill`, which clips it at its corners.
+    private static func surface(_ content: NSView, fill: @escaping (ChromeTheme) -> NSColor) -> ThemedView {
+        let v = ThemedView()
+        v.fill = fill
+        v.cornerRadius = UI.Radius.large
+        v.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        v.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: v.leadingAnchor), content.trailingAnchor.constraint(equalTo: v.trailingAnchor),
+            content.topAnchor.constraint(equalTo: v.topAnchor), content.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+        ])
+        v.setContentHuggingPriority(.defaultLow, for: .horizontal); v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        v.setContentHuggingPriority(.defaultLow, for: .vertical); v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        return v
+    }
     private var didPositionSplit = false
     private var listWidthPref: NSLayoutConstraint!
     private var listHeightPref: NSLayoutConstraint!
@@ -86,8 +118,81 @@ import IDEmReview
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 520))
         build()
         wire()
+        applySidebarLook()
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applySidebarLook() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applySidebarLook()
+    }
+
+    /// The filter's title in the Roast tabs, short enough for four segments in a sidebar.
+    nonisolated static func shortTitle(_ f: ReviewListFilter) -> String { f == .reviewRequested ? "Requested" : f.title }
+
+    private func buildRoastSidebar() {
+        roastSpinner.style = .spinning
+        roastSpinner.controlSize = .small
+        roastSpinner.isDisplayedWhenStopped = false
+        roastTabs.translatesAutoresizingMaskIntoConstraints = false
+        roastTabs.heightAnchor.constraint(equalToConstant: QuietSegmentedControl.height).isActive = true
+        roastTabs.setAccessibilityLabel("Request filter")
+        roastTabs.onSelect = { [weak self] i in
+            guard let self else { return }
+            self.filterControl.selectItem(at: i)
+            self.filterChanged()
+        }
+        roastSearch.field.target = self
+        roastSearch.field.action = #selector(roastSearchChanged)
+        (roastSearch.field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        NotificationCenter.default.addObserver(self, selector: #selector(roastSearchChanged),
+                                               name: NSControl.textDidChangeNotification, object: roastSearch.field)
+        roastHeader.toolTip = nil
+        let pad = NSStackView(views: [roastTabs, roastSearch])
+        pad.orientation = .vertical
+        pad.spacing = 10
+        pad.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
+        for v in [roastTabs, roastSearch] as [NSView] { v.widthAnchor.constraint(equalTo: pad.widthAnchor, constant: -12).isActive = true }
+        roastTop = NSStackView(views: [roastHeader, pad])
+        roastTop.orientation = .vertical
+        roastTop.spacing = 4
+        roastHeader.widthAnchor.constraint(equalTo: roastTop.widthAnchor, constant: 6).isActive = true
+        pad.widthAnchor.constraint(equalTo: roastTop.widthAnchor).isActive = true
+    }
+
+    @objc private func roastSearchChanged() {
+        searchField.stringValue = roastSearch.field.stringValue
+        searchChanged()
+    }
+
+    /// Shows the Roast sidebar (heading, quiet tabs, rounded search, cards) under a Roast theme and today's otherwise.
+    func applySidebarLook() {
+        let roast = IconCatalog.isRoast(for: self)
+        roastTop.isHidden = !roast
+        plainTop.forEach { $0.isHidden = roast }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if let look = sidebarLook, look.roast == roast, look.dark == dark { return }
+        let flipped = roast != sidebarIsRoast
+        sidebarLook = (roast, dark)
+        sidebarIsRoast = roast
+        guard flipped || roast else { return }
+        if roast {
+            roastSearch.field.stringValue = searchField.stringValue
+            roastTabs.select(ReviewListFilter.allCases.firstIndex(of: filter) ?? 0, notify: false)
+        } else {
+            searchField.stringValue = roastSearch.field.stringValue
+        }
+        reloadListUI()
+    }
+
+    /// The mono count after the heading, e.g. "3 open".
+    static func countsText(_ count: Int, filter: ReviewListFilter) -> String {
+        "\(count) " + (filter == .reviewRequested ? "requested" : filter.title.lowercased())
+    }
 
     private var didInitialLoad = false
     public override func viewDidMoveToWindow() {
@@ -126,6 +231,13 @@ import IDEmReview
         backendLoaded = true
         refresh()
     }
+
+    /// Lists `list` as if the backend had returned it (tests and snapshots).
+    func showRequestsForTesting(_ list: [PullRequestSummary]) { requests = list; reloadListUI() }
+    var listPaneForTesting: NSView { listPane }
+    var splitForTesting: NSSplitView { split }
+    var listRowViewsForTesting: [NSView] { listRows.rowViewsForTesting }
+    var roastCountsForTesting: String { roastHeader.counts }
 
     /// Selects the request at `row` of the list (tests).
     func selectRequest(at row: Int) { listRows.select(row) }
@@ -230,7 +342,9 @@ import IDEmReview
         refreshBtn = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
         let filterRow = NSStackView(views: [filterControl, spinner, filterSpacer, refreshBtn])
         filterRow.orientation = .horizontal
-        let left = NSStackView(views: [filterRow, searchField, listRows, statusLabel])
+        buildRoastSidebar()
+        plainTop = [filterRow, searchField]
+        let left = NSStackView(views: [roastTop, filterRow, searchField, listRows, statusLabel])
         left.orientation = .vertical
         left.alignment = .leading
         left.distribution = .fill
@@ -239,6 +353,8 @@ import IDEmReview
         for v in [filterRow, searchField, listRows, statusLabel] as [NSView] {
             v.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
         }
+        roastTop.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
+        left.setCustomSpacing(10, after: roastTop)
         listRows.setContentHuggingPriority(.init(1), for: .vertical)
         left.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).withPriority(.init(300)).isActive = true
 
@@ -356,20 +472,27 @@ import IDEmReview
             st.setHuggingPriority(.defaultLow, for: .vertical); st.setClippingResistancePriority(.defaultLow, for: .vertical)
         }
 
+        // The list and the detail are rounded surfaces of their own with a gap between them, like the Flows tool.
+        let leftSurface = Self.surface(left, fill: { $0.panel })
+        let rightSurface = Self.surface(right, fill: { $0.editor })
+        detailSurface = rightSurface
         split.isVertical = true
         split.delegate = self
+        split.islandGap = UI.Space.s
         split.translatesAutoresizingMaskIntoConstraints = false
-        split.addArrangedSubview(left)
-        split.addArrangedSubview(right)
+        split.addArrangedSubview(leftSurface)
+        split.addArrangedSubview(rightSurface)
         split.setHoldingPriority(.init(260), forSubviewAt: 0)
         split.setHoldingPriority(.init(240), forSubviewAt: 1)
-        listPane = left
+        listPane = leftSurface
         addSubview(split)
-        listWidthPref = left.widthAnchor.constraint(equalToConstant: 320).withPriority(.init(400))
-        listHeightPref = left.heightAnchor.constraint(equalToConstant: 220).withPriority(.init(400))
+        listWidthPref = leftSurface.widthAnchor.constraint(equalToConstant: 320).withPriority(.init(400))
+        listHeightPref = leftSurface.heightAnchor.constraint(equalToConstant: 220).withPriority(.init(400))
         NSLayoutConstraint.activate([
-            split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
-            split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
+            split.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UI.Space.s),
+            split.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -UI.Space.s),
+            split.topAnchor.constraint(equalTo: topAnchor, constant: UI.Space.s),
+            split.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -UI.Space.s),
             listWidthPref,
         ])
         updateButtons()
@@ -490,8 +613,12 @@ import IDEmReview
 
     // MARK: Busy / status
 
-    private func begin() { busyCount += 1; spinner.startAnimation(nil); updateButtons() }
-    private func end() { busyCount = max(0, busyCount - 1); if busyCount == 0 { spinner.stopAnimation(nil) }; updateButtons() }
+    private func begin() { busyCount += 1; spinner.startAnimation(nil); roastSpinner.startAnimation(nil); updateButtons() }
+    private func end() {
+        busyCount = max(0, busyCount - 1)
+        if busyCount == 0 { spinner.stopAnimation(nil); roastSpinner.stopAnimation(nil) }
+        updateButtons()
+    }
     private func setStatus(_ s: String) { statusLabel.stringValue = s; statusLabel.isHidden = s.isEmpty }
     private var reviewing: Bool { selectedKey.map { runningTasks[$0] != nil } ?? false }
 
@@ -505,6 +632,7 @@ import IDEmReview
         approveBtn?.isEnabled = has && idle && open
         mergeBtn?.isEnabled = has && idle && open
         refreshBtn?.isEnabled = !reviewing
+        roastRefresh.isEnabled = !reviewing
     }
 
     /// Selects a tab; used by the harness and tests.
@@ -557,11 +685,14 @@ import IDEmReview
 
     private func reloadListUI() {
         storedByKey = store.load()
+        let roast = sidebarIsRoast
+        roastHeader.counts = Self.countsText(requests.count, filter: filter)
         listRows.setRows(requests.map { request in
             let key = backend.map { StoredReview.key(provider: $0.provider.rawValue, number: request.number) }
             let running = key.map { runningTasks[$0] != nil } ?? false
-            return RequestRowView(title: Self.requestTitle(request), subtitle: Self.requestSubtitle(request),
-                                  badge: Self.scoreBadge(scorecard: scorecard(for: request), running: running))
+            let badge = Self.scoreBadge(scorecard: scorecard(for: request), running: running)
+            if roast { return RequestCardView(request: request, badge: badge) }
+            return RequestRowView(title: Self.requestTitle(request), subtitle: Self.requestSubtitle(request), badge: badge)
         })
         if let s = selected, let row = requests.firstIndex(where: { $0.number == s.number }) {
             listRows.select(row)
@@ -611,16 +742,16 @@ import IDEmReview
     static func scoreCell(scorecard: ReviewScorecard?, running: Bool = false) -> NSAttributedString {
         if running {
             return NSAttributedString(string: "  …  ", attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor])
+                .font: UI.Font.ui(12, .semibold), .foregroundColor: NSColor.secondaryLabelColor])
         }
         guard let scorecard else { return NSAttributedString(string: "") }
         guard let score = scorecard.score else {
             return NSAttributedString(string: "–", attributes: [
-                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: RV.score(nil)])
+                .font: UI.Font.ui(12), .foregroundColor: RV.score(nil)])
         }
         let color = RV.score(score)
         let out = NSMutableAttributedString(string: "  \(score)  ", attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+            .font: UI.Font.ui(12, .bold),
             .foregroundColor: color,
             .backgroundColor: color.withAlphaComponent(0.16)])
         return out
@@ -939,61 +1070,88 @@ import IDEmReview
 
     private var reviewProfile: AgentProfile? { settings.reviewAgentProfile }
 
-    /// Asks which model the review should run with, then starts it. The configured default is preselected.
-    private func askRunReview() {
-        guard let sel = selected, let key = selectedKey, runningTasks[key] == nil else { return }
-        guard let profile = reviewProfile else {
-            showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
-            return
-        }
-        let combo = NSComboBox()
-        combo.completes = true
-        combo.font = RV.sans(UI.Font.body)
-        combo.placeholderString = Self.agentDefaultModel
-        combo.addItems(withObjectValues: Self.modelChoices(profileID: profile.id))
-        combo.stringValue = settings.reviewModel ?? ""
-        combo.translatesAutoresizingMaskIntoConstraints = false
-        combo.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        let row = NSStackView(views: [lineLabel("Model", font: RV.sans(UI.Font.base), color: RV.text), combo])
-        row.orientation = .horizontal
-        row.spacing = 8
 
-        let alert = NSAlert()
-        alert.messageText = "Run an AI review of #\(sel.number)?"
-        alert.informativeText = "\(profile.name) reviews \(sel.sourceBranch) → \(sel.targetBranch) read-only, in a temporary "
-            + "worktree of its head revision. Nothing is posted unless you post it."
-        alert.accessoryView = row
-        alert.addButton(withTitle: "Run Review")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = combo
-
-        // The agent's models are only known once one of its sessions has connected: ask it while the alert is up.
-        var discovery: Task<Void, Never>?
-        if AgentModelCatalog.advertised(profileID: profile.id).isEmpty {
-            let root = worktree
-            discovery = Task { @MainActor [weak combo] in
-                let choices = await AgentModelCatalog.discover(profile: profile, cwd: root)
-                guard !Task.isCancelled, let combo else { return }
-                let text = combo.stringValue
-                combo.addItems(withObjectValues: choices.map(\.value))
-                combo.stringValue = text
-            }
-        }
-        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            discovery?.cancel()
-            guard response == .alertFirstButtonReturn else { return }
-            self?.runReview(model: Self.resolvedModel(combo.stringValue))
-        }
-        if let w = window { alert.beginSheetModal(for: w, completionHandler: finish) } else { finish(alert.runModal()) }
+    /// The agent the review picker preselects: the configured reviewer when it is installed, else the first installed
+    /// agent, else the configured one anyway (the picker then shows it as not installed).
+    static func preselectedReviewAgent(profiles: [AgentProfile], preferredID: String?,
+                                       isInstalled: (AgentProfile) -> Bool) -> Int {
+        let preferred = preferredID.flatMap { id in profiles.firstIndex { $0.id == id } }
+        if let preferred, isInstalled(profiles[preferred]) { return preferred }
+        return profiles.firstIndex(where: isInstalled) ?? preferred ?? 0
     }
 
-    /// Runs the review with `model`; nil leaves the choice to the agent. Ignored when the agent does not advertise it.
-    private func runReview(model: String?) {
-        guard let be = backend, let sel = selected, let key = selectedKey else { return }
-        guard let profile = reviewProfile else {
+    static func reviewMessage(agent: String, source: String, target: String) -> String {
+        "\(agent) reviews \(source) → \(target) read-only, in a temporary worktree of its head revision. "
+            + "Nothing is posted unless you post it."
+    }
+
+    /// Asks which agent and model the review should run with, then starts it. The configured reviewer and its
+    /// default model are preselected; agents that are not installed are listed but cannot be picked.
+    private func askRunReview() {
+        guard let sel = selected, let key = selectedKey, runningTasks[key] == nil else { return }
+        let profiles = settings.effectiveAgentProfiles
+        guard !profiles.isEmpty else {
             showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
             return
         }
+        let installed = profiles.map(\.isInstalled)
+        let configured = reviewProfile
+        let installedIDs = Set(zip(profiles, installed).filter(\.1).map(\.0.id))
+        let first = Self.preselectedReviewAgent(profiles: profiles, preferredID: configured?.id) { installedIDs.contains($0.id) }
+        func initialModel(_ p: AgentProfile) -> String { p.id == configured?.id ? (settings.reviewModel ?? "") : "" }
+        let form = FormPanel(title: "Run an AI review of #\(sel.number)?",
+                             message: Self.reviewMessage(agent: profiles[first].name, source: sel.sourceBranch, target: sel.targetBranch),
+                             fields: [.choice("Agent", items: profiles.map(\.name),
+                                              images: profiles.enumerated().map { i, p in
+                                                  AgentBadgeImage.image(for: p, diameter: 22, muted: !installed[i])
+                                              },
+                                              selected: first),
+                                      .suggest("Model", initial: initialModel(profiles[first]), placeholder: Self.agentDefaultModel,
+                                               suggestions: Self.modelChoices(profileID: profiles[first].id))],
+                             confirm: "Run Review")
+        guard let agentPop = form.fieldViews.first as? FieldPopUpButton,
+              let modelBox = form.fieldViews.last as? FieldSuggestBox else { return }
+        agentPop.autoenablesItems = false
+        for (i, p) in profiles.enumerated() where !installed[i] {
+            guard let item = agentPop.item(at: i) else { continue }
+            item.isEnabled = false
+            item.toolTip = p.installHint.isEmpty ? "“\(p.command)” is not on your PATH" : p.installHint
+            item.title = "\(p.name)  — not installed"
+        }
+        // An agent's models are only known once one of its sessions has connected: ask it while the panel is up.
+        var discovery: Task<Void, Never>?
+        let root = worktree
+        func show(_ i: Int) {
+            let p = profiles[i]
+            form.setMessage(Self.reviewMessage(agent: p.name, source: sel.sourceBranch, target: sel.targetBranch))
+            modelBox.suggestions = Self.modelChoices(profileID: p.id)
+            discovery?.cancel()
+            discovery = nil
+            guard installed[i], AgentModelCatalog.advertised(profileID: p.id).isEmpty else { return }
+            discovery = Task { @MainActor [weak modelBox, weak agentPop] in
+                let choices = await AgentModelCatalog.discover(profile: p, cwd: root)
+                guard !Task.isCancelled, let modelBox, agentPop?.indexOfSelectedItem == i, !choices.isEmpty else { return }
+                modelBox.suggestions = [Self.agentDefaultModel] + choices.map(\.value)
+            }
+        }
+        agentPop.onChange = { i in
+            guard profiles.indices.contains(i) else { return }
+            modelBox.stringValue = initialModel(profiles[i])
+            show(i)
+        }
+        show(first)
+        form.validate = { r in installed.indices.contains(r.index(0)) && installed[r.index(0)] }
+        form.begin(for: window) { [weak self] r in
+            discovery?.cancel()
+            guard let r, profiles.indices.contains(r.index(0)) else { return }
+            self?.runReview(profile: profiles[r.index(0)], model: Self.resolvedModel(r[1]))
+        }
+    }
+
+    /// Runs the review with `profile` and `model`; a nil model leaves the choice to the agent. Ignored when the agent
+    /// does not advertise it.
+    private func runReview(profile: AgentProfile, model: String?) {
+        guard let be = backend, let sel = selected, let key = selectedKey else { return }
         guard runningTasks[key] == nil else { return }
         let engine = ReviewEngine(backend: be, projectRoot: worktree, projectID: projectID, profile: profile,
                                   model: model, store: store)
@@ -1071,24 +1229,9 @@ import IDEmReview
     }
 
     public func editFinding(_ finding: ReviewFinding) {
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 140))
-        let text = NSTextView(frame: scroll.bounds)
-        text.isRichText = false
-        text.font = .systemFont(ofSize: 12)
-        text.string = finding.comment
-        text.isVerticallyResizable = true
-        text.autoresizingMask = [.width]
-        scroll.documentView = text
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        let alert = NSAlert()
-        alert.messageText = "Edit the comment for \(finding.locationLabel)"
-        alert.accessoryView = scroll
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = text
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let edited = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let r = FormPanel(title: "Edit the comment for \(finding.locationLabel)",
+                                fields: [.longText(initial: finding.comment, height: 150)], confirm: "Save", width: 520).runModal() else { return }
+        let edited = r.trimmed(0)
         guard !edited.isEmpty else { return }
         setFindingStatus(finding.id, .edited, comment: edited)
     }
@@ -1150,23 +1293,9 @@ import IDEmReview
 
     @objc private func addComment() {
         guard let be = backend, let s = selected else { return }
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 130))
-        let tv = NSTextView(frame: scroll.bounds)
-        tv.isRichText = false
-        tv.font = .systemFont(ofSize: 12)
-        tv.isVerticallyResizable = true
-        tv.autoresizingMask = [.width]
-        scroll.documentView = tv
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        let alert = NSAlert()
-        alert.messageText = "Comment on #\(s.number)"
-        alert.accessoryView = scroll
-        alert.addButton(withTitle: "Comment")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = tv
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let text = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let r = FormPanel(title: "Comment on #\(s.number)", fields: [.longText(height: 140)], confirm: "Comment", width: 500).runModal()
+        else { return }
+        let text = r.trimmed(0)
         guard !text.isEmpty else { return }
         perform { try await be.comment(number: s.number, body: text) } then: { [weak self] in self?.loadDetails() }
     }
@@ -1178,17 +1307,11 @@ import IDEmReview
 
     @objc private func merge() {
         guard let be = backend, let s = selected else { return }
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 200, height: 26))
-        popup.addItems(withTitles: MergeMethod.allCases.map { $0.rawValue.capitalized })
-        let alert = NSAlert()
-        alert.messageText = "Merge #\(s.number)?"
-        alert.informativeText = "\(s.title)\n\(s.sourceBranch) → \(s.targetBranch)\n\nThis changes the remote repository."
-        alert.accessoryView = popup
-        alert.addButton(withTitle: "Merge")
-        alert.addButton(withTitle: "Cancel")
-        alert.alertStyle = .warning
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let method = MergeMethod.allCases[max(0, popup.indexOfSelectedItem)]
+        let form = FormPanel(title: "Merge #\(s.number)?",
+                             message: "\(s.title)\n\(s.sourceBranch) → \(s.targetBranch)\n\nThis changes the remote repository.",
+                             fields: [.choice("Merge method", items: MergeMethod.allCases.map { $0.rawValue.capitalized })], confirm: "Merge")
+        guard let r = form.runModal() else { return }
+        let method = MergeMethod.allCases[max(0, r.index(0))]
         perform { try await be.merge(number: s.number, method: method) } then: { [weak self] in self?.refresh() }
     }
 
@@ -1203,7 +1326,13 @@ import IDEmReview
     // MARK: Automation
 
     /// Harness: start a review of the selected request with the configured default model.
-    public func runReviewForAutomation() { runReview(model: settings.reviewModel) }
+    public func runReviewForAutomation() {
+        guard let profile = reviewProfile else {
+            showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
+            return
+        }
+        runReview(profile: profile, model: settings.reviewModel)
+    }
 
     /// Harness: what the panel currently shows.
     public func automationState() -> String {

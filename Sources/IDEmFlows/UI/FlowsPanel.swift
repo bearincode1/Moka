@@ -39,7 +39,7 @@ import IDEmTasks
 
     private let split = ThemedSplitView()
     private let list = FlowListView()
-    private let titleLabel = lineLabel("", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
+    let titleLabel = lineLabel("", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
     private let metaLabel = lineLabel("", font: RV.mono(11), color: RV.dim)
     let rail = FlowStageRail()
     /// The selected flow's reported token usage, per stage and in total; stays visible whichever tab is open.
@@ -47,22 +47,25 @@ import IDEmTasks
     private let notice = NSStackView()
     private let noticeStatus = FlowStatusView()
     private let noticeLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.orange)
-    private let noticeButton = FlatButton(title: "Open Session", style: .secondary, size: .small, target: nil, action: nil)
-    private let askButton = FlatButton(title: "Ask the Coder…", style: .secondary, size: .small, target: nil, action: nil)
+    let noticeButton = FlatButton(title: "Open Session", style: .secondary, size: .small, target: nil, action: nil)
+    let askButton = FlatButton(title: "Ask the Coder…", style: .secondary, size: .small, target: nil, action: nil)
     /// Asks the user what to tell the coder; nil when cancelled. Tests replace it.
     var promptForCoderMessage: (@escaping (String?) -> Void) -> Void = { _ in }
-    private let tabs = FlatTabBar(titles: ["Spec", "Code", "Review", "Activity"])
+    let tabs = FlatTabBar(titles: ["Spec", "Code", "Review", "Activity"])
     let specView = FlowSpecView()
     let codeView = FlowCodeView()
     let reviewView = FlowReviewView()
     let activityView = FlowActivityView()
     private let header = ThemedView()
     private let placeholder = WrapLabel("Select a flow, or start one with New Flow.", font: RV.sans(UI.Font.base), color: RV.secondary)
-    private var actionButtons: [FlatButton] = []
+    var actionButtons: [FlatButton] = []
+    var newFlowButton: FlatButton!
+    let roast = FlowsRoastChrome()
     private let deleteButton: ToolbarIconButton
-    private var tab = 0
+    var tab = 0
     private var noticeSession: UUID?
     private var observerToken: UUID?
+    private var themeToken: NSObjectProtocol?
     /// Ticks the rail's durations while a stage runs.
     private var railTimer: Timer?
 
@@ -86,11 +89,19 @@ import IDEmTasks
         selectedID = sortedFlows.first?.id
         tab = selectedID.flatMap(flow).map(Self.naturalTab) ?? 0
         tabs.select(tab, notify: false)
+        roast.tabs.select(tab, notify: false)
         reload()
+        applyRoastHeader()
+        themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyRoastHeader() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); applyRoastHeader() }
+
     deinit {
+        if let themeToken { NotificationCenter.default.removeObserver(themeToken) }
         railTimer?.invalidate()
         if let token = observerToken {
             let orchestrator = orchestrator
@@ -127,13 +138,15 @@ import IDEmTasks
 
     var listedFlowIDs: [UUID] { list.rows.map(\.flowID) }
     var statusLines: [String] { list.rows.map(\.statusText) }
-    var headerButtonTitles: [String] { actionButtons.filter { !$0.isHidden }.map(\.title) }
-    var noticeButtonTitles: [String] { notice.isHidden ? [] : [noticeButton, askButton].filter { !$0.isHidden }.map(\.title) }
+    var listRowsForTesting: [FlowListRow] { list.rows }
+    var headerButtonTitles: [String] { visibleHeaderButtonsForTesting.map(\.title).filter { Self.actionTitles.contains($0) } }
+    var noticeButtonTitles: [String] { notice.isHidden ? [] : visibleHeaderButtonsForTesting.map(\.title).filter { $0 == "Open Session" || $0 == "Ask the Coder…" } }
     func tapAskCoder() { askCoderTapped() }
 
     func showTab(_ i: Int) {
         tab = i
         tabs.select(i, notify: false)
+        roast.tabs.select(i, notify: false)
         showTabContent()
     }
 
@@ -195,6 +208,10 @@ import IDEmTasks
 
     private func build() {
         let newButton = FlatButton(title: "+ New Flow", style: .secondary, size: .small, target: self, action: #selector(newFlowTapped))
+        newFlowButton = newButton
+        buildRoastButtons()
+        let newRow = NSStackView(views: [newButton])
+        newRow.orientation = .horizontal
         list.onSelect = { [weak self] id in self?.select(id) }
         list.menuFor = { [weak self] id in self?.menu(for: id) }
         fill = { _ in .clear }
@@ -202,16 +219,15 @@ import IDEmTasks
         let left = ThemedView()
         left.fill = { $0.panel }
         left.cornerRadius = UI.Radius.large
-        for v in [newButton, list] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; left.addSubview(v) }
+        for v in [newRow, list] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; left.addSubview(v) }
         NSLayoutConstraint.activate([
-            newButton.topAnchor.constraint(equalTo: left.topAnchor, constant: 8),
-            newButton.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
-            list.topAnchor.constraint(equalTo: newButton.bottomAnchor, constant: 8),
+            newRow.topAnchor.constraint(equalTo: left.topAnchor, constant: 8),
+            newRow.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
             list.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 6),
             list.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -6),
-            list.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -6),
             left.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
         ])
+        buildRoastSidebar(left: left, plainTop: newRow, list: list)
 
         // Header: title and actions, a meta line, the rail, and a notice when the flow needs something.
         let titles: [(String, Selector)] = [("Continue", #selector(continueTapped)), ("Resume", #selector(resumeTapped)),
@@ -222,14 +238,15 @@ import IDEmTasks
         deleteButton.target = self; deleteButton.action = #selector(deleteTapped)
         titleLabel.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let titleRow = NSStackView(views: [titleLabel, spacer] + actionButtons + [deleteButton])
+        let titleRow = NSStackView(views: [titleLabel, spacer] + actionButtons + roastActionViews + [deleteButton])
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
         titleRow.spacing = 6
         titleRow.setCustomSpacing(10, after: actionButtons.last!)
+        titleRow.setCustomSpacing(10, after: roastActionViews.last!)
         noticeButton.target = self; noticeButton.action = #selector(noticeTapped)
         askButton.target = self; askButton.action = #selector(askCoderTapped)
-        notice.setViews([noticeStatus, noticeLabel, noticeButton, askButton], in: .leading)
+        notice.setViews([noticeStatus, noticeLabel, noticeButton, roast.openSession!, askButton, roast.askCoder!], in: .leading)
         notice.orientation = .horizontal
         notice.alignment = .centerY
         notice.spacing = 10
@@ -254,7 +271,7 @@ import IDEmTasks
             notice.widthAnchor.constraint(equalTo: headerStack.widthAnchor, constant: -26),
         ])
 
-        tabs.onSelect = { [weak self] i in self?.tab = i; self?.showTabContent() }
+        tabs.onSelect = { [weak self] i in self?.tab = i; self?.roast.tabs.select(i, notify: false); self?.showTabContent() }
         specView.onAnswer = { [weak self] answers in self?.act { self?.orchestrator.answerQuestions($0, answers: answers) } }
         specView.onApprove = { [weak self] in self?.act { self?.orchestrator.approveSpec($0) } }
         specView.onRequestChanges = { [weak self] text in self?.act { self?.orchestrator.requestChanges($0, feedback: text) } }
@@ -289,7 +306,8 @@ import IDEmTasks
         let right = ThemedView()
         right.fill = { $0.editor }
         right.cornerRadius = UI.Radius.large
-        for v in [header, tabs, content, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; right.addSubview(v) }
+        buildRoastTabsHost()
+        for v in [header, roast.tabsHost, content, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; right.addSubview(v) }
         for v in [specView, codeView, reviewView, activityView] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
@@ -301,9 +319,9 @@ import IDEmTasks
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: right.topAnchor), header.leadingAnchor.constraint(equalTo: right.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: right.trailingAnchor),
-            tabs.topAnchor.constraint(equalTo: header.bottomAnchor), tabs.leadingAnchor.constraint(equalTo: right.leadingAnchor),
-            tabs.trailingAnchor.constraint(equalTo: right.trailingAnchor),
-            content.topAnchor.constraint(equalTo: tabs.bottomAnchor), content.leadingAnchor.constraint(equalTo: right.leadingAnchor),
+            roast.tabsHost.topAnchor.constraint(equalTo: header.bottomAnchor), roast.tabsHost.leadingAnchor.constraint(equalTo: right.leadingAnchor),
+            roast.tabsHost.trailingAnchor.constraint(equalTo: right.trailingAnchor),
+            content.topAnchor.constraint(equalTo: roast.tabsHost.bottomAnchor), content.leadingAnchor.constraint(equalTo: right.leadingAnchor),
             content.trailingAnchor.constraint(equalTo: right.trailingAnchor), content.bottomAnchor.constraint(equalTo: right.bottomAnchor),
             placeholder.centerYAnchor.constraint(equalTo: right.centerYAnchor),
             placeholder.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 24),
@@ -332,14 +350,17 @@ import IDEmTasks
 
     // MARK: Refresh
 
+    func applyListLook() { list.applyLook() }
+
     private func reload() {
         list.set(sortedFlows, selected: selectedID)
+        roast.sidebarHeader.counts = FlowsRoastChrome.counts(sortedFlows)
         refreshDetail()
     }
 
     private func refreshDetail() {
         let f = selected
-        for v in [header, tabs, specView.superview!] as [NSView] { v.isHidden = f == nil }
+        for v in [header, roast.tabsHost, specView.superview!] as [NSView] { v.isHidden = f == nil }
         placeholder.isHidden = f != nil
         guard let f else { return }
         titleLabel.stringValue = f.title
@@ -360,10 +381,9 @@ import IDEmTasks
             "Stop": running,
             "Finish…": coder != nil && !running && !finished,
         ]
-        for b in actionButtons {
-            b.isHidden = !(visible[b.title] ?? false)
-            if b.title == "Finish…" { b.style = f.status == .passed ? .primary : .secondary }
-        }
+        for b in actionButtons where b.title == "Finish…" { b.style = f.status == .passed ? .primary : .secondary }
+        roast.wantedActions = visible
+        roast.finishPrimary = f.status == .passed
         refreshNotice(f)
         showTabContent()
         updateRailTimer()
@@ -431,11 +451,12 @@ import IDEmTasks
         noticeLabel.stringValue = text ?? ""
         noticeLabel.textColor = color
         if let cue { noticeStatus.show(cue) }
-        noticeButton.isHidden = noticeSession == nil
-        askButton.isHidden = f.status != .needsUser(.nothingToReview)
+        roast.wantsOpenSession = noticeSession != nil
+        roast.wantsAsk = f.status == .needsUser(.nothingToReview)
+        applyRoastHeader()
     }
 
-    private func showTabContent() {
+    func showTabContent() {
         let views: [NSView] = [specView, codeView, reviewView, activityView]
         for (i, v) in views.enumerated() { v.isHidden = i != tab }
         let f = selected
@@ -457,15 +478,15 @@ import IDEmTasks
 
     private func act(_ f: (UUID) -> Void) { if let id = selectedID { f(id) } }
 
-    @objc private func newFlowTapped() { showNewFlow(task: nil) }
-    @objc private func continueTapped() { act { orchestrator.continueFlow($0) } }
-    @objc private func resumeTapped() { act { orchestrator.resume($0) } }
-    @objc private func stopTapped() { act { orchestrator.stop($0) } }
-    @objc private func finishTapped() { if let sid = selected?.stage(.code)?.sessionID { onFinish?(sid) } }
-    @objc private func noticeTapped() { if let sid = noticeSession { onOpenSession?(sid) } }
+    @objc func newFlowTapped() { showNewFlow(task: nil) }
+    @objc func continueTapped() { act { orchestrator.continueFlow($0) } }
+    @objc func resumeTapped() { act { orchestrator.resume($0) } }
+    @objc func stopTapped() { act { orchestrator.stop($0) } }
+    @objc func finishTapped() { if let sid = selected?.stage(.code)?.sessionID { onFinish?(sid) } }
+    @objc func noticeTapped() { if let sid = noticeSession { onOpenSession?(sid) } }
     @objc private func deleteTapped() { if let id = selectedID { confirmDelete(id) } }
 
-    @objc private func askCoderTapped() {
+    @objc func askCoderTapped() {
         guard let id = selectedID else { return }
         promptForCoderMessage { [weak self] text in
             guard let self, let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -474,22 +495,11 @@ import IDEmTasks
     }
 
     private func askCoderAlert(_ done: @escaping (String?) -> Void) {
-        let alert = NSAlert()
-        alert.messageText = "Ask the coder"
-        alert.informativeText = "The coder gets your message in its session; the review runs again when it finishes."
-        let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 90))
-        field.font = RV.sans(UI.Font.base)
-        field.isRichText = false
-        let scroll = NSScrollView(frame: field.frame)
-        scroll.documentView = field
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        alert.accessoryView = scroll
-        alert.addButton(withTitle: "Send")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        let go: (NSApplication.ModalResponse) -> Void = { r in done(r == .alertFirstButtonReturn ? field.string : nil) }
-        if let window { alert.beginSheetModal(for: window, completionHandler: go) } else { go(alert.runModal()) }
+        let form = FormPanel(title: "Ask the coder",
+                             message: "The coder gets your message in its session; the review runs again when it finishes.",
+                             fields: [.longText(height: 110)], confirm: "Send", width: 480)
+        let go: (FormResult?) -> Void = { r in done(r?[0]) }
+        if let window { form.begin(for: window, completion: go) } else { go(form.runModal()) }
     }
 
     /// The model the stage's session reports, once it has one.

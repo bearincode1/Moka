@@ -17,6 +17,14 @@ struct WelcomeView: View {
     @ObservedObject var model: WelcomeModel
     let open: (String) -> Void
     let browse: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var themeTick = 0   // bumped when the active theme changes, to re-read the Roast state
+
+    private var dark: Bool { _ = themeTick; return scheme == .dark }
+    private var isRoast: Bool { DialogRoast.isRoast(dark: dark) }
+
+    private func openDatabase() { NSApp.sendAction(#selector(AppDelegate.openDatabaseExplorer(_:)), to: nil, from: nil) }
+    private func openSettings() { NSApp.sendAction(#selector(AppDelegate.showSettings(_:)), to: nil, from: nil) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -24,18 +32,28 @@ struct WelcomeView: View {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
                     .font(.system(size: 34, weight: .semibold))
                     .foregroundStyle(.tint)
-                Text("IDEm").font(.system(size: 26, weight: .bold))
+                Text("IDEm").font(DialogRoast.headingNSFont(dark: dark, size: 21).map { Font($0) } ?? .system(size: 26, weight: .bold))
                 Text("Lightweight IDE for PHP, JS, HTML & Python")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer().frame(height: 10)
-                Button { browse() } label: { Label("Open Folder…", systemImage: "folder") }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut("o", modifiers: [.command])
-                Button { NSApp.sendAction(#selector(AppDelegate.openDatabaseExplorer(_:)), to: nil, from: nil) } label: {
-                    Label("Database Explorer", systemImage: "cylinder.split.1x2")
-                }
-                Button { NSApp.sendAction(#selector(AppDelegate.showSettings(_:)), to: nil, from: nil) } label: {
-                    Label("Settings & Plugins", systemImage: "gearshape")
+                if isRoast {
+                    // One owner of ⌘O at a time: this Roast button here, the SwiftUI shortcut below otherwise.
+                    RoastButtonView(kind: .primary(shortcut: "⌘O"), title: "Open Folder…", key: "o", modifiers: [.command],
+                                    leadingImage: DialogRoast.enamel(.project, dark: dark)) { browse() }
+                    RoastButtonView(kind: .text(quiet: true), title: "Database Explorer",
+                                    leadingImage: DialogRoast.enamel(.database, dark: dark)) { openDatabase() }
+                    RoastButtonView(kind: .text(quiet: true), title: "Settings & Plugins",
+                                    leadingImage: DialogRoast.enamel(.settings, dark: dark)) { openSettings() }
+                } else {
+                    Button { browse() } label: { Label("Open Folder…", systemImage: "folder") }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut("o", modifiers: [.command])
+                    Button { openDatabase() } label: {
+                        Label("Database Explorer", systemImage: "cylinder.split.1x2")
+                    }
+                    Button { openSettings() } label: {
+                        Label("Settings & Plugins", systemImage: "gearshape")
+                    }
                 }
                 Spacer()
                 Text("Drop a folder here, or run `IDEm <path>` from a terminal.")
@@ -88,6 +106,7 @@ struct WelcomeView: View {
             .padding(16)
         }
         .frame(minWidth: 720, minHeight: 440)
+        .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             for p in providers {
                 _ = p.loadObject(ofClass: URL.self) { url, _ in

@@ -32,6 +32,20 @@ import IDEmCore
 }
 
 extension ProviderArtwork {
+    /// The provider's glyph as a template image for the faded-print badge: the built-in marks, Xal's X and cursor bar
+    /// redrawn as a template, else the profile's SF Symbol (or a generic one).
+    static func glyph(profileID: String, symbol: String) -> NSImage? {
+        if let xal = xalGlyph, profileID == "xal" { return xal }
+        return image(profileID: profileID, symbol: symbol)
+    }
+
+    private static let xalGlyph: NSImage? = {
+        let svg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="17" viewBox="31 40 100 85"><path transform="translate(35.1 121) scale(0.088 -0.088)" d="M26 0 216 285 39 550H206L274 440A282 427 289.0 411.0Q296 395 300 385Q304 395 311.0 411.0Q318 427 326 440Q394 550H561Q385 285 574 0H407Q327 130Q319 144 311.5 159.5Q304 175 300 185Q296 175 289.0 159.5Q282 144 274 130L193 0Z"/><rect x="103" y="44" width="24" height="72" rx="4"/></svg>"##
+        let image = NSImage(data: Data(svg.utf8))
+        image?.isTemplate = true
+        return image
+    }()
+
     /// Brand-ish tile colour per provider; other agents use the theme accent.
     static func tint(profileID: String, theme: ChromeTheme) -> NSColor {
         switch profileID {
@@ -59,12 +73,16 @@ extension ProviderArtwork {
     required init?(coder: NSCoder) { fatalError() }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
+        Self.drawToday(in: bounds, profileID: profileID, symbol: symbol, muted: muted, theme: ChromeTheme.current(for: self))
+    }
+
+    /// Today's tile, shared with `SessionBadgeView` for non-Roast themes.
+    static func drawToday(in bounds: NSRect, profileID: String, symbol: String, muted: Bool, theme t: ChromeTheme) {
         if let brand = ProviderArtwork.brand(profileID: profileID) {
             // The provider's own app icon (tile included); dimmed like the tinted tiles of finished sessions.
             brand.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: muted ? 0.55 : 1)
             return
         }
-        let t = ChromeTheme.current(for: self)
         let base = ProviderArtwork.tint(profileID: profileID, theme: t)
         let r = bounds.width * 0.26
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: r, yRadius: r)

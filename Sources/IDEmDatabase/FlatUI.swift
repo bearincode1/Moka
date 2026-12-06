@@ -32,7 +32,7 @@ final class FlatTextBox: NSView {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: UI.Font.base)
+        field.font = UI.Font.ui(UI.Font.base)
         field.placeholderString = placeholder
         field.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
@@ -101,7 +101,7 @@ final class FlatMenuButton: NSButton {
     private var shownTitle: String { items.indices.contains(selectedIndex) ? items[selectedIndex].title : "" }
     private var attrs: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-        return [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: isEnabled ? DBChrome.text : DBChrome.secondary, .paragraphStyle: p]
+        return [.font: UI.Font.ui(UI.Font.body), .foregroundColor: isEnabled ? DBChrome.text : DBChrome.secondary, .paragraphStyle: p]
     }
     override var intrinsicContentSize: NSSize {
         let w = (shownTitle as NSString).size(withAttributes: attrs).width
@@ -162,7 +162,7 @@ final class FlatHeaderCell: NSTableHeaderCell {
         NSRect(x: cellFrame.minX, y: bottomY, width: cellFrame.width, height: 1).fill()
         NSRect(x: cellFrame.maxX - 1, y: cellFrame.minY + 4, width: 1, height: max(0, cellFrame.height - 8)).fill()
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .medium), .foregroundColor: t.secondaryText, .paragraphStyle: p]
+        let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.caption, .medium), .foregroundColor: t.secondaryText, .paragraphStyle: p]
         let h: CGFloat = 14
         (stringValue as NSString).draw(in: NSRect(x: cellFrame.minX + 6, y: cellFrame.minY + (cellFrame.height - h) / 2, width: max(0, cellFrame.width - 12), height: h), withAttributes: attrs)
     }
@@ -186,6 +186,7 @@ final class ConsoleTabBar: ThemedView {
     var onSelect: ((UUID) -> Void)?
     var onClose: ((UUID) -> Void)?
     private var items: [UUID: TabItemView] = [:]
+    private var roastObserver: RoastAppearanceObserver?
     var trailingView: NSView? { didSet { oldValue?.removeFromSuperview(); if let v = trailingView { addSubview(v) }; needsLayout = true } }
 
     override init(frame: NSRect) {
@@ -193,12 +194,25 @@ final class ConsoleTabBar: ThemedView {
         bottomBorder = true
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: UI.Control.header).isActive = true
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
+
+    /// Redraws and re-measures every tab after a theme flip (Roast tabs use the interface font at 12/13 pt and a rimmed pill).
+    func refreshRoast() {
+        let roast = IconCatalog.isRoast(for: self)
+        for v in items.values { v.roast = roast }
+        needsLayout = true; needsDisplay = true
+    }
+    func tabFontForTesting(selected: Bool) -> NSFont { TabItemView.font(selected: selected, roast: IconCatalog.isRoast(for: self)) }
+    var tabRadiusForTesting: CGFloat { IconCatalog.isRoast(for: self) ? TabItemView.roastRadius : UI.Radius.medium }
 
     func add(_ tab: Tab) {
         tabs.append(tab)
         let v = TabItemView(title: tab.title)
+        v.roast = IconCatalog.isRoast(for: self)
         v.onSelect = { [weak self] in self?.select(tab.id, notify: true) }
         v.onClose = { [weak self] in self?.onClose?(tab.id) }
         items[tab.id] = v
@@ -242,6 +256,12 @@ final class ConsoleTabBar: ThemedView {
 
 private final class TabItemView: NSView {
     var title: String { didSet { needsDisplay = true } }
+    /// Roast look: interface font at 12/13 pt, the selected tab on `fill` with a 1-px `rim`, radius 10.
+    var roast = false { didSet { if roast != oldValue { needsDisplay = true } } }
+    static let roastRadius: CGFloat = 10
+    static func font(selected: Bool, roast: Bool) -> NSFont {
+        roast ? UI.Font.ui(selected ? 13 : 12, selected ? .medium : .regular) : UI.Font.ui(UI.Font.body, selected ? .semibold : .regular)
+    }
     var isSelectedTab = false { didSet { needsDisplay = true } }
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
@@ -252,7 +272,7 @@ private final class TabItemView: NSView {
     init(title: String) { self.title = title; super.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError() }
 
-    var preferredWidth: CGFloat { ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: UI.Font.body, weight: .semibold)]).width) + 52 }
+    var preferredWidth: CGFloat { ceil((title as NSString).size(withAttributes: [.font: roast ? Self.font(selected: true, roast: true) : UI.Font.ui(UI.Font.body, .semibold)]).width) + 52 }
     private var closeRect: NSRect { NSRect(x: bounds.width - 24, y: (bounds.height - 18) / 2, width: 18, height: 18) }
 
     override func updateTrackingAreas() {
@@ -268,10 +288,14 @@ private final class TabItemView: NSView {
     }
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        if hovering && !isSelectedTab { t.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 3), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
+        if roast {
+            let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.5, dy: 4.5), xRadius: Self.roastRadius, yRadius: Self.roastRadius)
+            if isSelectedTab { t.fill.setFill(); pill.fill(); t.rim.setStroke(); pill.lineWidth = 1; pill.stroke() }
+            else if hovering { t.fill.withAlphaComponent(0.6).setFill(); pill.fill() }
+        } else if hovering && !isSelectedTab { t.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 3), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: UI.Font.body, weight: isSelectedTab ? .semibold : .regular),
+            .font: Self.font(selected: isSelectedTab, roast: roast),
             .foregroundColor: isSelectedTab ? t.text : t.secondaryText, .paragraphStyle: p]
         (title as NSString).draw(in: NSRect(x: 12, y: (bounds.height - 15) / 2, width: max(0, bounds.width - 40), height: 15), withAttributes: attrs)
         if isSelectedTab || hovering {
@@ -281,6 +305,6 @@ private final class TabItemView: NSView {
                 img.draw(in: NSRect(x: closeRect.midX - 4, y: closeRect.midY - 4, width: 8, height: 8))
             }
         }
-        if isSelectedTab { t.accent.setFill(); NSRect(x: 6, y: 0, width: bounds.width - 12, height: 2).fill() }
+        if isSelectedTab && !roast { t.accent.setFill(); NSRect(x: 6, y: 0, width: bounds.width - 12, height: 2).fill() }
     }
 }

@@ -178,7 +178,7 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let st = button("stop.fill", "Stop", #selector(stop))
         let close = button("xmark", "Close", #selector(closeTapped))
         progress.style = .spinning; progress.controlSize = .small; progress.isDisplayedWhenStopped = false
-        summary.font = .systemFont(ofSize: UI.Font.body, weight: .medium)
+        summary.font = UI.Font.ui(UI.Font.body, .medium)
         close.isHidden = true   // the tool window header has the hide button
         let bar = NSStackView(views: [rr, rf, st, progress, summary])
         bar.spacing = 10
@@ -199,7 +199,7 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let treeScroll = NSScrollView(); treeScroll.documentView = outline; treeScroll.hasVerticalScroller = true
 
         output.isEditable = false
-        output.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)
+        output.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular) // font-sweep: allow test output log body
         output.textContainerInset = NSSize(width: 6, height: 6)
         let outScroll = NSTextView.scrollableTextView()
         outScroll.documentView = output
@@ -314,7 +314,7 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         icon.contentTintColor = color
         let title = n.name.isEmpty ? (n.testClass ?? "Tests") : (n.name as NSString).lastPathComponent
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: UI.Font.body, weight: n.isSuite ? .medium : .regular)
+        label.font = UI.Font.ui(UI.Font.body, n.isSuite ? .medium : .regular)
         label.lineBreakMode = .byTruncatingTail
         let time = NSTextField(labelWithString: n.time > 0 ? String(format: "%.0f ms", n.time * 1000) : "")
         time.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)

@@ -89,4 +89,39 @@ final class ThemeTests: XCTestCase {
         wait(for: [exp], timeout: 1)
         XCTAssertEqual(reg.generation, g + 1)
     }
+
+    func testRoastChromeCarriesStripes() {
+        let c = ChromeTheme(theme: BuiltInThemes.darkRoast)
+        XCTAssertEqual(ThemeColor.hex(c.tangerine), "#DDA078")
+        XCTAssertEqual(ThemeColor.hex(c.enamel(.tangerine)), "#D9874E")
+        XCTAssertEqual(ThemeColor.hex(ChromeTheme(theme: BuiltInThemes.lightRoast).lagoon), "#33668F")
+        XCTAssertEqual(ThemeColor.hex(c.rim), "#FFEED712")
+        XCTAssertEqual(ThemeColor.hex(ChromeTheme(theme: BuiltInThemes.lightRoast).enamel(.plum)), "#96638F")
+    }
+
+    func testOldThemesGetFallbackStripes() throws {
+        let json = ##"{"id":"x","name":"X","isDark":true,"chrome":{"panel":"#202020"}}"##
+        let t = try JSONDecoder().decode(Theme.self, from: Data(json.utf8))
+        let c = ChromeTheme(theme: t)
+        XCTAssertEqual(c.plum, c.accent)
+        XCTAssertEqual(c.rim, c.border)
+        XCTAssertEqual(ThemeColor.hex(c.enamel(.meadow)), ThemeColor.hex(c.meadow))
+        XCTAssertEqual(ThemeColor.hex(c.meadow), "#5FB865")
+    }
+
+    func testRoastTextContrastAgainstPanel() {
+        for t in [BuiltInThemes.lightRoast, BuiltInThemes.darkRoast] {
+            let c = ChromeTheme(theme: t)
+            for (n, col) in [("mutedText", c.mutedText), ("secondaryText", c.secondaryText), ("text", c.text)] {
+                XCTAssertGreaterThanOrEqual(ChromeTheme.contrast(col, c.panel), 4.5, "\(t.id) \(n)")
+            }
+        }
+    }
+
+    func testStripeKeysSurviveReadableSecondaryAndDictionary() {
+        let c = ChromeTheme(theme: BuiltInThemes.darkRoast).withReadableSecondary(minimum: 12)
+        XCTAssertEqual(ThemeColor.hex(c.poppy), "#D88E84")
+        XCTAssertEqual(ThemeColor.hex(c.enamel(.poppy)), "#C9675E")
+        XCTAssertEqual(c.dictionary["lagoon"], "#88B5D6")
+    }
 }

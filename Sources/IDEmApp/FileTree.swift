@@ -66,14 +66,19 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     private var excluded: Set<String> = []
     private var iconCache: [String: NSImage] = [:]
     var gitStatuses: [String: String] = [:] { didSet { outline.reloadData() } } // abs path -> marker
+    private var themeToken: NSObjectProtocol?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        header.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
+        header.font = UI.Font.ui(UI.Font.base, .semibold)
         header.textColor = .labelColor
         header.lineBreakMode = .byTruncatingMiddle
         header.translatesAutoresizingMaskIntoConstraints = false
+        header.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(header)
+        themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshRoastHeader() }
+        }
 
         let col = NSTableColumn(identifier: .init("name"))
         col.isEditable = true
@@ -108,7 +113,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         structureButton.isBordered = false
         structureButton.alignment = .left
         structureButton.imagePosition = .imageLeading
-        structureButton.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
+        structureButton.font = UI.Font.ui(UI.Font.base, .semibold)
         structureButton.target = self
         structureButton.action = #selector(toggleStructure)
         for view in [separator, structureButton, structurePanel] as [NSView] {
@@ -141,6 +146,17 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refreshRoastHeader() }
+
+    /// The panel title: Fraunces 17 under a Roast theme, today's semibold UI font otherwise.
+    func refreshRoastHeader() {
+        let roast = IconCatalog.isRoast(for: self)
+        header.font = roast ? UI.Font.heading(17) : UI.Font.ui(UI.Font.base, .semibold)
+        header.textColor = roast ? ChromeTheme.current(for: self).text : .labelColor
+    }
+    var headerFontForTesting: NSFont { header.font ?? UI.Font.ui(UI.Font.base) }
 
     @objc private func toggleStructure() { onToggleStructure?() }
 
@@ -289,7 +305,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             let iv = NSImageView()
             let tf = NSTextField(labelWithString: "")
             tf.lineBreakMode = .byTruncatingTail
-            tf.font = .systemFont(ofSize: UI.Font.base)
+            tf.font = UI.Font.ui(UI.Font.base)
             iv.translatesAutoresizingMaskIntoConstraints = false
             tf.translatesAutoresizingMaskIntoConstraints = false
             c.addSubview(iv); c.addSubview(tf)
@@ -372,16 +388,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     private func directory(of node: FileNode) -> String { node.isDirectory ? node.path : (node.path as NSString).deletingLastPathComponent }
 
     private func prompt(_ title: String, initial: String = "") -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        tf.stringValue = initial
-        alert.accessoryView = tf
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = tf
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let v = tf.stringValue.trimmingCharacters(in: .whitespaces)
+        guard let r = FormPanel(title: title, fields: [.text(initial: initial)]).runModal() else { return nil }
+        let v = r[0].trimmingCharacters(in: .whitespaces)
         return v.isEmpty ? nil : v
     }
 

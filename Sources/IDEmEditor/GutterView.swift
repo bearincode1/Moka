@@ -98,7 +98,7 @@ final class GutterView: NSView {
             }
             if editor.onCommentRequested != nil, line == caretLine {
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 13, weight: .bold),
+                    .font: NSFont.systemFont(ofSize: 13, weight: .bold), // font-sweep: allow editor gutter
                     .foregroundColor: NSColor.controlAccentColor]
                 ("+" as NSString).draw(at: NSPoint(x: 4, y: y + (h - 15) / 2), withAttributes: attrs)
             }

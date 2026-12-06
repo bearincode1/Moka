@@ -31,6 +31,23 @@ extension StatusBar.Tool {
         }
     }
 
+    var icon: ToolIcon {
+        switch self {
+        case .agents: return .agents
+        case .project: return .project
+        case .git: return .git
+        case .review: return .review
+        case .terminal: return .terminal
+        case .find: return .find
+        case .problems: return .problems
+        case .tests: return .tests
+        case .debug: return .debug
+        case .database: return .database
+        case .taskManager: return .tasks
+        case .flows: return .flows
+        }
+    }
+
     var shortcutHint: String {
         switch self {
         case .project: return "⌘1"
@@ -58,21 +75,47 @@ final class StripeButton: NSButton {
     var badge = 0 { didSet { needsDisplay = true } }
     private var hovering = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
+    private var themeObserver: NSObjectProtocol?
+    /// Whether the icon currently shown is the enamel one (drawing then skips the tint).
+    private var showsEnamel = false
 
+    /// The hit area is 34x34 when the button is created while a Roast theme is active (and stays so until rebuilt),
+    /// otherwise 30 wide as before.
     init(tool: StatusBar.Tool) {
         self.tool = tool
-        super.init(frame: NSRect(x: 0, y: 0, width: 30, height: 30))
+        let roast = IconCatalog.isRoast(for: NSView())
+        super.init(frame: NSRect(x: 0, y: 0, width: roast ? 34 : 30, height: roast ? 34 : 30))
         isBordered = false
         title = ""
-        image = NSImage(systemSymbolName: tool.symbol, accessibilityDescription: tool.rawValue)?
-            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
         imagePosition = .imageOnly
         toolTip = "\(tool.rawValue)  \(tool.shortcutHint)"
+        setAccessibilityLabel(tool.rawValue)
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: 30).isActive = true
-        heightAnchor.constraint(equalToConstant: UI.Control.regular).isActive = true
+        widthAnchor.constraint(equalToConstant: roast ? 34 : 30).isActive = true
+        heightAnchor.constraint(equalToConstant: roast ? 34 : UI.Control.regular).isActive = true
+        refreshImage()
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshImage() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
+
+    /// Sets the enamel icon under a Roast theme, else today's SF Symbol (15 pt, regular).
+    func refreshImage() {
+        let enamel = IconCatalog.isRoast(for: self)
+        showsEnamel = enamel
+        let img = IconCatalog.image(tool.icon, fallbackSymbol: tool.symbol, for: self, pointSize: 15)
+        if enamel { img?.isTemplate = false }
+        image = img
+        if enamel { contentTintColor = nil }
+        needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshImage()
+    }
 
     override func updateTrackingAreas() {
         if let tracking { removeTrackingArea(tracking) }
@@ -84,19 +127,32 @@ final class StripeButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        if isActiveTool || hovering {
-            (isActiveTool ? t.selected : t.hover).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
+        let enamel = IconCatalog.isRoast(for: self)
+        if enamel != showsEnamel { refreshImage() }
+        if enamel {
+            if isActiveTool || hovering {
+                let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+                let path = NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12)
+                (isActiveTool ? t.selected : t.fill).setFill()
+                path.fill()
+                if isActiveTool { t.rim.setStroke(); path.lineWidth = 1; path.stroke() }
+            }
+            contentTintColor = nil
+        } else {
+            if isActiveTool || hovering {
+                (isActiveTool ? t.selected : t.hover).setFill()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
+            }
+            contentTintColor = isActiveTool ? t.text : t.secondaryText
         }
-        contentTintColor = isActiveTool ? t.text : t.secondaryText
         super.draw(dirtyRect)
         if badge > 0 {
             let text = badge > 9 ? "9+" : "\(badge)"
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .bold), .foregroundColor: NSColor.white]
+            let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.caption, .bold), .foregroundColor: NSColor.white]
             let size = (text as NSString).size(withAttributes: attrs)
             let w = max(13, size.width + 7)
             let r = NSRect(x: bounds.maxX - w - 1, y: bounds.maxY - 14, width: w, height: 13)
-            UI.Status.danger.setFill()
+            (enamel ? t.enamel(.poppy) : UI.Status.danger).setFill()
             NSBezierPath(roundedRect: r, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
             (text as NSString).draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), withAttributes: attrs)
         }
@@ -164,7 +220,7 @@ final class ToolDock: ThemedView {
         case .right: leftBorder = false
         case .bottom: topBorder = false
         }
-        titleLabel.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
+        titleLabel.font = UI.Font.ui(UI.Font.base, .semibold)
         let hide = NSButton(image: NSImage(systemSymbolName: "minus", accessibilityDescription: "Hide")!.withSymbolConfiguration(.init(pointSize: 12, weight: .medium))!,
                             target: self, action: #selector(hideTapped))
         hide.isBordered = false
@@ -287,14 +343,14 @@ final class StructurePanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
             }
         }()
         let badge = NSTextField(labelWithString: letter)
-        badge.font = .systemFont(ofSize: UI.Font.caption, weight: .bold)
+        badge.font = UI.Font.ui(UI.Font.caption, .bold)
         badge.alignment = .center
         badge.textColor = .white
         badge.wantsLayer = true
         badge.layer?.backgroundColor = color.cgColor
         badge.layer?.cornerRadius = UI.Radius.medium
         let name = NSTextField(labelWithString: n.sym.name.trimmingCharacters(in: .whitespaces))
-        name.font = .systemFont(ofSize: UI.Font.base)
+        name.font = UI.Font.ui(UI.Font.base)
         name.lineBreakMode = .byTruncatingTail
         let v = NSTableCellView()
         for x in [badge, name] as [NSView] { x.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(x) }

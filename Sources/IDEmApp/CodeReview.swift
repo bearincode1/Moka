@@ -230,8 +230,8 @@ extension ProjectWindowController {
     required init?(coder: NSCoder) { fatalError() }
 
     private func build() {
-        title.font = .systemFont(ofSize: 12, weight: .semibold)
-        subtitle.font = .systemFont(ofSize: 11)
+        title.font = UI.Font.ui(12, .semibold)
+        subtitle.font = UI.Font.ui(11)
         subtitle.textColor = .secondaryLabelColor
         fill = { $0.hover }
         bottomBorder = true
@@ -239,7 +239,7 @@ extension ProjectWindowController {
             let b = NSButton(title: text, target: self, action: action)
             b.bezelStyle = .rounded
             b.controlSize = .small
-            b.font = .systemFont(ofSize: 11)
+            b.font = UI.Font.ui(11)
             return b
         }
         let spacer = NSView()

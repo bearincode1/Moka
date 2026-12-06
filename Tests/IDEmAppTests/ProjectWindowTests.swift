@@ -132,4 +132,16 @@ final class ProjectWindowTests: XCTestCase {
         controller.applyIslands()
         XCTAssertEqual(review.cornerRadius, radius)
     }
+
+    /// Roast extras are built-in only and need islands (pure decision, no settings or registry involved).
+    func testRoastGating() {
+        var on = ThemeStyle(); on.islands = true
+        var off = ThemeStyle(); off.islands = false
+        XCTAssertNotNil(ProjectWindowController.roastForWindow(theme: BuiltInThemes.darkRoast, style: on))
+        XCTAssertNotNil(ProjectWindowController.roastForWindow(theme: BuiltInThemes.lightRoast, style: on))
+        XCTAssertNil(ProjectWindowController.roastForWindow(theme: BuiltInThemes.darkRoast, style: off))
+        let user = Theme(id: BuiltInThemes.darkRoastID, name: "Mine", isDark: true, style: on)
+        XCTAssertNil(user.source)
+        XCTAssertNil(ProjectWindowController.roastForWindow(theme: user, style: on))
+    }
 }

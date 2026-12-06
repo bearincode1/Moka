@@ -8,18 +8,62 @@ public enum UI {
     /// Type scale: caption 11 / body 12 / base 13 / title 15.
     public enum Font {
         public static let caption: CGFloat = 11, body: CGFloat = 12, base: CGFloat = 13, title: CGFloat = 15
-        public static func caption(_ w: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: caption, weight: w) }
-        public static func body(_ w: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: body, weight: w) }
-        public static func base(_ w: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: base, weight: w) }
-        public static func title(_ w: NSFont.Weight = .semibold) -> NSFont { .systemFont(ofSize: title, weight: w) }
-        public static func mono(_ size: CGFloat = body, _ w: NSFont.Weight = .regular) -> NSFont { .monospacedSystemFont(ofSize: size, weight: w) }
+        public static func caption(_ w: NSFont.Weight = .regular) -> NSFont { make(family: UITokens.current.uiFamily, size: caption, weight: w) }
+        public static func body(_ w: NSFont.Weight = .regular) -> NSFont { make(family: UITokens.current.uiFamily, size: body, weight: w) }
+        public static func base(_ w: NSFont.Weight = .regular) -> NSFont { make(family: UITokens.current.uiFamily, size: base, weight: w) }
+        public static func title(_ w: NSFont.Weight = .semibold) -> NSFont { make(family: UITokens.current.uiFamily, size: title, weight: w) }
+        public static func mono(_ size: CGFloat = body, _ w: NSFont.Weight = .regular) -> NSFont {
+            make(family: UITokens.current.monoFamily, size: size, weight: w, monospacedFallback: true)
+        }
+        /// Interface font at any size: the theme's UI family, else the system font.
+        public static func ui(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
+            make(family: UITokens.current.uiFamily, size: size, weight: weight)
+        }
+        /// Monospaced chrome font (hashes, paths, counts) at any size; never the code editor's font.
+        public static func monoUI(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
+            make(family: UITokens.current.monoFamily, size: size, weight: weight, monospacedFallback: true)
+        }
+        /// Heading font: the theme's heading family at regular weight, else system semibold.
+        public static func heading(_ size: CGFloat = 18) -> NSFont {
+            headingFont(family: UITokens.current.headingFamily, size: size)
+        }
+
+        static func headingFont(family: String?, size: CGFloat) -> NSFont {
+            guard let family else { return .systemFont(ofSize: size, weight: .semibold) }
+            let font = make(family: family, size: size, weight: .regular)
+            return family == "Fraunces" && font.familyName == family ? soft(font) : font
+        }
+
+        /// Fraunces' SOFT axis ('SOFT') at 100: the rounded, "wonky-soft" cut the Roast headings use.
+        private static func soft(_ font: NSFont) -> NSFont {
+            let tag = 0x534F4654   // 'SOFT'
+            let descriptor = font.fontDescriptor.addingAttributes([
+                NSFontDescriptor.AttributeName(kCTFontVariationAttribute as String): [tag: 100],
+            ])
+            return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
+        }
+
+        /// A font of `family` at `size` and `weight`; the system font (monospaced when asked) when the family is nil,
+        /// not installed, or resolves to a different family.
+        static func make(family: String?, size: CGFloat, weight: NSFont.Weight, monospacedFallback: Bool = false) -> NSFont {
+            let fallback: NSFont = monospacedFallback ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
+            guard let family else { return fallback }
+            let descriptor = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight]])
+            guard let font = NSFont(descriptor: descriptor, size: size), font.familyName == family else { return fallback }
+            return font
+        }
     }
     /// Spacing scale 4 / 8 / 12 / 16 / 24.
     public enum Space { public static let xs: CGFloat = 4, s: CGFloat = 8, m: CGFloat = 12, l: CGFloat = 16, xl: CGFloat = 24 }
     /// Control heights: 24 small (toolbars, strips), 28 regular (dialogs, inputs); rows are 24, section headers 32.
     public enum Control { public static let small: CGFloat = 24, regular: CGFloat = 28, row: CGFloat = 24, header: CGFloat = 32 }
-    /// Corner radii: 4 small (rows, pills), 6 medium (buttons, inputs), 10 large (cards, composer).
-    public enum Radius { public static let small: CGFloat = 4, medium: CGFloat = 6, large: CGFloat = 10 }
+    /// Corner radii from the active theme: 4 small (rows, pills), 6 medium (buttons, inputs), 10 large (cards, composer);
+    /// the Roast themes use 6 / 10 / 16.
+    public enum Radius {
+        public static var small: CGFloat { UITokens.current.radiusSmall }
+        public static var medium: CGFloat { UITokens.current.radiusMedium }
+        public static var large: CGFloat { UITokens.current.radiusLarge }
+    }
     /// SF Symbol point sizes: 14 in toolbars/rows, 16 in headers and empty states.
     public enum Icon { public static let small: CGFloat = 14, regular: CGFloat = 16 }
 
@@ -52,29 +96,98 @@ public struct ChromeTheme {
     public let text: NSColor
     public let secondaryText: NSColor
 
+    // Stripe text colours, surface colours and the optional enamel set. Missing keys fall back (see `init`).
+    public let meadow: NSColor, marigold: NSColor, tangerine: NSColor, poppy: NSColor, plum: NSColor, lagoon: NSColor
+    public let rim: NSColor          // 1px hairline on islands
+    public let fill: NSColor         // faint filled-control background
+    /// Tertiary text, quieter than `secondaryText`. Allowed only for non-essential decoration (times, counts, hints a
+    /// reader can miss). Over the sidebar's raw backdrop it measures about 3:1, so essential text (titles, labels,
+    /// statuses, section headings) must use `text` or `secondaryText`.
+    public let mutedText: NSColor
+    /// Background of the agent composer. Roast themes set it; every other theme falls back to `editor`.
+    public let composer: NSColor
+    private let enamels: [Stripe: NSColor]?
+
+    /// The six accent stripes of the Roast palette.
+    public enum Stripe: String, CaseIterable { case meadow, marigold, tangerine, poppy, plum, lagoon }
+
+    /// Enamel (solid fill) colour of a stripe: the dedicated value on Roast themes, the stripe's text colour otherwise.
+    public func enamel(_ stripe: Stripe) -> NSColor {
+        if let e = enamels?[stripe] { return e }
+        switch stripe {
+        case .meadow: return meadow
+        case .marigold: return marigold
+        case .tangerine: return tangerine
+        case .poppy: return poppy
+        case .plum: return plum
+        case .lagoon: return lagoon
+        }
+    }
+
+    /// Enamel values (dark, light) of the built-in Roast themes.
+    private static let roastEnamels: [Stripe: (dark: UInt32, light: UInt32)] = [
+        .meadow: (0x7FAF6A, 0x6A9E55), .marigold: (0xD9AE55, 0xD0A043), .tangerine: (0xD9874E, 0xCF7A40),
+        .poppy: (0xC9675E, 0xBE5A51), .plum: (0xA774A0, 0x96638F), .lagoon: (0x5E98C2, 0x4F89B4)]
+
+    /// Optional stripe/surface parameters default to nil and then fall back: meadow/marigold/poppy/lagoon take the
+    /// static status colours (not the dynamic `UI.Status` ones, which resolve through the registry), plum the accent,
+    /// tangerine is warning blended 40% toward danger, rim the border, fill the hover colour, mutedText the secondary
+    /// text blended 25% toward the panel.
     init(isDark: Bool, panel: NSColor, editor: NSColor, border: NSColor, hover: NSColor, selected: NSColor,
-         treeSelection: NSColor, accent: NSColor, text: NSColor, secondaryText: NSColor) {
+         treeSelection: NSColor, accent: NSColor, text: NSColor, secondaryText: NSColor,
+         meadow: NSColor? = nil, marigold: NSColor? = nil, tangerine: NSColor? = nil, poppy: NSColor? = nil,
+         plum: NSColor? = nil, lagoon: NSColor? = nil, rim: NSColor? = nil, fill: NSColor? = nil,
+         mutedText: NSColor? = nil, composer: NSColor? = nil, enamels: [Stripe: NSColor]? = nil) {
         self.isDark = isDark; self.panel = panel; self.editor = editor; self.border = border; self.hover = hover
         self.selected = selected; self.treeSelection = treeSelection; self.accent = accent; self.text = text
         self.secondaryText = secondaryText
+        let success = ChromeTheme.hex(isDark ? 0x5FB865 : 0x067D17), danger = ChromeTheme.hex(isDark ? 0xF75464 : 0xC7222D)
+        let warning = ChromeTheme.hex(isDark ? 0xE5A04C : 0xB5651D), info = ChromeTheme.hex(isDark ? 0x548AF7 : 0x2B5FD9)
+        self.meadow = meadow ?? success
+        self.marigold = marigold ?? warning
+        self.tangerine = tangerine ?? (warning.blended(withFraction: 0.4, of: danger) ?? warning)
+        self.poppy = poppy ?? danger
+        self.plum = plum ?? accent
+        self.lagoon = lagoon ?? info
+        self.rim = rim ?? border
+        self.fill = fill ?? hover
+        self.mutedText = mutedText ?? (secondaryText.blended(withFraction: 0.25, of: panel) ?? secondaryText)
+        self.composer = composer ?? editor
+        self.enamels = enamels
     }
 
     /// Builds the chrome colours from a theme; missing or unparsable keys fall back to the matching built-in values.
     init(theme: Theme) {
         let fallback = theme.isDark ? ChromeTheme.dark : ChromeTheme.light
         func c(_ key: String, _ fb: NSColor) -> NSColor { theme.chrome[key].flatMap(ThemeColor.parse) ?? fb }
-        self.init(isDark: theme.isDark, panel: c("panel", fallback.panel), editor: c("editor", fallback.editor),
-                  border: c("border", fallback.border), hover: c("hover", fallback.hover),
+        func o(_ key: String) -> NSColor? { theme.chrome[key].flatMap(ThemeColor.parse) }
+        var enamels: [Stripe: NSColor]?
+        if RoastStyle.for(theme) != nil {
+            enamels = Dictionary(uniqueKeysWithValues: Stripe.allCases.compactMap { s in
+                ChromeTheme.roastEnamels[s].map { (s, ChromeTheme.hex(theme.isDark ? $0.dark : $0.light)) }
+            })
+        }
+        // Surfaces the optional keys may be derived from must use the resolved values, so build the required ones first.
+        let panel = c("panel", fallback.panel), border = c("border", fallback.border), hover = c("hover", fallback.hover)
+        let accent = c("accent", fallback.accent), secondary = c("secondaryText", fallback.secondaryText)
+        self.init(isDark: theme.isDark, panel: panel, editor: c("editor", fallback.editor),
+                  border: border, hover: hover,
                   selected: c("selected", fallback.selected), treeSelection: c("treeSelection", fallback.treeSelection),
-                  accent: c("accent", fallback.accent), text: c("text", fallback.text),
-                  secondaryText: c("secondaryText", fallback.secondaryText))
+                  accent: accent, text: c("text", fallback.text), secondaryText: secondary,
+                  meadow: o("meadow"), marigold: o("marigold"), tangerine: o("tangerine"), poppy: o("poppy"),
+                  plum: o("plum"), lagoon: o("lagoon"), rim: o("rim"), fill: o("fill"), mutedText: o("mutedText"), composer: o("composer"),
+                  enamels: enamels)
     }
 
     /// Property name → hex, the form stored in a `Theme`.
     var dictionary: [String: String] {
         ["panel": ThemeColor.hex(panel), "editor": ThemeColor.hex(editor), "border": ThemeColor.hex(border),
          "hover": ThemeColor.hex(hover), "selected": ThemeColor.hex(selected), "treeSelection": ThemeColor.hex(treeSelection),
-         "accent": ThemeColor.hex(accent), "text": ThemeColor.hex(text), "secondaryText": ThemeColor.hex(secondaryText)]
+         "accent": ThemeColor.hex(accent), "text": ThemeColor.hex(text), "secondaryText": ThemeColor.hex(secondaryText),
+         "meadow": ThemeColor.hex(meadow), "marigold": ThemeColor.hex(marigold), "tangerine": ThemeColor.hex(tangerine),
+         "poppy": ThemeColor.hex(poppy), "plum": ThemeColor.hex(plum), "lagoon": ThemeColor.hex(lagoon),
+         "rim": ThemeColor.hex(rim), "fill": ThemeColor.hex(fill), "mutedText": ThemeColor.hex(mutedText),
+         "composer": ThemeColor.hex(composer)]
     }
 
     /// WCAG relative luminance of a colour.
@@ -97,7 +210,9 @@ public struct ChromeTheme {
         }
         if n == 0 { return self }
         return ChromeTheme(isDark: isDark, panel: panel, editor: editor, border: border, hover: hover, selected: selected,
-                           treeSelection: treeSelection, accent: accent, text: text, secondaryText: c)
+                           treeSelection: treeSelection, accent: accent, text: text, secondaryText: c,
+                           meadow: meadow, marigold: marigold, tangerine: tangerine, poppy: poppy, plum: plum,
+                           lagoon: lagoon, rim: rim, fill: fill, mutedText: mutedText, composer: composer, enamels: enamels)
     }
 
     public static func hex(_ v: UInt32) -> NSColor {
@@ -510,18 +625,29 @@ open class FlatToggleButton: NSButton {
     }
     open override func mouseEntered(with event: NSEvent) { hovering = true }
     open override func mouseExited(with event: NSEvent) { hovering = false }
+    /// The three points of the tick: left arm, the low corner, the high end. Buttons are flipped (y grows downwards), so
+    /// "low" is a larger y there; drawing it with unflipped maths turned the tick upside down.
+    /// A checkbox stays a rounded square: a theme's larger small radius would round it into a circle (a radio's shape).
+    static var checkboxRadius: CGFloat { min(UI.Radius.small, 4) }
+    static func tickPoints(in box: NSRect, flipped: Bool) -> [NSPoint] {
+        let down: CGFloat = flipped ? 1 : -1
+        return [NSPoint(x: box.minX + 3.5, y: box.midY),
+                NSPoint(x: box.minX + 6, y: box.midY + 2.5 * down),
+                NSPoint(x: box.maxX - 3.5, y: box.midY - 3 * down)]
+    }
     open override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         let on = state == .on
         let box = NSRect(x: UI.Space.xs, y: (bounds.height - UI.Icon.small) / 2, width: UI.Icon.small, height: UI.Icon.small)
-        let path = isRadio ? NSBezierPath(ovalIn: box.insetBy(dx: 0.5, dy: 0.5)) : NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.small, yRadius: UI.Radius.small)
+        let path = isRadio ? NSBezierPath(ovalIn: box.insetBy(dx: 0.5, dy: 0.5)) : NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: Self.checkboxRadius, yRadius: Self.checkboxRadius)
         if on && isRadio {
             t.accent.setFill(); path.fill()
             NSColor.white.setFill(); NSBezierPath(ovalIn: box.insetBy(dx: 4.5, dy: 4.5)).fill()
         } else if on { t.accent.setFill(); path.fill() } else { (hovering ? t.hover : NSColor.clear).setFill(); path.fill(); t.secondaryText.setStroke(); path.lineWidth = 1; path.stroke() }
         if on && !isRadio {
             let c = NSBezierPath()
-            c.move(to: NSPoint(x: box.minX + 3.5, y: box.midY)); c.line(to: NSPoint(x: box.minX + 6, y: box.midY - 2.5)); c.line(to: NSPoint(x: box.maxX - 3.5, y: box.midY + 3))
+            let p = Self.tickPoints(in: box, flipped: isFlipped)
+            c.move(to: p[0]); c.line(to: p[1]); c.line(to: p[2])
             NSColor.white.setStroke(); c.lineWidth = 1.6; c.lineCapStyle = .round; c.lineJoinStyle = .round; c.stroke()
         }
         let h = (font ?? UI.Font.body()).boundingRectForFont.height

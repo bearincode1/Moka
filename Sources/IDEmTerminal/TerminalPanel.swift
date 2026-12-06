@@ -90,6 +90,10 @@ public final class TerminalPanel: NSView {
     private let tabBar = NSStackView()
     private let container = NSView()
     private let header = NSView()
+    private let addButton = NSButton()
+    private let roastAddButton = RoastButton(kind: .icon(.terminal, fallbackSymbol: "plus"), title: "", target: nil, action: nil)
+    private var headerHeight: NSLayoutConstraint!
+    private var roastObserver: RoastAppearanceObserver?
 
     public init(shell: String, font: NSFont) {
         self.shell = shell
@@ -110,16 +114,23 @@ public final class TerminalPanel: NSView {
         header.addSubview(tabBar)
 
         let title = NSTextField(labelWithString: "Terminal")
-        title.font = .systemFont(ofSize: 11, weight: .semibold)
+        title.font = UI.Font.ui(11, .semibold)
         title.textColor = .secondaryLabelColor
         title.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(title)
 
-        let add = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "New terminal")!, target: self, action: #selector(addTapped))
+        let add = addButton
+        add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New terminal")!
+        add.target = self; add.action = #selector(addTapped)
         add.isBordered = false
         add.toolTip = "New terminal tab"
         add.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(add)
+        roastAddButton.target = self; roastAddButton.action = #selector(addTapped)
+        roastAddButton.toolTip = "New terminal tab"
+        roastAddButton.translatesAutoresizingMaskIntoConstraints = false
+        roastAddButton.isHidden = true
+        header.addSubview(roastAddButton)
         let hide = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Hide")!, target: self, action: #selector(hideTapped))
         hide.isBordered = false
         hide.toolTip = "Hide terminal (⌥F12)"
@@ -133,14 +144,17 @@ public final class TerminalPanel: NSView {
         sep.isHidden = true
         addSubview(sep)
 
+        headerHeight = header.heightAnchor.constraint(equalToConstant: 26)
         NSLayoutConstraint.activate([
+            headerHeight,
+            roastAddButton.leadingAnchor.constraint(equalTo: tabBar.trailingAnchor, constant: 6),
+            roastAddButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             sep.topAnchor.constraint(equalTo: topAnchor),
             sep.leadingAnchor.constraint(equalTo: leadingAnchor),
             sep.trailingAnchor.constraint(equalTo: trailingAnchor),
             header.topAnchor.constraint(equalTo: sep.bottomAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: 26),
             title.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
             title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             tabBar.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
@@ -154,7 +168,25 @@ public final class TerminalPanel: NSView {
             container.trailingAnchor.constraint(equalTo: trailingAnchor),
             container.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.applyRoastHeader() }
     }
+
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
+
+    /// Swaps the header between today's flat text tabs and the Roast look (quiet / plain RoastButtons, enamel add button,
+    /// a taller header). Only the header is rebuilt: the terminal grid keeps its view and focus.
+    func applyRoastHeader() {
+        let isRoast = IconCatalog.isRoast(for: self)
+        addButton.isHidden = isRoast
+        roastAddButton.isHidden = !isRoast
+        headerHeight.constant = isRoast ? 40 : 26
+        tabBar.spacing = isRoast ? 4 : 14
+        rebuildTabs()
+    }
+
+    var tabButtonsForTesting: [NSButton] { tabBar.arrangedSubviews.compactMap { $0 as? NSButton } }
+    var visibleAddButtonForTesting: NSButton { roastAddButton.isHidden ? addButton : roastAddButton }
+    var headerHeightForTesting: CGFloat { headerHeight.constant }
 
     @objc private func addTapped() { newSession() }
     @objc private func hideTapped() { onRequestHide?() }
@@ -260,35 +292,10 @@ public final class TerminalPanel: NSView {
     }
 
     private func refresh() {
-        tabBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
         container.subviews.forEach { $0.removeFromSuperview() }
+        rebuildTabs()
         guard let path = currentPath, let list = groups[path] else { return }
         let active = min(activeIndex[path] ?? 0, max(0, list.count - 1))
-        for (i, s) in list.enumerated() {
-            let b = NSButton(title: s.title + (s.isRunning ? "" : " (exited)"), target: self, action: #selector(tabTapped(_:)))
-            b.tag = i
-            // New UI flat tabs: text only, active one bold with an accent underline.
-            b.isBordered = false
-            let theme = ChromeTheme.current(for: self)
-            b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: i == active ? .semibold : .regular),
-                .foregroundColor: i == active ? theme.text : theme.secondaryText])
-            if i == active {
-                let line = NSView()
-                line.wantsLayer = true
-                line.layer?.backgroundColor = theme.accent.cgColor
-                line.translatesAutoresizingMaskIntoConstraints = false
-                b.addSubview(line)
-                NSLayoutConstraint.activate([line.leadingAnchor.constraint(equalTo: b.leadingAnchor), line.trailingAnchor.constraint(equalTo: b.trailingAnchor),
-                                             line.bottomAnchor.constraint(equalTo: b.bottomAnchor, constant: 5), line.heightAnchor.constraint(equalToConstant: 2)])
-            }
-            let menu = NSMenu()
-            let close = NSMenuItem(title: "Close Tab", action: #selector(closeTab(_:)), keyEquivalent: "")
-            close.tag = i; close.target = self
-            menu.addItem(close)
-            b.menu = menu
-            tabBar.addArrangedSubview(b)
-        }
         if !list.isEmpty {
             let v = list[active].view
             container.addSubview(v)
@@ -299,6 +306,53 @@ public final class TerminalPanel: NSView {
                 v.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             ])
         }
+    }
+
+    /// Rebuilds only the tab buttons (the terminal grid is left alone).
+    private func rebuildTabs() {
+        tabBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard let path = currentPath, let list = groups[path] else { return }
+        let active = min(activeIndex[path] ?? 0, max(0, list.count - 1))
+        let isRoast = IconCatalog.isRoast(for: self)
+        for (i, s) in list.enumerated() {
+            let label = s.title + (s.isRunning ? "" : " (exited)")
+            if isRoast {
+                let rb = RoastButton(kind: .text(quiet: i == active), title: label, target: self, action: #selector(tabTapped(_:)))
+                rb.tag = i
+                rb.translatesAutoresizingMaskIntoConstraints = false
+                rb.heightAnchor.constraint(equalToConstant: 30).isActive = true
+                rb.menu = tabMenu(i)
+                tabBar.addArrangedSubview(rb)
+                continue
+            }
+            let b = NSButton(title: label, target: self, action: #selector(tabTapped(_:)))
+            b.tag = i
+            // New UI flat tabs: text only, active one bold with an accent underline.
+            b.isBordered = false
+            let theme = ChromeTheme.current(for: self)
+            b.attributedTitle = NSAttributedString(string: b.title, attributes: [
+                .font: UI.Font.ui(12, i == active ? .semibold : .regular),
+                .foregroundColor: i == active ? theme.text : theme.secondaryText])
+            if i == active {
+                let line = NSView()
+                line.wantsLayer = true
+                line.layer?.backgroundColor = theme.accent.cgColor
+                line.translatesAutoresizingMaskIntoConstraints = false
+                b.addSubview(line)
+                NSLayoutConstraint.activate([line.leadingAnchor.constraint(equalTo: b.leadingAnchor), line.trailingAnchor.constraint(equalTo: b.trailingAnchor),
+                                             line.bottomAnchor.constraint(equalTo: b.bottomAnchor, constant: 5), line.heightAnchor.constraint(equalToConstant: 2)])
+            }
+            b.menu = tabMenu(i)
+            tabBar.addArrangedSubview(b)
+        }
+    }
+
+    private func tabMenu(_ i: Int) -> NSMenu {
+        let menu = NSMenu()
+        let close = NSMenuItem(title: "Close Tab", action: #selector(closeTab(_:)), keyEquivalent: "")
+        close.tag = i; close.target = self
+        menu.addItem(close)
+        return menu
     }
 
     /// A shell can change its OSC title while the user is typing. Update the tab button in place so
@@ -313,8 +367,9 @@ public final class TerminalPanel: NSView {
             let session = list[i]
             let title = session.title + (session.isRunning ? "" : " (exited)")
             button.title = title
+            if button is RoastButton { continue }   // a RoastButton draws its own title
             button.attributedTitle = NSAttributedString(string: title, attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: i == active ? .semibold : .regular),
+                .font: UI.Font.ui(12, i == active ? .semibold : .regular),
                 .foregroundColor: i == active ? theme.text : theme.secondaryText,
             ])
         }

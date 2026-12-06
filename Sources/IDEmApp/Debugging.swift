@@ -107,19 +107,13 @@ extension ProjectWindowController {
     }
 
     func editPathMappings() {
-        let a = NSAlert()
-        a.messageText = "Path Mappings (server → local)"
-        a.informativeText = "One per line: /var/www/html => \(project.rootPath)\nNeeded when PHP runs in Docker or a VM. Detected automatically from docker-compose volumes."
-        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 120))
-        tv.font = .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)
-        tv.string = pathMappings.map { "\($0.serverPath) => \($0.localPath)" }.joined(separator: "\n")
-        let scroll = NSScrollView(frame: tv.frame)
-        scroll.documentView = tv
-        scroll.hasVerticalScroller = true
-        a.accessoryView = scroll
-        a.addButton(withTitle: "Save"); a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let mappings = tv.string.split(separator: "\n").compactMap { line -> PathMapping? in
+        let form = FormPanel(title: "Path Mappings (server → local)",
+                             message: "One per line: /var/www/html => \(project.rootPath)\nNeeded when PHP runs in Docker or a VM. Detected automatically from docker-compose volumes.",
+                             fields: [.longText(initial: pathMappings.map { "\($0.serverPath) => \($0.localPath)" }.joined(separator: "\n"),
+                                                mono: true, height: 140)],
+                             confirm: "Save", width: 580)
+        guard let r = form.runModal() else { return }
+        let mappings = r[0].split(separator: "\n").compactMap { line -> PathMapping? in
             let parts = line.components(separatedBy: "=>").map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
             return PathMapping(serverPath: parts[0], localPath: (parts[1] as NSString).expandingTildeInPath)

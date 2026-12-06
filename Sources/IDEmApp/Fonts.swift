@@ -2,7 +2,7 @@ import AppKit
 import IDEmCore
 import CoreText
 
-/// Registers the bundled JetBrains Mono (OFL) so the editor looks like PhpStorm out of the box.
+/// Registers every bundled .ttf in Resources/Fonts (all SIL OFL): JetBrains Mono for the editor, plus the Roast themes' Fraunces (headings), Instrument Sans (UI) and IBM Plex Mono (code).
 enum BundledFonts {
     static func register() {
         var dirs: [URL] = []

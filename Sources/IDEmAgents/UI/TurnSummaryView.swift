@@ -29,7 +29,8 @@ struct TurnFile: Equatable {
 @MainActor final class TurnSummaryView: CardView {
     static let collapsedCount = 4
     private let title = NSTextField(labelWithString: "")
-    private let allChanges = FlatButton(title: "All Changes", style: .secondary, target: nil, action: nil)
+    private let allChanges: NSButton
+    private let roast: Bool
     private let list = NSStackView()
     private let more = NSButton(title: "", target: nil, action: nil)
     private var expanded = false
@@ -38,14 +39,19 @@ struct TurnFile: Equatable {
     private var moreHidden: NSLayoutConstraint!
     private var moreShown: [NSLayoutConstraint] = []
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        fillColor = { $0.editor }
-        layer?.cornerRadius = UI.Radius.large
+    /// `roast`: the card sits on `fill` with a hairline rim and a text button (radius 16), under a Roast theme.
+    init(roast: Bool = false) {
+        self.roast = roast
+        allChanges = roast ? RoastButton(kind: .text(quiet: true), title: "All Changes", target: nil, action: nil)
+                           : FlatButton(title: "All Changes", style: .secondary, target: nil, action: nil)
+        super.init(frame: .zero)
+        fillColor = roast ? { $0.fill } : { $0.editor }
+        layer?.cornerRadius = roast ? 16 : UI.Radius.large
+        if roast { layer?.cornerCurve = .continuous }
         title.translatesAutoresizingMaskIntoConstraints = false
         allChanges.target = self; allChanges.action = #selector(openReview)
         allChanges.translatesAutoresizingMaskIntoConstraints = false
-        allChanges.heightAnchor.constraint(equalToConstant: UI.Control.small).isActive = true
+        if !roast { allChanges.heightAnchor.constraint(equalToConstant: UI.Control.small).isActive = true }
         list.orientation = .vertical; list.alignment = .leading; list.spacing = 5
         list.translatesAutoresizingMaskIntoConstraints = false
         more.isBordered = false
@@ -67,7 +73,8 @@ struct TurnFile: Equatable {
 
     override func refresh() {
         super.refresh()
-        layer?.borderColor = ChromeTheme.current(for: self).border.cgColor
+        let t = ChromeTheme.current(for: self)
+        layer?.borderColor = (roast ? t.rim : t.border).cgColor
     }
 
     var rowCount: Int { list.arrangedSubviews.count }
@@ -83,8 +90,8 @@ struct TurnFile: Equatable {
     private func render() {
         guard let context = ctx else { return }
         let n = files.count
-        let t = NSMutableAttributedString(string: "\(n) file\(n == 1 ? "" : "s") changed", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: .medium), .foregroundColor: TX.text])
-        t.append(NSAttributedString(string: "  ·  Since last turn", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary]))
+        let t = NSMutableAttributedString(string: "\(n) file\(n == 1 ? "" : "s") changed", attributes: [.font: roast ? UI.Font.ui(13, .medium) : UI.Font.ui(UI.Font.base, .medium), .foregroundColor: TX.text])
+        t.append(NSAttributedString(string: "  ·  Since last turn", attributes: [.font: roast ? UI.Font.ui(12) : UI.Font.ui(UI.Font.body), .foregroundColor: TX.secondary]))
         title.attributedStringValue = t
         list.arrangedSubviews.forEach { list.removeArrangedSubview($0); $0.removeFromSuperview() }
         let shown = expanded ? files : Array(files.prefix(Self.collapsedCount))
@@ -99,6 +106,10 @@ struct TurnFile: Equatable {
             let name = oneLineLabel(size: 13, color: TX.secondary)
             name.stringValue = (f.path as NSString).lastPathComponent
             let count = oneLineLabel(size: 12, color: TX.added)
+            if roast {
+                name.font = UI.Font.monoUI(12); count.font = UI.Font.monoUI(11.5)
+                count.textColor = ChromeTheme.current(for: self).enamel(.meadow)
+            }
             count.stringValue = f.added > 0 ? "+\(f.added)" : "edited"
             if f.added == 0 { count.textColor = TX.dim }
             count.setContentHuggingPriority(.required, for: .horizontal)
@@ -118,7 +129,7 @@ struct TurnFile: Equatable {
         more.isHidden = !needsMore
         moreHidden.isActive = !needsMore
         for c in moreShown { c.isActive = needsMore }
-        more.attributedTitle = NSAttributedString(string: expanded ? "Show less ⌃" : "Show more ⌄", attributes: [.font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: TX.secondary])
+        more.attributedTitle = NSAttributedString(string: expanded ? "Show less ⌃" : "Show more ⌄", attributes: [.font: UI.Font.ui(UI.Font.body), .foregroundColor: TX.secondary])
         refresh()
     }
 
