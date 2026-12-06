@@ -702,7 +702,7 @@ extension ProjectWindowController {
     private func addAgentContext(_ items: [Attachment]) {
         guard !items.isEmpty else { return }
         if rightTool != .agents { showTool(.agents) }
-        agentsPanel?.addContext(items, to: agentsPanel?.selectedSessionID)
+        agentsPanel?.addContext(items, to: agentsPanel?.contextSessionID)
     }
 
     /// What Ask Agent and Add to Agent Context pass: the selection, or the whole file when nothing is selected.
@@ -721,7 +721,7 @@ extension ProjectWindowController {
         guard agentsEnabled, let doc = current?.activeDocument, let attachment = askAttachment(),
               let panel = makeAgentsPanel() else { return }
         let tabs = panel.tabSessions
-        let t = AskAgentPopover.targets(tabs: tabs, selected: panel.selectedSessionID)
+        let t = AskAgentPopover.targets(tabs: tabs, selected: panel.contextSessionID)
         let vc = AskAgentPopover(attachment: attachment, targets: t.options, default: t.default,
                                  titles: Dictionary(tabs.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a }), prefill: prefill)
         let popover = NSPopover()

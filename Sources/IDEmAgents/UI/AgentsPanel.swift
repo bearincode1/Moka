@@ -188,6 +188,8 @@ import IDEmGit
 
     /// The session whose detail is shown, if any.
     public var selectedSessionID: UUID? { selectedID }
+    /// The session on screen for passing code to: none while the draft shows (context then joins the draft).
+    public var contextSessionID: UUID? { draftActive ? nil : selectedID }
     public var listPane: NSView { leftPane }
     public var detailPane: NSView { rightPane }
     var isSideBySide: Bool { split.isVertical }

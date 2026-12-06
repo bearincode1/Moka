@@ -193,6 +193,19 @@ final class AgentsRightDockTests: XCTestCase {
             .first { $0.action == #selector(ProjectActions.addToAgentContext(_:)) && $0.title == "Add to Agent Context" })
     }
 
+    /// A draft on screen is where context goes, not the session selected behind it.
+    func testAddContextWhileADraftShowsGoesToTheDraft() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.focusAgentSession(s.id)
+        let draft = try XCTUnwrap(c.makeNewSessionDraft(DraftPrefill(), root: root))
+        c.agentsPanel?.showDraft(draft)
+        c.addFilesToAgentContext([root + "/wt/Cart.php"])
+        XCTAssertEqual(draft.chipsForTesting.chipTitles, ["Cart.php"], "into the draft on screen")
+        XCTAssertEqual(c.agentsPanel?.detailView.pendingAttachmentNames, [], "not the hidden session's composer")
+        XCTAssertTrue(c.agentsPanel?.detailView.isHidden ?? false, "the draft stays on screen")
+    }
+
     func testProjectTreeDragsFilesAsURLs() throws {
         let c = try controller()
         let node = FileNode(path: root + "/wt/Cart.php", isDirectory: false, parent: nil)
