@@ -19,7 +19,7 @@ public final class FinishSessionSheet: NSObject {
     private let defaultAction: String
     private var userChose = false
     private var removeTouched = false
-    private let panel: NSPanel
+    let panel: NSPanel
     private let requestRadio = FlatToggleButton(title: "Push & open pull/merge request", radio: true, target: nil, action: nil)
     private let mergeRadio = FlatToggleButton(title: "Merge locally", radio: true, target: nil, action: nil)
     private let discardRadio = FlatToggleButton(title: "Discard (delete worktree and branch)", radio: true, target: nil, action: nil)
@@ -36,6 +36,10 @@ public final class FinishSessionSheet: NSObject {
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private let finishButton: FlatButton
     private let cancelButton: FlatButton
+    var finishTwin: RoastButtonTwin!
+    var cancelTwin: RoastButtonTwin!
+    var headingLabel: NSTextField!
+    private var roastObserver: RoastAppearanceObserver?
     public private(set) var hasUncommitted = false
     /// Files Finish will commit (uncommitted changes minus the credential files IDEm copied in); shown before it acts.
     public private(set) var filesToCommit: [String] = []
@@ -75,8 +79,8 @@ public final class FinishSessionSheet: NSObject {
     var discardTitle: String { discardRadio.title }
     var selectedOption: Option? { discardRadio.state == .on ? .discard : (mergeRadio.state == .on ? .merge : (requestRadio.state == .on ? .request : nil)) }
     var requestOptionEnabled: Bool { requestRadio.isEnabled }
-    var finishEnabled: Bool { finishButton.isEnabled }
-    var finishKeyEquivalent: String { finishButton.keyEquivalent }
+    var finishEnabled: Bool { finishTwin.isEnabled }
+    var finishKeyEquivalent: String { finishTwin.visibleKeyEquivalent }
 
     // MARK: Pure helpers
 
@@ -116,9 +120,12 @@ public final class FinishSessionSheet: NSObject {
     // MARK: UI
 
     private func build() {
-        let root = ThemedView(); root.fill = { $0.panel }
+        let root = RoastSheetRoot(); root.fill = { $0.panel }
         panel.contentView = root
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
+        root.roastObserver = roastObserver
         let heading = label("Finish Session", size: 21, weight: .semibold)
+        headingLabel = heading
         sessionLabel.font = UI.Font.ui(UI.Font.body)
         sessionLabel.textColor = .secondaryLabelColor
         sessionLabel.lineBreakMode = .byTruncatingTail
@@ -143,12 +150,11 @@ public final class FinishSessionSheet: NSObject {
         errorLabel.font = UI.Font.ui(UI.Font.body); errorLabel.textColor = UI.Status.danger
         errorLabel.isSelectable = true
         removeCheck.target = self; removeCheck.action = #selector(removeToggled)
-        finishButton.target = self; finishButton.action = #selector(finishTapped)
-        cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
-        // No default button: Return in the title field must not push and open a pull request.
-        cancelButton.keyEquivalent = "\u{1b}"
+        // No default button: Return in the title field must not push and open a pull request. Neither look binds Return.
+        finishTwin = RoastButtonTwin(native: finishButton, kind: .primary(shortcut: nil), title: "Finish", target: self, action: #selector(finishTapped))
+        cancelTwin = RoastButtonTwin(native: cancelButton, kind: .text(quiet: false), title: "Cancel", key: "\u{1b}", target: self, action: #selector(cancelTapped))
 
-        let buttons = NSStackView(views: [NSView(), cancelButton, finishButton]); buttons.orientation = .horizontal; buttons.spacing = 8
+        let buttons = NSStackView(views: [NSView()] + cancelTwin.views + finishTwin.views); buttons.orientation = .horizontal; buttons.spacing = 8
         let titleLabel = label("Request title", size: UI.Font.body, weight: .semibold)
         let descriptionLabel = label("Request description", size: UI.Font.body, weight: .semibold)
         for view in [titleLabel, titleField, descriptionLabel, bodyScroll] as [NSView] {
@@ -223,6 +229,7 @@ public final class FinishSessionSheet: NSObject {
         for view in [actionBox, requestFields, commitField, filesLabel, note, errorLabel] {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
+        refreshRoast()
     }
 
     private func label(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSTextField {
@@ -298,8 +305,8 @@ public final class FinishSessionSheet: NSObject {
         else if resetRemove && !removeTouched { removeCheck.state = req ? .off : .on }
         removeCheck.isEnabled = discardRadio.state != .on && !inPlace
         if inPlace { removeCheck.state = .off }
-        finishButton.isEnabled = !(inPlace && discardRadio.state != .on)
-        finishButton.title = discardRadio.state == .on ? "Discard" : (req ? "Push & Open" : "Merge")
+        finishTwin.isEnabled = !(inPlace && discardRadio.state != .on)
+        finishTwin.title = discardRadio.state == .on ? "Discard" : (req ? "Push & Open" : "Merge")
     }
 
     // MARK: Actions
@@ -307,7 +314,7 @@ public final class FinishSessionSheet: NSObject {
     @objc private func cancelTapped() { close() }
 
     @objc private func finishTapped() {
-        guard finishButton.isEnabled, let action = selectedAction, let rec = record else { return }
+        guard finishTwin.isEnabled, let action = selectedAction, let rec = record else { return }
         errorLabel.stringValue = ""
         if case .discard = action {
             let a = NSAlert()
@@ -329,7 +336,7 @@ public final class FinishSessionSheet: NSObject {
         let remove = removeCheck.state == .on
         let commit = hasUncommitted && !commitField.isHidden
         let msg = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        finishButton.isEnabled = false; cancelButton.isEnabled = false
+        finishTwin.isEnabled = false; cancelTwin.isEnabled = false
         let id = sessionID
         let shown = filesToCommit
         Task {
@@ -348,7 +355,7 @@ public final class FinishSessionSheet: NSObject {
                 }
             } catch {
                 errorLabel.stringValue = error.localizedDescription
-                finishButton.isEnabled = true; cancelButton.isEnabled = true
+                finishTwin.isEnabled = true; cancelTwin.isEnabled = true
                 if let secret = error as? SecretValueError { confirmSecretOverride(secret, action) } else { confirmed = [] }
             }
         }
