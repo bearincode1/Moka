@@ -493,6 +493,8 @@ import IDEmGit
         view.workflowSessionOwned = workflowSessionOwned
         view.composerLock = composerLock
         view.onSend = onSendMessage
+        view.onRename = { [weak self] id in self?.rename(id) }
+        view.onDelete = { [weak self] id in self?.confirmDelete(id) }
     }
 
     /// Finish and Delete: not for the sessions a workflow's run owns, nor for those the host withholds.
@@ -895,8 +897,10 @@ import IDEmGit
     @objc private func menuDone(_ s: Any?) { if let i = id(s) { manager.markDone(i) } }
     @objc private func menuFinish(_ s: Any?) { if let r = rec(s), allowsFinishAndDelete(r) { onFinish?(r.id) } }
 
-    @objc private func menuRename(_ s: Any?) {
-        guard let r = rec(s) else { return }
+    @objc private func menuRename(_ s: Any?) { if let i = id(s) { rename(i) } }
+
+    func rename(_ id: UUID) {
+        guard let r = manager.sessions.first(where: { $0.id == id }) else { return }
         let form = FormPanel(title: "Rename session", fields: [.text("Name", initial: r.title)], confirm: "Rename")
         form.begin(for: window) { [weak self] result in
             if let result { self?.manager.rename(r.id, to: result[0]) }
@@ -909,8 +913,11 @@ import IDEmGit
             : "Its worktree and branch \(branch) will be removed, including uncommitted changes."
     }
 
-    @objc private func menuDelete(_ s: Any?) {
-        guard let r = rec(s), allowsFinishAndDelete(r) else { return }
+    @objc private func menuDelete(_ s: Any?) { if let i = id(s) { confirmDelete(i) } }
+
+    /// Asks, then deletes the session (and its worktree); refused for sessions a workflow's run owns.
+    func confirmDelete(_ id: UUID) {
+        guard let r = manager.sessions.first(where: { $0.id == id }), allowsFinishAndDelete(r) else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Delete session “\(r.title)”?"

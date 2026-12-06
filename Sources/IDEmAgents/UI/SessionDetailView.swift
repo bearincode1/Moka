@@ -131,10 +131,15 @@ import IDEmTasks
     let glow = ComposerGlowView()
     private let moreButton: ToolbarIconButton
     private let inspectorButton: ToolbarIconButton
-    /// Shows / hides the session details sidebar; nil (detached windows) hides the toggle.
-    public var onToggleInspector: (() -> Void)? { didSet { inspectorButton.isHidden = onToggleInspector == nil } }
-    /// Tints the toggle while the details sidebar is open.
-    public var inspectorShown = false { didSet { inspectorButton.contentTintColor = inspectorShown ? TX.accent : nil; inspectorButton.needsDisplay = true } }
+    /// The session's full details (status, agent, workspace, changes), shown in a popover from the header; nil (detached
+    /// windows) hides the button.
+    public var makeDetails: ((UUID) -> NSView?)? { didSet { inspectorButton.isHidden = makeDetails == nil || externalSession != nil } }
+    private var detailsPopover: NSPopover?
+    /// Opens a terminal in the session's worktree (the ⋯ menu); nil leaves the item out.
+    public var onOpenTerminal: ((UUID) -> Void)?
+    /// Rename / delete from the ⋯ menu (the panel owns the dialogs).
+    var onRename: ((UUID) -> Void)?
+    var onDelete: ((UUID) -> Void)?
     let reviewButton = FlatButton(title: "All Changes", style: .secondary, size: .small, target: nil, action: nil)
     let finishButton = FlatButton(title: "Finish…", style: .primary, size: .small, target: nil, action: nil)
     private let worktreeButton: ToolbarIconButton
@@ -173,7 +178,7 @@ import IDEmTasks
         stopButton = ToolbarIconButton(symbol: "stop.fill", tip: "Stop", target: nil, action: nil)
         windowButton = ToolbarIconButton(symbol: "macwindow.badge.plus", tip: "Open in Window", target: nil, action: nil)
         moreButton = ToolbarIconButton(symbol: "ellipsis", tip: "More", target: nil, action: nil)
-        inspectorButton = ToolbarIconButton(symbol: "sidebar.right", tip: "Show / Hide Session Details (⌥⌘I)", target: nil, action: nil)
+        inspectorButton = ToolbarIconButton(symbol: "info.circle", tip: "Session Details (⌥⌘I)", target: nil, action: nil)
         super.init(frame: .zero)
         build()
         roastObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
@@ -219,6 +224,7 @@ import IDEmTasks
             headerSpinner.widthAnchor.constraint(equalToConstant: 14), headerSpinner.heightAnchor.constraint(equalToConstant: 14),
         ])
         pillHeight = headerPill.heightAnchor.constraint(equalToConstant: 38); pillHeight.isActive = true
+        headerPill.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(headerClicked)))
         headerPill.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         let pillMin = headerPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 200)
         pillMin.priority = .init(800); pillMin.isActive = true
@@ -433,7 +439,7 @@ import IDEmTasks
             externalSession = nil
             resumeButton.isHidden = true; continueButton.isHidden = true
             for v in [reviewButton, finishButton, divider, moreButton] as [NSView] { v.isHidden = false }
-            inspectorButton.isHidden = onToggleInspector == nil
+            inspectorButton.isHidden = makeDetails == nil
         }
         let has = record != nil
         for v in [headerBox, content, composerBox] as [NSView] { v.isHidden = !has }
@@ -483,11 +489,9 @@ import IDEmTasks
         let task = rec.taskOrigin.map { " · \($0.source == .jira ? "Jira" : "Task") \($0.key)" } ?? ""
         roastBadgeSpec = (rec.profileID, rec.status, profile?.icon ?? "sparkles")
         applyRoast()
-        if isRoastLayout {
-            subtitleLabel.stringValue = "\(agent) · \(rec.branch) · \(SessionFormat.relative(rec.createdAt))\(task)"
-        } else {
-            subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status)) · \(rec.branch)\(task)"
-        }
+        let changed = manager.pendingFiles(rec.id).filter(\.isLastTurn).count
+        subtitleLabel.stringValue = Self.headerSubtitle(rec, agent: agent, inPlace: manager.isInPlace(rec), model: modelName(rec.id),
+                                                        cost: rec.costUSD, changedFiles: changed) + task
         headerBadge.profileID = rec.profileID; headerBadge.symbol = profile?.icon ?? "sparkles"; headerBadge.muted = rec.status == .done
         if rec.status == .working || rec.status == .starting { headerSpinner.startAnimation(nil) } else { headerSpinner.stopAnimation(nil) }
         headerPill.toolTip = "\(rec.title)\n\(rec.worktreePath)"
@@ -615,7 +619,42 @@ import IDEmTasks
     @objc private func openWorktree() { if let r = record { onOpenWorktree?(r.worktreePath) } }
     @objc private func stop() { if let id = sessionID { manager.stop(id) } }
     @objc private func openWindow() { if let id = sessionID { onOpenInWindow?(id) } }
-    @objc private func toggleInspector() { onToggleInspector?() }
+    @objc private func toggleInspector() { showDetails() }
+
+    /// "Claude · Opus · Current checkout · $0.42 · 3 files": agent, model, where it works (the branch for a worktree),
+    /// cost and files changed in the last turn; parts without a value are left out.
+    static func headerSubtitle(_ r: AgentSessionRecord, agent: String, inPlace: Bool, model: String?, cost: Double?,
+                               changedFiles: Int) -> String {
+        var parts = [agent]
+        if let model, !model.isEmpty { parts.append(model) }
+        parts.append(inPlace ? "Current checkout" : r.branch)
+        if let cost { parts.append(SessionFormat.cost(cost)) }
+        if changedFiles > 0 { parts.append("\(changedFiles) file\(changedFiles == 1 ? "" : "s")") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The model the agent reports as selected, by its display name.
+    private func modelName(_ id: UUID) -> String? {
+        guard let option = manager.configOptions(id).first(where: { $0.category.lowercased() == "model" }) else { return nil }
+        return option.options.first { $0.value == option.currentValue }?.name ?? option.currentValue
+    }
+
+    /// The session's details in a popover under the header (the host builds the view).
+    public func showDetails() {
+        guard let id = sessionID, let view = makeDetails?(id) else { return }
+        if let p = detailsPopover, p.isShown { p.performClose(nil); return }
+        let vc = NSViewController()
+        vc.view = view
+        let p = NSPopover()
+        p.behavior = .transient
+        p.contentViewController = vc
+        p.contentSize = NSSize(width: 320, height: 420)
+        detailsPopover = p
+        let anchor: NSView = inspectorButton.isHidden ? headerPill : inspectorButton
+        p.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    }
+
+    @objc private func headerClicked() { showDetails() }
     @objc private func showMoreMenu() {
         guard let rec = record else { return }
         let menu = NSMenu()
@@ -631,9 +670,30 @@ import IDEmTasks
         add("Open Worktree", "folder", #selector(openWorktree), enabled: !rec.worktreeRemoved && onOpenWorktree != nil)
         add("Reveal in Finder", "magnifyingglass", #selector(revealWorktree), enabled: !rec.worktreeRemoved)
         add("Copy Branch Name", "arrow.triangle.branch", #selector(copyBranch))
+        if onOpenTerminal != nil { add("Open Terminal", "apple.terminal", #selector(openTerminal), enabled: !rec.worktreeRemoved) }
+        menu.addItem(.separator())
+        if onRename != nil { add("Rename…", "pencil", #selector(renameTapped)) }
+        if onDelete != nil, Self.allowsFinishAndDelete(rec, canFinish, workflowSessionOwned) { add("Delete…", "trash", #selector(deleteTapped)) }
         if onOpenInWindow != nil { menu.addItem(.separator()); add("Open in New Window", "macwindow.badge.plus", #selector(openWindow)) }
+        lastMoreMenu = menu
+        guard !suppressMenuPopUp else { return }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 4), in: moreButton)
     }
+    @objc private func openTerminal() { if let id = sessionID { onOpenTerminal?(id) } }
+    @objc private func renameTapped() { if let id = sessionID { onRename?(id) } }
+    @objc private func deleteTapped() { if let id = sessionID { onDelete?(id) } }
+    private var lastMoreMenu: NSMenu?
+    private var suppressMenuPopUp = false
+    /// The ⋯ menu's item titles (built without popping it up).
+    var moreMenuTitlesForTesting: [String] {
+        suppressMenuPopUp = true
+        defer { suppressMenuPopUp = false }
+        showMoreMenu()
+        return lastMoreMenu?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
+    }
+    var subtitleText: String { subtitleLabel.stringValue }
+    var detailsButtonForTesting: NSButton { inspectorButton }
+    var detailsPopoverForTesting: NSPopover? { detailsPopover }
     @objc private func revealWorktree() { if let r = record { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.worktreePath)]) } }
     @objc private func copyBranch() {
         guard let r = record else { return }

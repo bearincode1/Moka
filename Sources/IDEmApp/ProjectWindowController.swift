@@ -368,13 +368,6 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let theme = registry.resolvedTheme(dark: dark)
         islandLayout.apply(style, theme: theme)
         let radius = style.islands ? CGFloat(style.cornerRadius) : 0
-        if let inspector = sessionInspector {
-            // The details sidebar is added on demand, so it is styled here rather than registered as a fixed island.
-            let tool = IslandLayout.toolColor(editor: theme.chromeTheme.editor, dark: theme.isDark, distinct: style.distinctToolWindowBackground)
-            inspector.fill = style.islands ? { _ in tool } : { $0.panel }
-            inspector.cornerRadius = radius
-            inspector.leftBorder = !style.islands
-        }
         // The conversation and the session review stand in for the editor and are created on demand like the details
         // sidebar, so they take the island radius here too.
         (agentsPanel?.detailPane as? ThemedView)?.cornerRadius = radius

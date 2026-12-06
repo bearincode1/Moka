@@ -230,4 +230,64 @@ final class AgentsRightPanelTests: XCTestCase {
         XCTAssertTrue(titles.contains("Busy"))
         XCTAssertTrue(titles.contains("Old"))
     }
+
+    // MARK: Conversation header (Task 4)
+
+    func testHeaderSubtitleForInPlaceSession() {
+        var r = record("Fix rounding", inPlace: true)
+        r.costUSD = 0.42
+        XCTAssertEqual(SessionDetailView.headerSubtitle(r, agent: "Claude", inPlace: true, model: "Opus", cost: r.costUSD, changedFiles: 3),
+                       "Claude · Opus · Current checkout · $0.42 · 3 files")
+        XCTAssertEqual(SessionDetailView.headerSubtitle(r, agent: "Claude", inPlace: true, model: nil, cost: nil, changedFiles: 1),
+                       "Claude · Current checkout · 1 file")
+    }
+
+    func testHeaderSubtitleForWorktreeSessionShowsBranch() {
+        let r = record("Fix rounding")
+        XCTAssertEqual(SessionDetailView.headerSubtitle(r, agent: "Codex", inPlace: false, model: nil, cost: nil, changedFiles: 0),
+                       "Codex · agent/fix-rounding")
+    }
+
+    func testPanelHeaderShowsWhereItWorks() {
+        let here = record("Here one", inPlace: true)
+        let (p, _) = panel([here])
+        p.select(here.id)
+        settle(p)
+        XCTAssertTrue(p.detailView.subtitleText.contains("Current checkout"), p.detailView.subtitleText)
+    }
+
+    func testHeaderClickShowsDetailsPopover() throws {
+        let r = record("Busy", .working)
+        let (p, _) = panel([r])
+        let details = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 420))
+        var asked: UUID?
+        p.detailView.makeDetails = { asked = $0; return details }
+        p.select(r.id)
+        p.window?.orderFront(nil)   // a popover needs its anchor on screen
+        settle(p)
+        p.detailView.detailsButtonForTesting.performClick(nil)
+        XCTAssertEqual(asked, r.id)
+        XCTAssertTrue(p.detailView.detailsPopoverForTesting?.isShown ?? false)
+        XCTAssertTrue(p.detailView.detailsPopoverForTesting?.contentViewController?.view === details)
+    }
+
+    func testMoreMenuHasTerminalRenameAndDelete() {
+        let r = record("Busy")
+        let (p, _) = panel([r])
+        p.detailView.onOpenTerminal = { _ in }
+        p.select(r.id)
+        settle(p)
+        let titles = p.detailView.moreMenuTitlesForTesting
+        XCTAssertTrue(titles.contains("Open Terminal"))
+        XCTAssertTrue(titles.contains("Rename…"))
+        XCTAssertTrue(titles.contains("Delete…"))
+    }
+
+    func testMoreMenuHidesDeleteForAWorkflowRunsSession() {
+        let r = record("Run · Code", origin: .workflow)
+        let (p, _) = panel([r])
+        p.select(r.id)
+        settle(p)
+        XCTAssertFalse(p.detailView.moreMenuTitlesForTesting.contains("Delete…"))
+    }
 }
