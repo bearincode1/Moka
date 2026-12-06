@@ -70,4 +70,82 @@ final class ProjectInstructionsTests: XCTestCase {
         XCTAssertTrue(Glob.matches("src/?.ts", "src/a.ts"))
         XCTAssertFalse(Glob.matches("src/**", "srcx/a.ts"))
     }
+
+    // MARK: Scan and block
+
+    private var root = ""
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("pi-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(atPath: root) }
+
+    private func write(_ rel: String, _ text: String) {
+        let url = URL(fileURLWithPath: root).appendingPathComponent(rel)
+        try! FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try! text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func block(_ profileID: String, context: [String] = []) -> InjectedInstructions? {
+        ProjectInstructions.block(ProjectInstructions.scan(root: root), native: .builtIn(for: profileID), contextPaths: context)
+    }
+
+    func testShimClaudeMdImportingAgentsMdInjectsNothingForClaude() throws {
+        write("CLAUDE.md", "@AGENTS.md\n"); write("AGENTS.md", "Use Pest.")
+        XCTAssertNil(block("claude"))
+    }
+
+    func testCodexGetsClaudeMdWhenOnlyClaudeMdExists() throws {
+        write("CLAUDE.md", "Use Pest.")
+        let b = try XCTUnwrap(block("codex"))
+        XCTAssertEqual(b.files, ["CLAUDE.md"])
+        XCTAssertTrue(b.text.hasPrefix("<project-instructions source=\"IDEm\">\nThese are this project's instructions. Follow them."))
+        XCTAssertTrue(b.text.contains("## CLAUDE.md\nUse Pest."))
+        XCTAssertTrue(b.text.hasSuffix("</project-instructions>"))
+    }
+
+    func testClaudeGetsDifferentAgentsMdAlongsideItsClaudeMd() throws {
+        write("CLAUDE.md", "A"); write("AGENTS.md", "B")
+        XCTAssertEqual(block("claude")?.files, ["AGENTS.md"])
+    }
+
+    func testIdenticalContentIsNotInjectedTwice() throws {
+        write("AGENTS.md", "Same\n"); write("GEMINI.md", "Same")
+        XCTAssertEqual(block("xal")?.files, ["AGENTS.md"])
+    }
+
+    func testPlainLinkStillInjects() throws {
+        write("CLAUDE.md", "See [AGENTS.md](./AGENTS.md)"); write("AGENTS.md", "B")
+        XCTAssertEqual(block("claude")?.files, ["AGENTS.md"])
+    }
+
+    func testOrderAlwaysThenMatchedThenPointers() throws {
+        write("AGENTS.md", "root")
+        write(".idem/steering/b-always.md", "always")
+        write(".idem/steering/a-models.md", "---\ninclusion: fileMatch\nfileMatchPattern: \"app/Models/**\"\ndescription: Models\n---\nmodels")
+        write(".idem/steering/c-api.md", "---\ninclusion: fileMatch\nfileMatchPattern: \"routes/**\"\n---\napi")
+        let b = try XCTUnwrap(block("xal", context: ["app/Models/User.php"]))
+        XCTAssertEqual(b.files, ["AGENTS.md", ".idem/steering/b-always.md", ".idem/steering/a-models.md"])
+        XCTAssertTrue(b.text.contains("Rules for specific files (read the file before working on matching files):\n- `routes/**` → .idem/steering/c-api.md"))
+        XCTAssertFalse(b.text.contains("\napi"))
+    }
+
+    func testOversizedFileBecomesPointerAndBlockStaysUnderCap() throws {
+        write("AGENTS.md", String(repeating: "x", count: 40_000)); write(".idem/steering/s.md", "small")
+        let b = try XCTUnwrap(block("xal"))
+        XCTAssertLessThanOrEqual(b.text.utf8.count, ProjectInstructions.cap)
+        XCTAssertEqual(b.files, [".idem/steering/s.md"])
+        XCTAssertTrue(b.text.contains("AGENTS.md — not included: too long, read it if relevant"))
+    }
+
+    func testInvalidSteeringFileIsAWarningNotAnError() throws {
+        write(".idem/steering/bad.md", "---\ninclusion: manual\n---\nB")
+        let scan = ProjectInstructions.scan(root: root)
+        XCTAssertTrue(scan.steering.isEmpty)
+        XCTAssertEqual(scan.warnings.count, 1); XCTAssertTrue(scan.warnings[0].contains("bad.md"))
+    }
+
+    func testEmptyRootGivesNoBlock() { XCTAssertNil(block("xal")) }
 }
