@@ -67,6 +67,10 @@ public enum RecipeValidator {
                         error(id, "Artifact \"\(key)\" of read-only step \"\(id)\" must be under {{run.dir}}.")
                     }
                 }
+                // Artifacts live in the run's worktree (the runner checks the rendered path too).
+                for key in s.artifacts.keys.sorted() where !isRelativeInside(s.artifacts[key] ?? "") {
+                    error(id, "Artifact \"\(key)\" of \"\(id)\" must be a relative path inside the worktree, without \"..\".")
+                }
                 checkText(s.prompt, allowed: .all, at: e, tree, r, error)
                 for key in s.artifacts.keys.sorted() {
                     checkText(s.artifacts[key] ?? "", allowed: .pathOnly, at: e, tree, r, error)
@@ -103,6 +107,11 @@ public enum RecipeValidator {
     /// The shape of node ids, recipe names and role ids: lowercase letters and digits, with single hyphens between them.
     public static func isValidID(_ id: String) -> Bool {
         id.range(of: "^[a-z0-9]+(-[a-z0-9]+)*$", options: .regularExpression) != nil
+    }
+
+    /// Whether an artifact path template is relative and has no `..` segment.
+    static func isRelativeInside(_ path: String) -> Bool {
+        !path.hasPrefix("/") && !path.split(separator: "/", omittingEmptySubsequences: false).contains("..")
     }
 
     /// Why `id` cannot name a node (bad shape or reserved), or nil when it can. Uniqueness is checked separately.
@@ -166,6 +175,14 @@ public enum RecipeValidator {
     private static func referenceProblem(_ ref: TemplateRef, at e: Tree.Entry, _ tree: Tree,
                                          _ r: WorkflowRecipe) -> String? {
         let id = e.node.id
+        // An agent's reply is not to be run by a shell; inputs and run values are the user's own.
+        if case .command = e.node {
+            switch ref {
+            case .output, .previousOutput, .verdict:
+                return "Agent output can't be used in a shell command: \"\(id)\" uses \(TemplateRenderer.template(ref))."
+            default: break
+            }
+        }
         switch ref {
         case .input(let name):
             return r.inputs[name] == nil ? "\"\(id)\" references undeclared input \"\(name)\"." : nil

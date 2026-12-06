@@ -192,8 +192,40 @@ final class RecipeValidatorTests: XCTestCase {
         XCTAssertEqual(errors(recipe(step("a"), step("b", artifacts: ["x": "{{a.output}}.md"]))).first?.nodeID, "b")
         XCTAssertTrue(errors(recipe(step("b", artifacts: ["x": "{{run.dir}}/x.md"]))).isEmpty)
     }
+    func testArtifactPathMustStayInsideTheWorktree() {
+        let message = { (key: String, id: String) in
+            "Artifact \"\(key)\" of \"\(id)\" must be a relative path inside the worktree, without \"..\"."
+        }
+        for path in ["../outside.md", "docs/../../outside.md", "/etc/passwd", "{{run.dir}}/../../x.md", "..", "a/.."] {
+            let e = errors(recipe(step("a", role: "coder", artifacts: ["x": path])))
+            XCTAssertEqual(e.map(\.message), [message("x", "a")], path)
+            XCTAssertEqual(e.first?.nodeID, "a", path)
+        }
+        XCTAssertEqual(errors(recipe(step("a", role: "planner", artifacts: ["x": "{{run.dir}}/../x.md"]))).map(\.message),
+                       [message("x", "a")], "read-only steps too")
+        for path in ["docs/a..b.md", "./docs/x.md", "{{run.dir}}/x.md", "src/..hidden/x"] {
+            XCTAssertTrue(errors(recipe(step("a", role: "coder", artifacts: ["x": path]))).isEmpty, path)
+        }
+    }
     func testCommandRunIsScanned() {
         XCTAssertEqual(errors(recipe(command("c", run: "echo {{ghost.output}}"))).first?.nodeID, "c")
+    }
+    func testAgentOutputIsRefusedInACommand() {
+        let refusal = "Agent output can't be used in a shell command"
+        for token in ["{{a.output}}", "{{steps.a.output}}", "{{previous.output}}", "{{a.verdict}}"] {
+            let e = errors(recipe(step("a"), command("c", run: "echo \(token)")))
+            XCTAssertEqual(e.count, 1, token)
+            XCTAssertEqual(e.first?.nodeID, "c", token)
+            XCTAssertTrue(e.first?.message.hasPrefix(refusal) == true, "\(token): \(e.map(\.message))")
+        }
+        let r = recipe([step("a"), command("c", run: "make {{task}} DIR={{run.dir}} B={{run.branch}}")],
+                       inputs: ["task": WorkflowInput(kind: .string)])
+        XCTAssertTrue(errors(r).isEmpty, "inputs and run values stay allowed")
+        let offered = RecipeValidator.visibleReferences(in: r, at: "c", role: builtInRole)
+        XCTAssertFalse(offered.contains(.output("a")), "the Insert reference menu does not offer them either")
+        XCTAssertFalse(offered.contains(.verdict("a")))
+        XCTAssertFalse(offered.contains(.previousOutput))
+        XCTAssertTrue(offered.contains(.input("task")))
     }
     func testRunAndLoopKeys() {
         XCTAssertEqual(errors(recipe(step("a", prompt: "{{run.nope}}"))).first?.nodeID, "a")
