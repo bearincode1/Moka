@@ -231,4 +231,11 @@ final class AgentsRightDockTests: XCTestCase {
         XCTAssertEqual(c.agentsPanel?.selectedSessionID, b.id)
         XCTAssertEqual(sentTo, b.id, "the host's send hook runs, as for the composer")
     }
+
+    func testStartAgentMenuItemsNameTheAgentNotAWorktree() throws {
+        let titles = MainMenu.build().items.compactMap { $0.submenu }.flatMap(\.items).map(\.title)
+        XCTAssertTrue(titles.contains("Start Claude Code…"))
+        XCTAssertTrue(titles.contains("Start Codex…"))
+        XCTAssertFalse(titles.contains { $0.hasSuffix("in Worktree…") }, "drafts default to the current checkout")
+    }
 }
