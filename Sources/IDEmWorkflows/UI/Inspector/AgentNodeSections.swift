@@ -98,7 +98,7 @@ private let editRolesTag = 1
         artifactRows.alignment = .leading
         artifactRows.spacing = 4
         artifactRows.translatesAutoresizingMaskIntoConstraints = false
-        continueSession = form.toggle("continueSession", title: "Continue the previous step's session") { on in
+        continueSession = form.toggle("continueSession", title: "Reuse this step's session on later passes") { on in
             form.step { $0.continueSession = on }
         }
         captureOutput = form.toggle("captureOutput", title: "Capture output") { on in form.step { $0.captureOutput = on } }

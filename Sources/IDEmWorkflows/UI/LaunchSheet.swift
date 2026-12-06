@@ -62,6 +62,7 @@ import IDEmTasks
             guard let self else { return }
             self.warning.stringValue = Self.dirtyWarning
             self.warning.isHidden = !dirty
+            self.fitToContent()
         }
     }
 
@@ -149,6 +150,11 @@ import IDEmTasks
     var baseText: String { baseLabel.stringValue }
     var inputNames: [String] { inputFields.keys.sorted() }
     var issueTexts: [String] { issuesStack.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } }
+    var contentHeight: CGFloat { panel.contentView?.frame.height ?? 0 }
+    var fittingHeight: CGFloat {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        return panel.contentView?.fittingSize.height ?? 0
+    }
     /// `role · access · profile · model` per row.
     var roleRows: [String] {
         roleIDs.map { id in
@@ -272,6 +278,16 @@ import IDEmTasks
         return grid
     }
 
+    /// Sizes the sheet to its content, so lines that come and go (issues, the uncommitted-changes warning) never
+    /// leave spare height for the role rows to absorb.
+    private func fitToContent() {
+        guard let root = panel.contentView else { return }
+        root.layoutSubtreeIfNeeded()
+        let height = root.fittingSize.height
+        guard height > 0, abs(root.frame.height - height) > 0.5 else { return }
+        panel.setContentSize(NSSize(width: root.frame.width, height: height))
+    }
+
     private func caption(_ s: String) -> NSTextField { lineLabel(s, font: RV.sans(UI.Font.caption, .semibold), color: RV.secondary) }
 
     private func reloadModels(_ role: String) {
@@ -296,6 +312,7 @@ import IDEmTasks
         issuesStack.setViews(lines.map { WrapLabel($0.0, font: RV.sans(UI.Font.body), color: $0.1) }, in: .top)
         for v in issuesStack.arrangedSubviews { v.widthAnchor.constraint(equalTo: issuesStack.widthAnchor).isActive = true }
         issuesStack.isHidden = lines.isEmpty
+        fitToContent()
         startButton.isEnabled = entry.recipe != nil && plan.canStart
         startButton.needsDisplay = true
     }

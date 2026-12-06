@@ -48,6 +48,22 @@ final class LaunchSheetTests: XCTestCase {
         XCTAssertEqual(req.scope, .builtIn)
     }
 
+    func testSheetRefitsWhenIssueLinesComeAndGo() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r)
+        let withIssue = sheet.contentHeight
+        XCTAssertEqual(withIssue, sheet.fittingHeight, accuracy: 0.5)
+
+        sheet.setInput("brief", "Q")
+        XCTAssertEqual(sheet.issueTexts, [])
+        XCTAssertEqual(sheet.contentHeight, sheet.fittingHeight, accuracy: 0.5,
+                       "leftover height must not be spread into the role rows")
+        XCTAssertLessThan(sheet.contentHeight, withIssue)
+
+        sheet.setInput("brief", "")
+        XCTAssertEqual(sheet.contentHeight, withIssue, accuracy: 0.5)
+    }
+
     func testTitleDefaultsToTheFirstPromptLineCappedAt60() throws {
         let (entry, r) = try investigate()
         let sheet = makeSheet(entry, r)
