@@ -273,6 +273,11 @@ public struct FormResult: Equatable {
 /// A `FieldTextBox` with a chevron on the right that offers suggestions; picking one fills the field.
 public final class FieldSuggestBox: NSView {
     public var field: NSTextField { box.field }
+    /// The text, typed or picked.
+    public var stringValue: String {
+        get { field.currentEditor()?.string ?? field.stringValue }
+        set { field.stringValue = newValue }
+    }
     private let box: FieldTextBox
     /// The offered values; may change while the panel is up (e.g. once an agent reports its models).
     public var suggestions: [String] { didSet { chevron.isHidden = suggestions.isEmpty; box.trailingPadding = suggestions.isEmpty ? FieldStyle.paddingH : 34 } }
@@ -322,8 +327,9 @@ public final class FieldTextArea: NSView {
     private let scroll = NSScrollView()
     private var observer: NSObjectProtocol?
 
-    public init(editable: Bool, mono: Bool, height: CGFloat) {
-        textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: height))
+    /// - Parameter textView: a text view of the caller's own (e.g. one with a placeholder); a plain one by default.
+    public init(editable: Bool, mono: Bool, height: CGFloat, textView custom: NSTextView? = nil) {
+        self.textView = custom ?? NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: height))
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         textView.isEditable = editable

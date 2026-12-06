@@ -16,6 +16,13 @@ enum BadgeColours {
     }
 }
 
+/// An agent's badge as an image, for menus and pop-up fields outside this module (e.g. the Flows sheet).
+public enum AgentBadgeImage {
+    @MainActor public static func image(for profile: AgentProfile, diameter: CGFloat = 20) -> NSImage {
+        SessionBadgeView.image(provider: profile.id, symbol: profile.icon, diameter: diameter)
+    }
+}
+
 /// The agent's stripe: Claude Tangerine, Codex Meadow, Copilot Plum, Xal Marigold, anything else Lagoon.
 func stripe(forProvider id: String) -> ChromeTheme.Stripe {
     switch id {
