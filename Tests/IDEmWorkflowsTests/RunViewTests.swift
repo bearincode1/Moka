@@ -916,4 +916,18 @@ final class RunViewTests: XCTestCase {
         view.selectText("export to CSV"); view.addComment("x")
         XCTAssertTrue(view.approveNeedsConfirmation)
     }
+
+    func testManyCommentsLeaveTheDocumentVisible() async throws {
+        let text = (1...30).map { "Requirement number \($0) is here." }.joined(separator: "\n\n")
+        let (_, _, _, view) = try await gateView("# Req\n\n" + text)
+        var root: NSView = view
+        while let parent = root.superview { root = parent }
+        root.frame = NSRect(x: 0, y: 0, width: 1000, height: 800)
+        root.layoutSubtreeIfNeeded()
+        for i in 1...20 { view.selectText("number \(i) is"); view.addComment("Comment \(i) with a little more text to wrap.") }
+        root.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.commentRows.count, 20)
+        XCTAssertGreaterThanOrEqual(view.documentHeight, view.frame.height * 0.4,
+                                    "the comment list scrolls instead of squeezing the document")
+    }
 }

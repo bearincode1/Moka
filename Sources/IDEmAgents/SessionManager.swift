@@ -577,11 +577,16 @@ public final class SessionManager {
             await runXalTurn(id, rt, turn)
             return
         }
+        // The first prompt's instructions count as sent only once the prompt reaches the agent; a turn that
+        // fails or is stopped before that leaves them for the next prompt, restored before the turn reports its end.
+        var delivered = turn.instructions == nil
+        func keepInstructions() { if !delivered { delivered = true; restoreInstructions(id) } }
+        defer { keepInstructions() }
         do {
-            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
+            if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
             let client = try await ensureClient(id)
             guard !isShutDown else { return }
-            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
+            if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
             var blocks = turn.attachments
             var text = turn.text
             if let summary = rt.summaryForNextPrompt { text = summary + "\n\n" + text; rt.summaryForNextPrompt = nil }
@@ -590,11 +595,13 @@ public final class SessionManager {
             await refreshReview(id)
             rt.turnStart = rt.review.pending.mapValues(\.version)
             guard !isShutDown else { return }
-            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
+            if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
+            delivered = true
             let reason = try await client.prompt(blocks)
             guard !isShutDown else { return }
             await finishTurn(id, rt, reason)
         } catch {
+            keepInstructions()
             guard !isShutDown else { return }
             if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
             let msg = (error as? JSONRPCError)?.message ?? error.localizedDescription
@@ -991,7 +998,13 @@ public final class SessionManager {
         }
     }
 
+    /// Puts back a first prompt's instructions that never reached the agent, for the next prompt.
+    private func restoreInstructions(_ id: UUID) {
+        mutate(id, save: true, touch: false) { $0.instructionsPending = true }
+    }
+
     private func dropQueued(_ id: UUID, _ rt: Runtime) {
+        if rt.queued.contains(where: { $0.instructions != nil }) { restoreInstructions(id) }
         let droppedConnect = rt.queued.contains(where: \.connectOnly)
         let droppedTurns = rt.queued.contains { !$0.connectOnly }
         rt.queued.removeAll()
@@ -1016,6 +1029,7 @@ public final class SessionManager {
             rt.connectingClient?.stop()
             rt.connectingClient = nil
             rt.connecting = nil
+            if rt.queued.contains(where: { $0.instructions != nil }) { restoreInstructions(id) }
             rt.queued.removeAll()
             resolveResumeWaiters(rt, nil)
         }

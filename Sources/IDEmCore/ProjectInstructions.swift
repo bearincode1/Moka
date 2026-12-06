@@ -69,10 +69,21 @@ public struct SteeringFile: Equatable, Sendable {
             throw SteeringFileError.invalid("\(path): the front matter is not closed with ---")
         }
         var values: [String: String] = [:]
+        var lastKey: String?
         for line in lines[..<end] {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = line[..<colon].trimmingCharacters(in: .whitespaces)
-            values[key] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            let value = stripComment(line).trimmingCharacters(in: .whitespaces)
+            if value.hasPrefix("-"), let key = lastKey {
+                // A block-style list item under the last key: collect it into a `[...]` list.
+                let item = value.dropFirst().trimmingCharacters(in: .whitespaces)
+                let current = values[key] ?? ""
+                let items = current.hasPrefix("[") ? String(current.dropFirst().dropLast()) : ""
+                values[key] = "[" + (items.isEmpty ? item : items + ", " + item) + "]"
+                continue
+            }
+            guard let colon = value.firstIndex(of: ":") else { continue }
+            let key = value[..<colon].trimmingCharacters(in: .whitespaces)
+            values[key] = value[value.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            lastKey = key
         }
         let body = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         let description = values["description"].map(unquote).flatMap { $0.isEmpty ? nil : $0 }
@@ -97,6 +108,19 @@ public struct SteeringFile: Equatable, Sendable {
             return String(t.dropFirst().dropLast())
         }
         return t
+    }
+
+    /// `line` without a YAML comment: a `#` at the start or after whitespace, outside quotes.
+    private static func stripComment(_ line: String) -> String {
+        var quote: Character?
+        var previous: Character = " "
+        for (i, c) in zip(line.indices, line) {
+            if let q = quote { if c == q { quote = nil } }
+            else if c == "\"" || c == "'" { quote = c }
+            else if c == "#", previous.isWhitespace { return String(line[..<i]) }
+            previous = c
+        }
+        return line
     }
 
     /// A quoted string, or a `[...]` list of quoted strings.
@@ -224,8 +248,12 @@ public enum ProjectInstructions {
             seen.insert(t)
             candidates.append((path, t))
         }
+        var covered = nativePaths
         for file in scan.bridged where !nativePaths.contains(file.path) {
+            defer { covered.insert(file.path) }
             if nativeTexts.contains(where: { imports($0, file.path) }) { continue }
+            // A shim that only imports files the agent reads or already gets adds nothing.
+            if onlyImports(file.text, covered) { continue }
             offer(file.path, file.text)
         }
         var pointers: [String] = []
@@ -261,6 +289,16 @@ public enum ProjectInstructions {
     }
 
     private static func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Whether `text` holds nothing but `@path` / `@./path` imports of `paths`.
+    static func onlyImports(_ text: String, _ paths: Set<String>) -> Bool {
+        let tokens = text.split(whereSeparator: { $0.isWhitespace })
+        return !tokens.isEmpty && tokens.allSatisfy { t in
+            guard t.hasPrefix("@") else { return false }
+            let path = t.dropFirst().hasPrefix("./") ? String(t.dropFirst(3)) : String(t.dropFirst())
+            return paths.contains(path)
+        }
+    }
 
     /// Whether `text` imports `path` the way Claude Code does: an `@path` or `@./path` token.
     static func imports(_ text: String, _ path: String) -> Bool {

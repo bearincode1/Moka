@@ -168,6 +168,11 @@ def main():
             respond(rid, {"protocolVersion": 1,
                           "agentCapabilities": {"loadSession": scenario in ("load", "usage")},
                           "authMethods": []})
+            if scenario == "crash-once" and not os.path.exists(sys.argv[2]):
+                open(sys.argv[2], "w").close()
+                sys.stderr.write("first run fails\n")
+                sys.stderr.flush()
+                sys.exit(3)
             if scenario == "crash":
                 sys.stderr.write("boom\n")
                 sys.stderr.flush()
@@ -199,7 +204,7 @@ def main():
         elif method == "session/prompt" and scenario == "load" and (
                 not established or (msg.get("params") or {}).get("sessionId") != "s1"):
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "no established session"}})
-        elif method == "session/prompt" and scenario == "echo":
+        elif method == "session/prompt" and scenario in ("echo", "crash-once"):
             blocks = (msg.get("params") or {}).get("prompt") or []
             first = next((b.get("text", "") for b in blocks if b.get("type") == "text"), "")
             chunk(first)

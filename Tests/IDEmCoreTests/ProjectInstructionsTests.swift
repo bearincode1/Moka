@@ -148,4 +148,35 @@ final class ProjectInstructionsTests: XCTestCase {
     }
 
     func testEmptyRootGivesNoBlock() { XCTAssertNil(block("xal")) }
+
+    // MARK: Review fixes
+
+    func testSpecFrontMatterExampleWithTrailingCommentsParses() throws {
+        let text = """
+        ---
+        inclusion: fileMatch          # always (default) | fileMatch
+        fileMatchPattern: "app/Models/**"   # string or list of globs, required for fileMatch
+        description: Eloquent model conventions   # optional, used in the pointer line
+        ---
+        Models live in app/Models …
+        """
+        let f = try SteeringFile.parse(path: "m.md", text: text)
+        XCTAssertEqual(f.inclusion, .fileMatch(["app/Models/**"]))
+        XCTAssertEqual(f.description, "Eloquent model conventions")
+        XCTAssertEqual(try SteeringFile.parse(path: "h.md", text: "---\ndescription: \"Use # for ids\"\n---\nB").description,
+                       "Use # for ids", "a # inside quotes is not a comment")
+    }
+
+    func testBlockStylePatternListParses() throws {
+        let text = "---\ninclusion: fileMatch\nfileMatchPattern:\n  - \"app/**\"\n  - 'database/**'\n---\nB"
+        XCTAssertEqual(try SteeringFile.parse(path: "x.md", text: text).inclusion, .fileMatch(["app/**", "database/**"]))
+    }
+
+    func testShimClaudeMdIsNotInjectedIntoAgentsThatReadAgentsMd() throws {
+        write("CLAUDE.md", "@AGENTS.md\n"); write("AGENTS.md", "Use Pest.")
+        XCTAssertNil(block("codex"), "Codex reads AGENTS.md; CLAUDE.md only points at it")
+        XCTAssertEqual(block("xal")?.files, ["AGENTS.md"])
+        write("CLAUDE.md", "@AGENTS.md\n\nAlso run Pint.")
+        XCTAssertEqual(block("codex")?.files, ["CLAUDE.md"], "a shim with its own content still goes")
+    }
 }

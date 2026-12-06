@@ -838,4 +838,35 @@ final class SessionManagerTests: XCTestCase {
         try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
         XCTAssertEqual(m.lastAgentReply(id), "go")
     }
+
+    func testFailedFirstConnectKeepsInstructionsForTheNextSend() async throws {
+        try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
+        try await commitAll()
+        let script = try XCTUnwrap(Bundle.module.path(forResource: "fake_acp_agent", ofType: "py", inDirectory: "Fixtures"))
+        let flaky = AgentProfile(id: "fake", name: "Fake", icon: "x", command: "/usr/bin/env",
+                                 args: ["python3", script, "crash-once", tempRoot + "/crashed"])
+        let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
+                               settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [flaky])
+        managers.append(m)
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("failure") { self.status(m, id) == .failed }
+        XCTAssertEqual(m.sessions.first { $0.id == id }?.instructionsPending, true, "never delivered")
+        await m.send(id, prompt: "again", attachments: [])
+        try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
+        let reply = try XCTUnwrap(m.lastAgentReply(id))
+        XCTAssertTrue(reply.hasPrefix("<project-instructions"), reply)
+        XCTAssertTrue(reply.hasSuffix("\n\nagain"))
+        XCTAssertEqual(m.sessions.first { $0.id == id }?.instructionsPending, false)
+    }
+
+    func testStoppingAQueuedFirstPromptKeepsInstructions() async throws {
+        try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
+        try await commitAll()
+        let m = try manager("silent", limit: 1)
+        _ = try await m.start(title: "busy", prompt: "hold", attachments: [], profileID: "fake")
+        let id = try await m.start(title: "queued", prompt: "go", attachments: [], profileID: "fake")
+        XCTAssertEqual(m.sessions.first { $0.id == id }?.instructionsPending, false)
+        m.stop(id)
+        XCTAssertEqual(m.sessions.first { $0.id == id }?.instructionsPending, true)
+    }
 }

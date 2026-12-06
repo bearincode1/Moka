@@ -12,6 +12,9 @@ import IDEmCore
         var changed: Bool
     }
 
+    /// The tallest the list grows before it scrolls.
+    static let maxHeight: CGFloat = 160
+
     var onEdit: ((Int) -> Void)?
     var onDelete: ((Int) -> Void)?
     private let stack = NSStackView()
@@ -24,10 +27,28 @@ import IDEmCore
         stack.alignment = .leading
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        // Many comments scroll inside a capped height so the document above keeps its room.
+        let content = FlippedView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
+        let scroll = NSScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = content
+        addSubview(scroll)
+        let fit = heightAnchor.constraint(equalTo: stack.heightAnchor)
+        fit.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            content.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            content.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.topAnchor.constraint(equalTo: content.topAnchor), stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor), stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            fit, heightAnchor.constraint(lessThanOrEqualToConstant: Self.maxHeight),
         ])
         isHidden = true
     }

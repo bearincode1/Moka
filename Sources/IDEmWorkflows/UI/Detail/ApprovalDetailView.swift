@@ -110,6 +110,8 @@ import IDEmCore
         commentList.rows.map { ($0.quote, $0.text, $0.changed) }
     }
     var approveNeedsConfirmation: Bool { !comments.isEmpty }
+    /// The height the document gets after layout.
+    var documentHeight: CGFloat { scroll.frame.height }
     /// Selects the first occurrence of `s` in the shown text.
     func selectText(_ s: String) {
         text.setSelectedRange((text.string as NSString).range(of: s))
@@ -364,6 +366,9 @@ import IDEmCore
         top.spacing = 0
         let actions = detailBar([stateLabel], [changesButton, approveButton])
         actions.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        // The document keeps close to half the view; past that the comment list scrolls (it outranks the list's fit).
+        let keepDocument = scroll.heightAnchor.constraint(greaterThanOrEqualTo: heightAnchor, multiplier: 0.45)
+        keepDocument.priority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultHigh.rawValue + 1)
         let island = ReviewIsland([commentList, commentScroll, actions], insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12),
                                   spacing: 8)
         for v in [top, scroll, island] as [NSView] {
@@ -383,6 +388,7 @@ import IDEmCore
             commentScroll.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
             commentList.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
             actions.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
+            keepDocument,
         ])
     }
 }
