@@ -125,4 +125,57 @@ final class LaunchSheetTests: XCTestCase {
             try await Task.sleep(nanoseconds: 2_000_000)
         }
     }
+
+    // MARK: Reviewer hint
+
+    private func reviewSheet(suggest: Bool, verified: Set<String>, models: @escaping (String) -> [String] = { _ in [] })
+        -> LaunchSheet {
+        let r = recipe(step("code", role: "coder"), .review(ReviewNode(id: "rev", role: "reviewer")))
+        let entry = RecipeEntry(name: "cr", scope: .project, url: nil, text: "", recipe: r, error: nil)
+        let same = FlowStageChoice(profileID: "claude", model: "opus")
+        return LaunchSheet(entry: entry, planner: { inputs, choices in
+            LaunchPlanner.plan(recipe: r, inputs: inputs, role: builtInRole,
+                               projectSettings: ["coder": same, "reviewer": same].merging(choices) { $1 }, defaultProfile: "claude",
+                               profileExists: { ["claude", "codex"].contains($0) },
+                               profileName: { id in Self.profiles.first { $0.id == id }?.name ?? id })
+        }, role: builtInRole, profiles: Self.profiles, advertisedModels: models, isDirty: { false }, baseCommit: "abc1234",
+           suggestReviewers: suggest, verifiedProfiles: verified)
+    }
+
+    func testHintShowsForReviewerSharingCodersModelAndUseSwitchesIt() throws {
+        let sheet = reviewSheet(suggest: true, verified: ["claude", "codex"])
+        XCTAssertEqual(sheet.hintText(for: "reviewer"), "Same agent and model as coder. A different model often catches more.")
+        XCTAssertEqual(sheet.suggestionTitle(for: "reviewer"), "Use Codex")
+        XCTAssertNil(sheet.hintText(for: "coder"), "writers get no hint")
+        sheet.tapUseSuggestion(for: "reviewer")
+        XCTAssertEqual(sheet.roleChoices["reviewer"]?.profileID, "codex")
+        XCTAssertNil(sheet.roleChoices["reviewer"]?.model)
+        XCTAssertNil(sheet.hintText(for: "reviewer"))
+    }
+
+    func testSuggestionOfAnotherModelOfTheSameAgent() throws {
+        let sheet = reviewSheet(suggest: true, verified: ["claude"], models: { $0 == "claude" ? ["opus", "sonnet"] : [] })
+        XCTAssertEqual(sheet.suggestionTitle(for: "reviewer"), "Use sonnet")
+        sheet.tapUseSuggestion(for: "reviewer")
+        XCTAssertEqual(sheet.roleChoices["reviewer"], FlowStageChoice(profileID: "claude", model: "sonnet"))
+        XCTAssertNil(sheet.hintText(for: "reviewer"))
+    }
+
+    func testHintGoesWhenTheUserChangesTheModel() throws {
+        let sheet = reviewSheet(suggest: true, verified: [])
+        XCTAssertNotNil(sheet.hintText(for: "reviewer"))
+        sheet.models["reviewer"]?.stringValue = "haiku"
+        sheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: sheet.models["reviewer"]))
+        XCTAssertNil(sheet.hintText(for: "reviewer"))
+    }
+
+    func testNoHintWhenSettingIsOff() throws {
+        XCTAssertNil(reviewSheet(suggest: false, verified: ["codex"]).hintText(for: "reviewer"))
+    }
+
+    func testHintWithoutButtonWhenNothingToSuggest() throws {
+        let sheet = reviewSheet(suggest: true, verified: [])
+        XCTAssertNotNil(sheet.hintText(for: "reviewer"))
+        XCTAssertNil(sheet.suggestionTitle(for: "reviewer"))
+    }
 }

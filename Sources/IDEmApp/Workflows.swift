@@ -384,7 +384,8 @@ extension ProjectWindowController {
                                    profileExists: { id in profiles.contains { $0.id == id } },
                                    profileName: { id in profiles.first { $0.id == id }?.name ?? id })
             }, role: role, profiles: profiles, advertisedModels: advertisedModels, isDirty: { await git.isDirty() },
-               baseCommit: base)
+               baseCommit: base, suggestReviewers: AppEnvironment.shared.settings.suggestReviewerModel,
+               verifiedProfiles: AppEnvironment.shared.settings.verifiedAgentProfiles)
             if let task { sheet.prefill(from: task) }
             sheet.onStart = { [weak self] request in self?.launchWorkflow(request) }
             if let present = self.workflowLaunchPresenter { present(sheet) } else { sheet.present(in: window) }

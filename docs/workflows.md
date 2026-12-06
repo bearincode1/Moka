@@ -34,7 +34,10 @@ which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code →
 3. The launch sheet asks for the recipe's inputs and shows:
    - the base commit, with a warning if your checkout has uncommitted changes, which the run won't see;
    - each role the recipe uses, with its access and the agent and model that will run it (you can change them for this
-     run only);
+     run only). When a role that reviews (a review block, a step whose verdict a repeat waits for, or a read-only role
+     that ends with a verdict) runs on the same agent and model as a role that writes, a line under it says so and,
+     when it can, offers **Use ‹another agent or model›**: an agent you've seen work on this Mac, else another model of
+     the same agent. Turn it off in Settings › Workflows ("Suggest a different model for reviewers");
    - any validation problems. **Start** stays disabled until there are none.
 4. IDEm creates a worktree and branch (`agent/<title>`) from the base commit and starts the first step.
 5. Each step's session gets the project's instructions before its prompt, like any Agents session (see "Project

@@ -592,6 +592,12 @@ struct WorkflowsSettingsView: View {
 
     var body: some View {
         Form {
+            Section("Launching") {
+                Toggle("Suggest a different model for reviewers", isOn: $model.settings.suggestReviewerModel)
+                Text("Applies to you, in every project. When a role that reviews runs on the same agent and model as a "
+                     + "role that writes, the launch sheet says so and offers another agent or model.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if let roles = model.workflowRoles {
                 WorkflowRoleRows(roles: roles)
             } else {
