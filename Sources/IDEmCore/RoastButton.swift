@@ -14,6 +14,11 @@ public enum ButtonKind {
 /// otherwise looks as AppKit buttons did before (`.rounded` bezel; borderless SF Symbol for icon buttons).
 @MainActor public final class RoastButton: NSButton {
     public let kind: ButtonKind
+    /// An enamel image drawn before the title of a Roast text or primary button (16 pt, 8 pt gap). Ignored by the
+    /// native look and by icon buttons.
+    public var leadingImage: NSImage? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    static let leadingImageSize: CGFloat = 16
+    private var leadingWidth: CGFloat { leadingImage == nil ? 0 : Self.leadingImageSize + 8 }
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
     private var observer: NSObjectProtocol?
 
@@ -142,7 +147,7 @@ public enum ButtonKind {
             guard drawsItself else { return super.intrinsicContentSize }
             var w = (title as NSString).size(withAttributes: [.font: titleFont]).width
             if let s = shortcutText { w += 8 + (s as NSString).size(withAttributes: [.font: shortcutFont]).width }
-            return NSSize(width: ceil(w) + 28, height: 30)
+            return NSSize(width: ceil(w + leadingWidth) + 28, height: 30)
         }
     }
 
@@ -205,7 +210,13 @@ public enum ButtonKind {
             ss = (s as NSString).size(withAttributes: sAttr)
             total += 8 + ss.width
         }
+        total += leadingWidth
         var x = (bounds.width - total) / 2
+        if let img = leadingImage {
+            let d = Self.leadingImageSize
+            img.draw(in: NSRect(x: x, y: (bounds.height - d) / 2, width: d, height: d))
+            x += leadingWidth
+        }
         (title as NSString).draw(at: NSPoint(x: x, y: (bounds.height - ts.height) / 2), withAttributes: titleAttr)
         if let s = shortcutText {
             x += ts.width + 8

@@ -28,7 +28,7 @@ import IDEmGit
     public var onContinuedExternal: ((UUID) -> Void)?
 
     public enum Filter: Int { case active, running, done, all }
-    var filter: Filter = .active { didSet { if filter != oldValue { filterBar.select(filter.rawValue, notify: false); refreshRows(force: true) } } }
+    var filter: Filter = .active { didSet { if filter != oldValue { filterBar.select(filter.rawValue, notify: false); roast.tabs.select(filter.rawValue, notify: false); refreshRows(force: true) } } }
     /// Sessions started by a flow stay out of the list until the user asks for them: the list is for the sessions started here.
     public var showsFlowSessions = false {
         didSet { if showsFlowSessions != oldValue { applyFlowToggle(); refreshRows(force: true) } }
@@ -59,20 +59,20 @@ import IDEmGit
 
     private let manager: SessionManager
     private let settings: AppSettings
-    private let headerBox = ThemedView()
-    private let titleLabel = oneLineLabel(size: 13, weight: .semibold)
-    private let countsLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
+    let headerBox = ThemedView()
+    let titleLabel = oneLineLabel(size: 13, weight: .semibold)
+    let countsLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
     private var countsAfterTitle: NSLayoutConstraint!
     private var countsAtEdge: NSLayoutConstraint!
-    private let filterBar = FlatTabBar(titles: ["Active", "Running", "Done", "All"])
-    private var flowsButton: FlatButton!
-    private let table = NSTableView()
-    private let tableScroll = NSScrollView()
-    private let emptyLabel = NSTextField(wrappingLabelWithString: "")
+    let filterBar = FlatTabBar(titles: ["Active", "Running", "Done", "All"])
+    var flowsButton: FlatButton!
+    let table = NSTableView()
+    let tableScroll = NSScrollView()
+    let emptyLabel = NSTextField(wrappingLabelWithString: "")
     private let detail: SessionDetailView
     private var expandedIDs: Set<UUID> = []
     private let split = ThemedSplitView()
-    private let leftPane = ThemedView()
+    let leftPane = ThemedView()
     private let rightPane = ThemedView()
     private var listWidthPref: NSLayoutConstraint!
     private var listHeightPref: NSLayoutConstraint!
@@ -81,6 +81,8 @@ import IDEmGit
     /// A session's place among the idle sessions of its group (most recent first); the roast card fades with it.
     private var idleIndex: [UUID: Int] = [:]
     private var rowsWereRoast = false
+    /// The roast chrome (segmented tabs, bottom bar, roast empty state, heading title), built and styled in `AgentsPanel+Roast.swift`.
+    let roast = AgentsRoastChrome()
     private var themeToken: NSObjectProtocol?
     private var selectedID: UUID?
     private var selectedExternalID: String?
@@ -105,6 +107,7 @@ import IDEmGit
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 600))
         build()
         rowsWereRoast = IconCatalog.isRoast(for: table)   // heights are queried under the state in effect now
+        applyRoastChrome()
         themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadIfRoastChanged() }
         }
@@ -127,9 +130,11 @@ import IDEmGit
 
     /// Cards and plain rows have different heights, so a theme or appearance switch across the boundary reloads the table.
     private func reloadIfRoastChanged() {
-        let roast = IconCatalog.isRoast(for: table)
-        guard roast != rowsWereRoast else { return }
-        rowsWereRoast = roast
+        let isRoast = IconCatalog.isRoast(for: table)
+        if isRoast { refreshRoastEmptyImage() }   // light <-> dark inside a roast swaps the enamel image
+        guard isRoast != rowsWereRoast else { return }
+        rowsWereRoast = isRoast
+        applyRoastChrome()
         table.reloadData()
         syncSelection()
     }
@@ -176,7 +181,14 @@ import IDEmGit
         guard let i = rowTitlesInTableOrder.firstIndex(of: title) else { return nil }
         return table.rowView(atRow: i, makeIfNecessary: true) as? PillRowView
     }
+    var listIsEmpty: Bool { rows.isEmpty }
     var selectedTableRowForTesting: Int { table.selectedRow }
+    /// The attributed text of a status group's header row (live cell, made on demand).
+    func groupHeaderForTesting(_ title: String) -> NSAttributedString? {
+        guard let i = rows.firstIndex(where: { if case .header(let t, _) = $0 { return t == title }; return false }),
+              let cell = table.view(atColumn: 0, row: i, makeIfNecessary: true) else { return nil }
+        return (cell.subviews.first { $0 is NSTextField } as? NSTextField)?.attributedStringValue
+    }
     func refreshForTesting() { refreshRows(force: true) }
     var idleIndexForTesting: [UUID: Int] { idleIndex }
     var rowTitles: [String] { rows.compactMap { if case .session(let r, _) = $0 { return r.title }; return nil } }
@@ -193,6 +205,7 @@ import IDEmGit
         guard flowsButton != nil else { return }
         flowsButton.style = showsFlowSessions ? .primary : .secondary
         flowsButton.toolTip = showsFlowSessions ? "Hide sessions started by flows" : "Show sessions started by flows"
+        applyRoastFlowToggle()
     }
 
     // MARK: Build
@@ -204,10 +217,13 @@ import IDEmGit
         flowsButton = FlatButton(title: "Flows", style: .secondary, size: .small, target: self, action: #selector(toggleFlowSessions))
         applyFlowToggle()
         for v in [titleLabel, countsLabel, flowsButton, plus] as [NSView] { headerBox.addSubview(v) }
+        roast.plus = plus
         filterBar.onSelect = { [weak self] i in self?.filter = Filter(rawValue: i) ?? .active }
         filterBar.select(filter.rawValue, notify: false)
         filterBar.translatesAutoresizingMaskIntoConstraints = false
         headerBox.translatesAutoresizingMaskIntoConstraints = false
+        buildRoastChrome()
+        roast.countsPlainTrailing = countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: flowsButton.leadingAnchor, constant: -6)
 
         let col = NSTableColumn(identifier: .init("session"))
         col.resizingMask = .autoresizingMask
@@ -235,19 +251,17 @@ import IDEmGit
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
         leftPane.fill = { $0.panel }
-        for v in [headerBox, filterBar, tableScroll, emptyLabel] as [NSView] { leftPane.addSubview(v) }
+        for v in [headerBox, tableScroll, emptyLabel] as [NSView] { leftPane.addSubview(v) }
         NSLayoutConstraint.activate([
             headerBox.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), headerBox.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
-            headerBox.topAnchor.constraint(equalTo: leftPane.topAnchor), headerBox.heightAnchor.constraint(equalToConstant: UI.Control.header),
+            headerBox.topAnchor.constraint(equalTo: leftPane.topAnchor), roast.headerHeight,
             titleLabel.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), titleLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             countsLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
-            countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: flowsButton.leadingAnchor, constant: -6),
+            roast.countsPlainTrailing,
             flowsButton.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -4), flowsButton.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             plus.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -8), plus.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
-            filterBar.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), filterBar.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
-            filterBar.topAnchor.constraint(equalTo: headerBox.bottomAnchor),
             tableScroll.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), tableScroll.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
-            tableScroll.topAnchor.constraint(equalTo: filterBar.bottomAnchor, constant: 2), tableScroll.bottomAnchor.constraint(equalTo: leftPane.bottomAnchor),
+            tableScroll.topAnchor.constraint(equalTo: roast.tabsHost.bottomAnchor, constant: 2), tableScroll.bottomAnchor.constraint(equalTo: roast.bottomBar.topAnchor),
             emptyLabel.centerXAnchor.constraint(equalTo: tableScroll.centerXAnchor), emptyLabel.centerYAnchor.constraint(equalTo: tableScroll.centerYAnchor),
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: tableScroll.widthAnchor, constant: -24),
         ])
@@ -337,8 +351,8 @@ import IDEmGit
         refreshRows(force: true)
     }
 
-    @objc private func newSession() { onNewSession?() }
-    @objc private func toggleFlowSessions() { showsFlowSessions.toggle() }
+    @objc func newSession() { onNewSession?() }
+    @objc func toggleFlowSessions() { showsFlowSessions.toggle() }
 
     /// Where a session came from: what it stored, or the flow's session ids for records from before `startedFrom` existed.
     private func source(of r: AgentSessionRecord, flowIDs: Set<UUID>) -> SessionOrigin {
@@ -502,7 +516,7 @@ import IDEmGit
         countsLabel.stringValue = parts.joined(separator: " · ")
 
         let new = buildRows()
-        emptyLabel.isHidden = !new.isEmpty
+        updateEmptyState(isEmpty: new.isEmpty)
         if new == rows, !force { return }
         let sameShape = new.count == rows.count && zip(new, rows).allSatisfy { a, b in
             switch (a, b) {
@@ -566,7 +580,7 @@ import IDEmGit
             return groupCell(title: title, count: n)
         case .externalHeader(let n, let open):
             let l = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
-            l.stringValue = "\(open ? "▾" : "▸") \(Self.externalTitle.uppercased())  \(n)"
+            if IconCatalog.isRoast(for: table) { l.attributedStringValue = roastHeader("\(open ? "▾" : "▸") \(Self.externalTitle)", count: n) } else { l.stringValue = "\(open ? "▾" : "▸") \(Self.externalTitle.uppercased())  \(n)" }
             let v = NSView()
             v.addSubview(l)
             NSLayoutConstraint.activate([
@@ -613,9 +627,11 @@ import IDEmGit
 
     /// Project heading, dim like a sidebar section ("storefront  ⊕").
     private func projectCell(_ name: String) -> NSView {
+        let isRoast = IconCatalog.isRoast(for: table)
         let label = oneLineLabel(size: UI.Font.body, weight: .semibold, color: TX.secondary)
         label.stringValue = name
-        let plus = ToolbarIconButton(symbol: "plus.circle", tip: "New Agent Session", target: self, action: #selector(newSession))
+        if isRoast { label.font = UI.Font.ui(13, .semibold); label.textColor = TX.text }
+        let plus: NSButton = isRoast ? roastProjectPlus() : ToolbarIconButton(symbol: "plus.circle", tip: "New Agent Session", target: self, action: #selector(newSession))
         let v = NSView()
         v.addSubview(label); v.addSubview(plus)
         NSLayoutConstraint.activate([
@@ -631,6 +647,7 @@ import IDEmGit
         let l = oneLineLabel(size: UI.Font.caption)
         let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .medium), .foregroundColor: TX.dim])
         s.append(NSAttributedString(string: "  \(count)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: UI.Font.caption, weight: .regular), .foregroundColor: TX.dim]))
+        if IconCatalog.isRoast(for: table) { s.setAttributedString(roastHeader(title, count: count)) }
         l.attributedStringValue = s
         let v = NSView()
         v.addSubview(l)
@@ -647,7 +664,7 @@ import IDEmGit
         icon.contentTintColor = .secondaryLabelColor
         icon.translatesAutoresizingMaskIntoConstraints = false
         let l = oneLineLabel(size: 11, weight: .semibold, color: .secondaryLabelColor)
-        l.stringValue = "\(origin.sectionTitle.uppercased())  \(count)"
+        if IconCatalog.isRoast(for: table) { l.attributedStringValue = roastHeader(origin.sectionTitle, count: count) } else { l.stringValue = "\(origin.sectionTitle.uppercased())  \(count)" }
         let v = NSView()
         v.toolTip = origin.sectionHint
         v.addSubview(icon); v.addSubview(l)

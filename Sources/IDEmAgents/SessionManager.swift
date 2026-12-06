@@ -962,6 +962,7 @@ public final class SessionManager {
     }
 
     func setBaseBranchForTesting(_ id: UUID, _ base: String) { mutate(id, save: true) { $0.baseBranch = base } }
+    func setStatusForTesting(_ id: UUID, _ s: SessionStatus) { setStatus(id, s) }
 
     /// Removes the worktree (and per `branch` the session branch) but keeps the record as history.
     @discardableResult
