@@ -239,6 +239,7 @@ import IDEmTasks
         headerPill.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(headerClicked)))
         headerPill.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         let pillMin = headerPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 200)
+        self.pillMin = pillMin
         pillMin.priority = .init(800); pillMin.isActive = true
         let divider = ThemedView(); self.divider = divider; divider.fill = { $0.selected }; divider.translatesAutoresizingMaskIntoConstraints = false
         divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
@@ -251,6 +252,7 @@ import IDEmTasks
         // Stop / worktree / window live in the "…" menu; the buttons stay as state for the menu items.
         for b in [worktreeButton, stopButton, windowButton] { b.isHidden = true }
         let controls = NSStackView(views: [continueButton, resumeButton, reviewButton, roastChangesButton, finishButton, roastFinishButton, divider, moreButton, inspectorButton])
+        headerControls = controls
         controls.orientation = .horizontal; controls.spacing = UI.Space.xs; controls.alignment = .centerY
         controls.setCustomSpacing(UI.Space.s, after: finishButton); controls.setCustomSpacing(UI.Space.s, after: roastFinishButton)
         controls.setCustomSpacing(UI.Space.s, after: divider)
@@ -698,6 +700,10 @@ import IDEmTasks
         add("Reveal in Finder", "magnifyingglass", #selector(revealWorktree), enabled: !rec.worktreeRemoved)
         add("Copy Branch Name", "arrow.triangle.branch", #selector(copyBranch))
         if onOpenTerminal != nil { add("Open Terminal", "apple.terminal", #selector(openTerminal), enabled: !rec.worktreeRemoved) }
+        if compactHeader, Self.allowsFinishAndDelete(rec, canFinish, workflowSessionOwned) {
+            menu.addItem(.separator())
+            add("Finish…", "checkmark.circle", #selector(finish), enabled: finishButton.isEnabled)
+        }
         menu.addItem(.separator())
         if onRename != nil { add("Rename…", "pencil", #selector(renameTapped)) }
         if onDelete != nil, Self.allowsFinishAndDelete(rec, canFinish, workflowSessionOwned) { add("Delete…", "trash", #selector(deleteTapped)) }
@@ -719,6 +725,28 @@ import IDEmTasks
         return lastMoreMenu?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
     }
     var subtitleText: String { subtitleLabel.stringValue }
+
+    /// Below this width (the right dock) the header keeps Changes, ⋯ and ⓘ; Finish moves into the ⋯ menu.
+    static let compactHeaderWidth: CGFloat = 520
+    private(set) var compactHeader = false
+    private weak var pillMin: NSLayoutConstraint?
+
+    public override func layout() {
+        let compact = bounds.width > 0 && bounds.width < Self.compactHeaderWidth
+        if compact != compactHeader {
+            compactHeader = compact
+            pillMin?.constant = compact ? 120 : 200
+            syncRoastControls()
+        }
+        super.layout()
+    }
+    private weak var headerControls: NSStackView?
+    /// The header's visible controls and the title pill, in header coordinates.
+    var headerFramesForTesting: [(String, NSRect)] {
+        let views: [NSView] = [headerPill] + (headerControls?.arrangedSubviews.filter { !$0.isHidden } ?? [])
+        return views.map { v in ((v as? NSButton)?.title ?? String(describing: type(of: v)), v.convert(v.bounds, to: headerBox)) }
+    }
+    var headerBoundsForTesting: NSRect { headerBox.bounds }
     var detailsButtonForTesting: NSButton { inspectorButton }
     var detailsPopoverForTesting: NSPopover? { detailsPopover }
     @objc private func revealWorktree() { if let r = record { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.worktreePath)]) } }
