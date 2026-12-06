@@ -55,8 +55,21 @@ import IDEmCore
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
         rebuild()
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rebuildIfLookChanged() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
+
+    private var themeObserver: NSObjectProtocol?
+    private var builtRoast = RV.isRoast
+    /// Fonts and shapes are chosen when the views are built: rebuild when the Roast look comes or goes.
+    private func rebuildIfLookChanged() {
+        guard RV.isRoast != builtRoast else { return }
+        rebuild()
+    }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); rebuildIfLookChanged() }
 
     // MARK: State
 
@@ -90,6 +103,7 @@ import IDEmCore
     }
 
     private func rebuild() {
+        builtRoast = RV.isRoast
         let origin = scroll.contentView.bounds.origin
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         progressLabel = nil
@@ -115,31 +129,32 @@ import IDEmCore
         ring.color = RV.score(ring.score)
 
         let word = lineLabel(review == nil ? "No AI review yet" : Self.readinessWord(readiness),
-                             font: RV.sans(UI.Font.title + 3, .bold), color: review == nil ? RV.text : color)
+                             font: RV.isRoast ? UI.Font.heading(26) : RV.sans(UI.Font.title + 3, .bold),
+                             color: review == nil ? RV.text : color)
         var lines: [NSView] = [word]
         if let review {
             let groups = Dictionary(grouping: review.findings, by: FindingGroup.of)
             let counts = NSMutableAttributedString()
             for (i, g) in [FindingGroup.blockers, .shouldFix, .advisory].enumerated() {
                 let n = groups[g]?.count ?? 0
-                if i > 0 { counts.append(RV.attributed("  ·  ", RV.mono(12), RV.dim)) }
-                counts.append(RV.attributed("\(n) ", RV.mono(12, bold: true), n == 0 ? RV.dim : g.color))
-                counts.append(RV.attributed(g == .blockers && n == 1 ? "blocker" : g.title.lowercased(), RV.mono(12), RV.secondary))
+                if i > 0 { counts.append(RV.attributed("  ·  ", RV.label(12), RV.dim)) }
+                counts.append(RV.attributed("\(n) ", RV.label(12, bold: true), n == 0 ? RV.dim : g.color))
+                counts.append(RV.attributed(g == .blockers && n == 1 ? "blocker" : g.title.lowercased(), RV.label(12), RV.secondary))
             }
             let countLabel = lineLabel(); countLabel.attributedStringValue = counts
             lines.append(countLabel)
             let effort = ReviewEffort.estimate(additions: review.stats.additions, deletions: review.stats.deletions, files: review.stats.files)
             let e = NSMutableAttributedString(attributedString: effortDots(effort.level, color: RV.accent))
             e.append(RV.attributed("  \(effort.label.lowercased()) · \(effort.duration) · \(review.stats.files) files  ",
-                                   RV.mono(11), RV.secondary))
-            e.append(RV.attributed("+\(review.stats.additions)", RV.mono(11), RV.green))
-            e.append(RV.attributed(" −\(review.stats.deletions)", RV.mono(11), RV.red))
+                                   RV.label(11), RV.secondary))
+            e.append(RV.attributed("+\(review.stats.additions)", RV.label(11), RV.green))
+            e.append(RV.attributed(" −\(review.stats.deletions)", RV.label(11), RV.red))
             let effortLabel = lineLabel(); effortLabel.attributedStringValue = e
             effortLabel.toolTip = "Estimated review effort from the size of the change (1 trivial – 5 very complex)"
             lines.append(effortLabel)
             let when = RelativeDateTimeFormatter().localizedString(for: review.run.completedAt, relativeTo: Date())
             let model = review.run.model.map { "\($0) · " } ?? ""
-            lines.append(lineLabel("\(review.run.profileName) · \(model)\(when)", font: RV.mono(11), color: RV.dim))
+            lines.append(lineLabel("\(review.run.profileName) · \(model)\(when)", font: RV.label(11), color: RV.dim))
             ring.toolTip = "Advisory score calculated from the signals below. More severe concerns carry a larger penalty."
         } else {
             lines.append(WrapLabel(busy ? "Reviewing…" : "Run an AI review to get a score, the findings that need your attention and a walkthrough of the change.",
@@ -215,7 +230,7 @@ import IDEmCore
                 box.spacing = 4
                 let head = NSMutableAttributedString()
                 head.append(RV.attributed(kind.displayName, RV.sans(UI.Font.body, .semibold), RV.text))
-                head.append(RV.attributed("  weight \(kind.weight) · \(SignalChip.levelWord(monitor.level))", RV.mono(11), RV.level(monitor.level)))
+                head.append(RV.attributed("  weight \(kind.weight) · \(SignalChip.levelWord(monitor.level))", RV.label(11), RV.level(monitor.level)))
                 let h = lineLabel(); h.attributedStringValue = head
                 box.addArrangedSubview(h)
                 for reason in monitor.reasons {
@@ -231,9 +246,9 @@ import IDEmCore
 
     private func progressText() -> NSAttributedString {
         let s = NSMutableAttributedString()
-        s.append(RV.attributed("✻ ", RV.mono(12, bold: true), RV.accent))
-        s.append(RV.attributed(progress.isEmpty ? "Reviewing…" : progress, RV.mono(12), RV.accent))
-        s.append(RV.attributed("  (esc to cancel)", RV.mono(11), RV.dim))
+        s.append(RV.attributed("✻ ", RV.label(12, bold: true), RV.accent))
+        s.append(RV.attributed(progress.isEmpty ? "Reviewing…" : progress, RV.label(12), RV.accent))
+        s.append(RV.attributed("  (esc to cancel)", RV.label(11), RV.dim))
         return s
     }
 
@@ -256,7 +271,7 @@ import IDEmCore
             case .incomplete, .unknown: return RV.secondary
             }
         }()
-        let tag = TagView(review.summary.verdict.displayName.uppercased(), color: verdictColor)
+        let tag = TagView(RV.isRoast ? review.summary.verdict.displayName : review.summary.verdict.displayName.uppercased(), color: verdictColor)
         let text = WrapLabel(review.summary.headline.isEmpty ? "The agent gave no headline." : review.summary.headline,
                              font: RV.sans(UI.Font.title, .medium), color: RV.text)
         // Top-aligned: the tag has no text baseline, so .firstBaseline centres it against a wrapped headline.
@@ -322,7 +337,7 @@ import IDEmCore
 
         let band = NSMutableAttributedString()
         band.append(RV.attributed("Risk \(review.riskLabel.lowercased())", RV.sans(UI.Font.base, .semibold), Self.riskColor(review.risk)))
-        band.append(RV.attributed("  \(review.risk)/100 · higher means greater estimated risk", RV.mono(11), RV.dim))
+        band.append(RV.attributed("  \(review.risk)/100 · higher means greater estimated risk", RV.label(11), RV.dim))
         let bandLabel = lineLabel(); bandLabel.attributedStringValue = band
         let assessment = FoldSection(title: "Agent risk estimate", count: review.riskLabel.lowercased(), color: Self.riskColor(review.risk),
                                      expanded: folds["assessment"] ?? false,
