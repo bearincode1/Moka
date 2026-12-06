@@ -57,8 +57,8 @@ final class HoverController {
     private func show(diagnostics: [Diagnostic], info: String?, at pt: NSPoint, in view: NSView) {
         let out = NSMutableAttributedString()
         let theme = editor.theme
-        let base = NSFont.systemFont(ofSize: 12)
-        let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let base = NSFont.systemFont(ofSize: 12) // font-sweep: allow editor module
+        let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) // font-sweep: allow editor module
         let fg = theme.foreground
         for d in diagnostics {
             let c: NSColor

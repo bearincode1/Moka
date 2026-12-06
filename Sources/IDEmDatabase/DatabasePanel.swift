@@ -121,7 +121,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         consoleHost.translatesAutoresizingMaskIntoConstraints = false
         emptyLabel.alignment = .center
         emptyLabel.textColor = DBChrome.secondary
-        emptyLabel.font = .systemFont(ofSize: UI.Font.base)
+        emptyLabel.font = UI.Font.ui(UI.Font.base)
         emptyLabel.maximumNumberOfLines = 3
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         consoleHost.addSubview(emptyLabel)

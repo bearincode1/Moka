@@ -91,7 +91,7 @@ final class IslandsTests: XCTestCase {
         XCTAssertEqual(r.resolvedStyle(dark: true, settings: s).gap, 2)
         // Out-of-range overrides are clamped to the slider ranges.
         s.cornerRadiusOverride = 99; s.gapOverride = -5
-        XCTAssertEqual(r.resolvedStyle(dark: true, settings: s).cornerRadius, 16)
+        XCTAssertEqual(r.resolvedStyle(dark: true, settings: s).cornerRadius, 24)
         XCTAssertEqual(r.resolvedStyle(dark: true, settings: s).gap, 0)
         // The light slot (no islands by default) can be forced on.
         s.islandsOverride = true

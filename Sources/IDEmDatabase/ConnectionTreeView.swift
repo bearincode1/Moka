@@ -66,6 +66,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private let scroll = NSScrollView()
     private var roots: [DBNode] = []
     weak var delegate: ConnectionTreeDelegate?
+    private var roastObserver: RoastAppearanceObserver?
     /// Persistent query consoles shown under each connection.
     var consoleFiles: ConsoleFileStore?
 
@@ -114,8 +115,19 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         reload()
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
+
+    /// Redraws the rows after a theme flip so the schema rows swap between the enamel `database` icon and the SF Symbol.
+    func refreshRoast() {
+        guard outline.numberOfRows > 0 else { return }
+        outline.reloadData(forRowIndexes: IndexSet(0..<outline.numberOfRows), columnIndexes: IndexSet(integer: 0))
+    }
+    /// True when schema rows draw the enamel icon.
+    var usesEnamelRowIconsForTesting: Bool { IconCatalog.isRoast(for: self) }
 
     // MARK: Data
 
@@ -139,7 +151,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         let l = NSTextField(wrappingLabelWithString: "No data sources\nClick + to add one, or import from .env")
         l.alignment = .center
         l.textColor = .secondaryLabelColor
-        l.font = .systemFont(ofSize: UI.Font.body)
+        l.font = UI.Font.ui(UI.Font.body)
         l.translatesAutoresizingMaskIntoConstraints = false
         addSubview(l)
         NSLayoutConstraint.activate([l.centerXAnchor.constraint(equalTo: centerXAnchor), l.topAnchor.constraint(equalTo: topAnchor, constant: 40),
@@ -291,7 +303,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             let img = NSImageView(); img.translatesAutoresizingMaskIntoConstraints = false
             let tf = NSTextField(labelWithString: ""); tf.translatesAutoresizingMaskIntoConstraints = false
             tf.lineBreakMode = .byTruncatingTail
-            tf.font = .systemFont(ofSize: UI.Font.base)
+            tf.font = UI.Font.ui(UI.Font.base)
             cell.addSubview(img); cell.addSubview(tf)
             cell.imageView = img; cell.textField = tf
             NSLayoutConstraint.activate([
@@ -321,7 +333,9 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             if let f = cfg?.schemaFilter, let total = n.totalSchemas {
                 sub = [sub, "\(f.count) of \(total) schemas"].compactMap { $0 }.joined(separator: " · ")
             }
-        case .database(_, let db): title = db; image = symbol("cylinder", DBChrome.secondary)
+        case .database(_, let db):
+            title = db
+            image = IconCatalog.isRoast(for: self) ? IconCatalog.image(.database, fallbackSymbol: "cylinder", for: self, pointSize: 14) : symbol("cylinder", DBChrome.secondary)
         case .table(_, _, let t):
             title = t.name
             image = t.kind == .view ? symbol("eye", DBChrome.secondary) : symbol("tablecells", DBChrome.secondary)
@@ -338,10 +352,10 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         case .info(let s): title = s; image = symbol("info.circle", DBChrome.secondary)
         }
         let attr = NSMutableAttributedString()
-        if let dot { attr.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: dot, .font: NSFont.systemFont(ofSize: UI.Font.base)])) }
+        if let dot { attr.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: dot, .font: UI.Font.ui(UI.Font.base)])) }
         let isInfo: Bool = { if case .info = n.kind { return true }; return false }()
-        attr.append(NSAttributedString(string: title, attributes: [.foregroundColor: isInfo ? DBChrome.secondary : DBChrome.text, .font: NSFont.systemFont(ofSize: UI.Font.base)]))
-        if let sub { attr.append(NSAttributedString(string: "  \(sub)", attributes: [.foregroundColor: DBChrome.secondary, .font: NSFont.systemFont(ofSize: UI.Font.body)])) }
+        attr.append(NSAttributedString(string: title, attributes: [.foregroundColor: isInfo ? DBChrome.secondary : DBChrome.text, .font: UI.Font.ui(UI.Font.base)]))
+        if let sub { attr.append(NSAttributedString(string: "  \(sub)", attributes: [.foregroundColor: DBChrome.secondary, .font: UI.Font.ui(UI.Font.body)])) }
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         attr.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: attr.length))
@@ -442,15 +456,8 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     }
     @objc private func renameConsoleAction(_ s: Any?) {
         guard let n = node(s), case .consoleFile(let f) = n.kind, let store = consoleFiles else { return }
-        let a = NSAlert()
-        a.messageText = "Rename console"
-        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        tf.stringValue = f.name
-        a.accessoryView = tf
-        a.addButton(withTitle: "Rename"); a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = tf
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        if let renamed = store.rename(f, to: tf.stringValue) {
+        guard let r = FormPanel(title: "Rename console", fields: [.text("Name", initial: f.name)], confirm: "Rename").runModal() else { return }
+        if let renamed = store.rename(f, to: r[0]) {
             delegate?.tree(self, didRename: f, to: renamed)
             reloadConsoles(for: f.connectionID)
         } else { NSSound.beep() }

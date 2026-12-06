@@ -11,6 +11,8 @@ final class TaskEditorSheet {
     private let onSave: @MainActor (TaskRecord) async throws -> Void
     private let initial: TaskRecord?
     private var host: NSHostingView<TaskForm>?
+    var hostForTesting: NSView? { host }
+    var panelForTesting: NSPanel { panel }
 
     init(task: TaskRecord? = nil, onSave: @escaping @MainActor (TaskRecord) async throws -> Void) {
         initial = task
@@ -58,6 +60,7 @@ private struct TaskForm: View {
     @State private var themeTick = 0   // bumped when the active theme changes, to re-read `chrome`
 
     private var chrome: ChromeTheme { _ = themeTick; return ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
+    private var isRoast: Bool { _ = themeTick; return DialogRoast.isRoast(dark: scheme == .dark) }
     private var board: String { record.source == .jira ? "Jira" : "Local" }
     private var canSave: Bool { !isSaving && !record.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -92,7 +95,7 @@ private struct TaskForm: View {
                 .background(Color(nsColor: chrome.accent).opacity(0.14), in: RoundedRectangle(cornerRadius: UI.Radius.medium))
             VStack(alignment: .leading, spacing: 1) {
                 Text(isNew ? "New Task" : "Edit Task")
-                    .font(.system(size: UI.Font.title, weight: .semibold))
+                    .font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 17).map { Font($0) } ?? .system(size: UI.Font.title, weight: .semibold))
                     .foregroundStyle(Color(nsColor: chrome.text))
                 Text(isNew ? "Saved to this project's \(board) board." : "\(board) task · \(record.key)")
                     .font(.system(size: UI.Font.caption))
@@ -163,11 +166,18 @@ private struct TaskForm: View {
         HStack(spacing: UI.Space.s) {
             if isSaving { ProgressView().controlSize(.small) }
             Spacer()
-            Button("Cancel") { cancel() }.keyboardShortcut(.cancelAction)
-            Button(isNew ? "Create Task" : "Save Changes") { save() }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(!canSave)
+            if isRoast {
+                // One owner of Return and Escape at a time: the Roast buttons here, the SwiftUI shortcuts below otherwise.
+                RoastButtonView(kind: .text(quiet: false), title: "Cancel", key: "\u{1b}") { cancel() }
+                RoastButtonView(kind: .primary(shortcut: "↩"), title: isNew ? "Create Task" : "Save Changes", key: "\r") { save() }
+                    .disabled(!canSave)
+            } else {
+                Button("Cancel") { cancel() }.keyboardShortcut(.cancelAction)
+                Button(isNew ? "Create Task" : "Save Changes") { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSave)
+            }
         }
         .padding(.horizontal, UI.Space.m)
         .padding(.vertical, UI.Space.m)

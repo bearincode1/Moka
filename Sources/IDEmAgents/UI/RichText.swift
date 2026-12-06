@@ -91,7 +91,7 @@ final class RichLayoutManager: NSLayoutManager {
 
         storage.enumerateAttribute(.idemPill, in: chars, options: []) { v, r, _ in
             guard v != nil else { return }
-            let font = (storage.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)
+            let font = (storage.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular) // font-sweep: allow code block fallback font
             let g = glyphRange(forCharacterRange: r, actualCharacterRange: nil)
             enumerateLineFragments(forGlyphRange: g) { frag, _, _, fragGlyphs, _ in
                 let sub = NSIntersectionRange(g, fragGlyphs)
@@ -118,7 +118,7 @@ final class RichLayoutManager: NSLayoutManager {
     var onLink: ((URL) -> Void)?
     /// Kept for source compatibility with label call sites; wrapping is unlimited.
     var maximumNumberOfLines = 0
-    private var baseFont = NSFont.systemFont(ofSize: UI.Font.base)
+    private var baseFont = UI.Font.ui(UI.Font.base)
     private var baseColor: NSColor = TX.text
     private var shownWidth: CGFloat = 0
 
@@ -149,7 +149,7 @@ final class RichLayoutManager: NSLayoutManager {
     required init?(coder: NSCoder) { fatalError() }
 
     private var storageIsPlain = true
-    override var font: NSFont? { get { baseFont } set { baseFont = newValue ?? .systemFont(ofSize: UI.Font.base) } }
+    override var font: NSFont? { get { baseFont } set { baseFont = newValue ?? UI.Font.ui(UI.Font.base) } }
     override var textColor: NSColor? { get { baseColor } set { baseColor = newValue ?? TX.text; if storageIsPlain { restyle() } } }
 
     /// NSTextField-style API used by the transcript items.

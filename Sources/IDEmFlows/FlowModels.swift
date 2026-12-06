@@ -1,4 +1,5 @@
 import Foundation
+import IDEmAgents
 import IDEmCore
 import IDEmTasks
 
@@ -79,10 +80,69 @@ public struct FlowStage: Codable, Equatable, Sendable {
     public var startedAt: Date?
     public var endedAt: Date?
     public var rounds: [FlowReviewRound]
+    /// Every turn (Plan, Code) or review attempt (Review) the stage has run and the tokens its agent reported.
+    public var usage: [FlowUsageEntry]
     public init(kind: FlowStageKind, choice: FlowStageChoice, sessionID: UUID? = nil, state: FlowStageState = .pending,
-                startedAt: Date? = nil, endedAt: Date? = nil, rounds: [FlowReviewRound] = []) {
+                startedAt: Date? = nil, endedAt: Date? = nil, rounds: [FlowReviewRound] = [], usage: [FlowUsageEntry] = []) {
         self.kind = kind; self.choice = choice; self.sessionID = sessionID; self.state = state
-        self.startedAt = startedAt; self.endedAt = endedAt; self.rounds = rounds
+        self.startedAt = startedAt; self.endedAt = endedAt; self.rounds = rounds; self.usage = usage
+    }
+
+    private enum CodingKeys: String, CodingKey { case kind, choice, sessionID, state, startedAt, endedAt, rounds, usage }
+
+    /// `usage` is absent from records saved before token counts were kept, which then read as no entries.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(FlowStageKind.self, forKey: .kind)
+        choice = try c.decode(FlowStageChoice.self, forKey: .choice)
+        sessionID = try c.decodeIfPresent(UUID.self, forKey: .sessionID)
+        state = try c.decode(FlowStageState.self, forKey: .state)
+        startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
+        endedAt = try c.decodeIfPresent(Date.self, forKey: .endedAt)
+        rounds = try c.decodeIfPresent([FlowReviewRound].self, forKey: .rounds) ?? []
+        usage = try c.decodeIfPresent([FlowUsageEntry].self, forKey: .usage) ?? []
+    }
+}
+
+/// One executed turn or review attempt of a stage and the tokens its agent reported.
+public struct FlowUsageEntry: Codable, Equatable, Sendable {
+    /// Stable identifier of the turn or review attempt: what is reported for it replaces what was there, so the
+    /// same work is never counted twice.
+    public var id: String
+    /// What the agent reported for it; nil when it reported none.
+    public var tokens: TokenUsage?
+    public init(id: String, tokens: TokenUsage? = nil) { self.id = id; self.tokens = tokens }
+}
+
+/// What a stage's, or the whole flow's, reported usage adds up to — and whether it covers all executed work.
+public struct FlowUsageTotal: Equatable, Sendable {
+    public var input = 0
+    public var output = 0
+    public var cachedInput = 0
+    /// Turns or review attempts that reported counts, and executed ones that reported none.
+    public var reported = 0
+    public var unreported = 0
+
+    public init() {}
+
+    public var total: Int { TokenCount.adding(input, output) }
+    public var executed: Int { reported + unreported }
+    /// Nothing has run yet.
+    public var isEmpty: Bool { executed == 0 }
+    /// Work ran but no agent reported any counts for it.
+    public var isUnavailable: Bool { executed > 0 && reported == 0 }
+    /// Counts exist but cover only some of the executed work.
+    public var isPartial: Bool { reported > 0 && unreported > 0 }
+
+    /// Counts come from agent reports, so they saturate rather than trap on overflow.
+    mutating func add(_ tokens: TokenUsage) {
+        input = TokenCount.adding(input, tokens.input); output = TokenCount.adding(output, tokens.output)
+        cachedInput = TokenCount.adding(cachedInput, tokens.cachedInput)
+    }
+    mutating func merge(_ other: FlowUsageTotal) {
+        input = TokenCount.adding(input, other.input); output = TokenCount.adding(output, other.output)
+        cachedInput = TokenCount.adding(cachedInput, other.cachedInput)
+        reported += other.reported; unreported += other.unreported
     }
 }
 
@@ -126,5 +186,24 @@ public struct Flow: Codable, Identifiable, Equatable, Sendable {
     public mutating func update(_ kind: FlowStageKind, _ change: (inout FlowStage) -> Void) {
         guard let i = stages.firstIndex(where: { $0.kind == kind }) else { return }
         change(&stages[i])
+    }
+
+    /// What the stage's agents reported so far. A stage that ran before usage was recorded counts as one turn
+    /// without counts, so an older flow reads as incomplete instead of as a complete zero.
+    public func usage(_ kind: FlowStageKind) -> FlowUsageTotal {
+        var out = FlowUsageTotal()
+        guard let stage = stage(kind) else { return out }
+        for entry in stage.usage {
+            if let tokens = entry.tokens { out.add(tokens); out.reported += 1 } else { out.unreported += 1 }
+        }
+        if stage.usage.isEmpty, stage.state != .pending { out.unreported = 1 }
+        return out
+    }
+
+    /// Plan, Code and Review together.
+    public var totalUsage: FlowUsageTotal {
+        var out = FlowUsageTotal()
+        for kind in [FlowStageKind.plan, .code, .review] { out.merge(usage(kind)) }
+        return out
     }
 }

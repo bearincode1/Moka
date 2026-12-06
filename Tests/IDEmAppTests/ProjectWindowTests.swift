@@ -23,6 +23,54 @@ final class ProjectWindowTests: XCTestCase {
         controller.close()
     }
 
+    func testStructureCollapsesToOneRowBelowProjectFiles() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let record = ProjectRecord(name: "scratch", rootPath: root.path)
+        let controller = ProjectWindowController(project: record)
+        defer {
+            controller.close()
+            UserDefaults.standard.removeObject(forKey: controller.leftToolKey)
+            let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
+            for suffix in [".json", "-agents", "-tasks"] {
+                try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
+            }
+            try? FileManager.default.removeItem(at: root)
+        }
+        let tree = controller.fileTree
+        for _ in 0..<200 {
+            if controller.leftTool == .project { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(controller.leftTool, .project)
+        let button = try XCTUnwrap(tree.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Structure" })
+        let list = try XCTUnwrap(tree.subviews.compactMap { $0 as? NSScrollView }.first)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertFalse(tree.structureExpanded)
+        XCTAssertEqual(button.frame.minY, tree.bounds.minY, accuracy: 1)
+        let collapsedListHeight = list.frame.height
+        XCTAssertGreaterThan(collapsedListHeight, 0)
+
+        button.performClick(nil)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertTrue(tree.structureExpanded)
+        XCTAssertEqual(controller.leftTool, .project)
+        XCTAssertGreaterThan(tree.structurePanel.frame.height, 0)
+        XCTAssertEqual(tree.structurePanel.frame.maxY, button.frame.minY, accuracy: 1)
+        XCTAssertGreaterThan(list.frame.height, 0)
+        XCTAssertLessThan(list.frame.height, collapsedListHeight)
+
+        controller.showTool(.git)
+        XCTAssertNil(tree.structurePanel.window)
+        controller.showStructureTool(nil)
+        XCTAssertEqual(controller.leftTool, .project)
+        XCTAssertTrue(tree.structureExpanded)
+        controller.showStructureTool(nil)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertFalse(tree.structureExpanded)
+        XCTAssertEqual(list.frame.height, collapsedListHeight, accuracy: 1)
+    }
+
     /// The conversation pane, the session review and the task board are created on demand and the review banner is
     /// shown on demand, so they must take the island radius like the fixed islands and the details sidebar do.
     func testOnDemandPanelsGetTheIslandRadius() throws {
@@ -83,5 +131,17 @@ final class ProjectWindowTests: XCTestCase {
         controller.agentReview = review
         controller.applyIslands()
         XCTAssertEqual(review.cornerRadius, radius)
+    }
+
+    /// Roast extras are built-in only and need islands (pure decision, no settings or registry involved).
+    func testRoastGating() {
+        var on = ThemeStyle(); on.islands = true
+        var off = ThemeStyle(); off.islands = false
+        XCTAssertNotNil(ProjectWindowController.roastForWindow(theme: BuiltInThemes.darkRoast, style: on))
+        XCTAssertNotNil(ProjectWindowController.roastForWindow(theme: BuiltInThemes.lightRoast, style: on))
+        XCTAssertNil(ProjectWindowController.roastForWindow(theme: BuiltInThemes.darkRoast, style: off))
+        let user = Theme(id: BuiltInThemes.darkRoastID, name: "Mine", isDark: true, style: on)
+        XCTAssertNil(user.source)
+        XCTAssertNil(ProjectWindowController.roastForWindow(theme: user, style: on))
     }
 }

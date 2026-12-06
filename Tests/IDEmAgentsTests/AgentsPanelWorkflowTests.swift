@@ -92,6 +92,33 @@ final class AgentsPanelWorkflowTests: XCTestCase {
         XCTAssertNil(visibleButton(panel.detailPane, "Finish…"))
     }
 
+    /// The Roast themes swap in their own Finish button: it follows the same rule.
+    func testWorkflowSessionsHideRoastFinishToo() throws {
+        try RoastTestTheme.with(dark: true, roast: true) { try roastFinishFollowsTheRule() }
+    }
+
+    private func roastFinishFollowsTheRule() throws {
+        let step = record("Run · Code", origin: .workflow)
+        let direct = record("Started here", origin: .agents)
+        let panel = AgentsPanel(manager: manager([step, direct]), settings: AppSettings(), externalScanner: nil)
+        panel.showsWorkflowSessions = true
+        host(panel)
+
+        panel.select(direct.id)
+        settle(panel)
+        XCTAssertTrue(visibleButton(panel.detailPane, "Finish…") is RoastButton, "the Roast Finish is the one shown")
+        panel.select(step.id)
+        settle(panel)
+        XCTAssertNil(visibleButton(panel.detailPane, "Finish…"), "the run's Finish owns the branch and worktree")
+
+        var owned = true
+        panel.workflowSessionOwned = { _ in owned }
+        owned = false
+        panel.refreshComposerLock()
+        settle(panel)
+        XCTAssertTrue(visibleButton(panel.detailPane, "Finish…") is RoastButton, "no run owns it any more")
+    }
+
     func testWorkflowSessionNoRunOwnsShowsFinishAndDelete() throws {
         let step = record("Run · Code", origin: .workflow)
         let orphan = record("Deleted run", origin: .workflow)

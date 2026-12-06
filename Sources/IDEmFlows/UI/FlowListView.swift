@@ -2,7 +2,7 @@ import AppKit
 import IDEmCodeReview
 import IDEmCore
 
-/// Words, glyphs and colours for flow and stage states, shared by the list, the header and the rail.
+/// Words, cues and colours for flow and stage states, shared by the list, the header and the rail.
 @MainActor enum FlowFormat {
     static func isRunning(_ f: Flow) -> Bool { f.stages.contains { $0.state == .running } }
 
@@ -35,26 +35,39 @@ import IDEmCore
         }
     }
 
-    static func statusGlyph(_ f: Flow) -> (String, NSColor) {
-        switch f.status {
-        case .planning, .coding, .reviewing: return ("◐", RV.accent)
-        case .needsUser: return ("▲", RV.orange)
-        case .paused: return ("‖", RV.yellow)
-        case .passed: return ("✓", RV.green)
-        case .finished: return ("●", RV.dim)
-        case .stopped: return ("■", RV.dim)
-        case .failed: return ("✗", RV.red)
+    static func statusCue(_ status: FlowStatus) -> FlowStatusCue {
+        switch status {
+        case .planning, .coding, .reviewing:
+            return FlowStatusCue(symbol: "gearshape", spins: true, color: RV.accent, label: "Running")
+        case .needsUser:
+            return FlowStatusCue(symbol: "exclamationmark.triangle", spins: false, color: RV.orange, label: "Needs your attention")
+        case .paused:
+            return FlowStatusCue(symbol: "pause.circle", spins: false, color: RV.yellow, label: "Paused")
+        case .passed:
+            return FlowStatusCue(symbol: "checkmark.circle", spins: false, color: RV.green, label: "Passed")
+        case .finished:
+            return FlowStatusCue(symbol: "flag.checkered", spins: false, color: RV.green, label: "Finished")
+        case .stopped:
+            return FlowStatusCue(symbol: "stop.circle", spins: false, color: RV.dim, label: "Stopped")
+        case .failed:
+            return FlowStatusCue(symbol: "xmark.circle", spins: false, color: RV.red, label: "Failed")
         }
     }
 
-    static func stageGlyph(_ s: FlowStageState) -> (String, NSColor) {
+    static func stageCue(_ s: FlowStageState) -> FlowStatusCue {
         switch s {
-        case .pending: return ("○", RV.dim)
-        case .running: return ("◐", RV.accent)
-        case .done: return ("●", RV.green)
-        case .needsUser: return ("▲", RV.orange)
-        case .failed: return ("✗", RV.red)
-        case .interrupted: return ("■", RV.yellow)
+        case .pending:
+            return FlowStatusCue(symbol: "circle", spins: false, color: RV.dim, label: "Pending")
+        case .running:
+            return FlowStatusCue(symbol: "gearshape", spins: true, color: RV.accent, label: "Running")
+        case .done:
+            return FlowStatusCue(symbol: "checkmark.circle", spins: false, color: RV.green, label: "Done")
+        case .needsUser:
+            return FlowStatusCue(symbol: "exclamationmark.triangle", spins: false, color: RV.orange, label: "Needs you")
+        case .failed:
+            return FlowStatusCue(symbol: "xmark.circle", spins: false, color: RV.red, label: "Failed")
+        case .interrupted:
+            return FlowStatusCue(symbol: "stop.circle", spins: false, color: RV.yellow, label: "Interrupted")
         }
     }
 
@@ -71,60 +84,57 @@ import IDEmCore
     }
 }
 
-/// One flow in the list: status glyph, title, and one status line. Hover and selection fills follow the theme.
+/// One flow in the list: status cue, title, and one status line. Hover and selection fills follow the theme.
 @MainActor final class FlowListRow: NSView {
     let flowID: UUID
     var statusText: String { status.stringValue }
     private let title = lineLabel(font: RV.sans(UI.Font.base, .medium), color: RV.text)
     private let status = lineLabel(font: RV.mono(10.5), color: RV.secondary)
-    let icon = NSImageView()
-    let spinner = NSProgressIndicator()
+    let cue = FlowStatusView()
+    var spinner: NSProgressIndicator { cue.spinner }
+    var icon: NSImageView { cue.icon }
     private var flowStatus: FlowStatus
-    private var spinning = false
     var onClick: (() -> Void)?
     var menuProvider: (() -> NSMenu?)?
     var isSelected = false { didSet { needsDisplay = true } }
     private var hovering = false { didSet { needsDisplay = true } }
+    // Roast card: an enamel disc for the state, the title with its age, the status line and the stage strip.
+    let disc = EnamelDiscView(stripe: .lagoon, symbol: "circle")
+    let cardTitle = NSTextField(labelWithString: "")
+    let cardStatus = NSTextField(labelWithString: "")
+    let cardStages = NSTextField(labelWithString: "")
+    let cardTime = NSTextField(labelWithString: "")
+    private var plainRow: NSStackView!
+    private var plainConstraints: [NSLayoutConstraint] = []
+    private var cardConstraints: [NSLayoutConstraint] = []
+    private var lastFlow: Flow
+    private(set) var isCard = false
 
     init(flow: Flow) {
+        lastFlow = flow
         flowID = flow.id
         flowStatus = flow.status
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let slot = NSView()
-        spinner.style = .spinning
-        spinner.isIndeterminate = true
-        spinner.controlSize = .small
-        for view in [spinner, icon] as [NSView] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            slot.addSubview(view)
-            NSLayoutConstraint.activate([
-                view.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
-                view.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
-                view.widthAnchor.constraint(equalToConstant: 16),
-                view.heightAnchor.constraint(equalToConstant: 16),
-            ])
-        }
-        NSLayoutConstraint.activate([
-            slot.widthAnchor.constraint(equalToConstant: 16),
-            slot.heightAnchor.constraint(equalToConstant: 16),
-        ])
         let text = NSStackView(views: [title, status])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 3
         text.setHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [slot, text])
+        let row = NSStackView(views: [cue, text])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 7, left: 12, bottom: 7, right: 8)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
-        NSLayoutConstraint.activate([
+        plainRow = row
+        plainConstraints = [
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+        ]
+        NSLayoutConstraint.activate(plainConstraints)
+        buildCard()
         update(flow)
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(displayOptionsChanged),
@@ -134,7 +144,126 @@ import IDEmCore
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private func buildCard() {
+        for l in [cardTitle, cardStatus, cardStages, cardTime] {
+            l.lineBreakMode = .byTruncatingTail
+            l.maximumNumberOfLines = 1
+            l.setContentCompressionResistancePriority(.init(250), for: .horizontal)
+        }
+        cardTime.alignment = .right
+        cardTime.setContentCompressionResistancePriority(.required, for: .horizontal)
+        cardTime.setContentHuggingPriority(.required, for: .horizontal)
+        for v in [disc, cardTitle, cardStatus, cardStages, cardTime] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.isHidden = true
+            addSubview(v)
+        }
+        let inset = SidebarCard.inset
+        let left = inset.width + SidebarCard.paddingH, right = -(inset.width + SidebarCard.paddingH)
+        cardConstraints = [
+            disc.leadingAnchor.constraint(equalTo: leadingAnchor, constant: left),
+            disc.centerYAnchor.constraint(equalTo: centerYAnchor),
+            cardTitle.leadingAnchor.constraint(equalTo: disc.trailingAnchor, constant: 10),
+            cardTitle.topAnchor.constraint(equalTo: topAnchor, constant: inset.height + SidebarCard.paddingV),
+            cardTitle.trailingAnchor.constraint(lessThanOrEqualTo: cardTime.leadingAnchor, constant: -8),
+            cardTime.trailingAnchor.constraint(equalTo: trailingAnchor, constant: right),
+            cardTime.firstBaselineAnchor.constraint(equalTo: cardTitle.firstBaselineAnchor),
+            cardStatus.leadingAnchor.constraint(equalTo: cardTitle.leadingAnchor),
+            cardStatus.topAnchor.constraint(equalTo: cardTitle.bottomAnchor, constant: 3),
+            cardStatus.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: right),
+            cardStages.leadingAnchor.constraint(equalTo: cardTitle.leadingAnchor),
+            cardStages.topAnchor.constraint(equalTo: cardStatus.bottomAnchor, constant: 3),
+            cardStages.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: right),
+            cardStages.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -(inset.height + SidebarCard.paddingV)),
+        ]
+    }
+
+    /// Switches between today's compact row and the Roast card, and refreshes the card's colours.
+    func applyLook(roast: Bool) {
+        if roast != isCard {
+            isCard = roast
+            plainRow.isHidden = roast
+            for v in [disc, cardTitle, cardStatus, cardStages, cardTime] as [NSView] { v.isHidden = !roast }
+            NSLayoutConstraint.deactivate(roast ? plainConstraints : cardConstraints)
+            NSLayoutConstraint.activate(roast ? cardConstraints : plainConstraints)
+        }
+        if roast { updateCard(lastFlow) }
+        needsDisplay = true
+    }
+
+    /// The disc's colour and symbol for a flow's state.
+    static func discLook(_ status: FlowStatus) -> (stripe: ChromeTheme.Stripe, symbol: String) {
+        switch status {
+        case .planning, .coding, .reviewing: return (.tangerine, "gearshape.fill")
+        case .needsUser: return (.marigold, "exclamationmark")
+        case .paused: return (.marigold, "pause.fill")
+        case .passed: return (.meadow, "checkmark")
+        case .finished: return (.meadow, "flag.checkered")
+        case .stopped: return (.lagoon, "stop.fill")
+        case .failed: return (.poppy, "xmark")
+        }
+    }
+
+    /// "Plan ● Code ◐ Review ○": each stage with its state glyph, in the stage's colour.
+    static func stageStrip(_ flow: Flow, theme t: ChromeTheme) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for (i, stage) in flow.stages.enumerated() {
+            if i > 0 { out.append(NSAttributedString(string: "  ", attributes: [.font: UI.Font.ui(12)])) }
+            let glyph = Self.stageGlyph(stage.state)
+            let colour = FlowFormat.stageCue(stage.state).color
+            out.append(NSAttributedString(string: glyph + " ", attributes: [.font: UI.Font.ui(10), .foregroundColor: colour]))
+            out.append(NSAttributedString(string: stage.kind.rawValue.capitalized,
+                                          attributes: [.font: UI.Font.ui(12), .foregroundColor: t.secondaryText]))
+        }
+        return out
+    }
+
+    private func updateCard(_ flow: Flow) {
+        let t = ChromeTheme.current(for: self)
+        let look = Self.discLook(flow.status)
+        disc.stripe = look.stripe
+        disc.symbol = look.symbol
+        disc.muted = { if case .finished = flow.status { return true }; return false }()
+        let active = [.planning, .coding, .reviewing].contains(flow.status)
+        cardTitle.font = UI.Font.ui(13, .medium)
+        cardTitle.textColor = t.text
+        cardTitle.stringValue = flow.title
+        cardStatus.font = UI.Font.ui(12)
+        cardStatus.stringValue = FlowFormat.statusLine(flow)
+        cardStatus.textColor = FlowFormat.needsUser(flow) ? t.enamel(.marigold) : (active ? t.enamel(.tangerine) : t.secondaryText)
+        cardStages.attributedStringValue = Self.stageStrip(flow, theme: t)
+        cardTime.font = UI.Font.monoUI(11)
+        cardTime.textColor = t.secondaryText
+        cardTime.stringValue = Self.relative(flow.updatedAt)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("\(flow.title), \(FlowFormat.statusLine(flow))")
+    }
+
+    /// A one-character mark for a stage's state in the card's stage line.
+    static func stageGlyph(_ s: FlowStageState) -> String {
+        switch s {
+        case .pending: "○"
+        case .running: "◐"
+        case .done: "●"
+        case .needsUser: "▲"
+        case .failed: "✗"
+        case .interrupted: "■"
+        }
+    }
+
+    static func relative(_ d: Date, now: Date = Date()) -> String {
+        let s = max(0, Int(now.timeIntervalSince(d)))
+        if s < 60 { return "now" }
+        if s < 3600 { return "\(s / 60)m" }
+        if s < 86400 { return "\(s / 3600)h" }
+        if s < 86400 * 30 { return "\(s / 86400)d" }
+        return "\(s / (86400 * 30))mo"
+    }
+
     func update(_ flow: Flow) {
+        lastFlow = flow
+        if isCard { updateCard(flow) }
         title.stringValue = flow.title
         status.stringValue = FlowFormat.statusLine(flow)
         status.textColor = FlowFormat.needsUser(flow) ? RV.orange : RV.secondary
@@ -148,40 +277,17 @@ import IDEmCore
     }
 
     func updateIndicator(reduceMotion: Bool) {
-        let animate = !reduceMotion && [.planning, .coding, .reviewing].contains(flowStatus)
-        spinner.isHidden = !animate
-        icon.isHidden = animate
-        if spinning != animate {
-            spinning = animate
-            if animate { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
-        }
-        guard !animate else { return }
-        let symbol: String
-        let tint: NSColor
-        switch flowStatus {
-        case .planning, .coding, .reviewing: (symbol, tint) = ("gearshape", RV.accent)
-        case .needsUser: (symbol, tint) = ("exclamationmark.triangle", RV.orange)
-        case .paused: (symbol, tint) = ("pause.circle", RV.yellow)
-        case .passed: (symbol, tint) = ("checkmark.circle", RV.green)
-        case .finished: (symbol, tint) = ("flag.checkered", RV.green)
-        case .stopped: (symbol, tint) = ("stop.circle", RV.dim)
-        case .failed: (symbol, tint) = ("xmark.circle", RV.red)
-        }
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        icon.contentTintColor = tint
+        cue.show(FlowFormat.statusCue(flowStatus), reduceMotion: reduceMotion)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let t = ChromeTheme.current(for: self)
-        guard isSelected || hovering else { return }
-        (isSelected ? t.selected : t.hover).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
-        if isSelected {
-            t.accent.setFill()
-            NSBezierPath(roundedRect: NSRect(x: 0, y: 6, width: 3, height: bounds.height - 12), xRadius: 1.5, yRadius: 1.5).fill()
-        }
+        SidebarCard.drawBackground(in: bounds, for: self, selected: isSelected, hovering: hovering)
     }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if isCard { updateCard(lastFlow) }
+        needsDisplay = true
+    }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func mouseDown(with event: NSEvent) { onClick?() }
@@ -242,6 +348,7 @@ import IDEmCore
             let row = existing[id] ?? FlowListRow(flow: flow)
             if existing[id] != nil { row.update(flow) }
             row.isSelected = id == selected
+            row.applyLook(roast: IconCatalog.isRoast(for: self))
             row.onClick = { [weak self] in self?.onSelect?(id) }
             row.menuProvider = { [weak self] in self?.menuFor?(id) }
             if row.superview == nil {
@@ -254,6 +361,12 @@ import IDEmCore
             return row
         }
         empty.isHidden = !flows.isEmpty
+    }
+
+    /// Re-applies the theme's look to every row (after a theme change).
+    func applyLook() {
+        let roast = IconCatalog.isRoast(for: self)
+        rows.forEach { $0.applyLook(roast: roast) }
     }
 }
 

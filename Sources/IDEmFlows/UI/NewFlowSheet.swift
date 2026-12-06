@@ -1,6 +1,7 @@
 import AppKit
 import IDEmCodeReview
 import IDEmCore
+import IDEmAgents
 import IDEmTasks
 
 /// What the New Flow sheet starts.
@@ -24,16 +25,21 @@ public struct NewFlowRequest: Equatable {
     private var modelRefreshes: [FlowStageKind: Task<Void, Never>] = [:]
     private static let agentDefault = "Agent default"
     private let taskOrigin: TaskOrigin?
-    private let panel: NSPanel
-    private let titleField = NSTextField()
+    let panel: NSPanel
+    private let titleBox = FieldTextBox(placeholder: "Title (optional)")
+    private var titleField: NSTextField { titleBox.field }
     private let taskView = PlaceholderTextView()
-    private(set) var popups: [FlowStageKind: FlatPopUpButton] = [:]
-    private(set) var models: [FlowStageKind: NSComboBox] = [:]
+    private(set) var popups: [FlowStageKind: FieldPopUpButton] = [:]
+    private(set) var models: [FlowStageKind: FieldSuggestBox] = [:]
     private let stepper = NSStepper()
     private let roundsLabel = lineLabel(font: RV.mono(12, bold: true), color: RV.text)
     private let pauseToggle = FlatToggleButton(title: "Pause between stages", target: nil, action: nil)
     private let warning = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.orange)
     private let startButton = FlatButton(title: "Start Flow", style: .primary, target: nil, action: nil)
+    var startTwin: RoastButtonTwin!
+    var cancelTwin: RoastButtonTwin!
+    var headingLabel: NSTextField!
+    private var roastObserver: RoastAppearanceObserver?
     private static var presented: [NewFlowSheet] = []
 
     static let stages: [FlowStageKind] = [.plan, .code, .review]
@@ -75,14 +81,14 @@ public struct NewFlowRequest: Equatable {
 
     private func selectedProfileID(_ kind: FlowStageKind) -> String? { popups[kind]?.selectedItem?.representedObject as? String }
 
-    func modelChoices(for kind: FlowStageKind) -> [String] { models[kind]?.objectValues.dropFirst().compactMap { $0 as? String } ?? [] }
-    func modelText(for kind: FlowStageKind) -> String { (models[kind]?.currentEditor()?.string ?? models[kind]?.stringValue) ?? "" }
+    func modelChoices(for kind: FlowStageKind) -> [String] { Array(models[kind]?.suggestions.dropFirst() ?? []) }
+    func modelText(for kind: FlowStageKind) -> String { models[kind]?.stringValue ?? "" }
 
     var titleText: String { get { titleField.stringValue } set { titleField.stringValue = newValue; updateStart() } }
     var taskText: String { get { taskView.string } set { taskView.string = newValue; updateStart() } }
     var maxRounds: Int { stepper.integerValue }
     var warningVisible: Bool { !warning.isHidden }
-    var isStartEnabled: Bool { startButton.isEnabled }
+    var isStartEnabled: Bool { startTwin.isEnabled }
 
     public var request: NewFlowRequest? {
         let task = taskView.string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -105,59 +111,57 @@ public struct NewFlowRequest: Equatable {
     // MARK: UI
 
     private func build(defaults: [String: FlowStageChoice], maxRounds: Int) {
-        let root = ThemedView()
+        let root = RoastSheetRoot()
         root.fill = { $0.panel }
         panel.contentView = root
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
+        root.roastObserver = roastObserver
 
         let heading = lineLabel("New Flow", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
+        headingLabel = heading
         let blurb = WrapLabel("A planner writes a short spec for your OK, a coder implements it in its own worktree, and a reviewer checks it until it passes.",
                               font: RV.sans(UI.Font.body), color: RV.secondary)
 
-        titleField.placeholderString = "Title (optional)"
-        titleField.font = RV.sans(UI.Font.base)
-        titleField.bezelStyle = .roundedBezel
         titleField.delegate = self
+        titleField.setAccessibilityLabel("Title")
 
         taskView.placeholder = "Describe the task…"
         taskView.isRichText = false
-        taskView.font = RV.sans(UI.Font.base)
+        taskView.font = UI.Font.ui(14)
         taskView.textColor = RV.text
         taskView.drawsBackground = false
         taskView.isAutomaticQuoteSubstitutionEnabled = false
         taskView.isAutomaticDashSubstitutionEnabled = false
-        taskView.textContainerInset = NSSize(width: 6, height: 6)
+        taskView.textContainerInset = NSSize(width: 8, height: 8)
         taskView.isVerticallyResizable = true
         taskView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         taskView.autoresizingMask = [.width]
         taskView.textContainer?.widthTracksTextView = true
         taskView.delegate = self
-        let taskScroll = FlatScrollView()
-        taskScroll.documentView = taskView
-        taskScroll.hasVerticalScroller = true
-        taskScroll.autohidesScrollers = true
-        taskScroll.translatesAutoresizingMaskIntoConstraints = false
-        taskScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
+        let taskScroll = FieldTextArea(editable: true, mono: false, height: 130, textView: taskView)
+        taskView.setAccessibilityLabel("Task")
 
         let grid = NSGridView(numberOfColumns: 3, rows: 0)
         grid.rowSpacing = 8
-        grid.columnSpacing = 10
-        grid.addRow(with: [caption("STAGE"), caption("AGENT"), caption("MODEL")])
+        grid.columnSpacing = 12
+        grid.addRow(with: [caption("Stage"), caption("Agent"), caption("Model")])
         for kind in Self.stages {
-            let popup = FlatPopUpButton()
-            popup.size = .regular
-            popup.maxTitleWidth = 170
-            for p in offeredProfiles(for: kind) { popup.addItem(withTitle: p.name); popup.lastItem?.representedObject = p.id }
+            let popup = FieldPopUpButton()
+            popup.setAccessibilityLabel("\(kind.title) agent")
+            popup.widthAnchor.constraint(equalToConstant: 220).isActive = true
+            for p in offeredProfiles(for: kind) {
+                popup.addItem(withTitle: p.name)
+                popup.lastItem?.representedObject = p.id
+                popup.lastItem?.image = AgentBadgeImage.image(for: p)
+            }
             let choice = defaults[kind.rawValue]
             if let id = choice?.profileID, let i = offeredProfiles(for: kind).firstIndex(where: { $0.id == id }) { popup.selectItem(at: i) }
             popup.target = self; popup.action = #selector(profileChanged(_:))
             popup.tag = Self.stages.firstIndex(of: kind)!
             popups[kind] = popup
-            let combo = NSComboBox()
-            combo.completes = true
-            combo.font = RV.sans(UI.Font.body)
-            combo.placeholderString = Self.agentDefault
-            combo.translatesAutoresizingMaskIntoConstraints = false
-            combo.widthAnchor.constraint(equalToConstant: 220).isActive = true
+            let combo = FieldSuggestBox(placeholder: Self.agentDefault, suggestions: [])
+            combo.field.setAccessibilityLabel("\(kind.title) model")
+            combo.widthAnchor.constraint(equalToConstant: 250).isActive = true
             models[kind] = combo
             if choice?.profileID == selectedProfileID(kind) { combo.stringValue = choice?.model ?? "" }
             reloadModels(kind)
@@ -165,7 +169,6 @@ public struct NewFlowRequest: Equatable {
             grid.addRow(with: [name, popup, combo])
         }
         grid.column(at: 0).width = 70
-        grid.column(at: 1).width = 190
         for r in 0..<grid.numberOfRows { grid.row(at: r).yPlacement = .center }
 
         stepper.minValue = 1
@@ -183,16 +186,14 @@ public struct NewFlowRequest: Equatable {
 
         warning.isHidden = true
         let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
-        cancel.keyEquivalent = "\u{1b}"
-        startButton.target = self
-        startButton.action = #selector(startTapped)
-        startButton.keyEquivalent = "\r"
-        startButton.keyEquivalentModifierMask = [.command]
+        cancelTwin = RoastButtonTwin(native: cancel, kind: .text(quiet: false), title: "Cancel", key: "\u{1b}", target: self, action: #selector(cancelTapped))
+        startTwin = RoastButtonTwin(native: startButton, kind: .primary(shortcut: "⌘↩"), title: "Start Flow", key: "\r", modifiers: [.command],
+                                    target: self, action: #selector(startTapped))
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let buttons = NSStackView(views: [spacer, cancel, startButton])
+        let buttons = NSStackView(views: [spacer] + cancelTwin.views + startTwin.views)
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [heading, blurb, titleField, taskScroll, grid, roundsRow, pauseToggle, pauseNote, warning, buttons])
+        let stack = NSStackView(views: [heading, blurb, titleBox, taskScroll, grid, roundsRow, pauseToggle, pauseNote, warning, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -209,14 +210,15 @@ public struct NewFlowRequest: Equatable {
             stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
             root.widthAnchor.constraint(equalToConstant: 600),
             blurb.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            titleField.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            titleBox.widthAnchor.constraint(equalTo: stack.widthAnchor),
             taskScroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
             warning.widthAnchor.constraint(equalTo: stack.widthAnchor),
             buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
+        refreshRoast()
     }
 
-    private func caption(_ s: String) -> NSTextField { lineLabel(s, font: RV.sans(UI.Font.caption, .semibold), color: RV.secondary) }
+    private func caption(_ s: String) -> NSTextField { lineLabel(s, font: UI.Font.ui(12, .medium), color: RV.secondary) }
 
     private func reloadModels(_ kind: FlowStageKind) {
         modelRefreshes[kind]?.cancel()
@@ -234,14 +236,12 @@ public struct NewFlowRequest: Equatable {
     private func applyModelChoices(_ ids: [String], for kind: FlowStageKind) {
         guard let combo = models[kind] else { return }
         let text = modelText(for: kind)
-        combo.removeAllItems()
-        combo.addItems(withObjectValues: [Self.agentDefault] + ids)
-        combo.numberOfVisibleItems = min(10, ids.count + 1)
+        combo.suggestions = [Self.agentDefault] + ids
         if modelText(for: kind) != text { combo.stringValue = text }
     }
 
     private func updateStart() {
-        startButton.isEnabled = request != nil
+        startTwin.isEnabled = request != nil
         startButton.needsDisplay = true
     }
 

@@ -43,7 +43,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private let table = GridTableView()
     private(set) var result = QueryResult()
     var tableNameHint: String = "table_name"
-    private var font: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    private var font: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular) // font-sweep: allow result-grid data font
     private var popover: NSPopover?
 
     // Editing
@@ -126,7 +126,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         bar.alignment = .centerY
         bar.spacing = 6
         bar.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
-        noteLabel.font = .systemFont(ofSize: 12)
+        noteLabel.font = UI.Font.ui(12)
         noteLabel.textColor = DBChrome.secondary
         noteLabel.lineBreakMode = .byTruncatingTail
         noteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -136,7 +136,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     func applySettings(_ s: AppSettings) {
-        font = NSFont(name: s.fontName, size: max(10, s.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, s.fontSize - 1), weight: .regular)
+        font = NSFont(name: s.fontName, size: max(10, s.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, s.fontSize - 1), weight: .regular) // font-sweep: allow result-grid data font
         table.rowHeight = max(24, ceil(font.boundingRectForFont.height) + 6)
         table.reloadData()
     }
@@ -223,7 +223,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             }
         case .modified:
             cell.stringValue = text
-            cell.font = NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .bold)
+            cell.font = NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .bold) // font-sweep: allow result-grid data font
             cell.textColor = UI.Status.info
             cell.drawsBackground = true
             cell.backgroundColor = UI.Status.info.withAlphaComponent(0.10)
@@ -551,28 +551,16 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     @objc private func previewAction() {
         guard let m = model, m.hasChanges else { return }
-        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 620, height: 260))
-        text.isEditable = false
-        text.font = font
-        text.string = m.previewScript()
-        text.autoresizingMask = [.width]
-        let sv = NSScrollView(frame: text.frame)
-        sv.documentView = text
-        sv.hasVerticalScroller = true
-        sv.hasHorizontalScroller = true
-        let alert = NSAlert()
-        alert.messageText = "SQL to be executed"
-        alert.informativeText = "Runs in a single transaction on the console's connection."
-        alert.accessoryView = sv
-        alert.addButton(withTitle: "Close")
-        alert.addButton(withTitle: "Copy")
-        let done: (NSApplication.ModalResponse) -> Void = { r in
-            if r == .alertSecondButtonReturn {
+        let form = FormPanel(title: "SQL to be executed", message: "Runs in a single transaction on the console's connection.",
+                             fields: [.longText(initial: m.previewScript(), editable: false, mono: true, height: 260)],
+                             confirm: "Close", cancel: nil, alternate: "Copy", width: 680)
+        let done: (FormResult?) -> Void = { r in
+            if r?.alternate == true {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(m.previewScript(), forType: .string)
             }
         }
-        if let w = window { alert.beginSheetModal(for: w, completionHandler: done) } else { done(alert.runModal()) }
+        if let w = window { form.begin(for: w, completion: done) } else { done(form.runModal()) }
     }
 
     // MARK: Copy / menu

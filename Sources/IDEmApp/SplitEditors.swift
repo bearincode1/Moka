@@ -63,6 +63,7 @@ extension ProjectWindowController {
         current.paneActive[paneOfView] = d.path
         updateWindowTitle()
         updateStatusBar()
+        refreshStructure()
     }
 
     /// The editor view the user is working in (primary or clone, depending on the focused pane).

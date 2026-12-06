@@ -139,13 +139,13 @@ final class BranchCell: NSTableCellView {
         }
         guard let b = n.branch else {
             cell.icon.image = cfg("folder", t.secondaryText)
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: .medium), .foregroundColor: t.text])
+            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(UI.Font.base, .medium), .foregroundColor: t.text])
             cell.secondary.stringValue = n.children.isEmpty ? "" : "\(n.children.count)"
             return cell
         }
         cell.icon.image = b.isCurrent ? cfg("star.fill", t.accent) : cfg("arrow.triangle.branch", t.secondaryText)
         cell.name.attributedStringValue = NSAttributedString(string: b.name, attributes: [
-            .font: NSFont.systemFont(ofSize: UI.Font.base, weight: b.isCurrent ? .bold : .regular), .foregroundColor: t.text])
+            .font: UI.Font.ui(UI.Font.base, b.isCurrent ? .bold : .regular), .foregroundColor: t.text])
         var sec = ""
         if n.ahead > 0 { sec += "↑\(n.ahead) " }
         if n.behind > 0 { sec += "↓\(n.behind) " }
@@ -229,7 +229,7 @@ final class BranchCell: NSTableCellView {
         win.isReleasedWhenClosed = false
         let tv = NSTextView()
         tv.isEditable = false
-        tv.font = .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)
+        tv.font = .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular) // font-sweep: allow git output body
         tv.string = text
         tv.textContainerInset = NSSize(width: 8, height: 8)
         tv.autoresizingMask = [.width]

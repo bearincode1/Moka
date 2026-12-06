@@ -13,7 +13,7 @@ final class ThemePreviewView: NSView {
     /// The highlighted snippet, recoloured whenever `theme` changes.
     private(set) var snippet: NSAttributedString
 
-    static let font = NSFont.monospacedSystemFont(ofSize: 9, weight: .regular)
+    static let font = NSFont.monospacedSystemFont(ofSize: 9, weight: .regular) // font-sweep: allow code sample in theme preview
     static let code = """
     <?php
     namespace App\\Http;
@@ -81,7 +81,7 @@ final class ThemePreviewView: NSView {
         }
         func line(_ r: NSRect) { if !islands { border.setFill(); r.fill() } }
         func label(_ s: String, _ p: NSPoint, _ col: NSColor, size: CGFloat = 10, weight: NSFont.Weight = .regular) {
-            (s as NSString).draw(at: p, withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: col])
+            (s as NSString).draw(at: p, withAttributes: [.font: UI.Font.ui(size, weight), .foregroundColor: col])
         }
 
         let b = bounds

@@ -32,12 +32,12 @@ final class AppEnvironment {
 
     var editorFont: NSFont {
         NSFont(name: settings.fontName, size: settings.fontSize)
-            ?? NSFont.monospacedSystemFont(ofSize: settings.fontSize, weight: .regular)
+            ?? NSFont.monospacedSystemFont(ofSize: settings.fontSize, weight: .regular) // font-sweep: allow editor font setting
     }
 
     var terminalFont: NSFont {
         NSFont(name: settings.fontName, size: max(10, settings.fontSize - 1))
-            ?? NSFont.monospacedSystemFont(ofSize: max(10, settings.fontSize - 1), weight: .regular)
+            ?? NSFont.monospacedSystemFont(ofSize: max(10, settings.fontSize - 1), weight: .regular) // font-sweep: allow editor font setting
     }
 
     /// Cache directory for things shared across worktrees of one repository.

@@ -19,23 +19,30 @@ public final class FinishSessionSheet: NSObject {
     private let defaultAction: String
     private var userChose = false
     private var removeTouched = false
-    private let panel: NSPanel
+    let panel: NSPanel
     private let requestRadio = FlatToggleButton(title: "Push & open pull/merge request", radio: true, target: nil, action: nil)
     private let mergeRadio = FlatToggleButton(title: "Merge locally", radio: true, target: nil, action: nil)
     private let discardRadio = FlatToggleButton(title: "Discard (delete worktree and branch)", radio: true, target: nil, action: nil)
-    private let strategyPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
+    private let strategyPopup = FieldPopUpButton()
     private let requestFields = NSStackView()
     private let strategyFields = NSStackView()
     private let sessionLabel = NSTextField(labelWithString: "")
-    private let titleField = NSTextField()
-    private let bodyView = NSTextView()
-    private let commitField = NSTextField()
-    private let commitLabel = NSTextField(labelWithString: "Commit message (uncommitted changes will be committed)")
+    private let titleBox = FieldTextBox(placeholder: "Title")
+    private var titleField: NSTextField { titleBox.field }
+    private let bodyArea = FieldTextArea(editable: true, mono: false, height: 130)
+    private var bodyView: NSTextView { bodyArea.textView }
+    private let commitBox = FieldTextBox(placeholder: "Commit message")
+    private var commitField: NSTextField { commitBox.field }
+    private let commitLabel = NSTextField(labelWithString: "Commit message (uncommitted changes are committed first)")
     private let removeCheck = FlatToggleButton(title: "Remove worktree afterwards", target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: "")
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private let finishButton: FlatButton
     private let cancelButton: FlatButton
+    var finishTwin: RoastButtonTwin!
+    var cancelTwin: RoastButtonTwin!
+    var headingLabel: NSTextField!
+    private var roastObserver: RoastAppearanceObserver?
     public private(set) var hasUncommitted = false
     /// Files Finish will commit (uncommitted changes minus the credential files IDEm copied in); shown before it acts.
     public private(set) var filesToCommit: [String] = []
@@ -75,8 +82,8 @@ public final class FinishSessionSheet: NSObject {
     var discardTitle: String { discardRadio.title }
     var selectedOption: Option? { discardRadio.state == .on ? .discard : (mergeRadio.state == .on ? .merge : (requestRadio.state == .on ? .request : nil)) }
     var requestOptionEnabled: Bool { requestRadio.isEnabled }
-    var finishEnabled: Bool { finishButton.isEnabled }
-    var finishKeyEquivalent: String { finishButton.keyEquivalent }
+    var finishEnabled: Bool { finishTwin.isEnabled }
+    var finishKeyEquivalent: String { finishTwin.visibleKeyEquivalent }
 
     // MARK: Pure helpers
 
@@ -116,10 +123,13 @@ public final class FinishSessionSheet: NSObject {
     // MARK: UI
 
     private func build() {
-        let root = ThemedView(); root.fill = { $0.panel }
+        let root = RoastSheetRoot(); root.fill = { $0.panel }
         panel.contentView = root
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
+        root.roastObserver = roastObserver
         let heading = label("Finish Session", size: 21, weight: .semibold)
-        sessionLabel.font = .systemFont(ofSize: UI.Font.body)
+        headingLabel = heading
+        sessionLabel.font = UI.Font.ui(UI.Font.body)
         sessionLabel.textColor = .secondaryLabelColor
         sessionLabel.lineBreakMode = .byTruncatingTail
         for (r, a) in [(requestRadio, #selector(optionChanged)), (mergeRadio, #selector(optionChanged)), (discardRadio, #selector(optionChanged))] {
@@ -127,65 +137,56 @@ public final class FinishSessionSheet: NSObject {
         }
         for s in MergeStrategy.allCases { strategyPopup.addItem(withTitle: s.title) }
         strategyPopup.target = self; strategyPopup.action = #selector(optionChanged)
-        titleField.placeholderString = "Title"
-        bodyView.isRichText = false; bodyView.font = .systemFont(ofSize: UI.Font.body); bodyView.textColor = .labelColor
-        bodyView.isVerticallyResizable = true; bodyView.autoresizingMask = [.width]; bodyView.textContainerInset = NSSize(width: 4, height: 4)
-        let bodyScroll = FlatScrollView(); bodyScroll.documentView = bodyView; bodyScroll.hasVerticalScroller = true
-        bodyScroll.borderType = .bezelBorder
-        bodyScroll.autohidesScrollers = true
+        titleField.setAccessibilityLabel("Request title")
         bodyView.setAccessibilityLabel("Request description")
-        bodyView.drawsBackground = false
-        bodyScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
-        commitLabel.font = .systemFont(ofSize: UI.Font.body, weight: .semibold)
-        filesLabel.font = .systemFont(ofSize: UI.Font.caption); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
+        let bodyScroll = bodyArea
+        commitField.setAccessibilityLabel("Commit message")
+        commitLabel.font = UI.Font.ui(12, .medium); commitLabel.textColor = .secondaryLabelColor
+        filesLabel.font = UI.Font.ui(UI.Font.caption); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
         filesLabel.isSelectable = true
-        note.font = .systemFont(ofSize: UI.Font.caption); note.textColor = .secondaryLabelColor
-        errorLabel.font = .systemFont(ofSize: UI.Font.body); errorLabel.textColor = UI.Status.danger
+        note.font = UI.Font.ui(UI.Font.caption); note.textColor = .secondaryLabelColor
+        errorLabel.font = UI.Font.ui(UI.Font.body); errorLabel.textColor = UI.Status.danger
         errorLabel.isSelectable = true
         removeCheck.target = self; removeCheck.action = #selector(removeToggled)
-        finishButton.target = self; finishButton.action = #selector(finishTapped)
-        cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
-        // No default button: Return in the title field must not push and open a pull request.
-        cancelButton.keyEquivalent = "\u{1b}"
+        // No default button: Return in the title field must not push and open a pull request. Neither look binds Return.
+        finishTwin = RoastButtonTwin(native: finishButton, kind: .primary(shortcut: nil), title: "Finish", target: self, action: #selector(finishTapped))
+        cancelTwin = RoastButtonTwin(native: cancelButton, kind: .text(quiet: false), title: "Cancel", key: "\u{1b}", target: self, action: #selector(cancelTapped))
 
-        let buttons = NSStackView(views: [NSView(), cancelButton, finishButton]); buttons.orientation = .horizontal; buttons.spacing = 8
-        let titleLabel = label("Request title", size: UI.Font.body, weight: .semibold)
-        let descriptionLabel = label("Request description", size: UI.Font.body, weight: .semibold)
-        for view in [titleLabel, titleField, descriptionLabel, bodyScroll] as [NSView] {
+        let buttons = NSStackView(views: [NSView()] + cancelTwin.views + finishTwin.views); buttons.orientation = .horizontal; buttons.spacing = 8
+        let titleLabel = fieldLabel("Request title")
+        let descriptionLabel = fieldLabel("Request description")
+        for view in [titleLabel, titleBox, descriptionLabel, bodyScroll] as [NSView] {
             requestFields.addArrangedSubview(view)
         }
         requestFields.orientation = .vertical
         requestFields.alignment = .leading
         requestFields.spacing = 6
+        requestFields.setCustomSpacing(14, after: titleBox)
 
         strategyFields.orientation = .horizontal
         strategyFields.spacing = 10
-        strategyFields.addArrangedSubview(label("Merge strategy", size: UI.Font.body, weight: .semibold))
+        strategyFields.orientation = .vertical
+        strategyFields.alignment = .leading
+        strategyFields.spacing = 6
+        strategyFields.addArrangedSubview(fieldLabel("Merge strategy"))
         strategyFields.addArrangedSubview(strategyPopup)
+        strategyPopup.widthAnchor.constraint(equalToConstant: 260).isActive = true
 
         let choices = NSStackView(views: [requestRadio, mergeRadio, discardRadio])
         choices.orientation = .vertical
         choices.alignment = .leading
         choices.spacing = 6
-        let actionBox = NSBox()
-        actionBox.title = "How to finish"
-        actionBox.contentViewMargins = NSSize(width: 12, height: 8)
-        if let content = actionBox.contentView {
-            choices.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(choices)
-            NSLayoutConstraint.activate([
-                choices.topAnchor.constraint(equalTo: content.topAnchor),
-                choices.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-                choices.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-                choices.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            ])
-        }
+        choices.spacing = 8
+        let actionBox = NSStackView(views: [fieldLabel("How to finish"), choices])
+        actionBox.orientation = .vertical
+        actionBox.alignment = .leading
+        actionBox.spacing = 8
 
         let stack = NSStackView(views: [actionBox, note, requestFields, strategyFields,
-                                        removeCheck, commitLabel, commitField, filesLabel, errorLabel])
+                                        removeCheck, commitLabel, commitBox, filesLabel, errorLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         let scroll = NSScrollView()
         scroll.drawsBackground = false
@@ -214,19 +215,25 @@ public final class FinishSessionSheet: NSObject {
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -8),
             stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            titleField.widthAnchor.constraint(equalTo: requestFields.widthAnchor),
+            titleBox.widthAnchor.constraint(equalTo: requestFields.widthAnchor),
             bodyScroll.widthAnchor.constraint(equalTo: requestFields.widthAnchor),
         ])
         for view in [sessionLabel, scroll, separator, buttons] {
             view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
         }
-        for view in [actionBox, requestFields, commitField, filesLabel, note, errorLabel] {
+        for view in [actionBox, requestFields, commitBox, filesLabel, note, errorLabel] {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
+        refreshRoast()
+    }
+
+    /// A field's small label, the same as the New Session sheet's.
+    private func fieldLabel(_ s: String) -> NSTextField {
+        let l = label(s, size: 12, weight: .medium); l.textColor = .secondaryLabelColor; return l
     }
 
     private func label(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSTextField {
-        let l = NSTextField(labelWithString: s); l.font = .systemFont(ofSize: size, weight: weight); return l
+        let l = NSTextField(labelWithString: s); l.font = UI.Font.ui(size, weight); return l
     }
 
     private func refresh() {
@@ -239,7 +246,7 @@ public final class FinishSessionSheet: NSObject {
         bodyView.string = Self.defaultBody(lastAgentMessage: last, agentName: agent)
         commitField.stringValue = rec.title
         select(inPlace ? nil : Self.defaultOption(setting: defaultAction, requestAvailable: true))
-        commitLabel.isHidden = true; commitField.isHidden = true
+        commitLabel.isHidden = true; commitBox.isHidden = true
         if inPlace {
             mergeRadio.isEnabled = false; strategyPopup.isEnabled = false
             discardRadio.title = "Discard session (keep project folder and branch)"
@@ -253,7 +260,7 @@ public final class FinishSessionSheet: NSObject {
             filesLabel.stringValue = Self.filesText(filesToCommit)
             filesLabel.isHidden = filesToCommit.isEmpty
             requestAvailable = await finisher.baseIsBranch(rec)
-            commitLabel.isHidden = !hasUncommitted; commitField.isHidden = !hasUncommitted
+            commitLabel.isHidden = !hasUncommitted; commitBox.isHidden = !hasUncommitted
             if !requestAvailable {
                 note.stringValue = "The session was started from a commit, not a branch, so a pull/merge request has no target branch."
                 requestRadio.isEnabled = false
@@ -298,8 +305,8 @@ public final class FinishSessionSheet: NSObject {
         else if resetRemove && !removeTouched { removeCheck.state = req ? .off : .on }
         removeCheck.isEnabled = discardRadio.state != .on && !inPlace
         if inPlace { removeCheck.state = .off }
-        finishButton.isEnabled = !(inPlace && discardRadio.state != .on)
-        finishButton.title = discardRadio.state == .on ? "Discard" : (req ? "Push & Open" : "Merge")
+        finishTwin.isEnabled = !(inPlace && discardRadio.state != .on)
+        finishTwin.title = discardRadio.state == .on ? "Discard" : (req ? "Push & Open" : "Merge")
     }
 
     // MARK: Actions
@@ -307,7 +314,7 @@ public final class FinishSessionSheet: NSObject {
     @objc private func cancelTapped() { close() }
 
     @objc private func finishTapped() {
-        guard finishButton.isEnabled, let action = selectedAction, let rec = record else { return }
+        guard finishTwin.isEnabled, let action = selectedAction, let rec = record else { return }
         errorLabel.stringValue = ""
         if case .discard = action {
             let a = NSAlert()
@@ -327,9 +334,9 @@ public final class FinishSessionSheet: NSObject {
 
     private func execute(_ action: FinishAction) {
         let remove = removeCheck.state == .on
-        let commit = hasUncommitted && !commitField.isHidden
+        let commit = hasUncommitted && !commitBox.isHidden
         let msg = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        finishButton.isEnabled = false; cancelButton.isEnabled = false
+        finishTwin.isEnabled = false; cancelTwin.isEnabled = false
         let id = sessionID
         let shown = filesToCommit
         Task {
@@ -348,7 +355,7 @@ public final class FinishSessionSheet: NSObject {
                 }
             } catch {
                 errorLabel.stringValue = error.localizedDescription
-                finishButton.isEnabled = true; cancelButton.isEnabled = true
+                finishTwin.isEnabled = true; cancelTwin.isEnabled = true
                 if let secret = error as? SecretValueError { confirmSecretOverride(secret, action) } else { confirmed = [] }
             }
         }
@@ -364,7 +371,7 @@ public final class FinishSessionSheet: NSObject {
             a.informativeText = "This \(error.operation) contains \(error.findings.count) secret values from your credential files. Publish anyway?"
             let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 130))
             text.string = error.findingLines.joined(separator: "\n")
-            text.isEditable = false; text.font = .systemFont(ofSize: UI.Font.caption)
+            text.isEditable = false; text.font = UI.Font.ui(UI.Font.caption)
             let scroll = NSScrollView(frame: text.frame)
             scroll.documentView = text; scroll.hasVerticalScroller = true; scroll.borderType = .noBorder
             a.accessoryView = scroll

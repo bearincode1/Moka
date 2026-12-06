@@ -85,7 +85,7 @@ import IDEmCore
     private func build() {
         let color = RV.severity(finding.severity)
         // ● Title ……………… [category] [status] [SEVERITY]
-        let dot = lineLabel("●", font: RV.mono(11), color: finding.status == .rejected ? RV.dim : color)
+        let dot = lineLabel("●", font: RV.label(11), color: finding.status == .rejected ? RV.dim : color)
         dot.setContentHuggingPriority(.required, for: .horizontal)
         dot.setContentCompressionResistancePriority(.required, for: .horizontal)
         let titleText = finding.title.isEmpty ? (finding.id.hasPrefix("manual-") ? "Your comment" : finding.comment) : finding.title
@@ -99,7 +99,7 @@ import IDEmCore
         var tags: [NSView] = []
         if finding.category != .unknown { tags.append(TagView(finding.category.displayName.lowercased(), color: RV.secondary, filled: false, font: RV.mono(10))) }
         if let tag = Self.statusTag(finding.status) { tags.append(tag) }
-        if !finding.id.hasPrefix("manual-") { tags.append(TagView(finding.severity.displayName.uppercased(), color: color)) }
+        if !finding.id.hasPrefix("manual-") { tags.append(TagView(RV.isRoast ? finding.severity.displayName : finding.severity.displayName.uppercased(), color: color)) }
         let header = NSStackView(views: [dot, title] + tags)
         header.orientation = .horizontal
         header.alignment = isExpanded ? .top : .centerY
@@ -111,8 +111,8 @@ import IDEmCore
             let loc = NSMutableAttributedString()
             loc.append(RV.attributed("└ ", RV.mono(11), RV.dim))
             loc.append(RV.attributed(finding.locationLabel, RV.mono(11), RV.secondary))
-            if !finding.anchored { loc.append(RV.attributed("  · not on a changed line, cannot be posted", RV.mono(11), RV.orange)) }
-            if let error = finding.postError { loc.append(RV.attributed("  · " + error, RV.mono(11), RV.red)) }
+            if !finding.anchored { loc.append(RV.attributed("  · not on a changed line, cannot be posted", RV.label(11), RV.orange)) }
+            if let error = finding.postError { loc.append(RV.attributed("  · " + error, RV.label(11), RV.red)) }
             let l = lineLabel(font: RV.mono(11)); l.attributedStringValue = loc
             l.lineBreakMode = .byTruncatingMiddle
             add(l, indent: 0)

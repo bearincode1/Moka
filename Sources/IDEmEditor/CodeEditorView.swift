@@ -47,7 +47,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     /// Number of times a theme was applied (diagnostics and tests).
     private(set) var themeApplyCount = 0
     var settings: AppSettings
-    var font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    var font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular) // font-sweep: allow editor text font
     var loading = false
     var suppressDelegate = false
     var revision = 0
@@ -319,7 +319,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         self.settings = settings
         var f: NSFont? = NSFont(name: settings.fontName, size: CGFloat(settings.fontSize))
         if f == nil { f = NSFont(name: "SFMono-Regular", size: CGFloat(settings.fontSize)) }
-        font = f ?? NSFont.monospacedSystemFont(ofSize: CGFloat(settings.fontSize), weight: .regular)
+        font = f ?? NSFont.monospacedSystemFont(ofSize: CGFloat(settings.fontSize), weight: .regular) // font-sweep: allow editor text font
         let attrs = baseAttributes()
         editorTextView.font = font
         editorTextView.defaultParagraphStyle = attrs[.paragraphStyle] as? NSParagraphStyle
@@ -479,18 +479,11 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     }
 
     public func showGoToLine() {
-        let alert = NSAlert()
-        alert.messageText = "Go to Line"
-        alert.informativeText = "Enter line or line:column (1-based)."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
-        field.placeholderString = "\(cursorPosition.line + 1)"
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Go")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        let handle: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
-            guard resp == .alertFirstButtonReturn, let self else { return }
-            let parts = field.stringValue.split(separator: ":").map { Int($0.trimmingCharacters(in: .whitespaces)) }
+        let form = FormPanel(title: "Go to Line", message: "Enter line or line:column (1-based).",
+                             fields: [.text(placeholder: "\(cursorPosition.line + 1)")], confirm: "Go", width: 360)
+        let handle: (FormResult?) -> Void = { [weak self] r in
+            guard let r, let self else { return }
+            let parts = r[0].split(separator: ":").map { Int($0.trimmingCharacters(in: .whitespaces)) }
             guard let first = parts.first, let l = first else { return }
             let col = parts.count > 1 ? (parts[1] ?? 1) : 1
             let line = min(max(0, l - 1), self.lineTable.lineCount - 1)
@@ -498,7 +491,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
             self.revealOffset(off)
             self.focus()
         }
-        if let w = window { alert.beginSheetModal(for: w, completionHandler: handle) } else { handle(alert.runModal()) }
+        if let w = window { form.begin(for: w, completion: handle) } else { handle(form.runModal()) }
     }
 
     func finder(_ a: NSTextFinder.Action) {

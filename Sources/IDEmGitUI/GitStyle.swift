@@ -118,12 +118,12 @@ enum GitStyle {
     @MainActor static func fileString(path: String, code: String, in view: NSView, showDir: Bool = true) -> NSAttributedString {
         let t = ChromeTheme.current(for: view)
         let name = (path as NSString).lastPathComponent, dir = (path as NSString).deletingLastPathComponent
-        var attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: UI.Font.base),
+        var attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.base),
                                                     .foregroundColor: code == "" ? t.text : UIStyle.statusColor(code, dark: isDark(view))]
         if code == "D" { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         let s = NSMutableAttributedString(string: name, attributes: attrs)
         if showDir, !dir.isEmpty {
-            s.append(NSAttributedString(string: "  " + dir, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: t.secondaryText]))
+            s.append(NSAttributedString(string: "  " + dir, attributes: [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: t.secondaryText]))
         }
         return s
     }
@@ -162,7 +162,7 @@ final class LinkButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: UI.Font.body), .foregroundColor: ChromeTheme.current(for: self).accent,
+            .font: UI.Font.ui(UI.Font.body), .foregroundColor: ChromeTheme.current(for: self).accent,
             .underlineStyle: NSUnderlineStyle.single.rawValue])
         super.draw(dirtyRect)
     }
@@ -188,7 +188,7 @@ final class PlaceholderTextView: NSTextView {
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let x = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 5)
         (placeholder as NSString).draw(at: NSPoint(x: x, y: textContainerOrigin.y), withAttributes: [
-            .font: font ?? NSFont.systemFont(ofSize: UI.Font.base), .foregroundColor: ChromeTheme.current(for: self).secondaryText])
+            .font: font ?? UI.Font.ui(UI.Font.base), .foregroundColor: ChromeTheme.current(for: self).secondaryText])
     }
     override func didChangeText() { super.didChangeText(); needsDisplay = true }
 }
@@ -213,7 +213,7 @@ final class ThemedLabel: NSTextField {
         super.init(frame: .zero)
         stringValue = s
         isEditable = false; isSelectable = false; isBordered = false; drawsBackground = false
-        font = .systemFont(ofSize: size, weight: weight)
+        font = UI.Font.ui(size, weight)
         lineBreakMode = .byTruncatingTail
         applyColor()
     }

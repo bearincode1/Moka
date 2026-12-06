@@ -27,7 +27,7 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
 
 - **Window:** main toolbar (project widget, branch/worktree widget, run configuration with ▶ Run, 🐞 Debug and ■ Stop,
   Search, Settings), tool window stripes on both edges, and docked tool windows with PhpStorm's layout:
-  - Left: Project ⌘1, Commit ⌘0, Pull Requests, Structure ⌘7.
+  - Left: Project ⌘1, Commit ⌘0, Pull Requests. Structure ⌘7 expands or collapses below the Project file list.
   - Bottom: Terminal ⌥F12, Run ⌘4, Debug ⌘5, Problems ⌘6, Find ⌘3.
   - Right: Database ⌘8.
   - ⇧⌘F12 hides all tool windows.
@@ -42,6 +42,7 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
 - **Built-in themes:** IDEm Dark / Light (the PhpStorm New UI colours), IDEm Islands Dark / Light, Catppuccin Mocha /
   Latte, Dracula, Monokai (classic), and Cyberpunk Neon. Built-ins are read-only: **Duplicate** or **Edit…** makes your
   own copy.
+- **Roast themes:** Light Roast and Dark Roast, a warm vintage pair with a painted rainbow-arc backdrop, enamel icons, Fraunces headings, and coffee wording on the Agents screen.
 - **Import…** takes a VS Code theme (`.json`, comments and trailing commas allowed) or an IDEm theme file. VS Code colours
   are mapped to IDEm's; token colours that would be hard to read are adjusted, and the summary says what changed.
 - **Edit…** opens the colour editor: Chrome, Editor and Syntax colour wells with a live preview (PHP highlighted by
@@ -51,9 +52,9 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
   Files dropped there load without a restart; a file named like a built-in replaces it. Deleting the theme in use
   switches that appearance back to IDEm Light / Dark.
 - **Islands layout:** tool windows and the editor as rounded, separated surfaces over a window backdrop (like JetBrains
-  Islands). Theme default / On / Off, with corner radius (0–16 pt) and gap (0–12 pt) sliders.
+  Islands). Theme default / On / Off, with corner radius (0–24 pt) and gap (0–12 pt) sliders.
 - **Transparency:** a background material (Sidebar, Under window, Header, Popover) lets the desktop show through the
-  chrome; *Chrome opacity* and *Editor opacity* run from 60% to 100%. The editor stays opaque unless you lower it, and
+  chrome; *Chrome opacity* and *Editor opacity* run from 50% to 100%. The editor stays opaque unless you lower it, and
   IDEm warns below 85%. Applies to project windows.
 
 ## Projects and worktrees

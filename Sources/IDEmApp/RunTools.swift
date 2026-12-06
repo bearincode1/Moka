@@ -211,16 +211,11 @@ extension ProjectWindowController {
         let ctx = current!
         let offset = doc.editor.selectedRange.location
         guard let old = Self.word(in: doc.text, at: offset) else { NSSound.beep(); return }
-        let a = NSAlert()
-        a.messageText = "Rename “\(old)”"
-        a.informativeText = "Updates every reference the language server knows about. Unsaved files are saved first."
-        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        tf.stringValue = old.hasPrefix("$") ? String(old.dropFirst()) : old
-        a.accessoryView = tf
-        a.addButton(withTitle: "Rename"); a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = tf
-        guard a.runModal() == .alertFirstButtonReturn, !tf.stringValue.isEmpty else { return }
-        let newName = tf.stringValue
+        let form = FormPanel(title: "Rename “\(old)”",
+                             message: "Updates every reference the language server knows about. Unsaved files are saved first.",
+                             fields: [.text("New name", initial: old.hasPrefix("$") ? String(old.dropFirst()) : old)], confirm: "Rename")
+        guard let r = form.runModal(), !r[0].isEmpty else { return }
+        let newName = r[0]
         Task {
             guard let client = await ctx.lsp.client(for: doc.language) else {
                 let b = NSAlert(); b.messageText = "Rename needs a language server"; b.informativeText = "Enable PHP Intelligence and install Intelephense (premium) or Phpactor."; b.runModal(); return

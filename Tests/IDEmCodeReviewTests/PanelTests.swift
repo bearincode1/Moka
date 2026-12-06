@@ -191,7 +191,8 @@ final class PanelTests: XCTestCase {
     func testTabContentFillsTheDetailPane() throws {
         let p = panel()
         let split = try XCTUnwrap(p.subviews.compactMap { $0 as? NSSplitView }.first)
-        let right = try XCTUnwrap(split.arrangedSubviews.last as? NSStackView)
+        // The detail stack sits on its rounded surface.
+        let right = try XCTUnwrap(split.arrangedSubviews.last?.subviews.compactMap { $0 as? NSStackView }.first)
         let diffView = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? ReviewChangesListView }.first)
         let overview = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? ReviewOverviewView }.first)
         p.layoutSubtreeIfNeeded()

@@ -21,6 +21,7 @@ import IDEmTasks
     func lastError(_ id: UUID) -> String? { nil }
     func currentSession(_ id: UUID) -> UUID { aliases[id] ?? id }
     func currentModel(_ id: UUID) -> String? { nil }
+    func turnUsage(_ id: UUID) -> TokenUsage? { nil }
     var aliases: [UUID: UUID] = [:]
     func worktreePath(_ id: UUID) -> String? { nil }
     func cancel(_ id: UUID) {}
@@ -32,7 +33,8 @@ import IDEmTasks
 @MainActor private final class FakeReviewer: FlowReviewer {
     struct Unused: Error {}
     func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice,
-                onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview { throw Unused() }
+                onProgress: @escaping @MainActor (String) -> Void,
+                onUsage: @escaping @MainActor (TokenUsage) -> Void) async throws -> StoredReview { throw Unused() }
     func removeReviews(flowID: UUID) {}
 }
 

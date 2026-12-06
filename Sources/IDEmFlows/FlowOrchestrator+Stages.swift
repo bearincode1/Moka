@@ -64,17 +64,18 @@ extension FlowOrchestrator {
         guard isCurrent(id, launch), flow(id) != nil, isRunning(id, kind) else { sessions.cancel(sid); return }
         update(id) { f in f.update(kind) { $0.sessionID = sid } }
         // A fresh session has no earlier turn, so any status it reports belongs to this one.
-        awaiting[id] = Awaited(session: sid, stage: kind, begun: true)
+        awaiting[id] = Awaited(session: sid, stage: kind, begun: true, turn: beginTurn(id, kind, session: sid))
         sessionChanged(sid) // the turn may have moved on while the session started
     }
 
     /// Sends `prompt` and awaits the turn, unless the launch is stale (stopped/resumed meanwhile).
     func sendTurn(_ id: UUID, session: UUID, stage: FlowStageKind, prompt: String, launch: UUID) async {
         guard !isSuspended, isCurrent(id, launch), isRunning(id, stage) else { return }
-        awaiting[id] = Awaited(session: session, stage: stage, begun: false)
+        let turn = beginTurn(id, stage, session: session)
+        awaiting[id] = Awaited(session: session, stage: stage, begun: false, turn: turn)
         await sessions.send(session, prompt: prompt)
         // A send overtaken by a stop or resume must not mark the newer launch's turn as begun.
-        guard isCurrent(id, launch), awaiting[id]?.session == session else { return }
+        guard isCurrent(id, launch), awaiting[id]?.turn == turn else { return discardTurn(id, stage, turn) }
         notify(id) // a Xal fix round answers from a new session: the Code tab follows it
         // `send` may set .starting without a change callback; that still counts as the turn having begun.
         guard awaiting[id]?.begun == false else { return }
@@ -114,6 +115,7 @@ extension FlowOrchestrator {
             fail(id, a.stage, withError("The \(a.stage.agentName) session failed", sid))
         case .idle, .doneUnreviewed, .done:
             guard a.begun else { return } // the previous turn's end, still showing while the prompt is queued
+            recordTurnUsage(id, a)
             awaiting[id] = nil
             switch a.stage {
             case .plan: planTurnEnded(id, reply: FlowPrompts.plannerReply(sessions.agentReplies(sid)))
@@ -178,6 +180,7 @@ extension FlowOrchestrator {
             return fail(id, .review, "The coder's worktree is missing")
         }
         let key = "flow|\(id.uuidString)|\(round)"
+        let attempt = beginReviewAttempt(id, key: key)
         reviewTasks.removeValue(forKey: id)?.cancel()
         reviewProgress[id] = nil
         reviewTasks[id] = Task { [weak self] in
@@ -188,6 +191,10 @@ extension FlowOrchestrator {
                     guard let self, !self.isSuspended, self.isRunning(id, .review), self.reviewTasks[id] != nil else { return }
                     self.reviewProgress[id] = text
                     self.notify(id)
+                } onUsage: { [weak self] tokens in
+                    // Kept even when the review is stopped or fails meanwhile: that work was done.
+                    guard let self, !self.isSuspended, self.flow(id) != nil else { return }
+                    self.recordReviewUsage(id, attempt: attempt, tokens: tokens)
                 }
                 guard !Task.isCancelled else { return }
                 self.reviewFinished(id, round: round, key: key, findings: result.findings)

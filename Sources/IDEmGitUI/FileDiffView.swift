@@ -248,7 +248,7 @@ import IDEmCore
         filledKey = [ThemeRegistry.shared.generation, dark ? 1 : 0]
         model = mode == .unified ? DiffAligner.unified(old: oldLines, new: newLines) : DiffAligner.sideBySide(old: oldLines, new: newLines)
         let theme = EditorTheme.current(for: effectiveAppearance)
-        let font = NSFont(name: settings.fontName, size: settings.fontSize) ?? .monospacedSystemFont(ofSize: settings.fontSize, weight: .regular)
+        let font = NSFont(name: settings.fontName, size: settings.fontSize) ?? .monospacedSystemFont(ofSize: settings.fontSize, weight: .regular) // font-sweep: allow diff code font
         func render(_ lines: [DiffLine], into tv: DiffTextView, gutter: DiffGutterView) {
             var text = ""
             var starts: [Int] = []

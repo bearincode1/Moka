@@ -52,7 +52,7 @@ final class CommitOutlineView: NSOutlineView {
 final class ChangeCell: NSTableCellView {
     let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let icon = NSImageView()
-    let name = NSTextField(labelWithString: "")
+    let name = NSTextField(wrappingLabelWithString: "")
     let secondary = ThemedLabel("", size: 11, role: .secondary)
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -61,17 +61,24 @@ final class ChangeCell: NSTableCellView {
         check.allowsMixedState = true
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        name.lineBreakMode = .byTruncatingMiddle
+        name.setContentCompressionResistancePriority(.required, for: .vertical)
         secondary.lineBreakMode = .byTruncatingHead
+        secondary.maximumNumberOfLines = 1
         secondary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let st = NSStackView(views: [check, icon, name, secondary])
+        st.alignment = .centerY
         st.spacing = 4
         st.translatesAutoresizingMaskIntoConstraints = false
         addSubview(st)
+        // Prefer the standard row height whenever the wrapped name fits.
+        let compactHeight = heightAnchor.constraint(equalToConstant: UI.Control.row)
+        compactHeight.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
+            compactHeight,
             st.leadingAnchor.constraint(equalTo: leadingAnchor),
             st.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
-            st.centerYAnchor.constraint(equalTo: centerYAnchor),
+            st.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            st.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -88,6 +95,10 @@ final class ChangeCell: NSTableCellView {
     private let emptyView = NSView()
     private var commitButton: FlatButton!
     private var commitPushButton: FlatButton!
+    /// The Roast versions of the two commit buttons; they share the stack with the flat ones and the theme decides which shows.
+    private var roastCommitButton: RoastButton!
+    private var roastCommitPushButton: RoastButton!
+    private var themeToken: NSObjectProtocol?
     private var groupButton: ToolbarIconButton!
     private var monoButton: ToolbarIconButton!
     private let split = ThemedSplitView()
@@ -105,8 +116,26 @@ final class ChangeCell: NSTableCellView {
         build()
         applySettings()
         updateCommitEnabled()
+        applyRoastButtons()
+        themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyRoastButtons() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
+
+    /// Under a Roast theme Commit is the primary button and Commit and Push… the quiet text button; otherwise today's flat buttons.
+    func applyRoastButtons() {
+        guard roastCommitButton != nil else { return }
+        let roast = IconCatalog.isRoast(for: self)
+        for b in [commitButton, commitPushButton] as [NSButton] { b.isHidden = roast }
+        for b in [roastCommitButton, roastCommitPushButton] as [NSButton] { b.isHidden = !roast }
+        // Only the visible Commit button owns the shortcut.
+        commitButton.keyEquivalent = roast ? "" : "\r"
+        roastCommitButton.keyEquivalent = roast ? "\r" : ""
+        updateCommitEnabled()
+    }
+    var commitButtonsForTesting: [NSButton] { [commitPushButton, commitButton, roastCommitPushButton, roastCommitButton] }
 
     private func iconButton(_ symbol: String, _ tip: String, _ sel: Selector) -> ToolbarIconButton {
         ToolbarIconButton(symbol: symbol, tip: tip, target: self, action: sel)
@@ -146,6 +175,7 @@ final class ChangeCell: NSTableCellView {
         outline.dataSource = self
         outline.delegate = self
         GitKit.themeTable(outline)
+        outline.usesAutomaticRowHeights = true
         outline.indentationPerLevel = 14
         outline.allowsMultipleSelection = true
         outline.target = self
@@ -196,9 +226,18 @@ final class ChangeCell: NSTableCellView {
         commitButton.keyEquivalent = "\r"
         commitButton.keyEquivalentModifierMask = [.command]
         commitPushButton = FlatButton(title: "Commit and Push…", style: .secondary, target: self, action: #selector(commitPushClicked))
+        // Today's Commit binding is Command-Return.
+        roastCommitButton = RoastButton(kind: .primary(shortcut: "\u{2318}\u{21A9}"), title: "Commit", target: self, action: #selector(commitClicked))
+        roastCommitButton.keyEquivalentModifierMask = [.command]
+        roastCommitPushButton = RoastButton(kind: .text(quiet: true), title: "Commit and Push…", target: self, action: #selector(commitPushClicked))
+        for b in [roastCommitButton, roastCommitPushButton] as [RoastButton] {
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            b.isHidden = true
+        }
         let leftRow = NSStackView(views: [amend, signoff, monoButton])
         leftRow.spacing = 10; leftRow.alignment = .centerY
-        let rightRow = NSStackView(views: [commitPushButton, commitButton])
+        let rightRow = NSStackView(views: [commitPushButton, roastCommitPushButton, roastCommitButton, commitButton])
         rightRow.spacing = 8; rightRow.alignment = .centerY
         let commitArea = ThemedView()
         for v in [box, leftRow, rightRow] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; commitArea.addSubview(v) }
@@ -247,6 +286,7 @@ final class ChangeCell: NSTableCellView {
         super.viewDidChangeEffectiveAppearance()
         applySettings()
         applyToggleStates()
+        applyRoastButtons()
         if outline.numberOfRows > 0 { outline.reloadData(forRowIndexes: IndexSet(0..<outline.numberOfRows), columnIndexes: IndexSet(integer: 0)) }
     }
 
@@ -264,8 +304,8 @@ final class ChangeCell: NSTableCellView {
     func applySettings() {
         let t = ChromeTheme.current(for: self)
         message.font = monospaced
-            ? (NSFont(name: ctx.settings.fontName, size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular))
-            : .systemFont(ofSize: UI.Font.base)
+            ? (NSFont(name: ctx.settings.fontName, size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)) // font-sweep: allow commit message editor font
+            : UI.Font.ui(UI.Font.base)
         message.textColor = t.text
         message.insertionPointColor = t.text
         message.needsDisplay = true
@@ -361,6 +401,8 @@ final class ChangeCell: NSTableCellView {
         let ok = amend.state == .on || (hasChecked && msgOK)
         commitButton?.isEnabled = ok
         commitPushButton?.isEnabled = ok
+        roastCommitButton?.isEnabled = ok
+        roastCommitPushButton?.isEnabled = ok
     }
 
     func textDidChange(_ notification: Notification) { updateCommitEnabled(); message.needsDisplay = true }
@@ -410,11 +452,11 @@ final class ChangeCell: NSTableCellView {
             cell.icon.isHidden = false
             cell.icon.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 12, weight: .regular).applying(.init(paletteColors: [t.secondaryText])))
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base), .foregroundColor: t.text])
+            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(UI.Font.base), .foregroundColor: t.text])
             cell.secondary.stringValue = Self.count(n)
         case .group:
             cell.icon.isHidden = true
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.base, weight: .medium), .foregroundColor: t.text])
+            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(UI.Font.base, .medium), .foregroundColor: t.text])
             cell.secondary.stringValue = Self.count(n)
         }
         return cell

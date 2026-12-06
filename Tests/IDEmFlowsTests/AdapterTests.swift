@@ -273,16 +273,18 @@ final class AdapterTests: XCTestCase {
                                          args: ["python3", try fixture("fake_review_agent"), "review"])
         let store = ReviewStore(directory: URL(fileURLWithPath: tempRoot + "/reviews"))
         let reviewer = EngineFlowReviewer(projectRoot: repo, projectID: "proj", store: store, profiles: { [reviewProfile] })
+        var usage: [TokenUsage] = []
         let result = try await reviewer.review(key: "flow|x|1", title: "F", base: base, worktree: repo,
                                                choice: FlowStageChoice(profileID: "rev", model: "not-advertised"),
-                                               onProgress: { _ in })
+                                               onProgress: { _ in }, onUsage: { usage.append($0) })
         XCTAssertEqual(result.key, "flow|x|1")
         XCTAssertEqual(result.run.profileID, "rev")
+        XCTAssertEqual(usage.last, TokenUsage(input: 500, output: 50, cachedInput: 0), "what the review agent reported")
         XCTAssertNotNil(store.review(key: "flow|x|1"))
 
         do {
             _ = try await reviewer.review(key: "k", title: "F", base: base, worktree: repo, choice: FlowStageChoice(profileID: "gone"),
-                                          onProgress: { _ in })
+                                          onProgress: { _ in }, onUsage: { _ in })
             XCTFail("expected an error for an unknown profile")
         } catch {}
     }
@@ -308,7 +310,7 @@ final class AdapterTests: XCTestCase {
         let reviewer = EngineFlowReviewer(projectRoot: repo, projectID: "proj", store: store, profiles: { [reviewProfile] },
                                           excluding: { host.copiedFiles(worktree: $0) })
         let result = try await reviewer.review(key: "flow|x|1", title: "F", base: base, worktree: wt,
-                                               choice: FlowStageChoice(profileID: "rev"), onProgress: { _ in })
+                                               choice: FlowStageChoice(profileID: "rev"), onProgress: { _ in }, onUsage: { _ in })
         XCTAssertEqual(result.stats.files, 1, "only the agent's a.php")
         XCTAssertEqual(result.coverage.reviewedFiles, 1)
         let saved = try String(contentsOfFile: tempRoot + "/reviews/reviews.json", encoding: .utf8)
@@ -334,7 +336,7 @@ final class AdapterTests: XCTestCase {
         var progress: [String] = []
         for key in ["flow|\(flowID.uuidString)|1", "flow|\(flowID.uuidString)|2", "flow|\(other.uuidString)|1"] {
             _ = try await reviewer.review(key: key, title: "F", base: base, worktree: repo,
-                                          choice: FlowStageChoice(profileID: "rev"), onProgress: { progress.append($0) })
+                                          choice: FlowStageChoice(profileID: "rev"), onProgress: { progress.append($0) }, onUsage: { _ in })
         }
         try await waitFor("progress") { progress.contains { $0.contains("batch 1 of 1") } }
         reviewer.removeReviews(flowID: flowID)
@@ -469,5 +471,39 @@ final class AdapterTests: XCTestCase {
         let coder = try XCTUnwrap(flow().stage(.code)?.sessionID)
         XCTAssertNotEqual(host.currentSession(coder), coder, "the fix round ran in a new Xal session")
         XCTAssertEqual(host.worktreePath(coder), host.worktreePath(host.currentSession(coder)))
+
+        // Token usage: the fix round's counts come from the session that answered; both review rounds are counted.
+        let run = TokenUsage(input: 120, output: 15, cachedInput: 80)
+        XCTAssertEqual(flow().stage(.code)?.usage.map(\.tokens), [run, run])
+        XCTAssertEqual(flow().usage(.code).total, 270)
+        XCTAssertEqual(flow().usage(.review).total, 1100)
+        XCTAssertTrue(flow().usage(.plan).isUnavailable, "this planner reports no counts")
+        XCTAssertTrue(flow().totalUsage.isPartial)
+        XCTAssertEqual(flow().totalUsage.total, 1370)
+    }
+
+    func testEndToEndUsageIsCountedPerStage() async throws {
+        let planner = AgentProfile(id: "plan", name: "Planner", icon: "x", command: "/usr/bin/env",
+                                   args: ["python3", try fixture("fake_acp_agent"), "usage"])
+        let (o, _, _) = orchestrator([planner, try xalProfile("write"), try reviewProfile(["review"])])
+        func flow() -> Flow { o.flows[0] }
+
+        let id = try await o.create(title: "Feature", task: "Add a feature file", taskOrigin: nil,
+                                    choices: [.plan: FlowStageChoice(profileID: "plan"), .code: FlowStageChoice(profileID: "xal"),
+                                              .review: FlowStageChoice(profileID: "rev")], maxRounds: 3, pause: false)
+        try await waitFor("spec", timeout: 30) { flow().status == .needsUser(.specApproval) }
+        o.approveSpec(id)
+        try await waitFor("passed", timeout: 60) {
+            if case .failed(let m) = flow().status { XCTFail(m); return true }
+            return flow().status == .passed
+        }
+        // The planner's cumulative snapshot (sent twice), the Xal run's own counts and the review's snapshot.
+        XCTAssertEqual(flow().usage(.plan).total, 1100)
+        XCTAssertEqual(flow().usage(.code).total, 135)
+        XCTAssertEqual(flow().usage(.review).total, 550)
+        let total = flow().totalUsage
+        XCTAssertEqual(total.total, 1785)
+        XCTAssertFalse(total.isPartial)
+        XCTAssertEqual(flow().stage(.plan)?.usage.map(\.tokens), [TokenUsage(input: 1000, output: 100, cachedInput: 400)])
     }
 }

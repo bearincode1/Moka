@@ -56,19 +56,29 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     weak var delegate: FileTreeDelegate?
     private let outline = NSOutlineView()
     private let scroll = NSScrollView()
+    let structurePanel = StructurePanel()
+    private let structureButton = NSButton(title: "Structure", target: nil, action: nil)
+    private lazy var collapsedStructureHeight = structurePanel.heightAnchor.constraint(equalToConstant: 0)
+    var onToggleStructure: (() -> Void)?
+    var structureExpanded: Bool { !structurePanel.isHidden }
     private let header = NSTextField(labelWithString: "")
     private(set) var root: FileNode?
     private var excluded: Set<String> = []
     private var iconCache: [String: NSImage] = [:]
     var gitStatuses: [String: String] = [:] { didSet { outline.reloadData() } } // abs path -> marker
+    private var themeToken: NSObjectProtocol?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        header.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
+        header.font = UI.Font.ui(UI.Font.base, .semibold)
         header.textColor = .labelColor
         header.lineBreakMode = .byTruncatingMiddle
         header.translatesAutoresizingMaskIntoConstraints = false
+        header.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(header)
+        themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshRoastHeader() }
+        }
 
         let col = NSTableColumn(identifier: .init("name"))
         col.isEditable = true
@@ -97,6 +107,23 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        structureButton.isBordered = false
+        structureButton.alignment = .left
+        structureButton.imagePosition = .imageLeading
+        structureButton.font = UI.Font.ui(UI.Font.base, .semibold)
+        structureButton.target = self
+        structureButton.action = #selector(toggleStructure)
+        for view in [separator, structureButton, structurePanel] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        let expandedHeight = structurePanel.heightAnchor.constraint(equalTo: heightAnchor, multiplier: 0.32)
+        expandedHeight.priority = .defaultHigh
+        expandedHeight.isActive = true
+        setStructureExpanded(false)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
@@ -104,10 +131,43 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1),
+            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            structureButton.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            structureButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            structureButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            structureButton.heightAnchor.constraint(equalToConstant: UI.Control.header),
+            structurePanel.topAnchor.constraint(equalTo: structureButton.bottomAnchor),
+            structurePanel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            structurePanel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            structurePanel.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refreshRoastHeader() }
+
+    /// The panel title: Fraunces 17 under a Roast theme, today's semibold UI font otherwise.
+    func refreshRoastHeader() {
+        let roast = IconCatalog.isRoast(for: self)
+        header.font = roast ? UI.Font.heading(17) : UI.Font.ui(UI.Font.base, .semibold)
+        header.textColor = roast ? ChromeTheme.current(for: self).text : .labelColor
+    }
+    var headerFontForTesting: NSFont { header.font ?? UI.Font.ui(UI.Font.base) }
+
+    @objc private func toggleStructure() { onToggleStructure?() }
+
+    func setStructureExpanded(_ expanded: Bool) {
+        collapsedStructureHeight.isActive = !expanded
+        structurePanel.isHidden = !expanded
+        structureButton.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        structureButton.toolTip = expanded ? "Collapse Structure (⌘7)" : "Expand Structure (⌘7)"
+        structureButton.setAccessibilityExpanded(expanded)
+    }
 
     func setRoot(path: String, title: String, excluded: [String], expanded: [String]) {
         self.excluded = Set(excluded)
@@ -245,7 +305,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             let iv = NSImageView()
             let tf = NSTextField(labelWithString: "")
             tf.lineBreakMode = .byTruncatingTail
-            tf.font = .systemFont(ofSize: UI.Font.base)
+            tf.font = UI.Font.ui(UI.Font.base)
             iv.translatesAutoresizingMaskIntoConstraints = false
             tf.translatesAutoresizingMaskIntoConstraints = false
             c.addSubview(iv); c.addSubview(tf)
@@ -328,16 +388,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     private func directory(of node: FileNode) -> String { node.isDirectory ? node.path : (node.path as NSString).deletingLastPathComponent }
 
     private func prompt(_ title: String, initial: String = "") -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        tf.stringValue = initial
-        alert.accessoryView = tf
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = tf
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let v = tf.stringValue.trimmingCharacters(in: .whitespaces)
+        guard let r = FormPanel(title: title, fields: [.text(initial: initial)]).runModal() else { return nil }
+        let v = r[0].trimmingCharacters(in: .whitespaces)
         return v.isEmpty ? nil : v
     }
 

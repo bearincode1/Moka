@@ -15,6 +15,8 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
     var askError: Error?
     /// What the opened session reports as the model it runs with.
     var model: String?
+    /// Token counts the session reports for every prompt it is asked (the review agent's running total).
+    var usagePerPrompt: TokenUsage?
 
     init(replies: [String]) { self.replies = replies }
 
@@ -41,9 +43,18 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
 final class StubSession: ReviewAgentSession, @unchecked Sendable {
     private let runner: StubRunner
     private let reportedModel: String?
+    private let lock = NSLock()
+    private var total = TokenUsage()
     init(runner: StubRunner, model: String? = nil) { self.runner = runner; self.reportedModel = model }
-    func ask(_ prompt: String) async throws -> String { try runner.next(for: prompt) }
+    /// The prompt is spent on before the reply arrives, so a failed prompt counts too.
+    func ask(_ prompt: String) async throws -> String {
+        if let usage = runner.usagePerPrompt { lock.lock(); total = total + usage; lock.unlock() }
+        return try runner.next(for: prompt)
+    }
     var model: String? { get async { reportedModel } }
+    var usage: TokenUsage? {
+        get async { lock.lock(); defer { lock.unlock() }; return total.isEmpty ? nil : total }
+    }
     func close() {}
 }
 
@@ -115,6 +126,14 @@ final class EngineTests: XCTestCase {
       "rationale":"r","next_action":"read the config","severity":"medium","category":"maintainability",
       "confidence":0.8,"excerpt":"$a = 1;"}]}
     """
+
+    func testXalReviewsRunThroughXalItself() {
+        let engine = ReviewEngine(backend: nil, projectRoot: repo, projectID: "project",
+                                  profile: AgentProfile(id: "xal", name: "Xal", icon: "x", command: "xal", runner: .xalHeadless),
+                                  model: "model-x",
+                                  store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")))
+        XCTAssertEqual((engine.runner as? XalReviewAgent)?.model, "model-x")
+    }
 
     func testEnginePassesTheChosenModelToItsAgent() {
         let engine = ReviewEngine(backend: nil, projectRoot: repo, projectID: "project",
@@ -311,6 +330,34 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(runner.prompts.count, 2)
         XCTAssertTrue(stored.coverage.failedBatches.isEmpty)
         XCTAssertEqual(stored.summary.verdict, .clear)
+    }
+
+    func testUsageOfEveryBatchAndCorrectivePromptIsReported() async throws {
+        // Two batches (budget 260), the first answered with prose that needs the corrective prompt.
+        let runner = StubRunner(replies: ["prose first", cleanReply, cleanReply])
+        let perPrompt = TokenUsage(input: 100, output: 10, cachedInput: 40)
+        runner.usagePerPrompt = perPrompt
+        var reported: [TokenUsage] = []
+        let stored = try await engine(runner: runner, budget: 260).run(number: 1, summary: request) { _ in } onUsage: { reported.append($0) }
+        XCTAssertEqual(stored.run.batchCount, 2)
+        XCTAssertEqual(runner.prompts.count, 3)
+        let spent = perPrompt + perPrompt + perPrompt
+        XCTAssertEqual(reported, [perPrompt + perPrompt, spent], "one running total per batch, every prompt included")
+    }
+
+    func testUsageOfAFailedBatchIsStillReported() async throws {
+        let runner = StubRunner(replies: [])
+        runner.askError = ReviewAgentError.emptyResponse("agent said nothing")
+        runner.usagePerPrompt = TokenUsage(input: 50, output: 5)
+        var reported: [TokenUsage] = []
+        _ = try await engine(runner: runner).run(number: 1, summary: request) { _ in } onUsage: { reported.append($0) }
+        XCTAssertEqual(reported, [TokenUsage(input: 50, output: 5)])
+    }
+
+    func testAgentThatReportsNoUsageReportsNone() async throws {
+        var reported: [TokenUsage] = []
+        _ = try await engine(runner: StubRunner(replies: [cleanReply])).run(number: 1, summary: request) { _ in } onUsage: { reported.append($0) }
+        XCTAssertTrue(reported.isEmpty)
     }
 
     func testLargeDiffIsSplitIntoBatchesWithALimitation() async throws {

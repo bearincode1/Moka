@@ -94,6 +94,16 @@ final class AppearanceModel: ObservableObject {
         let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return registry.resolvedStyle(dark: dark, settings: readSettings())
     }
+    private var currentTheme: Theme {
+        let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return registry.resolvedTheme(dark: dark)
+    }
+    /// Whether the chrome/editor opacities have any visible effect: over a window material, or over a Roast theme's
+    /// painted backdrop (built-in Roast with islands on, which applies them with material none).
+    static func opacityApplies(style: ThemeStyle, theme: Theme) -> Bool {
+        style.material != "none" || ProjectWindowController.roastForWindow(theme: theme, style: style) != nil
+    }
+    var opacityApplies: Bool { Self.opacityApplies(style: currentStyle, theme: currentTheme) }
     var cornerRadius: Double {
         get { currentStyle.cornerRadius }
         set { changeSettings { $0.cornerRadiusOverride = newValue } }
@@ -128,10 +138,10 @@ final class AppearanceModel: ObservableObject {
     func useThemeVibrancy() {
         changeSettings { $0.materialOverride = nil; $0.chromeOpacityOverride = nil; $0.editorOpacityOverride = nil }
     }
-    /// Code on a see-through surface is harder to read: warn below 0.85 (only matters when a material is set).
+    /// Code on a see-through surface is harder to read: warn below 0.85 (only matters over a material or a Roast backdrop).
     var editorOpacityWarning: String? {
         let s = currentStyle
-        guard s.material != "none", s.editorOpacity < 0.85 else { return nil }
+        guard Self.opacityApplies(style: s, theme: currentTheme), s.editorOpacity < 0.85 else { return nil }
         return "Code is harder to read on a see-through editor. Keep it at 85% or more."
     }
 
@@ -298,13 +308,13 @@ struct AppearanceSettingsView: View {
                            in: ThemeRegistry.opacityRange)
                     Text("\(Int((model.chromeOpacity * 100).rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
                 }
-                .disabled(model.material == "none")
+                .disabled(!model.opacityApplies)
                 LabeledContent("Editor opacity") {
                     Slider(value: Binding(get: { model.editorOpacity }, set: { model.editorOpacity = ($0 * 100).rounded() / 100 }),
                            in: ThemeRegistry.opacityRange)
                     Text("\(Int((model.editorOpacity * 100).rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
                 }
-                .disabled(model.material == "none")
+                .disabled(!model.opacityApplies)
                 if let w = model.editorOpacityWarning {
                     Label(w, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
                 }

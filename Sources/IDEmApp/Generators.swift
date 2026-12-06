@@ -65,15 +65,11 @@ extension ProjectWindowController {
     }
 
     private func runGenerator(console: [String], command: String, root: String) {
-        let a = NSAlert()
-        a.messageText = command
-        a.informativeText = "Name (e.g. UserController, Order, CreateOrdersTable). Extra options can follow the name, e.g. `Order -mfc`."
-        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        a.accessoryView = tf
-        a.addButton(withTitle: "Generate"); a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = tf
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let parts = tf.stringValue.split(separator: " ").map(String.init)
+        let form = FormPanel(title: command,
+                             message: "Name (e.g. UserController, Order, CreateOrdersTable). Extra options can follow the name, e.g. `Order -mfc`.",
+                             fields: [.text("Name", placeholder: "Order -mfc")], confirm: "Generate")
+        guard let r = form.runModal() else { return }
+        let parts = r[0].split(separator: " ").map(String.init)
         guard !parts.isEmpty else { return }
         statusBar.progress.stringValue = "Running \(command)…"
         statusBar.setBusy(true)
