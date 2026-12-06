@@ -1,7 +1,6 @@
 import XCTest
 @testable import IDEmApp
 import IDEmAgents
-import IDEmFlows
 import IDEmTasks
 
 final class TaskActivityTests: XCTestCase {
@@ -14,39 +13,25 @@ final class TaskActivityTests: XCTestCase {
         jira.linkedSessionID = coder.id
         var independent = session()
         independent.taskOrigin = local.origin
-        let flow = Flow(title: "Flow", task: local.title, taskOrigin: local.origin, baseCommit: "",
-                        status: .coding, maxRounds: 1, pauseBetweenStages: false,
-                        stages: [FlowStage(kind: .code, choice: FlowStageChoice(profileID: "test"), sessionID: coder.id)])
-        XCTAssertEqual(TaskActivity.summary(for: local, flows: [flow], sessions: [coder, independent]).map(\.id),
-                       [flow.id, independent.id])
-        XCTAssertTrue(TaskActivity.summary(for: jira, flows: [], sessions: [coder]).isEmpty)
-        var secondFlow = flow
-        secondFlow.id = UUID()
-        secondFlow.status = .planning
-        secondFlow.stages = []
-        XCTAssertEqual(
-            TaskActivity.summary(for: local, flows: [flow, secondFlow], sessions: [coder, independent]).map(\.id),
-            [flow.id, secondFlow.id, independent.id]
-        )
-        XCTAssertTrue(TaskActivity.summary(for: jira, flows: [flow], sessions: [coder, independent]).isEmpty)
+        XCTAssertEqual(TaskActivity.summary(for: local, sessions: [coder, independent]).map(\.id), [coder.id, independent.id])
+        XCTAssertTrue(TaskActivity.summary(for: jira, sessions: [coder]).isEmpty)
         let legacy = session()
         jira.linkedSessionID = legacy.id
-        XCTAssertEqual(TaskActivity.summary(for: jira, flows: [], sessions: [legacy]).map(\.id), [legacy.id])
-        XCTAssertTrue(TaskActivity.summary(for: jira, flows: [], sessions: []).isEmpty)
+        XCTAssertEqual(TaskActivity.summary(for: jira, sessions: [legacy]).map(\.id), [legacy.id])
+        XCTAssertTrue(TaskActivity.summary(for: jira, sessions: []).isEmpty)
+    }
+
+    /// Flows were removed: a session a flow started is not the task's activity.
+    func testFlowSessionsAreNotActivity() {
+        let task = TaskRecord(title: "Task")
+        var coder = session()
+        coder.taskOrigin = task.origin
+        coder.startedFrom = .flow
+        XCTAssertTrue(TaskActivity.summary(for: task, sessions: [coder]).isEmpty)
     }
 
     func testActivityTransitions() {
         let task = TaskRecord(title: "Task")
-        var flow = Flow(title: "Flow", task: task.title, taskOrigin: task.origin, baseCommit: "",
-                        maxRounds: 1, pauseBetweenStages: false)
-        for (status, expected): (FlowStatus, String?) in [
-            (.planning, "Planning"), (.needsUser(.specApproval), "Needs approval"),
-            (.coding, "Coding"), (.passed, nil), (.finished("Merged"), nil)
-        ] {
-            flow.status = status
-            XCTAssertEqual(TaskActivity.summary(for: task, flows: [flow], sessions: []).first?.state, expected)
-        }
-
         var agent = session()
         agent.taskOrigin = task.origin
         for (status, expected): (SessionStatus, String?) in [
@@ -54,7 +39,7 @@ final class TaskActivityTests: XCTestCase {
             (.needsInput, "Needs input"), (.idle, nil), (.failed, nil)
         ] {
             agent.status = status
-            XCTAssertEqual(TaskActivity.summary(for: task, flows: [], sessions: [agent]).first?.state, expected)
+            XCTAssertEqual(TaskActivity.summary(for: task, sessions: [agent]).first?.state, expected)
         }
     }
 
@@ -65,7 +50,7 @@ final class TaskActivityTests: XCTestCase {
         var second = session()
         first.taskOrigin = task.origin
         second.taskOrigin = task.origin
-        let runs = TaskActivity.summary(for: task, flows: [], sessions: [first, second])
+        let runs = TaskActivity.summary(for: task, sessions: [first, second])
         let panel = TaskManagerPanel(frame: .zero)
         var opened: UUID?
         panel.onOpenSession = { opened = $0 }

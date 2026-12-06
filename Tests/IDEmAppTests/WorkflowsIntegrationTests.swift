@@ -137,11 +137,11 @@ final class WorkflowsIntegrationTests: XCTestCase {
         c.showTool(.workflows)
         XCTAssertNotEqual(c.visibleTool(at: .left), .workflows)
 
-        // Plugin on: the tool is on the stripe, after Flows.
+        // Plugin on: the tool is first on the stripe.
         install(try runner([]), in: c)
         XCTAssertFalse(c.leftStripe.isToolHidden(.workflows))
         let top = c.leftStripe.topTools
-        XCTAssertEqual(Array(top.prefix(3)), [.flows, .workflows, .taskManager], "Agents moved to the right stripe")
+        XCTAssertEqual(Array(top.prefix(2)), [.workflows, .taskManager], "Agents moved to the right stripe; Flows were removed")
         let menuItem = try XCTUnwrap(MainMenu.build().items.lazy.compactMap { $0.submenu }
             .flatMap(\.items).first { $0.action == #selector(ProjectActions.showWorkflowsTool(_:)) })
         XCTAssertEqual(menuItem.title, "Workflows")
@@ -809,14 +809,14 @@ final class WorkflowsIntegrationTests: XCTestCase {
         var direct = AgentSessionRecord(title: "Direct", profileID: "none", worktreePath: root, branch: "c",
                                         baseBranch: "main", status: .working)
         direct.taskOrigin = task.origin
-        let activity = TaskActivity.summary(for: task, flows: [], runs: [waiting, paused], sessions: [step, direct],
+        let activity = TaskActivity.summary(for: task, runs: [waiting, paused], sessions: [step, direct],
                                             isRunSession: { $0 == step.id })
         XCTAssertEqual(activity.map(\.id), [waiting.id, direct.id], "a run stands for its sessions; another task's run is not listed")
         XCTAssertEqual(activity.first?.label, "Workflow · Needs answers")
         XCTAssertEqual(activity.first?.needsUser, true)
         for status: RunStatus in [.completed, .failed("x"), .stopped, .finished("Merged")] {
             waiting.status = status
-            XCTAssertTrue(TaskActivity.summary(for: task, flows: [], runs: [waiting], sessions: []).isEmpty, "\(status)")
+            XCTAssertTrue(TaskActivity.summary(for: task, runs: [waiting], sessions: []).isEmpty, "\(status)")
         }
     }
 

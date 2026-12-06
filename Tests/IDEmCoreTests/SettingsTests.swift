@@ -2,19 +2,35 @@ import XCTest
 @testable import IDEmCore
 
 final class SettingsTests: XCTestCase {
-    func testFlowSettingsDecodeWithDefaults() throws {
-        let empty = try JSONDecoder().decode(ProjectSettings.self, from: Data("{}".utf8))
-        XCTAssertEqual(empty.flowDefaults, [:])
-        XCTAssertEqual(empty.flowMaxRounds, 3)
-
-        var s = ProjectSettings()
-        s.flowDefaults["code"] = FlowStageChoice(profileID: "xal", model: "m")
-        s.flowMaxRounds = 5
+    /// Flows are gone: a project's Flows agents carry over to the matching workflow roles (plan → planner, code →
+    /// coder, review → reviewer), without replacing a role the user already set.
+    func testFlowAgentsCarryOverToWorkflowRoles() throws {
+        let json = """
+        {"flowDefaults": {"plan": {"profileID": "xal", "model": "m1"}, "code": {"profileID": "codex"},
+                          "review": {"profileID": "claude", "model": "opus"}},
+         "flowMaxRounds": 5,
+         "workflowRoleAgents": {"coder": {"profileID": "claude"}}}
+        """
+        let s = try JSONDecoder().decode(ProjectSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(s.workflowRoleAgents["planner"], FlowStageChoice(profileID: "xal", model: "m1"))
+        XCTAssertEqual(s.workflowRoleAgents["coder"], FlowStageChoice(profileID: "claude", model: nil), "already set: kept")
+        XCTAssertEqual(s.workflowRoleAgents["reviewer"], FlowStageChoice(profileID: "claude", model: "opus"))
         let back = try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(s))
         XCTAssertEqual(back, s)
-        XCTAssertEqual(back.flowDefaults["code"], FlowStageChoice(profileID: "xal", model: "m"))
+        let written = String(decoding: try JSONEncoder().encode(s), as: UTF8.self)
+        XCTAssertFalse(written.contains("flowDefaults") || written.contains("flowMaxRounds"), "the old keys are not written back")
 
-        XCTAssertEqual(PluginID.flows.title, "Flows")
-        XCTAssertFalse(PluginID.defaultEnabled.contains(.flows))
+        let empty = try JSONDecoder().decode(ProjectSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(empty.workflowRoleAgents, [:])
+    }
+
+    /// A plugin that no longer exists (Flows) is skipped: the other plugins keep their state.
+    func testUnknownPluginsAreSkippedNotReset() throws {
+        let app = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"enabledPlugins": ["flows", "workflows", "agents"]}"#.utf8))
+        XCTAssertTrue(app.enabledPlugins.contains(.workflows))
+        XCTAssertTrue(app.enabledPlugins.contains(.agents))
+        let project = try JSONDecoder().decode(ProjectSettings.self, from: Data(#"{"disabledPlugins": ["flows", "workflows"]}"#.utf8))
+        XCTAssertEqual(project.disabledPlugins, [.workflows])
+        XCTAssertNil(PluginID(rawValue: "flows"))
     }
 }

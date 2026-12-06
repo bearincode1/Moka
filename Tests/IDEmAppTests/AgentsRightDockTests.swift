@@ -107,12 +107,12 @@ final class AgentsRightDockTests: XCTestCase {
         let c1 = try controller()
         let p1 = try XCTUnwrap(c1.makeAgentsPanel())
         let menu = p1.sourcesMenuForTesting
-        menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == "Flows" }))
+        menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == "Workflows" }))
         p1.focusButtonForTesting.performClick(nil)
         p1.onListHeightChange?(240)
         let c2 = try controller()
         let p2 = try XCTUnwrap(c2.makeAgentsPanel())
-        XCTAssertEqual(p2.sources, [.mine, .flows])
+        XCTAssertEqual(p2.sources, [.mine, .workflows])
         XCTAssertTrue(p2.focusMode)
         XCTAssertEqual(UserDefaults.standard.double(forKey: c2.agentsListHeightKey), 240)
     }

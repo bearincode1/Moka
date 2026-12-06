@@ -146,16 +146,16 @@ final class AgentsRightPanelTests: XCTestCase {
         var got: SessionSources?
         p.onSourcesChange = { got = $0 }
         let menu = p.sourcesMenuForTesting
-        let i = try XCTUnwrap(menu.items.firstIndex { $0.title == "Flows" })
+        XCTAssertEqual(menu.items.map(\.title), ["Mine", "Workflows", "Outside IDEm"], "Flows were removed")
+        let i = try XCTUnwrap(menu.items.firstIndex { $0.title == "Workflows" })
         menu.performActionForItem(at: i)
-        XCTAssertEqual(got, [.mine, .flows])
-        XCTAssertEqual(p.sources, [.mine, .flows])
+        XCTAssertEqual(got, [.mine, .workflows])
+        XCTAssertEqual(p.sources, [.mine, .workflows])
         XCTAssertEqual(menu.items.first { $0.title == "Mine" }?.state, .on)
     }
 
     func testSourcesMenuHidesUnavailablePlugins() {
         let (p, _) = panel([record("Mine")])
-        p.flowsAvailable = false
         p.workflowsAvailable = false
         XCTAssertEqual(p.sourcesMenuForTesting.items.filter { !$0.isHidden }.map(\.title), ["Mine", "Outside IDEm"])
     }

@@ -5,8 +5,10 @@ them in the background in one git worktree per run, and each agent step gets its
 outline, and the run view shows the same outline with live state. That lets you go from a task to an approved spec to
 reviewed code without holding the agent's hand at every step, and stop only where you asked to.
 
-Workflows is a plugin (Settings › Plugins › Workflows, which needs the Agents plugin). It runs next to **Flows**,
-which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code → Review written as a recipe.
+Workflows is a plugin (Settings › Plugins › Workflows, which needs the Agents plugin). It replaced **Flows**: the
+built-in `quick-fix` recipe is Flows' Plan → Code → Review written as a recipe, and a project's Flows agent choices
+(plan, code, review) became the default agents of the planner, coder and reviewer roles unless those were already
+set. Old flow runs and the sessions they started are no longer shown.
 
 ## At a glance
 
@@ -29,8 +31,10 @@ which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code →
 
 1. Open the **Workflows** tool on the left stripe. The top half lists **Runs** and the bottom half lists **Recipes**
    (Project, User, Built-in). The tool's badge counts runs that need you.
-2. Press **▶** on a recipe, or **Run…** in the recipe editor. You can also use **Start Workflow…** on a Task Manager
-   task, which fills in the task and links the run to it.
+2. Press **▶** on a recipe, or **Run…** in the recipe editor. Or use **Start Workflow…** (Code menu, or on a Task
+   Manager task, which fills in the task and links the run to it): it opens the launch sheet at once with the recipe
+   you last started in the project, else `quick-fix`. The **Run** menu at the top of the sheet switches recipe and
+   keeps the title and task you typed.
 3. The launch sheet asks for the recipe's inputs and shows:
    - the base commit, with a warning if your checkout has uncommitted changes, which the run won't see;
    - each role the recipe uses, with its access and the agent and model that will run it (you can change them for this
@@ -47,6 +51,10 @@ which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code →
 - **Cost**: the sum of what the run's agent sessions report (step sessions, follow-ups and the run's main session),
   updated as steps finish. It reads `≥ $…` while some step session reports no cost yet, and agents that report none
   (or review steps, which run outside sessions) aren't counted.
+- **Tokens**: the header shows the run's total next to the cost, and a line below lists each step's tokens (step
+  sessions with their follow-ups, and review steps, which report their reviewer's usage). A step whose agent reports no
+  tokens reads `Unavailable`; while some do and some don't, the total reads `≥ …` and is marked `(partial)`. A run
+  whose agents report nothing shows no tokens at all.
 - **Steps** tab: the recipe tree with a status mark on each node (○ pending, ◐ running, ▲ needs you, ✓ done,
   ✗ failed, ■ stopped). It also shows each step's role and agent, `loop ×N` with the current pass, `parallel` with its
   join policy, verdict badges (Approved, Passed, Changes requested), and durations. On a loop you can pick an earlier

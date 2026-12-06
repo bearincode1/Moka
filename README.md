@@ -149,8 +149,8 @@ Settings › Agents has a **Check** button per profile that tells you whether th
 your own (any ACP agent: command, arguments, environment).
 
 ACP agents that advertise model and effort settings expose them in the session composer. Xal support is experimental: each message runs
-one headless `xal run`, and IDEm replays the recent conversation into it so follow-ups continue the work. Xal can be chosen for every
-Flow stage; Plan and Review run it in Xal's read-only plan mode. Provider and model are optional overrides, while thinking effort
+one headless `xal run`, and IDEm replays the recent conversation into it so follow-ups continue the work. Xal can be chosen for any
+workflow role; read-only roles run it in Xal's read-only plan mode. Provider and model are optional overrides, while thinking effort
 comes from Xal's own settings. A live response needs network access to the selected provider.
 
 **Workflow.**
@@ -162,7 +162,7 @@ comes from Xal's own settings. A live response needs network access to the selec
    which creates a worktree and branch `agent/<title>` next to the project (`wt` on the row). Sessions started from a task default to a
    new worktree.
 2. **Follow and approve.** The list groups sessions into Needs you, Working, Ready for review, Idle and Done (collapsed). It shows the
-   sessions you started here; **Mine ▾** also shows Flow and Workflow sessions and Claude Code sessions run outside IDEm, and the
+   sessions you started here; **Mine ▾** also shows Workflow sessions and Claude Code sessions run outside IDEm, and the
    search field filters by title. **Focus mode** (the ⤢ button, or View › Agents Focus Mode) hides the list and shows your sessions as
    tabs above the conversation. The header shows the agent, model, where it works, cost and files changed; click it for the full
    details. When the agent wants to run a command or edit a file you get a permission card (Allow once, Always allow, Reject). You can
@@ -202,6 +202,9 @@ that is also the live run view. Steps run as roles (spec-writer, coder, reviewer
 Spec documents are written to `.idem/specs/<run>/` and approved at gates, and loops repeat until a review approves or
 a check passes. Runs survive quitting and resume where they stopped. There are 9 built-in recipes: feature-pipeline,
 explore-plan-build, tdd, openspec-change, openspec-cli, bugfix, quick-fix, goal and investigate.
+**Start Workflow…** (Code menu, or a Task Manager task) opens the launch sheet at once with the recipe you last started,
+or quick-fix (plan → approve → implement ⇄ review). The run view shows tokens per step and for the whole run.
+Workflows replaced Flows: your Flows agent choices became the planner, coder and reviewer roles' defaults.
 Enable it in Settings › Plugins. See **[docs/workflows.md](docs/workflows.md)** for the full guide.
 
 ## Task Manager and Jira

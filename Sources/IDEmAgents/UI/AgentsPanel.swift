@@ -22,9 +22,6 @@ import IDEmGit
     public var onReview: ((UUID) -> Void)? { didSet { detail.onReview = onReview } }
     /// The agent profile an outside Claude Code session continues with inside IDEm.
     public var continueProfileID = "claude"
-    /// The ids of the sessions that belong to a flow (the host knows them): records stored before `startedFrom`
-    /// existed are placed by this, so existing flow sessions do not show up as started here.
-    public var flowSessionIDs: (() -> Set<UUID>)? { didSet { refreshRows(force: true) } }
     /// An outside session was brought into IDEm (the host may want to refresh worktrees).
     public var onContinuedExternal: ((UUID) -> Void)?
     /// Whether the host lets the user finish (and delete) a session.
@@ -53,8 +50,7 @@ import IDEmGit
         get { searchField.stringValue }
         set { searchField.stringValue = newValue; refreshRows(force: true) }
     }
-    /// Whether the Flows / Workflows plugins are on: their sources are offered in the filter menu only then.
-    public var flowsAvailable = true
+    /// Whether the Workflows plugin is on: its source is offered in the filter menu only then.
     public var workflowsAvailable = true
 
     static let outsideTitle = "Outside IDEm"
@@ -249,7 +245,7 @@ import IDEmGit
     /// "Mine" while only the panel's own sessions are listed, else how many sources are.
     static func sourcesTitle(_ s: SessionSources) -> String {
         if s == .default { return "Mine ▾" }
-        let n = [SessionSources.mine, .flows, .workflows, .outside].filter { s.contains($0) }.count
+        let n = [SessionSources.mine, .workflows, .outside].filter { s.contains($0) }.count
         return "\(n) source\(n == 1 ? "" : "s") ▾"
     }
 
@@ -262,7 +258,7 @@ import IDEmGit
     /// The filter menu: one checkable item per source; plugins that are off are not offered.
     func rebuildSourcesMenu() {
         sourcesMenu.removeAllItems()
-        let items: [(String, SessionSources, Bool)] = [("Mine", .mine, true), ("Flows", .flows, flowsAvailable),
+        let items: [(String, SessionSources, Bool)] = [("Mine", .mine, true),
                                                        ("Workflows", .workflows, workflowsAvailable), (Self.outsideTitle, .outside, true)]
         for (title, source, available) in items {
             let it = NSMenuItem(title: title, action: #selector(toggleSource(_:)), keyEquivalent: "")
@@ -609,9 +605,9 @@ import IDEmGit
         SessionDetailView.allowsFinishAndDelete(r, canFinish, workflowSessionOwned)
     }
 
-    /// Where a session came from: what it stored, or the flow's session ids for records from before `startedFrom` existed.
-    private func source(of r: AgentSessionRecord, flowIDs: Set<UUID>) -> SessionOrigin {
-        r.startedFrom ?? (flowIDs.contains(r.id) ? .flow : .agents)
+    /// Where a session came from: what it stored; records from before `startedFrom` existed count as started here.
+    private func source(of r: AgentSessionRecord) -> SessionOrigin {
+        r.startedFrom ?? .agents
     }
 
     // MARK: Updates (throttled to 20 Hz per session)
@@ -656,8 +652,7 @@ import IDEmGit
 
     /// The list's model over the manager's sessions, with the current sources and search.
     func listModel() -> AgentListModel {
-        let flowIDs = flowSessionIDs?() ?? []
-        return AgentListModel(sessions: manager.sessions, source: { [unowned self] in self.source(of: $0, flowIDs: flowIDs) },
+        return AgentListModel(sessions: manager.sessions, source: { [unowned self] in self.source(of: $0) },
                               sources: sources, search: searchField.stringValue)
     }
 
@@ -843,7 +838,7 @@ import IDEmGit
                         permission: p.map { ($0.id, $0.allow, $0.reject, $0.title) },
                         expandable: hasFiles, expanded: expandedIDs.contains(r.id), showsCost: manager.sessions.contains { $0.costUSD != nil },
                         flowStep: nil, idleIndex: idleIndex[r.id],
-                        whereText: manager.isInPlace(r) ? "here" : "wt", source: source(of: r, flowIDs: flowSessionIDs?() ?? []))
+                        whereText: manager.isInPlace(r) ? "here" : "wt", source: source(of: r))
             v.onToggle = { [weak self] in
                 guard let self else { return }
                 if self.expandedIDs.contains(r.id) { self.expandedIDs.remove(r.id) } else { self.expandedIDs.insert(r.id) }
@@ -1094,7 +1089,7 @@ import IDEmGit
 
 /// How the list tells the two kinds of session apart.
 extension SessionOrigin {
-    /// The same symbols the Flows, Workflows and Agents tools have in the tool window stripe.
+    /// The same symbols the Workflows and Agents tools have in the tool window stripe (a flow's: the removed Flows tool's).
     var sectionSymbol: String {
         switch self {
         case .agents: return "sparkles"
@@ -1105,7 +1100,7 @@ extension SessionOrigin {
     var sectionHint: String {
         switch self {
         case .agents: return "Started from the Agents tool"
-        case .flow: return "Started by a flow in the Flows tool"
+        case .flow: return "Started by a flow (Flows were removed)"
         case .workflow: return "Started by a workflow in the Workflows tool"
         }
     }

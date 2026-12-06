@@ -19,10 +19,9 @@ extension ProjectWindowController {
         Self.workflowsEnabled(settings: settings, projectSettings: projectSettings, isRepository: repository != nil)
     }
 
-    /// `<AppSupport>/IDEm/projects/<project-id>-workflows/`, beside the flows' store: the runs and `reviews.json` for
-    /// the runs' review nodes.
+    /// `<AppSupport>/IDEm/projects/<project-id>-workflows/`: the runs and `reviews.json` for the runs' review nodes.
     var workflowStoreDirectory: URL {
-        flowStoreDirectory.deletingLastPathComponent()
+        reviewStoreDirectory.deletingLastPathComponent()
             .appendingPathComponent("\(project.id.uuidString)-workflows", isDirectory: true)
     }
 
@@ -188,9 +187,19 @@ extension ProjectWindowController {
         Self.mirrorFinish(of: id, finish: record.finish, into: runner)
     }
 
+    /// The run's outcome for its anchor session's finish; nil while it is not finished.
+    static func workflowOutcome(_ finish: FinishState) -> String? {
+        switch finish {
+        case .none: return nil
+        case .merged: return "Merged"
+        case .mrOpened: return "Merge request opened"
+        case .discarded: return "Discarded"
+        }
+    }
+
     /// Finishes the runs anchored by `session` once that session is finished (merged, merge request, discarded).
     static func mirrorFinish(of session: UUID, finish: FinishState, into runner: WorkflowRunner) {
-        guard let outcome = flowOutcome(finish) else { return }
+        guard let outcome = workflowOutcome(finish) else { return }
         for run in runner.runs where run.anchorSession == session {
             if case .finished = run.status { continue }
             runner.markFinished(run.id, outcome: outcome)
@@ -449,10 +458,10 @@ extension ProjectWindowController {
         }
     }
 
-    /// Flows' rule: notifications on (Settings), unless the user is looking at the run (the app and this window active,
-    /// the Workflows tool showing it).
+    /// Notifications on (Settings), unless the user is looking at the run (the app and this window active, the
+    /// Workflows tool showing it).
     static func shouldNotifyWorkflow(enabled: Bool, appActive: Bool, windowActive: Bool, selected: UUID?, run: UUID) -> Bool {
-        shouldNotifyFlow(enabled: enabled, appActive: appActive, windowActive: windowActive, selected: selected, flow: run)
+        enabled && !(appActive && windowActive && selected == run)
     }
 
     /// Settings › notifications (or the tests' override).

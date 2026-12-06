@@ -33,12 +33,13 @@ final class AgentListModelTests: XCTestCase {
         XCTAssertEqual(SessionGroup.readyForReview.rawValue, "Ready for review")
     }
 
-    func testFilterHidesFlowAndWorkflowUntilTurnedOn() {
+    func testFilterHidesWorkflowUntilTurnedOnAndFlowsAlways() {
         let mine = rec("mine", .working), flow = rec("flow", .working, origin: .flow), wf = rec("wf", .working, origin: .workflow)
         XCTAssertEqual(model([mine, flow, wf]).groups().flatMap(\.1).map(\.id), [mine.id])
-        let all = model([mine, flow, wf], sources: [.mine, .flows, .workflows])
-        XCTAssertEqual(Set(all.groups().flatMap(\.1).map(\.id)), [mine.id, flow.id, wf.id])
-        XCTAssertEqual(model([mine, flow, wf], sources: [.flows]).groups().flatMap(\.1).map(\.id), [flow.id])
+        let all = model([mine, flow, wf], sources: [.mine, .workflows, .outside])
+        XCTAssertEqual(Set(all.groups().flatMap(\.1).map(\.id)), [mine.id, wf.id], "Flows were removed: their sessions are not listed")
+        XCTAssertEqual(model([flow], sources: SessionSources(rawValue: ~0)).groups().count, 0, "not even with every bit on")
+        XCTAssertEqual(model([mine], sources: [.mine]).sourcesRevealing(flow), [.mine])
     }
 
     func testSearchMatchesTitleCaseInsensitively() {
@@ -68,7 +69,7 @@ final class AgentListModelTests: XCTestCase {
 
     func testOriginSource() {
         XCTAssertEqual(SessionOrigin.agents.source, .mine)
-        XCTAssertEqual(SessionOrigin.flow.source, .flows)
+        XCTAssertNil(SessionOrigin.flow.source)
         XCTAssertEqual(SessionOrigin.workflow.source, .workflows)
     }
 
