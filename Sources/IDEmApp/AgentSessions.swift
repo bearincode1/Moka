@@ -324,6 +324,12 @@ extension ProjectWindowController {
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
         p.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
         p.onNewSession = { [weak self] in self?.presentNewSession() }
+        p.onStartDraft = { [weak self] req in
+            guard let self else { return }
+            let created = self.draftOnCreated
+            self.draftOnCreated = nil
+            self.startAgentSession(req, onCreated: created)
+        }
         p.flowSessionIDs = { [weak self] in Set((self?.flowSessionIDs ?? [:]).values.flatMap { $0 }) }
         p.onResumeExternal = { [weak self] session in self?.resumeInTerminal(session) }
         p.onReview = { [weak self] id in self?.showAgentReview(id) }
@@ -522,13 +528,14 @@ extension ProjectWindowController {
         }
     }
 
-    // MARK: New session sheet
+    // MARK: New session draft
 
+    /// Opens a new-session draft in the Agents panel (the sheet's replacement): the agent, prefill and Where default
+    /// as the request came; Send starts the session.
     func presentNewSession(profileID: String? = nil, attachments: [Attachment] = [], prompt: String = "",
                            initialTitle: String? = nil, branchTitle: String? = nil, taskOrigin: TaskOrigin? = nil,
                            onCreated: ((UUID) -> Void)? = nil) {
-        guard let m = ensureAgentManager(), let window else { return }
-        _ = m
+        guard ensureAgentManager() != nil, let window else { return }
         guard repository != nil else {
             let a = NSAlert()
             a.messageText = "Agent sessions need a git repository"
@@ -536,16 +543,27 @@ extension ProjectWindowController {
             a.beginSheetModal(for: window) { _ in }
             return
         }
+        let prefill = DraftPrefill(prompt: prompt, attachments: attachments, initialTitle: initialTitle, branchTitle: branchTitle,
+                                   taskOrigin: taskOrigin, profileID: profileID)
+        guard let draft = makeNewSessionDraft(prefill, root: current.path) else { return }
+        if rightTool != .agents { showTool(.agents) }
+        if agentsPanel?.hasDraft != true { draftOnCreated = onCreated }
+        agentsPanel?.showDraft(draft)
+    }
+
+    /// A draft with the current agent profiles; Where defaults to the current checkout unless another session is busy
+    /// there, and to a new worktree for a task.
+    func makeNewSessionDraft(_ prefill: DraftPrefill, root: String) -> NewSessionDraftView? {
+        guard let m = ensureAgentManager() else { return nil }
         let profiles = settings.effectiveAgentProfiles
-        let wanted = profileID ?? settings.defaultAgentProfileID
-        let sheet = NewSessionSheet(profiles: profiles, defaultProfileID: profiles.contains { $0.id == wanted } ? wanted : (profiles.first?.id ?? ""),
-                                    initialAttachments: attachments, initialPrompt: prompt, initialTitle: initialTitle,
-                                    branchTitle: branchTitle, taskOrigin: taskOrigin)
-        sheet.projectRoot = current.path
-        sheet.currentBranch = worktrees.first { canonicalPath($0.path) == canonicalPath(current.path) }?.branch
-        sheet.onStart = { [weak self] req in self?.startAgentSession(req, onCreated: onCreated) }
-        sheet.loadModels = { [weak m] profile in await m?.discoverModels(profileID: profile.id) ?? [] }
-        sheet.present(in: window)
+        let wanted = prefill.profileID ?? settings.defaultAgentProfileID
+        let isolation = prefill.taskOrigin != nil ? (isolate: true, busyTitle: nil)
+            : AgentListModel.defaultIsolation(sessions: m.sessions, currentRoot: root, isInPlace: { [weak m] in m?.isInPlace($0) ?? false })
+        let draft = NewSessionDraftView(profiles: profiles, defaultProfileID: profiles.contains { $0.id == wanted } ? wanted : (profiles.first?.id ?? ""),
+                                        isolationDefault: isolation, prefill: prefill)
+        draft.projectRoot = root
+        draft.loadModels = { [weak m] profile in await m?.discoverModels(profileID: profile.id) ?? [] }
+        return draft
     }
 
     /// The current editor selection as an attachment (nil when nothing is selected).
@@ -565,12 +583,15 @@ extension ProjectWindowController {
         let isXal = settings.effectiveAgentProfiles.first { $0.id == req.profileID }?.runner == .xalHeadless
         Task { @MainActor in
             do {
-                let id = try await m.start(title: req.initialTitle, prompt: "", attachments: [],
+                // A message sends at once; without one the session opens with the attachments in its composer.
+                let sendsNow = !req.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let id = try await m.start(title: req.initialTitle, prompt: sendsNow ? req.prompt : "",
+                                           attachments: sendsNow ? req.attachments.map(\.block) : [],
                                            profileID: req.profileID, isolate: req.isolate, inPlaceRoot: req.root ?? current?.path,
                                            taskOrigin: req.taskOrigin, branchTitle: req.branchTitle,
                                            provider: req.provider, model: isXal ? req.model : nil,
                                            acpModel: isXal ? nil : req.model,
-                                           initialDraft: .init(text: req.prompt, attachments: req.attachments.map { ($0.label, $0.block) }))
+                                           initialDraft: sendsNow ? nil : .init(text: "", attachments: req.attachments.map { ($0.label, $0.block) }))
                 onCreated?(id)
                 if let repo = repository { worktrees = (await loadWorktrees(repo)) ?? worktrees }
                 showTool(.agents)
@@ -607,7 +628,7 @@ extension ProjectWindowController {
     @objc func launchClaudeCode(_ sender: Any?) { presentNewSession(profileID: "claude") }
     @objc func launchCodex(_ sender: Any?) { presentNewSession(profileID: "codex") }
 
-    /// Opens the sheet with the current selection (or the file) attached.
+    /// Opens a draft with the current selection (or the file) attached.
     @objc func askAgentAboutSelection(_ sender: Any?) {
         var attachments: [Attachment] = []
         if let a = selectionAttachment() { attachments = [a] }

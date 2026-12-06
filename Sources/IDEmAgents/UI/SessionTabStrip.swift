@@ -7,6 +7,10 @@ import IDEmCore
     var onSelect: ((UUID) -> Void)?
     var onNew: (() -> Void)?
     var onExitFocus: (() -> Void)?
+    /// The new-session draft's tab, first when one is open.
+    var onSelectDraft: (() -> Void)?
+    private lazy var draftTab = SessionTabButton(target: self, action: #selector(draftTapped))
+    private var draftSelected = false
     /// Every tab with its status, the Done sessions, and New Session.
     let overflowMenu = NSMenu()
 
@@ -56,8 +60,16 @@ import IDEmCore
     required init?(coder: NSCoder) { fatalError() }
 
     /// Rebuilds the tabs for `sessions` (already in list order) and the overflow menu (`done` adds the Done sessions).
-    func show(_ sessions: [AgentSessionRecord], selected: UUID?, done: [AgentSessionRecord] = []) {
+    /// `draft`: nil without a draft, otherwise whether its tab is the selected one.
+    func show(_ sessions: [AgentSessionRecord], selected: UUID?, done: [AgentSessionRecord] = [], draft: Bool? = nil) {
         self.selected = selected
+        draftSelected = draft == true
+        if let draft {
+            if draftTab.superview == nil { stack.insertArrangedSubview(draftTab, at: 0) }
+            draftTab.configureDraft(selected: draft)
+        } else if draftTab.superview != nil {
+            draftTab.removeFromSuperview()
+        }
         let ids = sessions.map(\.id)
         if ids != tabs.map(\.id) {
             tabs.forEach { $0.button.removeFromSuperview() }
@@ -89,13 +101,14 @@ import IDEmCore
     }
     @objc private func menuSelect(_ sender: NSMenuItem) { if let id = sender.representedObject as? UUID { onSelect?(id) } }
     @objc private func newTapped() { onNew?() }
+    @objc private func draftTapped() { onSelectDraft?() }
     @objc private func exitTapped() { onExitFocus?() }
     @objc private func moreTapped() { overflowMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.height + 4), in: more) }
 
     // MARK: Test accessors
 
     var tabTitles: [String] { tabs.map(\.button.sessionTitle) }
-    var selectedTitle: String? { tabs.first { $0.id == selected }?.button.sessionTitle }
+    var selectedTitle: String? { draftSelected ? draftTab.sessionTitle : tabs.first { $0.id == selected }?.button.sessionTitle }
     var exitButtonForTesting: NSButton { exit }
     func clickTabForTesting(_ title: String) { tabs.first { $0.button.sessionTitle == title }?.button.performClick(nil) }
 }
@@ -128,6 +141,18 @@ import IDEmCore
         toolTip = r.title + " · " + SessionFormat.statusText(r.status)
         isSelectedTab = selected
         setAccessibilityLabel(r.title + ", " + SessionFormat.statusText(r.status))
+    }
+
+    /// The draft's tab: italic "New session" with a pencil.
+    func configureDraft(selected: Bool) {
+        sessionTitle = NewSessionDraftView.title
+        title = " " + sessionTitle + "  "
+        font = NSFontManager.shared.convert(UI.Font.ui(UI.Font.base), toHaveTrait: .italicFontMask)
+        image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        toolTip = "New session (not started yet)"
+        isSelectedTab = selected
+        setAccessibilityLabel("New session draft")
     }
 
     /// The list's status colours as a small filled glyph.

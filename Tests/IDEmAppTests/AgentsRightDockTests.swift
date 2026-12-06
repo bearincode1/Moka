@@ -2,6 +2,7 @@ import XCTest
 import AppKit
 @testable import IDEmApp
 import IDEmCore
+import IDEmTasks
 @testable import IDEmAgents
 
 /// The Agents panel lives in the right dock: the editor stays visible, reviews open in the centre, and the panel's
@@ -165,5 +166,20 @@ final class AgentsRightDockTests: XCTestCase {
         XCTAssertTrue(c.agentsPanel?.focusMode ?? false)
         c.toggleAgentsFocusMode(nil)
         XCTAssertFalse(c.agentsPanel?.focusMode ?? true)
+    }
+
+    func testNewSessionDraftDefaultsFollowTheCheckoutAndTheTask() throws {
+        var busy = session("Fix rounding")
+        busy.worktreePath = root
+        busy.status = .working
+        let c = try controller([busy])
+        c.agentManager?.setStatusForTesting(busy.id, .working)
+        let plain = try XCTUnwrap(c.makeNewSessionDraft(DraftPrefill(profileID: "codex"), root: root))
+        XCTAssertTrue(plain.whereIsIsolated, "another session is working in this checkout")
+        XCTAssertEqual(plain.busyLine, "Fix rounding is already editing this checkout.")
+        XCTAssertEqual(plain.request?.root, root)
+        let task = try XCTUnwrap(c.makeNewSessionDraft(DraftPrefill(taskOrigin: TaskOrigin(source: .jira, key: "P-1", title: "t")), root: root))
+        XCTAssertTrue(task.whereIsIsolated)
+        XCTAssertNil(task.busyLine, "a task defaults to a worktree without the busy line")
     }
 }

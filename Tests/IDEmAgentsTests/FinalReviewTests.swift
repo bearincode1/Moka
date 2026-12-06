@@ -168,12 +168,6 @@ final class FinalReviewTests: XCTestCase {
         XCTAssertTrue(branches.contains("feature"))
     }
 
-    func testNewSessionSheetNamesTheTarget() {
-        XCTAssertEqual(NewSessionSheet.currentRadioTitle(root: "/a/proj.worktrees/feature", branch: "feature/x"),
-                       "Current worktree — feature (feature/x)")
-        XCTAssertEqual(NewSessionSheet.newRadioTitle(), "New worktree — branch agent/<slug>")
-    }
-
     // MARK: 1 JSON-RPC
 
     func testNoSignalAfterGroupObservedEmpty() async throws {

@@ -75,6 +75,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var agentReview: ReviewChangesView?
     /// The side docks a maximized review hid, shown again when it is restored.
     var reviewHiddenDocks: [ToolDock] = []
+    /// Called with the new session's id when the open draft is sent (a task links itself to the session).
+    var draftOnCreated: ((UUID) -> Void)?
     var agentsPanel: AgentsPanel?
     private var boardVisible: Bool { mainSplit.isHidden && taskManagerController?.panel.superview != nil }
     private let flowSplit = ThemedSplitView()

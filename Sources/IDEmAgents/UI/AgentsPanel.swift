@@ -60,6 +60,8 @@ import IDEmGit
     static let outsideTitle = "Outside IDEm"
 
     private enum Row: Equatable {
+        /// The open new-session draft, first in the list.
+        case draft
         case header(String, Int)
         /// The collapsed Done group: one row with its count.
         case doneToggle(Int)
@@ -69,6 +71,7 @@ import IDEmGit
         func height(roast: Bool) -> CGFloat {
             switch self {
             case .header: return 26
+            case .draft: return 32
             case .doneToggle: return 28
             case .external: return 32
             case .file: return 24
@@ -354,6 +357,7 @@ import IDEmGit
         tabStrip.isHidden = true
         tabStrip.onSelect = { [weak self] id in self?.select(id, focusComposer: true) }
         tabStrip.onNew = { [weak self] in self?.newSession() }
+        tabStrip.onSelectDraft = { [weak self] in self?.activateDraft() }
         tabStrip.onExitFocus = { [weak self] in self?.setFocusMode(false) }
         rightPane.addSubview(tabStrip)
         rightPane.addSubview(detail)
@@ -437,6 +441,7 @@ import IDEmGit
         if !listModel().groups().flatMap(\.1).contains(where: { $0.id == id }) { searchField.stringValue = "" }
         selectedID = id
         selectedExternalID = nil
+        showDraftPane(false)
         manager.markRead(id)
         detail.show(id)
         onActivate?(record)
@@ -445,6 +450,88 @@ import IDEmGit
     }
 
     @objc func newSession() { onNewSession?() }
+
+    // MARK: Draft
+
+    private var draft: NewSessionDraftView?
+    /// The draft is what the conversation pane shows (it stays listed while another session is looked at).
+    private var draftActive = false
+    /// Send in the draft: the host starts the session.
+    public var onStartDraft: ((NewSessionRequest) -> Void)?
+    public var hasDraft: Bool { draft != nil }
+
+    /// Shows a new-session draft first in the list and in the conversation's place. With one already open, that one
+    /// stays (keeping what was typed) and takes the new draft's attachments.
+    public func showDraft(_ d: NewSessionDraftView) {
+        if let open = draft {
+            open.addAttachments(d.request?.attachments ?? [])
+        } else {
+            draft = d
+            d.onStart = { [weak self] req in
+                self?.closeDraft()
+                self?.onStartDraft?(req)
+            }
+            d.onCancel = { [weak self] in self?.closeDraft() }
+            d.translatesAutoresizingMaskIntoConstraints = false
+            rightPane.addSubview(d)
+            NSLayoutConstraint.activate([
+                d.leadingAnchor.constraint(equalTo: detail.leadingAnchor), d.trailingAnchor.constraint(equalTo: detail.trailingAnchor),
+                d.topAnchor.constraint(equalTo: detail.topAnchor), d.bottomAnchor.constraint(equalTo: detail.bottomAnchor),
+            ])
+        }
+        activateDraft()
+    }
+
+    private func activateDraft() {
+        guard draft != nil else { return }
+        showDraftPane(true)
+        refreshRows(force: true)
+        draft?.focus()
+    }
+
+    private func showDraftPane(_ on: Bool) {
+        draftActive = on && draft != nil
+        draft?.isHidden = !draftActive
+        detail.isHidden = draftActive
+    }
+
+    /// Drops the draft; the conversation pane goes back to the selected session.
+    func closeDraft() {
+        draft?.removeFromSuperview()
+        draft = nil
+        showDraftPane(false)
+        refreshRows(force: true)
+    }
+
+    private func draftCell() -> NSView {
+        let icon = NSImageView(image: SessionFormat.symbol("square.and.pencil") ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let title = oneLineLabel(size: 13)
+        title.font = NSFontManager.shared.convert(UI.Font.ui(13), toHaveTrait: .italicFontMask)
+        title.stringValue = NewSessionDraftView.title
+        let v = NSView()
+        v.addSubview(icon); v.addSubview(title)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 18), icon.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8), title.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -12),
+        ])
+        return v
+    }
+
+    var draftViewForTesting: NewSessionDraftView? { draft }
+    /// Row titles in table order: the draft as "New session", sessions by title; headers and other rows left out.
+    var rowTitlesForTesting: [String] {
+        rows.compactMap {
+            switch $0 {
+            case .draft: return NewSessionDraftView.title
+            case .session(let r, _): return r.title
+            default: return nil
+            }
+        }
+    }
 
     @objc private func focusTapped() { setFocusMode(!focusMode) }
 
@@ -470,7 +557,8 @@ import IDEmGit
         guard focusMode else { return }
         let model = listModel()
         let done = model.groups().first { $0.0 == .done }?.1 ?? []
-        tabStrip.show(model.tabs(selected: selectedID), selected: selectedID, done: done.filter { $0.id != selectedID })
+        tabStrip.show(model.tabs(selected: selectedID), selected: draftActive ? nil : selectedID, done: done.filter { $0.id != selectedID },
+                      draft: draft == nil ? nil : draftActive)
     }
 
     /// The host's state behind `composerLock` changed (a workflow run paused or resumed): the open conversations
@@ -555,7 +643,7 @@ import IDEmGit
     }
 
     private func buildRows() -> [Row] {
-        var out: [Row] = []
+        var out: [Row] = draft == nil ? [] : [.draft]
         idleIndex = [:]
         for (group, recs) in listModel().groups() {
             if group == .done && !doneExpanded { out.append(.doneToggle(recs.count)); continue }
@@ -631,6 +719,7 @@ import IDEmGit
     private func selectExternal(_ s: ExternalSession) {
         selectedID = nil
         selectedExternalID = s.id
+        showDraftPane(false)
         let events = scanner?.events(for: s) ?? []
         var t = Transcript()
         for e in events { t.apply(e) }
@@ -652,7 +741,7 @@ import IDEmGit
         if new == rows, !force { return }
         let sameShape = new.count == rows.count && zip(new, rows).allSatisfy { a, b in
             switch (a, b) {
-            case (.doneToggle, .doneToggle): return true
+            case (.doneToggle, .doneToggle), (.draft, .draft): return true
             case (.file(let x, let f), .file(let y, let g)): return x == y && f.path == g.path
             case (.header(let x, _), .header(let y, _)): return x == y
             case (.session(let x, let p), .session(let y, let q)): return x.id == y.id && (p != nil) == (q != nil)
@@ -673,7 +762,9 @@ import IDEmGit
     }
     /// Puts the table's selection back on the selected session after a reload.
     private func syncSelection() {
-        if let id = selectedExternalID, let i = rows.firstIndex(where: { if case .external(let e) = $0 { return e.id == id }; return false }) {
+        if draftActive, let i = rows.firstIndex(of: .draft) {
+            if table.selectedRow != i { suppressSelection = true; table.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false); suppressSelection = false }
+        } else if let id = selectedExternalID, let i = rows.firstIndex(where: { if case .external(let e) = $0 { return e.id == id }; return false }) {
             if table.selectedRow != i { suppressSelection = true; table.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false); suppressSelection = false }
         } else if let id = selectedID, let i = rows.firstIndex(where: { if case .session(let r, _) = $0 { return r.id == id }; return false }) {
             if table.selectedRow != i { suppressSelection = true; table.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false); suppressSelection = false }
@@ -690,7 +781,7 @@ import IDEmGit
     public func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { if case .header = rows[row] { return true }; return false }
     public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         switch rows[row] {
-        case .session, .external, .doneToggle: return true
+        case .session, .external, .doneToggle, .draft: return true
         default: return false
         }
     }
@@ -705,6 +796,8 @@ import IDEmGit
         switch rows[row] {
         case .header(let title, let n):
             return groupCell(title: title, count: n)
+        case .draft:
+            return draftCell()
         case .doneToggle(let n):
             return groupCell(title: "▸ Done", count: n)
         case .external(let e):
@@ -815,6 +908,7 @@ import IDEmGit
         switch rows[i] {
         case .session(let r, _): select(r.id)
         case .external(let e): selectExternal(e)
+        case .draft: activateDraft()
         case .doneToggle:
             doneExpanded = true
         default: break
