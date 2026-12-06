@@ -20,7 +20,7 @@ final class TabItemView: NSView {
         self.path = path
         super.init(frame: .zero)
         label.stringValue = title
-        label.font = .systemFont(ofSize: UI.Font.base)
+        label.font = UI.Font.ui(UI.Font.base)
         label.lineBreakMode = .byTruncatingMiddle
         label.toolTip = path
         close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
@@ -151,7 +151,7 @@ final class EditorArea: ThemedView {
         for (t, k) in [("Search Everywhere", "Double ⇧"), ("Go to File", "⇧⌘O"), ("Go to Class", "⌘O"),
                        ("Find in Project", "⇧⌘F"), ("Switch Worktree", "⌃⌘T"), ("Terminal", "⌥F12")] {
             let l = NSTextField(labelWithString: "\(t)   \(k)")
-            l.font = .systemFont(ofSize: UI.Font.base)
+            l.font = UI.Font.ui(UI.Font.base)
             l.textColor = .tertiaryLabelColor
             emptyState.addArrangedSubview(l)
         }

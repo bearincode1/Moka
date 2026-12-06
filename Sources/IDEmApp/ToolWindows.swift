@@ -150,7 +150,7 @@ final class StripeButton: NSButton {
         super.draw(dirtyRect)
         if badge > 0 {
             let text = badge > 9 ? "9+" : "\(badge)"
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .bold), .foregroundColor: NSColor.white]
+            let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.caption, .bold), .foregroundColor: NSColor.white]
             let size = (text as NSString).size(withAttributes: attrs)
             let w = max(13, size.width + 7)
             let r = NSRect(x: bounds.maxX - w - 1, y: bounds.maxY - 14, width: w, height: 13)
@@ -222,7 +222,7 @@ final class ToolDock: ThemedView {
         case .right: leftBorder = false
         case .bottom: topBorder = false
         }
-        titleLabel.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
+        titleLabel.font = UI.Font.ui(UI.Font.base, .semibold)
         let hide = NSButton(image: NSImage(systemSymbolName: "minus", accessibilityDescription: "Hide")!.withSymbolConfiguration(.init(pointSize: 12, weight: .medium))!,
                             target: self, action: #selector(hideTapped))
         hide.isBordered = false
@@ -345,14 +345,14 @@ final class StructurePanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
             }
         }()
         let badge = NSTextField(labelWithString: letter)
-        badge.font = .systemFont(ofSize: UI.Font.caption, weight: .bold)
+        badge.font = UI.Font.ui(UI.Font.caption, .bold)
         badge.alignment = .center
         badge.textColor = .white
         badge.wantsLayer = true
         badge.layer?.backgroundColor = color.cgColor
         badge.layer?.cornerRadius = UI.Radius.medium
         let name = NSTextField(labelWithString: n.sym.name.trimmingCharacters(in: .whitespaces))
-        name.font = .systemFont(ofSize: UI.Font.base)
+        name.font = UI.Font.ui(UI.Font.base)
         name.lineBreakMode = .byTruncatingTail
         let v = NSTableCellView()
         for x in [badge, name] as [NSView] { x.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(x) }

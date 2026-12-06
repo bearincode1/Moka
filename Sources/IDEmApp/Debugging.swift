@@ -111,7 +111,7 @@ extension ProjectWindowController {
         a.messageText = "Path Mappings (server → local)"
         a.informativeText = "One per line: /var/www/html => \(project.rootPath)\nNeeded when PHP runs in Docker or a VM. Detected automatically from docker-compose volumes."
         let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 120))
-        tv.font = .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)
+        tv.font = .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular) // font-sweep: allow debug output body
         tv.string = pathMappings.map { "\($0.serverPath) => \($0.localPath)" }.joined(separator: "\n")
         let scroll = NSScrollView(frame: tv.frame)
         scroll.documentView = tv

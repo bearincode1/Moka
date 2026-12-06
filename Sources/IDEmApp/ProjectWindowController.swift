@@ -410,7 +410,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         switch id.rawValue {
         case "project":
             projectButton.title = project.name
-            projectButton.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
+            projectButton.font = UI.Font.ui(UI.Font.base, .semibold)
             projectButton.image = Self.projectBadge(project.name)
             projectButton.imagePosition = .imageLeading
             projectButton.isBordered = false
@@ -420,7 +420,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             item.view = projectButton
         case "vcs":
             worktreeButton.isBordered = false
-            worktreeButton.font = .systemFont(ofSize: UI.Font.base)
+            worktreeButton.font = UI.Font.ui(UI.Font.base)
             worktreeButton.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)
             worktreeButton.imagePosition = .imageLeading
             worktreeButton.target = self
@@ -431,7 +431,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             runConfigPopup.removeAllItems()
             runConfigPopup.addItems(withTitles: ["Current File", "Test at Cursor", "Tests in File", "All Tests"])
             runConfigPopup.isBordered = false
-            runConfigPopup.font = .systemFont(ofSize: UI.Font.base)
+            runConfigPopup.font = UI.Font.ui(UI.Font.base)
             runConfigPopup.toolTip = "Run configuration"
             item.view = runConfigPopup
         case "run": item.view = toolbarButton(.run, "play.fill", "Run (⌃R)", #selector(runSelectedConfiguration(_:)), tint: ChromeTheme.hex(0x5FB865))
@@ -458,7 +458,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             color.setFill()
             NSBezierPath(roundedRect: r, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
             let s = NSAttributedString(string: letters.isEmpty ? "P" : letters, attributes: [
-                .font: NSFont.systemFont(ofSize: UI.Font.caption, weight: .bold), .foregroundColor: NSColor.white])
+                .font: UI.Font.ui(UI.Font.caption, .bold), .foregroundColor: NSColor.white])
             let sz = s.size()
             s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2))
             return true

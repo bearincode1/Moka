@@ -64,7 +64,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        header.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
+        header.font = UI.Font.ui(UI.Font.base, .semibold)
         header.textColor = .labelColor
         header.lineBreakMode = .byTruncatingMiddle
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -245,7 +245,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             let iv = NSImageView()
             let tf = NSTextField(labelWithString: "")
             tf.lineBreakMode = .byTruncatingTail
-            tf.font = .systemFont(ofSize: UI.Font.base)
+            tf.font = UI.Font.ui(UI.Font.base)
             iv.translatesAutoresizingMaskIntoConstraints = false
             tf.translatesAutoresizingMaskIntoConstraints = false
             c.addSubview(iv); c.addSubview(tf)
