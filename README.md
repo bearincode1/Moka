@@ -185,8 +185,8 @@ Run multi-step agent recipes in the background, such as requirements → design 
 reviews → validation, in one worktree per run. Recipes are JSON files in `.idem/workflows/`, edited as an outline
 that is also the live run view. Steps run as roles (spec-writer, coder, reviewer…) with read-only access enforced.
 Spec documents are written to `.idem/specs/<run>/` and approved at gates, and loops repeat until a review approves or
-a check passes. Runs survive quitting and resume where they stopped. There are 8 built-in recipes: feature-pipeline,
-explore-plan-build, tdd, openspec-change, bugfix, quick-fix, goal and investigate.
+a check passes. Runs survive quitting and resume where they stopped. There are 9 built-in recipes: feature-pipeline,
+explore-plan-build, tdd, openspec-change, openspec-cli, bugfix, quick-fix, goal and investigate.
 Enable it in Settings › Plugins. See **[docs/workflows.md](docs/workflows.md)** for the full guide.
 
 ## Task Manager and Jira

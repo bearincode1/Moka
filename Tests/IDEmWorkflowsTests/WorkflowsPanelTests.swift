@@ -133,7 +133,7 @@ final class WorkflowsPanelTests: XCTestCase {
         let menu = panel.sidebar.newRecipeMenu()
         XCTAssertEqual(menu.items.map(\.title), ["Blank recipe", "From built-in"])
         XCTAssertEqual(menu.items[1].submenu?.items.map(\.title), [
-            "bugfix", "explore-plan-build", "feature-pipeline", "goal", "investigate", "openspec-change", "quick-fix", "tdd",
+            "bugfix", "explore-plan-build", "feature-pipeline", "goal", "investigate", "openspec-change", "openspec-cli", "quick-fix", "tdd",
         ])
         panel.sidebar.onNewBlank?()
         panel.sidebar.onNewBlank?()

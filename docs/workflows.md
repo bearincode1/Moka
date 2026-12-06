@@ -10,8 +10,8 @@ which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code →
 
 ## At a glance
 
-- **8 built-in recipes**, ready to run: spec-driven features, bug fixes, test-driven work, OpenSpec changes, goals, and
-  read-only investigations.
+- **9 built-in recipes**, ready to run: spec-driven features, bug fixes, test-driven work, OpenSpec changes (with or
+  without the OpenSpec CLI), goals, and read-only investigations.
 - **7 building blocks**: agent step, sequence, loop, parallel, approval gate, shell command and code review.
 - **Roles** (spec-writer, coder, reviewer, and others) say which agent and model runs a step, with what instructions,
   and whether it may write.
@@ -41,9 +41,12 @@ which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code →
 ### The run view
 
 - **Header**: the recipe and run title, the status (Running, Needs you, Paused, Completed, Failed), the base commit,
-  the branch, and the spec documents with a ✓ once approved. A document edited after you approved it is marked as
-  changed. The buttons are **Pause**, **Resume**, **Stop**, **Retry** (on a failed step), **Finish…** and **Delete
+  the branch, the run's cost so far, and the spec documents with a ✓ once approved. A document edited after you
+  approved it is marked as changed. The buttons are **Pause**, **Resume**, **Stop**, **Retry** (on a failed step), **Finish…** and **Delete
   Run…**.
+- **Cost**: the sum of what the run's agent sessions report (step sessions, follow-ups and the run's main session),
+  updated as steps finish. It reads `≥ $…` while some step session reports no cost yet, and agents that report none
+  (or review steps, which run outside sessions) aren't counted.
 - **Steps** tab: the recipe tree with a status mark on each node (○ pending, ◐ running, ▲ needs you, ✓ done,
   ✗ failed, ■ stopped). It also shows each step's role and agent, `loop ×N` with the current pass, `parallel` with its
   join policy, verdict badges (Approved, Passed, Changes requested), and durations. On a loop you can pick an earlier
@@ -92,6 +95,7 @@ run's step sessions.
 | **explore-plan-build** | Claude Code's recommended loop | explore (read-only) → plan with a runnable check → **approve plan** → build ⇄ check until it passes (≤3) → code review |
 | **tdd** | Test-driven development | write a failing test ⇄ confirm it fails for the right reason (≤2) → implement ⇄ run the tests until green (≤4) → code review |
 | **openspec-change** | [OpenSpec](https://github.com/Fission-AI/OpenSpec)-style change, no CLI needed | explore → propose (proposal, design, tasks, spec deltas) → **approve change** → apply ⇄ review (≤3) → archive into `openspec/` |
+| **openspec-cli** | OpenSpec with its CLI (`npm install -g @fission-ai/openspec`) | check the CLI (runs `openspec init` if there is no `openspec/`) → explore → write `openspec/changes/<id>/` ⇄ `openspec validate --strict` until it passes (≤3) → **approve change** → apply ⇄ review (≤3) → `openspec archive` |
 | **bugfix** | Root cause first | analyze → **approve bugfix spec** → fix ⇄ review (≤3) → verify |
 | **quick-fix** | Flows as a recipe | short spec → **approve** → implement ⇄ review (≤3) |
 | **goal** | Work toward a goal | work ⇄ check until it's fully met (≤10 passes) |
@@ -146,6 +150,7 @@ agent profile and model.
 | validator | write | Runs the checks and fixes trivial failures |
 | researcher | read-only | Investigates a question and reports findings |
 | change-proposer | read-only | Writes an OpenSpec-style change |
+| change-writer | write | Writes an OpenSpec change's files in `openspec/changes/<id>/` |
 
 **Roles…** at the bottom of the Workflows tool manages them. Built-in roles are read-only; **Customize for project**
 makes a project copy that takes precedence, and **Revert to built-in** removes it. You can also create your own roles.
@@ -196,6 +201,9 @@ When the same name exists in several places, the project wins over your user fol
 
 - Writing steps and commands run one at a time, because a run has one worktree. Parallel branches are read-only.
 - A gate sends requested changes to a single step.
+- `openspec-cli` needs the OpenSpec CLI on the PATH IDEm runs commands with. Without it the run pauses at its first
+  step; install it, then **Run one more pass**. If validation or archiving still fails after the last pass, the run
+  pauses for you too.
 - At most 50 agent, command and review steps per recipe, nested up to 8 levels deep.
 - If the app quits during a turn, the interrupted step restarts with a fresh session on Resume. A turn the quit cut
   short is never taken as finished.

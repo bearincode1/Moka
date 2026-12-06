@@ -6,7 +6,7 @@ import IDEmCodeReview
 @MainActor
 final class BuiltInRecipeTests: XCTestCase {
     private static let names = [
-        "bugfix", "explore-plan-build", "feature-pipeline", "goal", "investigate", "openspec-change", "quick-fix", "tdd",
+        "bugfix", "explore-plan-build", "feature-pipeline", "goal", "investigate", "openspec-change", "openspec-cli", "quick-fix", "tdd",
     ]
 
     // MARK: - Files
@@ -418,6 +418,74 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(run.executions["apply-loop"]?.pass, 2)
         XCTAssertEqual(reviewer.calls.count, 2)
         XCTAssertEqual(host.starts.map(\.title), ["My run · explore", "My run · propose", "My run · apply", "My run · archive"])
+    }
+
+    func testOpenSpecCliWritesTheChangeValidatesItAndArchivesWithTheCli() async throws {
+        let (runner, host, _, reviewer, commands, _) = makeRunner()
+        reviewer.results = [.success([])]
+        commands.enqueue(CommandResult(exitCode: 0, output: "2.3.0", timedOut: false))            // setup
+        commands.enqueue(CommandResult(exitCode: 1, output: "auth: Requirement \"Codes expire\" has no scenario",
+                                       timedOut: false))                                          // validate, pass 1
+        commands.enqueue(CommandResult(exitCode: 0, output: "Change 'add-two-factor' is valid", timedOut: false))
+        commands.enqueue(CommandResult(exitCode: 0, output: "Archived as 2026-12-06-add-two-factor", timedOut: false))
+        let id = try await runner.launch(request(try builtInRecipe("openspec-cli"),
+                                                 inputs: ["change": "Add two-factor login", "changeId": "add-two-factor"]))
+        await settle()
+        XCTAssertEqual(commands.calls.first?.command, "openspec --version && { [ -d openspec ] || openspec init --tools none; }")
+
+        try await finish(host, "explore", "Login lives in Auth.swift:10.")
+
+        // The change writer writes the real OpenSpec files, with write access, and changes no code.
+        let propose = try start(host, "propose")
+        XCTAssertFalse(propose.readOnly)
+        XCTAssertTrue(propose.prompt.hasPrefix(try XCTUnwrap(builtInRole("change-writer")).instructions))
+        for text in ["openspec/changes/add-two-factor/", "## ADDED Requirements", "#### Scenario:", "## Purpose",
+                     "Write proposal to openspec/changes/add-two-factor/proposal.md"] {
+            XCTAssertTrue(propose.prompt.contains(text), text)
+        }
+        let worktree = try XCTUnwrap(runner.run(id)?.worktree)
+        let change = worktree + "/openspec/changes/add-two-factor"
+        try FileManager.default.createDirectory(atPath: change, withIntermediateDirectories: true)
+        for file in ["proposal.md", "design.md", "tasks.md"] {
+            try "# \(file)".write(toFile: change + "/" + file, atomically: true, encoding: .utf8)
+        }
+        try await finish(host, "propose", "Wrote the change.")
+
+        // `openspec validate --strict` fails once: its output goes back to the same writer session.
+        XCTAssertEqual(commands.calls[1].command, "openspec validate 'add-two-factor' --strict --no-interactive")
+        XCTAssertEqual(commands.calls[1].cwd, worktree)
+        XCTAssertEqual(host.sends.map(\.id), [propose.id], "the change writer's session continues")
+        XCTAssertTrue(host.sends[0].prompt.contains("has no scenario"))
+        host.complete(propose.id, "Added the scenario."); await settle()
+        XCTAssertEqual(runner.run(id)?.executions["propose-loop[2]/validate"]?.verdict, .passed)
+
+        // The gate shows the three real files.
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+        XCTAssertTrue(runner.approve(id, key: "approve-change"))
+        XCTAssertEqual(runner.run(id)?.approvals.map(\.artifact).sorted(), ["design", "proposal", "tasks"])
+        await settle()
+
+        let apply = try start(host, "apply")
+        XCTAssertFalse(apply.readOnly)
+        XCTAssertTrue(apply.prompt.contains("Mark each item you finish - [x] in tasks.md"))
+        XCTAssertTrue(apply.prompt.contains("openspec/changes/add-two-factor/tasks.md"))
+        try await finish(host, "apply", "Completed tasks: 1.1")
+
+        XCTAssertEqual(commands.calls.last?.command, "openspec archive 'add-two-factor' --yes")
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.status, .completed)
+        XCTAssertEqual(run.executions["archive-gate[1]/archive"]?.verdict, .passed)
+        XCTAssertEqual(commands.calls.count, 4)
+    }
+
+    func testOpenSpecCliPausesWhenTheCliIsMissing() async throws {
+        let (runner, host, _, _, commands, _) = makeRunner()
+        commands.enqueue(CommandResult(exitCode: 127, output: "openspec: command not found", timedOut: false))
+        let id = try await runner.launch(request(try builtInRecipe("openspec-cli"),
+                                                 inputs: ["change": "Add two-factor login", "changeId": "add-two-factor"]))
+        await settle()
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.loopCap), "the user installs the CLI, then runs one more pass")
+        XCTAssertTrue(host.starts.isEmpty, "no agent turn is spent before the CLI is there")
     }
 
     func testExplorePlanBuildReadsSensiblyWithoutACheckCommand() async throws {

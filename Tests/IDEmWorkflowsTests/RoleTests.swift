@@ -28,11 +28,12 @@ final class RoleTests: XCTestCase {
     func testBuiltInRolesDecodeAndReviewersAskForVerdict() throws {
         let roles = try BuiltInResources.roles()
         XCTAssertEqual(Set(roles.map(\.id)), ["spec-writer", "designer", "design-reviewer", "planner", "coder", "reviewer",
-                                              "test-reviewer", "aggregator", "validator", "researcher", "change-proposer"])
+                                              "test-reviewer", "aggregator", "validator", "researcher", "change-proposer",
+                                              "change-writer"])
         for id in ["design-reviewer", "test-reviewer", "aggregator", "validator"] {
             XCTAssertTrue(roles.first { $0.id == id }!.instructions.contains("VERDICT:"), id)
         }
-        XCTAssertEqual(Set(roles.filter { $0.access == .write }.map(\.id)), ["designer", "coder", "validator"])
+        XCTAssertEqual(Set(roles.filter { $0.access == .write }.map(\.id)), ["designer", "coder", "validator", "change-writer"])
     }
 
     func testProjectSettingsDecodeWithoutWorkflowRoleAgents() throws {
