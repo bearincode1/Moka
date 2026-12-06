@@ -940,43 +940,87 @@ import IDEmReview
     private var reviewProfile: AgentProfile? { settings.reviewAgentProfile }
 
 
-    /// Asks which model the review should run with, then starts it. The configured default is preselected.
+    /// The agent the review picker preselects: the configured reviewer when it is installed, else the first installed
+    /// agent, else the configured one anyway (the picker then shows it as not installed).
+    static func preselectedReviewAgent(profiles: [AgentProfile], preferredID: String?,
+                                       isInstalled: (AgentProfile) -> Bool) -> Int {
+        let preferred = preferredID.flatMap { id in profiles.firstIndex { $0.id == id } }
+        if let preferred, isInstalled(profiles[preferred]) { return preferred }
+        return profiles.firstIndex(where: isInstalled) ?? preferred ?? 0
+    }
+
+    static func reviewMessage(agent: String, source: String, target: String) -> String {
+        "\(agent) reviews \(source) → \(target) read-only, in a temporary worktree of its head revision. "
+            + "Nothing is posted unless you post it."
+    }
+
+    /// Asks which agent and model the review should run with, then starts it. The configured reviewer and its
+    /// default model are preselected; agents that are not installed are listed but cannot be picked.
     private func askRunReview() {
         guard let sel = selected, let key = selectedKey, runningTasks[key] == nil else { return }
-        guard let profile = reviewProfile else {
+        let profiles = settings.effectiveAgentProfiles
+        guard !profiles.isEmpty else {
             showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
             return
         }
+        let installed = profiles.map(\.isInstalled)
+        let configured = reviewProfile
+        let installedIDs = Set(zip(profiles, installed).filter(\.1).map(\.0.id))
+        let first = Self.preselectedReviewAgent(profiles: profiles, preferredID: configured?.id) { installedIDs.contains($0.id) }
+        func initialModel(_ p: AgentProfile) -> String { p.id == configured?.id ? (settings.reviewModel ?? "") : "" }
         let form = FormPanel(title: "Run an AI review of #\(sel.number)?",
-                             message: "\(profile.name) reviews \(sel.sourceBranch) → \(sel.targetBranch) read-only, in a temporary "
-                                + "worktree of its head revision. Nothing is posted unless you post it.",
-                             fields: [.suggest("Model", initial: settings.reviewModel ?? "", placeholder: Self.agentDefaultModel,
-                                               suggestions: Self.modelChoices(profileID: profile.id))],
+                             message: Self.reviewMessage(agent: profiles[first].name, source: sel.sourceBranch, target: sel.targetBranch),
+                             fields: [.choice("Agent", items: profiles.map(\.name),
+                                              images: profiles.enumerated().map { i, p in
+                                                  AgentBadgeImage.image(for: p, diameter: 22, muted: !installed[i])
+                                              },
+                                              selected: first),
+                                      .suggest("Model", initial: initialModel(profiles[first]), placeholder: Self.agentDefaultModel,
+                                               suggestions: Self.modelChoices(profileID: profiles[first].id))],
                              confirm: "Run Review")
-        // The agent's models are only known once one of its sessions has connected: ask it while the panel is up.
+        guard let agentPop = form.fieldViews.first as? FieldPopUpButton,
+              let modelBox = form.fieldViews.last as? FieldSuggestBox else { return }
+        agentPop.autoenablesItems = false
+        for (i, p) in profiles.enumerated() where !installed[i] {
+            guard let item = agentPop.item(at: i) else { continue }
+            item.isEnabled = false
+            item.toolTip = p.installHint.isEmpty ? "“\(p.command)” is not on your PATH" : p.installHint
+            item.title = "\(p.name)  — not installed"
+        }
+        // An agent's models are only known once one of its sessions has connected: ask it while the panel is up.
         var discovery: Task<Void, Never>?
-        if AgentModelCatalog.advertised(profileID: profile.id).isEmpty, let box = form.fieldViews.first as? FieldSuggestBox {
-            let root = worktree
-            discovery = Task { @MainActor [weak box] in
-                let choices = await AgentModelCatalog.discover(profile: profile, cwd: root)
-                guard !Task.isCancelled, let box, !choices.isEmpty else { return }
-                box.suggestions = [Self.agentDefaultModel] + choices.map(\.value)
+        let root = worktree
+        func show(_ i: Int) {
+            let p = profiles[i]
+            form.setMessage(Self.reviewMessage(agent: p.name, source: sel.sourceBranch, target: sel.targetBranch))
+            modelBox.suggestions = Self.modelChoices(profileID: p.id)
+            discovery?.cancel()
+            discovery = nil
+            guard installed[i], AgentModelCatalog.advertised(profileID: p.id).isEmpty else { return }
+            discovery = Task { @MainActor [weak modelBox, weak agentPop] in
+                let choices = await AgentModelCatalog.discover(profile: p, cwd: root)
+                guard !Task.isCancelled, let modelBox, agentPop?.indexOfSelectedItem == i, !choices.isEmpty else { return }
+                modelBox.suggestions = [Self.agentDefaultModel] + choices.map(\.value)
             }
         }
+        agentPop.onChange = { i in
+            guard profiles.indices.contains(i) else { return }
+            modelBox.stringValue = initialModel(profiles[i])
+            show(i)
+        }
+        show(first)
+        form.validate = { r in installed.indices.contains(r.index(0)) && installed[r.index(0)] }
         form.begin(for: window) { [weak self] r in
             discovery?.cancel()
-            guard let r else { return }
-            self?.runReview(model: Self.resolvedModel(r[0]))
+            guard let r, profiles.indices.contains(r.index(0)) else { return }
+            self?.runReview(profile: profiles[r.index(0)], model: Self.resolvedModel(r[1]))
         }
     }
 
-    /// Runs the review with `model`; nil leaves the choice to the agent. Ignored when the agent does not advertise it.
-    private func runReview(model: String?) {
+    /// Runs the review with `profile` and `model`; a nil model leaves the choice to the agent. Ignored when the agent
+    /// does not advertise it.
+    private func runReview(profile: AgentProfile, model: String?) {
         guard let be = backend, let sel = selected, let key = selectedKey else { return }
-        guard let profile = reviewProfile else {
-            showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
-            return
-        }
         guard runningTasks[key] == nil else { return }
         let engine = ReviewEngine(backend: be, projectRoot: worktree, projectID: projectID, profile: profile,
                                   model: model, store: store)
@@ -1151,7 +1195,13 @@ import IDEmReview
     // MARK: Automation
 
     /// Harness: start a review of the selected request with the configured default model.
-    public func runReviewForAutomation() { runReview(model: settings.reviewModel) }
+    public func runReviewForAutomation() {
+        guard let profile = reviewProfile else {
+            showErrorMessage("No agent profile is configured.", "Add or enable an agent in Settings › Agents.")
+            return
+        }
+        runReview(profile: profile, model: settings.reviewModel)
+    }
 
     /// Harness: what the panel currently shows.
     public func automationState() -> String {

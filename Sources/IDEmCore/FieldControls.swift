@@ -30,6 +30,8 @@ open class FieldPopUpButton: NSPopUpButton {
     private var observer: NSObjectProtocol?
     /// Shown, dimmed, when no item is selected.
     public var placeholder = ""
+    /// Called with the new index when the user picks an item. Unused when a caller sets its own target and action.
+    public var onChange: ((Int) -> Void)?
 
     public override init(frame: NSRect, pullsDown: Bool) {
         super.init(frame: frame, pullsDown: false)
@@ -38,6 +40,8 @@ open class FieldPopUpButton: NSPopUpButton {
         translatesAutoresizingMaskIntoConstraints = false
         focusRingType = .none
         heightAnchor.constraint(equalToConstant: FieldStyle.height).isActive = true
+        target = self
+        action = #selector(choiceChanged)
         observer = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.needsDisplay = true }
         }
@@ -45,6 +49,8 @@ open class FieldPopUpButton: NSPopUpButton {
     public convenience init() { self.init(frame: .zero, pullsDown: false) }
     @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+    @objc private func choiceChanged() { onChange?(indexOfSelectedItem) }
 
     open override var acceptsFirstResponder: Bool { isEnabled }
     open override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }

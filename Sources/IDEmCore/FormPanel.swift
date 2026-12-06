@@ -47,7 +47,7 @@ public struct FormResult: Equatable {
 /// sheet on the key window (or centred when there is none), either modally (`runModal`) or with a completion.
 @MainActor public final class FormPanel: NSObject {
     public let title: String
-    public let message: String
+    public private(set) var message: String
     public let fields: [FormField]
     let panel: NSPanel
     private let root = RoastSheetRoot()
@@ -198,6 +198,13 @@ public struct FormResult: Equatable {
             if editable, firstEditable == nil { firstEditable = box.textView }
             return box
         }
+    }
+
+    /// Replaces the text under the heading (e.g. when a choice in the form changes what it describes).
+    public func setMessage(_ text: String) {
+        message = text
+        messageLabel.stringValue = text
+        messageLabel.isHidden = text.isEmpty
     }
 
     /// The values as they stand.

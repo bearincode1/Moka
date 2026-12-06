@@ -28,6 +28,19 @@ final class FormPanelTests: XCTestCase {
         XCTAssertEqual(got??[2], "sonnet")
     }
 
+    func testMessageCanChangeAndChoicesReportTheirChange() {
+        let f = FormPanel(title: "Run?", message: "Claude reviews it.",
+                          fields: [.choice("Agent", items: ["Claude", "Codex"])])
+        f.setMessage("Codex reviews it.")
+        XCTAssertEqual(f.message, "Codex reviews it.")
+        let pop = try! XCTUnwrap(f.fieldViews.first as? FieldPopUpButton)
+        var picked: [Int] = []
+        pop.onChange = { picked.append($0) }
+        pop.selectItem(at: 1)
+        _ = pop.sendAction(pop.action, to: pop.target)
+        XCTAssertEqual(picked, [1])
+    }
+
     func testCancelAndValidation() {
         let f = form()
         var got: FormResult?? = .none

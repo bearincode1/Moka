@@ -18,8 +18,9 @@ enum BadgeColours {
 
 /// An agent's badge as an image, for menus and pop-up fields outside this module (e.g. the Flows sheet).
 public enum AgentBadgeImage {
-    @MainActor public static func image(for profile: AgentProfile, diameter: CGFloat = 20) -> NSImage {
-        SessionBadgeView.image(provider: profile.id, symbol: profile.icon, diameter: diameter)
+    /// `muted` dims it, for an agent that is not installed.
+    @MainActor public static func image(for profile: AgentProfile, diameter: CGFloat = 20, muted: Bool = false) -> NSImage {
+        SessionBadgeView.image(provider: profile.id, symbol: profile.icon, diameter: diameter, muted: muted)
     }
 }
 
