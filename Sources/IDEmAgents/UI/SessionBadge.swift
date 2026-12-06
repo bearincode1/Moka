@@ -42,6 +42,22 @@ struct StatusDot: Equatable {
         default: return nil
         }
     }
+
+    /// Draws the dot (with its glow when it has one) centred on `centre`. The badge and the Details inspector share it.
+    @MainActor func draw(at centre: NSPoint, radius: CGFloat, chrome: ChromeTheme) {
+        let colour = chrome.enamel(stripe)
+        NSGraphicsContext.saveGraphicsState()
+        if glow {
+            let shadow = NSShadow()
+            shadow.shadowBlurRadius = 6
+            shadow.shadowOffset = .zero
+            shadow.shadowColor = colour.withAlphaComponent(0.55)
+            shadow.set()
+        }
+        colour.setFill()
+        NSBezierPath(ovalIn: NSRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)).fill()
+        NSGraphicsContext.restoreGraphicsState()
+    }
 }
 
 /// A session's agent icon. Under a Roast theme: a faded-print disc, the agent's glyph and the status dot. Under any
@@ -133,17 +149,6 @@ struct StatusDot: Equatable {
         let outer = dotRadius + ring
         chrome.panel.setFill()
         NSBezierPath(ovalIn: NSRect(x: centre.x - outer, y: centre.y - outer, width: outer * 2, height: outer * 2)).fill()
-        let colour = chrome.enamel(dot.stripe)
-        NSGraphicsContext.saveGraphicsState()
-        if dot.glow {
-            let shadow = NSShadow()
-            shadow.shadowBlurRadius = 6
-            shadow.shadowOffset = .zero
-            shadow.shadowColor = colour.withAlphaComponent(0.55)
-            shadow.set()
-        }
-        colour.setFill()
-        NSBezierPath(ovalIn: NSRect(x: centre.x - dotRadius, y: centre.y - dotRadius, width: dotRadius * 2, height: dotRadius * 2)).fill()
-        NSGraphicsContext.restoreGraphicsState()
+        dot.draw(at: centre, radius: dotRadius, chrome: chrome)
     }
 }

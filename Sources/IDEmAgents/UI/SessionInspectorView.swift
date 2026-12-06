@@ -13,7 +13,9 @@ import IDEmCore
 
     private let manager: SessionManager
     private let scroll = NSScrollView()
-    private let stack = NSStackView()
+    let stack = NSStackView()
+    let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold)
+    private var themeObserver: NSObjectProtocol?
     private var signature = ""
     private var shownFiles: [PendingReviewFile] = []
     static let maxFiles = 12
@@ -32,9 +34,13 @@ import IDEmCore
         preferred.isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
 
     private func build() {
-        let title = oneLineLabel(size: UI.Font.base, weight: .semibold)
+        let title = titleLabel
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.update() }
+        }
         title.stringValue = "Details"
         let hide = ToolbarIconButton(symbol: "sidebar.right", tip: "Hide Session Details (⌥⌘I)", target: self, action: #selector(hideTapped))
         let doc = FlippedView()
@@ -74,7 +80,12 @@ import IDEmCore
         update()
     }
 
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); update() }
+
     public func update() {
+        let style = TranscriptStyle.resolve(for: self)
+        let roast = style.roast != nil
+        applyRoastTitle(style)
         guard let id = sessionID, let r = manager.sessions.first(where: { $0.id == id }) else {
             if !signature.isEmpty || stack.arrangedSubviews.isEmpty == false { clear(); signature = "" }
             return
@@ -85,7 +96,7 @@ import IDEmCore
         let modeID = manager.currentMode(id)
         let mode = manager.modes(id).first { $0.id == modeID }?.name ?? modeID
         let sig = [r.title, r.status.rawValue, r.branch, r.worktreePath, "\(r.worktreeRemoved)", "\(r.diffStat.map { "\($0.added)/\($0.removed)" } ?? "")",
-                   "\(r.costUSD ?? -1)", SessionFormat.relative(r.lastActivity), model ?? "", mode ?? "",
+                   "\(r.costUSD ?? -1)", style.renderKey, r.startedFrom?.rawValue ?? "", SessionFormat.relative(r.lastActivity), model ?? "", mode ?? "",
                    files.map { "\($0.path)\($0.change.kind)" }.joined(separator: ","), plan.map { $0.content + $0.status }.joined(separator: ",")]
             .joined(separator: "|")
         guard sig != signature else { return }
@@ -94,56 +105,59 @@ import IDEmCore
         let profile = manager.profile(r.profileID) ?? AgentProfile.builtIns.first { $0.id == r.profileID }
 
         // Status
-        add(SectionHeading("Status"))
-        add(StatusLine(status: r.status))
+        add(SectionHeading("Status", style: style))
+        add(roast ? RoastStatusLine(status: r.status, style: style) : StatusLine(status: r.status))
         var times = "Started \(SessionFormat.relative(r.createdAt, now: Date()))" + (SessionFormat.relative(r.createdAt) == "now" ? "" : " ago")
         if r.lastActivity > r.createdAt.addingTimeInterval(60) {
             let rel = SessionFormat.relative(r.lastActivity)
             times += " · active " + (rel == "now" ? "now" : rel + " ago")
         }
-        add(caption(times))
-        if let c = r.costUSD { add(caption("Cost \(SessionFormat.cost(c))")) }
+        add(caption(times, style))
+        if let c = r.costUSD { add(roast ? roastCostLine(c, style) : caption("Cost \(SessionFormat.cost(c))", style)) }
 
         // Plan
         if !plan.isEmpty {
             let done = plan.filter { $0.status == "completed" }.count
-            add(SectionHeading("Plan", trailing: "\(done)/\(plan.count)"))
-            add(ProgressBar(fraction: CGFloat(done) / CGFloat(plan.count)))
-            for e in plan { add(planRow(e)) }
+            // A flow session's checklist is its steps: the agent reports no per-step progress, so the bar is done/total steps.
+            add(SectionHeading(roast && r.origin == .flow ? "Flow steps" : "Plan", trailing: "\(done)/\(plan.count)", style: style))
+            add(ProgressBar(fraction: Self.progress(done: done, total: plan.count), style: style))
+            for e in plan { add(planRow(e, style)) }
         }
 
         // Agent
-        add(SectionHeading("Agent"))
-        add(fact("sparkles", profile?.name ?? r.profileID))
-        if let model { add(fact("cpu", model)) }
-        if let mode { add(fact("shield.lefthalf.filled", mode)) }
+        add(SectionHeading("Agent", style: style))
+        add(fact("sparkles", profile?.name ?? r.profileID, style: style))
+        if let model { add(fact("cpu", model, style: style, mono: true)) }
+        if let mode { add(fact("shield.lefthalf.filled", mode, style: style)) }
 
         // Workspace
-        add(SectionHeading("Workspace"))
-        add(fact("arrow.triangle.branch", r.branch, tip: "Branch \(r.branch) from \(r.baseBranch)"))
+        add(SectionHeading("Workspace", style: style))
+        add(fact("arrow.triangle.branch", r.branch, tip: "Branch \(r.branch) from \(r.baseBranch)", style: style, mono: true))
         let inPlace = manager.isInPlace(r)
         add(fact(inPlace ? "folder" : "square.stack.3d.up", inPlace ? "Project folder" : "Worktree · " + (r.worktreePath as NSString).lastPathComponent,
-                 tip: r.worktreePath, dim: r.worktreeRemoved))
-        if r.worktreeRemoved { add(caption("The worktree was removed.")) }
+                 tip: r.worktreePath, dim: r.worktreeRemoved, style: style, mono: true))
+        if r.worktreeRemoved { add(caption("The worktree was removed.", style)) }
         else {
-            let links = NSStackView(views: [link("Open", #selector(openWorktree)), link("Reveal in Finder", #selector(reveal))])
+            let links = NSStackView(views: [link("Open", #selector(openWorktree), style), link("Reveal in Finder", #selector(reveal), style)])
             links.spacing = UI.Space.m
             add(links, indent: 22)
         }
 
         // Changes
         let stat = r.diffStat.flatMap { $0.added + $0.removed > 0 ? $0 : nil }
-        add(SectionHeading("Changes", trailingAttributed: stat.map { SessionRowView.diffString($0) }))
+        add(SectionHeading("Changes", trailingAttributed: stat.map { roast ? Self.roastDiffString($0, style) : SessionRowView.diffString($0) }, style: style))
+        if roast, let stat { add(SplitBar(added: stat.added, removed: stat.removed, style: style)) }
         shownFiles = Array((files.filter(\.isLastTurn) + files.filter { !$0.isLastTurn }).prefix(Self.maxFiles))
         if files.isEmpty {
-            add(caption(stat == nil ? "No changes yet." : "Everything is reviewed."))
+            add(caption(stat == nil ? "No changes yet." : "Everything is reviewed.", style))
         } else {
-            for (i, f) in shownFiles.enumerated() { add(fileRow(f, tag: i)) }
-            if files.count > shownFiles.count { add(caption("and \(files.count - shownFiles.count) more…")) }
+            for (i, f) in shownFiles.enumerated() { add(fileRow(f, tag: i, style)) }
+            if files.count > shownFiles.count { add(caption("and \(files.count - shownFiles.count) more…", style)) }
         }
         if !r.worktreeRemoved {
-            let b = FlatButton(title: files.isEmpty ? "Open Review" : "Review \(files.count) File\(files.count == 1 ? "" : "s")", style: .secondary, size: .small,
-                               target: self, action: #selector(reviewAll))
+            let title = files.isEmpty ? "Open Review" : "Review \(files.count) File\(files.count == 1 ? "" : "s")"
+            let b: NSView = roast ? RoastButton(kind: .text(quiet: true), title: title, target: self, action: #selector(reviewAll))
+                                  : FlatButton(title: title, style: .secondary, size: .small, target: self, action: #selector(reviewAll))
             add(b, spacingBefore: UI.Space.s)
         }
     }
@@ -169,26 +183,28 @@ import IDEmCore
             return
         }
         stack.addArrangedSubview(v)
-        if v is SectionHeading || v is ProgressBar || v is NSButton && !(v is FlatButton) || v is NSStackView {
+        if v is SectionHeading || v is ProgressBar || v is NSButton && !(v is FlatButton) && !(v is RoastButton) || v is NSStackView {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         } else {
             v.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         }
     }
 
-    private func caption(_ text: String) -> NSTextField {
+    private func caption(_ text: String, _ style: TranscriptStyle) -> NSTextField {
         let l = NSTextField(wrappingLabelWithString: text)
-        l.font = .systemFont(ofSize: UI.Font.caption); l.textColor = TX.secondary
+        if style.roast != nil { l.font = UI.Font.ui(12); l.textColor = style.chrome.secondaryText }
+        else { l.font = .systemFont(ofSize: UI.Font.caption); l.textColor = TX.secondary }
         return l
     }
 
-    private func fact(_ symbol: String, _ text: String, tip: String? = nil, dim: Bool = false) -> NSView {
+    private func fact(_ symbol: String, _ text: String, tip: String? = nil, dim: Bool = false, style: TranscriptStyle, mono: Bool = false) -> NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         icon.symbolConfiguration = .init(pointSize: 12, weight: .regular)
-        icon.contentTintColor = TX.secondary
+        icon.contentTintColor = style.roast != nil ? style.chrome.secondaryText : TX.secondary
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
         let l = oneLineLabel(size: UI.Font.body, color: dim ? TX.dim : TX.text)
+        if style.roast != nil { l.font = mono ? UI.Font.monoUI(12) : UI.Font.ui(13); l.textColor = dim ? style.chrome.secondaryText : style.chrome.text }
         l.stringValue = text
         l.lineBreakMode = .byTruncatingMiddle
         let row = NSStackView(views: [icon, l]); row.spacing = 6; row.alignment = .centerY
@@ -196,11 +212,12 @@ import IDEmCore
         return row
     }
 
-    private func planRow(_ e: (content: String, status: String)) -> NSView {
+    private func planRow(_ e: (content: String, status: String), _ style: TranscriptStyle) -> NSView {
+        let c = style.chrome
         let (symbol, color): (String, NSColor) = switch e.status {
-        case "completed": ("checkmark.circle.fill", UI.Status.success)
-        case "in_progress": ("circle.lefthalf.filled", TX.accent)
-        default: ("circle", TX.dim)
+        case "completed": ("checkmark.circle.fill", style.roast != nil ? c.enamel(.meadow) : UI.Status.success)
+        case "in_progress": ("circle.lefthalf.filled", style.roast != nil ? c.enamel(.tangerine) : TX.accent)
+        default: ("circle", style.roast != nil ? c.secondaryText : TX.dim)
         }
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: e.status) ?? NSImage())
         icon.symbolConfiguration = .init(pointSize: 11, weight: .regular)
@@ -208,8 +225,8 @@ import IDEmCore
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
         let l = NSTextField(wrappingLabelWithString: e.content)
-        l.font = .systemFont(ofSize: UI.Font.body)
-        l.textColor = e.status == "completed" ? TX.secondary : TX.text
+        l.font = style.roast != nil ? UI.Font.ui(13) : .systemFont(ofSize: UI.Font.body)
+        l.textColor = style.roast != nil ? (e.status == "completed" ? c.secondaryText : c.text) : (e.status == "completed" ? TX.secondary : TX.text)
         l.maximumNumberOfLines = 2
         l.lineBreakMode = .byTruncatingTail
         l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -217,7 +234,7 @@ import IDEmCore
         return row
     }
 
-    private func fileRow(_ f: PendingReviewFile, tag: Int) -> NSView {
+    private func fileRow(_ f: PendingReviewFile, tag: Int, _ style: TranscriptStyle) -> NSView {
         let b = NSButton(title: "", target: self, action: #selector(openFile(_:)))
         b.tag = tag
         b.isBordered = false
@@ -225,17 +242,20 @@ import IDEmCore
         b.imagePosition = .imageLeading
         b.imageHugsTitle = true
         b.image = FileIcons.icon(for: f.path, size: 14)
-        b.attributedTitle = FileChangeStyle.attributed(path: " " + (f.path as NSString).lastPathComponent, oldPath: nil, kind: f.change.kind, font: .systemFont(ofSize: UI.Font.body))
+        b.attributedTitle = FileChangeStyle.attributed(path: " " + (f.path as NSString).lastPathComponent, oldPath: nil, kind: f.change.kind,
+                                                        font: style.roast != nil ? UI.Font.ui(13) : .systemFont(ofSize: UI.Font.body))
         b.cell?.lineBreakMode = .byTruncatingMiddle
         b.toolTip = f.warning.map { "\(f.path)\n⚠︎ \($0)" } ?? f.path
         b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return b
     }
 
-    private func link(_ title: String, _ action: Selector) -> NSButton {
+    private func link(_ title: String, _ action: Selector, _ style: TranscriptStyle) -> NSButton {
         let b = NSButton(title: title, target: self, action: action)
         b.isBordered = false
-        b.attributedTitle = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: TX.accent])
+        let attrs: [NSAttributedString.Key: Any] = style.roast != nil ? [.font: UI.Font.ui(12, .medium), .foregroundColor: style.chrome.text]
+                                                                      : [.font: NSFont.systemFont(ofSize: UI.Font.caption), .foregroundColor: TX.accent]
+        b.attributedTitle = NSAttributedString(string: title, attributes: attrs)
         return b
     }
 
@@ -260,14 +280,21 @@ import IDEmCore
 private final class FlippedView: NSView { override var isFlipped: Bool { true } }
 
 /// "CHANGES ……… +12 −3": a dim caption with an optional right-aligned value.
-@MainActor private final class SectionHeading: NSView {
+@MainActor final class SectionHeading: NSView {
     let title: String
-    init(_ title: String, trailing: String? = nil, trailingAttributed: NSAttributedString? = nil) {
+    let label: NSTextField
+    init(_ title: String, trailing: String? = nil, trailingAttributed: NSAttributedString? = nil, style: TranscriptStyle) {
         self.title = title
-        super.init(frame: .zero)
+        let roast = style.roast != nil
         let l = oneLineLabel(size: UI.Font.caption, weight: .semibold, color: TX.secondary)
-        l.stringValue = title.uppercased()
+        label = l
+        super.init(frame: .zero)
+        l.stringValue = roast ? title : title.uppercased()
         let r = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
+        if roast {
+            l.font = UI.Font.ui(12, .medium); l.textColor = style.chrome.secondaryText
+            r.font = UI.Font.monoUI(11); r.textColor = style.chrome.secondaryText
+        }
         if let a = trailingAttributed { r.attributedStringValue = a } else { r.stringValue = trailing ?? "" }
         r.alignment = .right
         r.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -282,7 +309,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
 }
 
 /// A coloured dot and the status text ("● Working").
-@MainActor private final class StatusLine: NSStackView {
+@MainActor final class StatusLine: NSStackView {
     init(status: SessionStatus) {
         super.init(frame: .zero)
         let color: NSColor = switch status {
@@ -306,19 +333,23 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
 }
 
 /// Thin rounded progress track for the plan.
-@MainActor private final class ProgressBar: NSView {
+@MainActor final class ProgressBar: NSView {
     let fraction: CGFloat
-    init(fraction: CGFloat) {
+    let roast: Bool
+    var barHeight: CGFloat { roast ? 3 : 4 }
+    init(fraction: CGFloat, style: TranscriptStyle) {
         self.fraction = max(0, min(1, fraction))
+        roast = style.roast != nil
         super.init(frame: .zero)
-        heightAnchor.constraint(equalToConstant: 4).isActive = true
+        heightAnchor.constraint(equalToConstant: barHeight).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        t.selected.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 2, yRadius: 2).fill()
+        let r = barHeight / 2
+        (roast ? t.fill : t.selected).setFill(); NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
         guard fraction > 0 else { return }
-        UI.Status.success.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height), xRadius: 2, yRadius: 2).fill()
+        (roast ? t.enamel(.tangerine) : UI.Status.success).setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height), xRadius: r, yRadius: r).fill()
     }
 }
