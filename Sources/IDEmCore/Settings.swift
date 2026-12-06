@@ -263,6 +263,8 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     public var flowMaxRounds: Int = 3
     /// Agent profile/model per workflow role id (Settings › Workflows); a step's own profile or model overrides it.
     public var workflowRoleAgents: [String: FlowStageChoice] = [:]
+    /// Give every agent IDEm starts this project's instruction files and `.idem/steering/` rules.
+    public var projectInstructions: Bool = true
 
     public init() {}
 
@@ -276,5 +278,6 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
         flowDefaults = (try? c.decodeIfPresent([String: FlowStageChoice].self, forKey: .flowDefaults)) ?? [:]
         flowMaxRounds = (try? c.decodeIfPresent(Int.self, forKey: .flowMaxRounds)) ?? 3
         workflowRoleAgents = (try? c.decodeIfPresent([String: FlowStageChoice].self, forKey: .workflowRoleAgents)) ?? [:]
+        projectInstructions = (try? c.decodeIfPresent(Bool.self, forKey: .projectInstructions)) ?? true
     }
 }

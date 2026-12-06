@@ -15,6 +15,10 @@ public struct AgentProfile: Codable, Hashable, Identifiable, Sendable {
     public var installHint: String
     /// Omitted for existing profiles, which continue to use ACP.
     public var runner: AgentRunnerKind?
+    /// The repository instruction files this agent reads by itself; nil means the built-in default for its id.
+    public var nativeInstructions: NativeInstructions?
+
+    public var effectiveNativeInstructions: NativeInstructions { nativeInstructions ?? .builtIn(for: id) }
 
     public init(id: String, name: String, icon: String, command: String, args: [String] = [],
                 env: [String: String] = [:], installHint: String = "", runner: AgentRunnerKind? = nil) {
