@@ -27,7 +27,7 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
 
 - **Window:** main toolbar (project widget, branch/worktree widget, run configuration with ▶ Run, 🐞 Debug and ■ Stop,
   Search, Settings), tool window stripes on both edges, and docked tool windows with PhpStorm's layout:
-  - Left: Project ⌘1, Commit ⌘0, Pull Requests, Structure ⌘7.
+  - Left: Project ⌘1, Commit ⌘0, Pull Requests. Structure ⌘7 expands or collapses below the Project file list.
   - Bottom: Terminal ⌥F12, Run ⌘4, Debug ⌘5, Problems ⌘6, Find ⌘3.
   - Right: Database ⌘8.
   - ⇧⌘F12 hides all tool windows.

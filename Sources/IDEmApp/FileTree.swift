@@ -56,6 +56,11 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     weak var delegate: FileTreeDelegate?
     private let outline = NSOutlineView()
     private let scroll = NSScrollView()
+    let structurePanel = StructurePanel()
+    private let structureButton = NSButton(title: "Structure", target: nil, action: nil)
+    private lazy var collapsedStructureHeight = structurePanel.heightAnchor.constraint(equalToConstant: 0)
+    var onToggleStructure: (() -> Void)?
+    var structureExpanded: Bool { !structurePanel.isHidden }
     private let header = NSTextField(labelWithString: "")
     private(set) var root: FileNode?
     private var excluded: Set<String> = []
@@ -97,6 +102,23 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        structureButton.isBordered = false
+        structureButton.alignment = .left
+        structureButton.imagePosition = .imageLeading
+        structureButton.font = .systemFont(ofSize: UI.Font.base, weight: .semibold)
+        structureButton.target = self
+        structureButton.action = #selector(toggleStructure)
+        for view in [separator, structureButton, structurePanel] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        let expandedHeight = structurePanel.heightAnchor.constraint(equalTo: heightAnchor, multiplier: 0.32)
+        expandedHeight.priority = .defaultHigh
+        expandedHeight.isActive = true
+        setStructureExpanded(false)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
@@ -104,10 +126,32 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1),
+            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            structureButton.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            structureButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            structureButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            structureButton.heightAnchor.constraint(equalToConstant: UI.Control.header),
+            structurePanel.topAnchor.constraint(equalTo: structureButton.bottomAnchor),
+            structurePanel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            structurePanel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            structurePanel.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func toggleStructure() { onToggleStructure?() }
+
+    func setStructureExpanded(_ expanded: Bool) {
+        collapsedStructureHeight.isActive = !expanded
+        structurePanel.isHidden = !expanded
+        structureButton.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        structureButton.toolTip = expanded ? "Collapse Structure (⌘7)" : "Expand Structure (⌘7)"
+        structureButton.setAccessibilityExpanded(expanded)
+    }
 
     func setRoot(path: String, title: String, excluded: [String], expanded: [String]) {
         self.excluded = Set(excluded)
