@@ -98,6 +98,10 @@ public final class SessionManagerFlowHost: FlowSessionHost {
 
     public func currentSession(_ id: UUID) -> UUID { resolve(id) }
 
+    /// What the session answering for `id` now reported for its latest turn: a Xal fix round's counts come from the
+    /// new session it runs in, while the flow keeps counting them under the logical id's turn.
+    public func turnUsage(_ id: UUID) -> TokenUsage? { manager.turnUsage(resolve(id)) }
+
     /// The model option's current value when the agent advertises one, else the model the agent reports.
     public func currentModel(_ id: UUID) -> String? {
         let current = resolve(id)
@@ -256,7 +260,8 @@ public final class EngineFlowReviewer: FlowReviewer {
     }
 
     public func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice,
-                       onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
+                       onProgress: @escaping @MainActor (String) -> Void,
+                       onUsage: @escaping @MainActor (TokenUsage) -> Void) async throws -> StoredReview {
         guard let profile = profiles().first(where: { $0.id == choice.profileID }) else {
             throw SessionManagerError.unknownProfile(choice.profileID)
         }
@@ -271,6 +276,8 @@ public final class EngineFlowReviewer: FlowReviewer {
                                          excluding: excluding(worktree)) { progress in
             let text = progress.displayMessage
             Task { @MainActor in onProgress(text) }
+        } onUsage: { usage in
+            Task { @MainActor in onUsage(usage) }
         }
     }
 }

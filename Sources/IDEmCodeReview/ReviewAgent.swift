@@ -8,10 +8,14 @@ public protocol ReviewAgentSession: Sendable {
     func close()
     /// The model the session runs with, when the agent reports one.
     var model: String? { get async }
+    /// Token counts the agent reported for the session so far (every prompt asked, retries included); nil when it
+    /// reported none.
+    var usage: TokenUsage? { get async }
 }
 
 public extension ReviewAgentSession {
     var model: String? { get async { nil } }
+    var usage: TokenUsage? { get async { nil } }
 }
 
 public protocol ReviewAgentRunner: Sendable {
@@ -60,6 +64,7 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
     private let onProgress: @Sendable (String) -> Void
     private let buffer = TextBuffer()
     private let exit = TextBuffer()
+    private let reported = TokenUsageBox()
 
     init(client: ACPClient, timeout: TimeInterval, onProgress: @escaping @Sendable (String) -> Void) {
         self.client = client
@@ -68,11 +73,12 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
     }
 
     func start(model: String? = nil) async throws {
-        let buffer = self.buffer, exit = self.exit, onProgress = self.onProgress
+        let buffer = self.buffer, exit = self.exit, onProgress = self.onProgress, reported = self.reported
         client.onUpdate = { update in
             switch update {
             case .agentMessage(let text): buffer.append(text)
             case .toolCall(let info) where !info.title.isEmpty: onProgress(info.title)
+            case .usage(let report): if let cumulative = report.tokens { reported.apply(cumulative: cumulative) }
             default: break
             }
         }
@@ -127,7 +133,25 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
         }
     }
 
+    /// The session's cumulative reports so far; nil when the agent reported no token counts.
+    var usage: TokenUsage? {
+        get async {
+            let total = reported.total
+            return total.isEmpty ? nil : total
+        }
+    }
+
     func close() { client.stop() }
+}
+
+/// What a review session's agent reported, from either side of the conversation's threads.
+final class TokenUsageBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tracker = TokenUsageTracker()
+
+    func apply(cumulative: TokenUsage) { lock.lock(); tracker.apply(cumulative: cumulative); lock.unlock() }
+    func apply(turn: TokenUsage) { lock.lock(); tracker.apply(turn: turn); lock.unlock() }
+    var total: TokenUsage { lock.lock(); defer { lock.unlock() }; return tracker.total }
 }
 
 final class TextBuffer: @unchecked Sendable {

@@ -15,10 +15,15 @@ if scenario == "write":
     with open(path, "a") as f:
         f.write("feature\n")
 emit({"type": "assistant_message", "text": "hello from Xal"})
+# What a provider reported for the turn (cache reads included in the input total) and what its last request held in
+# context.
+USAGE = {"totalInputTokens": 120, "cacheReadInputTokens": 80, "cacheWriteInputTokens": 0, "outputTokens": 15}
 if scenario == "slow":
     time.sleep(30)
 elif scenario == "fail":
-    emit({"type": "turn_failed", "message": "fake failure"})
+    emit({"type": "turn_failed", "message": "fake failure",
+          "usage": {"totalInputTokens": 60, "cacheReadInputTokens": 20, "cacheWriteInputTokens": 0, "outputTokens": 5},
+          "context": USAGE})
     sys.exit(7)
 else:
-    emit({"type": "turn_ended"})
+    emit({"type": "turn_ended", "usage": USAGE, "context": USAGE})

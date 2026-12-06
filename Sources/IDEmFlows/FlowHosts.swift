@@ -28,6 +28,9 @@ public protocol FlowSessionHost: AnyObject {
     func currentSession(_ id: UUID) -> UUID
     /// The model the session's agent reports it is using (nil until connected or when it reports none).
     func currentModel(_ id: UUID) -> String?
+    /// Token counts the session's agent reported for its latest turn; nil when it reported none. Resolves the
+    /// session answering for `id` now (a Xal fix round runs in a new session).
+    func turnUsage(_ id: UUID) -> TokenUsage?
     func worktreePath(_ id: UUID) -> String?
     func cancel(_ id: UUID)
     /// Stops the session's agent process (its record and transcript stay).
@@ -40,8 +43,11 @@ public protocol FlowSessionHost: AnyObject {
 @MainActor
 public protocol FlowReviewer: AnyObject {
     /// `onProgress` receives the engine's progress text ("Analyzing batch 2 of 4") while the review runs.
+    /// `onUsage` receives the token counts the review agent reported so far, after every prompt, so they are kept
+    /// even when the review fails or is interrupted.
     func review(key: String, title: String, base: String, worktree: String, choice: FlowStageChoice,
-                onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview
+                onProgress: @escaping @MainActor (String) -> Void,
+                onUsage: @escaping @MainActor (TokenUsage) -> Void) async throws -> StoredReview
     /// Drops the stored reviews of a deleted flow (keys `flow|<id>|*`).
     func removeReviews(flowID: UUID)
 }

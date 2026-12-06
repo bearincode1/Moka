@@ -43,6 +43,8 @@ import IDEmCore
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        // The pane it fills is rounded: a system bezel would draw squared corners over them.
+        scroll.borderType = .noBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
         NSLayoutConstraint.activate([

@@ -2,7 +2,7 @@ import AppKit
 import IDEmCodeReview
 import IDEmCore
 
-/// Words, glyphs and colours for flow and stage states, shared by the list, the header and the rail.
+/// Words, cues and colours for flow and stage states, shared by the list, the header and the rail.
 @MainActor enum FlowFormat {
     static func isRunning(_ f: Flow) -> Bool { f.stages.contains { $0.state == .running } }
 
@@ -35,26 +35,39 @@ import IDEmCore
         }
     }
 
-    static func statusGlyph(_ f: Flow) -> (String, NSColor) {
-        switch f.status {
-        case .planning, .coding, .reviewing: return ("◐", RV.accent)
-        case .needsUser: return ("▲", RV.orange)
-        case .paused: return ("‖", RV.yellow)
-        case .passed: return ("✓", RV.green)
-        case .finished: return ("●", RV.dim)
-        case .stopped: return ("■", RV.dim)
-        case .failed: return ("✗", RV.red)
+    static func statusCue(_ status: FlowStatus) -> FlowStatusCue {
+        switch status {
+        case .planning, .coding, .reviewing:
+            return FlowStatusCue(symbol: "gearshape", spins: true, color: RV.accent, label: "Running")
+        case .needsUser:
+            return FlowStatusCue(symbol: "exclamationmark.triangle", spins: false, color: RV.orange, label: "Needs your attention")
+        case .paused:
+            return FlowStatusCue(symbol: "pause.circle", spins: false, color: RV.yellow, label: "Paused")
+        case .passed:
+            return FlowStatusCue(symbol: "checkmark.circle", spins: false, color: RV.green, label: "Passed")
+        case .finished:
+            return FlowStatusCue(symbol: "flag.checkered", spins: false, color: RV.green, label: "Finished")
+        case .stopped:
+            return FlowStatusCue(symbol: "stop.circle", spins: false, color: RV.dim, label: "Stopped")
+        case .failed:
+            return FlowStatusCue(symbol: "xmark.circle", spins: false, color: RV.red, label: "Failed")
         }
     }
 
-    static func stageGlyph(_ s: FlowStageState) -> (String, NSColor) {
+    static func stageCue(_ s: FlowStageState) -> FlowStatusCue {
         switch s {
-        case .pending: return ("○", RV.dim)
-        case .running: return ("◐", RV.accent)
-        case .done: return ("●", RV.green)
-        case .needsUser: return ("▲", RV.orange)
-        case .failed: return ("✗", RV.red)
-        case .interrupted: return ("■", RV.yellow)
+        case .pending:
+            return FlowStatusCue(symbol: "circle", spins: false, color: RV.dim, label: "Pending")
+        case .running:
+            return FlowStatusCue(symbol: "gearshape", spins: true, color: RV.accent, label: "Running")
+        case .done:
+            return FlowStatusCue(symbol: "checkmark.circle", spins: false, color: RV.green, label: "Done")
+        case .needsUser:
+            return FlowStatusCue(symbol: "exclamationmark.triangle", spins: false, color: RV.orange, label: "Needs you")
+        case .failed:
+            return FlowStatusCue(symbol: "xmark.circle", spins: false, color: RV.red, label: "Failed")
+        case .interrupted:
+            return FlowStatusCue(symbol: "stop.circle", spins: false, color: RV.yellow, label: "Interrupted")
         }
     }
 
@@ -71,16 +84,16 @@ import IDEmCore
     }
 }
 
-/// One flow in the list: status glyph, title, and one status line. Hover and selection fills follow the theme.
+/// One flow in the list: status cue, title, and one status line. Hover and selection fills follow the theme.
 @MainActor final class FlowListRow: NSView {
     let flowID: UUID
     var statusText: String { status.stringValue }
     private let title = lineLabel(font: RV.sans(UI.Font.base, .medium), color: RV.text)
     private let status = lineLabel(font: RV.mono(10.5), color: RV.secondary)
-    let icon = NSImageView()
-    let spinner = NSProgressIndicator()
+    let cue = FlowStatusView()
+    var spinner: NSProgressIndicator { cue.spinner }
+    var icon: NSImageView { cue.icon }
     private var flowStatus: FlowStatus
-    private var spinning = false
     var onClick: (() -> Void)?
     var menuProvider: (() -> NSMenu?)?
     var isSelected = false { didSet { needsDisplay = true } }
@@ -91,30 +104,12 @@ import IDEmCore
         flowStatus = flow.status
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let slot = NSView()
-        spinner.style = .spinning
-        spinner.isIndeterminate = true
-        spinner.controlSize = .small
-        for view in [spinner, icon] as [NSView] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            slot.addSubview(view)
-            NSLayoutConstraint.activate([
-                view.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
-                view.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
-                view.widthAnchor.constraint(equalToConstant: 16),
-                view.heightAnchor.constraint(equalToConstant: 16),
-            ])
-        }
-        NSLayoutConstraint.activate([
-            slot.widthAnchor.constraint(equalToConstant: 16),
-            slot.heightAnchor.constraint(equalToConstant: 16),
-        ])
         let text = NSStackView(views: [title, status])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 3
         text.setHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [slot, text])
+        let row = NSStackView(views: [cue, text])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
@@ -148,27 +143,7 @@ import IDEmCore
     }
 
     func updateIndicator(reduceMotion: Bool) {
-        let animate = !reduceMotion && [.planning, .coding, .reviewing].contains(flowStatus)
-        spinner.isHidden = !animate
-        icon.isHidden = animate
-        if spinning != animate {
-            spinning = animate
-            if animate { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
-        }
-        guard !animate else { return }
-        let symbol: String
-        let tint: NSColor
-        switch flowStatus {
-        case .planning, .coding, .reviewing: (symbol, tint) = ("gearshape", RV.accent)
-        case .needsUser: (symbol, tint) = ("exclamationmark.triangle", RV.orange)
-        case .paused: (symbol, tint) = ("pause.circle", RV.yellow)
-        case .passed: (symbol, tint) = ("checkmark.circle", RV.green)
-        case .finished: (symbol, tint) = ("flag.checkered", RV.green)
-        case .stopped: (symbol, tint) = ("stop.circle", RV.dim)
-        case .failed: (symbol, tint) = ("xmark.circle", RV.red)
-        }
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        icon.contentTintColor = tint
+        cue.show(FlowFormat.statusCue(flowStatus), reduceMotion: reduceMotion)
     }
 
     override func draw(_ dirtyRect: NSRect) {

@@ -1,4 +1,5 @@
 import XCTest
+import IDEmAgents
 import IDEmCore
 import IDEmTasks
 @testable import IDEmFlows
@@ -40,6 +41,38 @@ final class FlowStoreTests: XCTestCase {
         try store.save(changed)
         XCTAssertEqual(store.load().count, flows.count)
         XCTAssertEqual(store.load().first { $0.id == changed.id }?.title, "new")
+    }
+
+    func testUsageEntriesRoundTripThroughTheStore() throws {
+        let store = FlowStore(directory: tempDir())
+        var f = makeFlow()
+        f.update(.plan) { $0.usage = [FlowUsageEntry(id: "s#1", tokens: TokenUsage(input: 1000, output: 100, cachedInput: 400)),
+                                      FlowUsageEntry(id: "s#2")] }
+        try store.save(f)
+        XCTAssertEqual(store.load().first, f)
+        XCTAssertEqual(store.load().first?.usage(.plan).total, 1100)
+        XCTAssertTrue(store.load().first?.usage(.plan).isPartial == true)
+    }
+
+    func testRecordsSavedBeforeUsageWasKeptStillLoad() throws {
+        let dir = tempDir()
+        let store = FlowStore(directory: dir)
+        let f = makeFlow()
+        try store.save(f)
+        // Strip `usage` from the saved stage, as records written before token counts were kept have it.
+        let url = dir.appendingPathComponent("flows.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [[String: Any]])
+        for i in json.indices {
+            var stages = try XCTUnwrap(json[i]["stages"] as? [[String: Any]])
+            for j in stages.indices { stages[j].removeValue(forKey: "usage") }
+            json[i]["stages"] = stages
+        }
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+
+        let loaded = try XCTUnwrap(store.load().first)
+        XCTAssertEqual(loaded, f)
+        XCTAssertTrue(loaded.stage(.plan)?.usage.isEmpty == true)
+        XCTAssertTrue(loaded.usage(.plan).isUnavailable, "a stage that ran with no counts reads as unavailable, not as zero")
     }
 
     func testSpecVersionsAreKeptSeparately() throws {

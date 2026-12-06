@@ -27,6 +27,11 @@ import IDEmCore
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
+        // The log is a pane surface of its own: its scroller track and selection stay inside the shared radius.
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = UI.Radius.large
+        scroll.layer?.cornerCurve = .continuous
+        scroll.layer?.masksToBounds = true
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
         NSLayoutConstraint.activate([

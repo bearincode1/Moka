@@ -2,20 +2,22 @@ import AppKit
 import IDEmCodeReview
 import IDEmCore
 
-/// "● Plan ─── ● Code ─── ◐ Review (round 2/3) ─── ○ Done", with the agent, model and duration under each stage.
+/// "Plan ─── Code ─── Review (round 2/3) ─── Done", each with its status cue, and the agent, model and duration under
+/// each stage.
 @MainActor final class FlowStageRail: NSView {
     struct Node: Equatable {
-        var glyph: String
         var title: String
         var detail: String
         var state: FlowStageState
+        /// The shared status cue shown before the title.
+        var cue: FlowStatusCue
     }
 
     private let stack = NSStackView()
     private(set) var nodes: [Node] = []
 
-    /// Each node as "<glyph> <title>\n<detail>" (tests).
-    var labels: [String] { nodes.map { "\($0.glyph) \($0.title)\n\($0.detail)" } }
+    /// Each node as "<title>\n<detail>" (tests).
+    var labels: [String] { nodes.map { "\($0.title)\n\($0.detail)" } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -44,7 +46,7 @@ import IDEmCore
             let chosen = s.choice.model?.isEmpty == false ? s.choice.model : nil
             var parts = [agent, reportedModel(s) ?? chosen ?? "default model"]
             if let d = FlowFormat.stageDuration(s, now: now) { parts.append(d) }
-            return Node(glyph: FlowFormat.stageGlyph(s.state).0, title: title, detail: parts.joined(separator: " · "), state: s.state)
+            return Node(title: title, detail: parts.joined(separator: " · "), state: s.state, cue: FlowFormat.stageCue(s.state))
         }
         let done: Bool
         var detail = ""
@@ -53,7 +55,8 @@ import IDEmCore
         case .finished(let outcome): done = true; detail = outcome
         default: done = false
         }
-        out.append(Node(glyph: done ? "●" : "○", title: "Done", detail: detail, state: done ? .done : .pending))
+        let doneState: FlowStageState = done ? .done : .pending
+        out.append(Node(title: "Done", detail: detail, state: doneState, cue: FlowFormat.stageCue(doneState)))
         return out
     }
 
@@ -69,23 +72,25 @@ import IDEmCore
     }
 
     private func column(_ node: Node) -> NSView {
-        let color = FlowFormat.stageGlyph(node.state).1
-        let head = NSMutableAttributedString()
-        head.append(RV.attributed(node.glyph + " ", RV.mono(12, bold: true), color))
-        head.append(RV.attributed(node.title, RV.sans(UI.Font.base, .semibold),
-                                  node.state == .pending ? RV.secondary : RV.text))
-        let top = lineLabel(); top.attributedStringValue = head
+        let status = FlowStatusView()
+        status.show(node.cue)
+        let top = lineLabel(node.title, font: RV.sans(UI.Font.base, .semibold),
+                            color: node.state == .pending ? RV.secondary : RV.text)
         top.setContentCompressionResistancePriority(.init(700), for: .horizontal)
+        let head = NSStackView(views: [status, top])
+        head.orientation = .horizontal
+        head.alignment = .centerY
+        head.spacing = 4
         let detail = lineLabel(node.detail, font: RV.mono(10.5), color: RV.dim)
         detail.setContentCompressionResistancePriority(.init(300), for: .horizontal)
-        // The detail line sits under the title, indented past the glyph.
+        // The detail line sits under the title, indented past the status cue.
         let indent = NSView()
         indent.translatesAutoresizingMaskIntoConstraints = false
-        indent.widthAnchor.constraint(equalToConstant: 8).isActive = true
+        indent.widthAnchor.constraint(equalToConstant: UI.Icon.regular + 4).isActive = true
         let under = NSStackView(views: [indent, detail])
         under.orientation = .horizontal
-        under.spacing = 8
-        let col = NSStackView(views: [top, under])
+        under.spacing = 4
+        let col = NSStackView(views: [head, under])
         col.orientation = .vertical
         col.alignment = .leading
         col.spacing = 3
