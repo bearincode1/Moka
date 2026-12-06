@@ -104,6 +104,7 @@ import IDEmGit
         detail = SessionDetailView(manager: manager, settings: settings)
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 600))
         build()
+        rowsWereRoast = IconCatalog.isRoast(for: table)   // heights are queried under the state in effect now
         themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadIfRoastChanged() }
         }
@@ -130,6 +131,7 @@ import IDEmGit
         guard roast != rowsWereRoast else { return }
         rowsWereRoast = roast
         table.reloadData()
+        syncSelection()
     }
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); reloadIfRoastChanged() }
 
@@ -161,6 +163,22 @@ import IDEmGit
     var fileRowNames: [String] { rows.compactMap { if case .file(_, let f) = $0 { return (f.path as NSString).lastPathComponent }; return nil } }
     var projectRowTitles: [String] { rows.compactMap { if case .project(let n) = $0 { return n }; return nil } }
     func continueExternalSession(_ s: ExternalSession) async -> UUID? { await continueExternal(s) }
+    /// The heights the table really lays its rows out with, top to bottom.
+    var tableRowHeights: [CGFloat] { rows.indices.map { table.rect(ofRow: $0).height } }
+    /// The session title of each table row (nil for headers and other rows), aligned with `tableRowHeights`.
+    var rowTitlesInTableOrder: [String?] { rows.map { if case .session(let r, _) = $0 { return r.title }; return nil } }
+    /// The live cell and row view of a session row, made on demand (the list may be scrolled).
+    func sessionCellForTesting(_ title: String) -> SessionRowView? {
+        guard let i = rowTitlesInTableOrder.firstIndex(of: title) else { return nil }
+        return table.view(atColumn: 0, row: i, makeIfNecessary: true) as? SessionRowView
+    }
+    func pillRowForTesting(_ title: String) -> PillRowView? {
+        guard let i = rowTitlesInTableOrder.firstIndex(of: title) else { return nil }
+        return table.rowView(atRow: i, makeIfNecessary: true) as? PillRowView
+    }
+    var selectedTableRowForTesting: Int { table.selectedRow }
+    func refreshForTesting() { refreshRows(force: true) }
+    var idleIndexForTesting: [UUID: Int] { idleIndex }
     var rowTitles: [String] { rows.compactMap { if case .session(let r, _) = $0 { return r.title }; return nil } }
 
     private func applyTitleVisibility() {
@@ -476,6 +494,7 @@ import IDEmGit
     }
 
     private func refreshRows(force: Bool) {
+        reloadIfRoastChanged()   // a missed theme/appearance change must not leave stale row heights
         let c = manager.counts
         var parts: [String] = []
         if c.working > 0 { parts.append("\(c.working) working") }
@@ -505,6 +524,10 @@ import IDEmGit
         } else {
             table.reloadData()
         }
+        syncSelection()
+    }
+    /// Puts the table's selection back on the selected session after a reload.
+    private func syncSelection() {
         if let id = selectedExternalID, let i = rows.firstIndex(where: { if case .external(let e) = $0 { return e.id == id }; return false }) {
             if table.selectedRow != i { suppressSelection = true; table.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false); suppressSelection = false }
         } else if let id = selectedID, let i = rows.firstIndex(where: { if case .session(let r, _) = $0 { return r.id == id }; return false }) {

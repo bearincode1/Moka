@@ -79,15 +79,12 @@ struct StatusDot: Equatable {
 
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 
-    /// The transparent glow margin is not part of the badge: clicks there reach what is under it (the row).
+    /// Under a roast the transparent glow margin is not part of the badge: clicks there reach what is under it (the row).
     override func hitTest(_ point: NSPoint) -> NSView? {
         let p = convert(point, from: superview)
+        guard roastStyleInEffect != nil else { return bounds.contains(p) ? self : nil }
         let disc = discRect
-        guard disc.contains(p) else { return nil }
-        if roastStyleInEffect != nil {
-            let r = disc.width / 2
-            guard hypot(p.x - disc.midX, p.y - disc.midY) <= r else { return nil }
-        }
+        guard disc.contains(p), hypot(p.x - disc.midX, p.y - disc.midY) <= disc.width / 2 else { return nil }
         return self
     }
 
