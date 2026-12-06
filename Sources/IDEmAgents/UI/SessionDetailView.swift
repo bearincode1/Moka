@@ -609,7 +609,8 @@ import IDEmTasks
         guard let r = record else { return }
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(r.branch, forType: .string)
     }
-    @objc private func sendTapped() { send() }
+    /// The key equivalent (⌘↵ under a roast) reaches the window before the composer's `keyDown`, so repeat its IME guard here.
+    @objc private func sendTapped() { guard !composer.hasMarkedText() else { return }; send() }
     @objc private func cancelTapped() { cancelTurn() }
     @objc private func showModeMenu() {
         let menu = NSMenu()

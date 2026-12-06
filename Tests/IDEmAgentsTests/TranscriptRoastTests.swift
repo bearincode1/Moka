@@ -333,6 +333,26 @@ final class TranscriptRoastTests: XCTestCase {
         }
     }
 
+    func testCommandReturnDoesNotSendWhileComposingMarkedText() throws {
+        try RoastTestTheme.with(dark: false, roast: true) {
+            let (d, _) = detail(status: .doneUnreviewed)
+            settle(d)
+            var sent: [String] = []
+            d.onSendForTesting = { sent.append($0) }
+            d.composerText = "hello"
+            d.composerView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: 5, length: 0))
+            XCTAssertTrue(d.composerView.hasMarkedText())
+            let ev = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                                    windowNumber: d.window?.windowNumber ?? 0, context: nil, characters: "\r",
+                                                    charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+            _ = d.roastSendButton.performKeyEquivalent(with: ev)
+            XCTAssertEqual(sent, [], "composition in progress: ⌘↵ must not send")
+            d.composerView.unmarkText()
+            _ = d.roastSendButton.performKeyEquivalent(with: ev)
+            XCTAssertEqual(sent.count, 1, "no marked text: ⌘↵ sends")
+        }
+    }
+
     func testGlowBlurIsCachedAcrossDraws() {
         RoastTestTheme.with(dark: true, roast: true) {
             let (d, _) = detail()
