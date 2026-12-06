@@ -25,6 +25,17 @@ import AppKit
         }
     }
 
+    func testSettingTitleAfterCreationUpdatesIntrinsicWidth() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            let b = RoastButton(kind: .text(quiet: true), title: "Go", target: nil, action: nil)
+            let short = b.intrinsicContentSize.width
+            b.title = "A much longer title"
+            let w = ("A much longer title" as NSString).size(withAttributes: [.font: UI.Font.ui(13, .medium)]).width
+            XCTAssertGreaterThan(b.intrinsicContentSize.width, short + 20)
+            XCTAssertEqual(b.intrinsicContentSize.width, ceil(w) + 28, accuracy: 0.5)
+        }
+    }
+
     func testNonRoastKeepsRoundedBezelAndSymbol() {
         RoastTestTheme.with(dark: false, roast: false) {
             let text = RoastButton(kind: .text(quiet: true), title: "Cancel", target: nil, action: nil)
