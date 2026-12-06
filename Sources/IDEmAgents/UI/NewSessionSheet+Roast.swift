@@ -14,7 +14,7 @@ extension NewSessionSheet {
         root.needsLayout = true
     }
 
-    var headingFontForTesting: NSFont { headingLabel.font ?? .systemFont(ofSize: 12) }
+    var headingFontForTesting: NSFont { headingLabel.font ?? UI.Font.ui(12) }
     var visibleButtonsForTesting: [NSButton] { [cancelTwin.visible, startTwin.visible] }
     var startTwinForTesting: RoastButtonTwin { startTwin }
     /// How many showing buttons own Return (must be one) and Escape (must be one).

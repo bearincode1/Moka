@@ -14,7 +14,7 @@ extension NewFlowSheet {
         root.needsLayout = true
     }
 
-    var headingFontForTesting: NSFont { headingLabel.font ?? .systemFont(ofSize: 12) }
+    var headingFontForTesting: NSFont { headingLabel.font ?? UI.Font.ui(12) }
     var visibleButtonsForTesting: [NSButton] { [cancelTwin.visible, startTwin.visible] }
     var startTwinForTesting: RoastButtonTwin { startTwin }
     var returnOwnersForTesting: Int { visibleButtonsForTesting.filter { $0.keyEquivalent == "\r" }.count }
