@@ -183,7 +183,7 @@ import IDEmCore
             return
         }
         stack.addArrangedSubview(v)
-        if v is SectionHeading || v is ProgressBar || v is NSButton && !(v is FlatButton) && !(v is RoastButton) || v is NSStackView {
+        if v is SectionHeading || v is ProgressBar || v is NSButton && !(v is FlatButton) && !(v is RoastButton) || v is NSStackView || v is SplitBar {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         } else {
             v.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true

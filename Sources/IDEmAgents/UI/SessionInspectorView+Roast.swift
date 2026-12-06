@@ -66,6 +66,7 @@ extension SessionInspectorView {
         stack.arrangedSubviews.compactMap { ($0 as? ProgressBar).map { ($0.fraction, $0.barHeight) } }
     }
     var changesBar: (added: Double, removed: Double)? { (stack.arrangedSubviews.first { $0 is SplitBar } as? SplitBar)?.split }
+    var changesBarWidthForTesting: CGFloat? { stack.arrangedSubviews.first { $0 is SplitBar }?.frame.width }
     var costText: String? {
         stack.arrangedSubviews.compactMap { $0 as? NSTextField }.map(\.stringValue).first { $0.hasPrefix("Cost ") }
     }

@@ -104,6 +104,7 @@ final class InspectorRoastTests: XCTestCase {
             XCTAssertEqual(i.progressBars[0].fraction, 0.5, accuracy: 1e-9)
             let split = try? XCTUnwrap(i.changesBar)
             XCTAssertEqual(split?.added ?? 0, 128.0 / 162.0, accuracy: 1e-6)
+            XCTAssertGreaterThan(i.changesBarWidthForTesting ?? 0, 100, "the split bar spans the column")
             XCTAssertEqual(i.costText, "Cost $1.84")
             XCTAssertTrue(i.workspacePathIsMono)
         }
