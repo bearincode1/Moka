@@ -87,86 +87,261 @@ final class TaskManagerPanel: ThemedView {
     }
 }
 
+/// Colours and type for the board, read from the active theme. Under a Roast theme headings use the heading face;
+/// every theme gets its enamels for the lanes (To do lagoon, In progress tangerine, Review plum, Done meadow).
+@MainActor struct TaskBoardLook {
+    let chrome: ChromeTheme
+    let roast: Bool
+    let dark: Bool
+
+    init(dark: Bool) {
+        self.dark = dark
+        chrome = ThemeRegistry.shared.resolvedChrome(dark: dark)
+        roast = DialogRoast.isRoast(dark: dark)
+    }
+
+    func color(_ c: NSColor) -> Color { Color(nsColor: c) }
+    var text: Color { color(chrome.text) }
+    var secondary: Color { color(chrome.secondaryText) }
+    var panel: Color { color(chrome.panel) }
+    var quietFill: Color { color(chrome.fill) }
+    var rim: Color { color(dark ? chrome.rim : chrome.border) }
+    /// Cards sit a step lighter than the lane in both appearances.
+    var card: Color { color(dark ? chrome.fill : chrome.editor) }
+    /// The espresso (light) or cream (dark) solid of the primary button, and its label.
+    var primaryFill: Color { color(chrome.text) }
+    var primaryText: Color { color(chrome.panel) }
+
+    static func stripe(_ status: TaskStatus) -> ChromeTheme.Stripe {
+        switch status {
+        case .todo: .lagoon
+        case .inProgress: .tangerine
+        case .review: .plum
+        case .done: .meadow
+        }
+    }
+    static func stripe(_ priority: TaskPriority) -> ChromeTheme.Stripe {
+        switch priority {
+        case .low: .lagoon
+        case .medium: .marigold
+        case .high: .poppy
+        }
+    }
+    func enamel(_ s: ChromeTheme.Stripe) -> Color { color(chrome.enamel(s)) }
+    /// The faded-print disc and the ink on it, as on the agents' badges.
+    func disc(_ s: ChromeTheme.Stripe) -> Color { color(EnamelDisc.discColour(chrome.enamel(s))) }
+    func ink(_ s: ChromeTheme.Stripe) -> Color { color(EnamelDisc.symbolColour(chrome.enamel(s))) }
+
+    func heading(_ size: CGFloat) -> Font {
+        roast ? Font(UI.Font.heading(size) as CTFont) : .system(size: size - 2, weight: .semibold)
+    }
+    func ui(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> Font { Font(UI.Font.ui(size, weight) as CTFont) }
+    func mono(_ size: CGFloat) -> Font { Font(UI.Font.monoUI(size) as CTFont) }
+}
+
+/// A capsule-ish button in the board's style: `primary` is the solid espresso button, otherwise the quiet fill.
+private struct BoardButtonStyle: ButtonStyle {
+    let look: TaskBoardLook
+    var primary = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(look.ui(13, .semibold))
+            .foregroundStyle(primary ? look.primaryText : look.text)
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(primary ? look.primaryFill : look.quietFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// An enamel disc with a symbol, like the sidebars' badges.
+private struct EnamelBadge: View {
+    let look: TaskBoardLook
+    let stripe: ChromeTheme.Stripe
+    let symbol: String
+    var size: CGFloat = 26
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(look.ink(stripe))
+            .frame(width: size, height: size)
+            .background(look.disc(stripe), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
 private struct TaskWorkspace: View {
     @ObservedObject var model: TaskManagerPanel.Model
     @State private var selection: UUID?
     @State private var draggedID: UUID?
     @State private var dropTarget: TaskStatus?
     @State private var query = ""
+    @State private var themeTick = 0
+    @FocusState private var searchFocused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    private var look: TaskBoardLook { _ = themeTick; return TaskBoardLook(dark: scheme == .dark) }
 
     private var matches: [TaskRecord] {
         model.tasks.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.key.localizedCaseInsensitiveContains(query) }
     }
 
+    /// "12 tasks · 3 in progress".
+    static func counts(_ tasks: [TaskRecord]) -> String {
+        let active = tasks.filter { $0.status == .inProgress }.count
+        let total = "\(tasks.count) task\(tasks.count == 1 ? "" : "s")"
+        return active > 0 ? "\(total) · \(active) in progress" : total
+    }
+
     var body: some View {
+        let look = look
         VStack(spacing: 0) {
-            HStack {
-                Label(model.source == .jira ? "Sprint board" : "Task board", systemImage: "rectangle.split.3x1").font(.headline)
-                Picker("Source", selection: Binding(get: { model.source }, set: { source in
-                    model.panel?.onSourceChange?(source)
-                    model.panel?.onRefresh?()
-                    query = ""
-                    selection = nil
-                })) {
-                    Text("Local").tag(TaskSource.local)
-                    Text("Jira").tag(TaskSource.jira).disabled(!model.jiraEnabled)
-                }.labelsHidden().fixedSize()
-                Spacer()
-                TextField("Find tasks", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 160)
-                Button { model.panel?.onRefresh?() } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Refresh tasks").accessibilityLabel("Refresh tasks")
-                if model.source == .local {
-                    Button("New Task", systemImage: "plus") { model.panel?.onCreate?() }
-                }
-            }.padding(10)
-            Divider()
+            header(look)
             if !model.message.isEmpty {
-                Text(model.message).font(.callout).frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                Label(model.message, systemImage: "info.circle")
+                    .font(look.ui(12)).foregroundStyle(look.ink(.marigold))
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(look.disc(.marigold).opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.horizontal, 16).padding(.bottom, 6)
             }
             GeometryReader { geometry in
-                let laneWidth = max(186, (geometry.size.width - 54) / 4)
+                let laneWidth = max(210, (geometry.size.width - 32 - 36) / 4)
                 ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: 12) {
                         ForEach(TaskStatus.allCases) { status in
-                            lane(status, width: laneWidth, height: geometry.size.height - 24)
+                            lane(status, look: look, width: laneWidth, height: geometry.size.height - 28)
                                 .frame(width: laneWidth)
                         }
                     }
                     .coordinateSpace(name: "taskBoardLanes")
-                    .padding(12)
+                    .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 16)
                     .frame(height: geometry.size.height)
                 }
             }
         }
+        .background(look.panel)
+        .tint(look.color(look.chrome.accent))
+        .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
     }
 
-    private func lane(_ status: TaskStatus, width: CGFloat, height: CGFloat) -> some View {
+    // MARK: Header
+
+    private func header(_ look: TaskBoardLook) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(model.source == .jira ? "Sprint" : "Tasks").font(look.heading(22)).foregroundStyle(look.text)
+                Text(Self.counts(model.tasks)).font(look.mono(11)).foregroundStyle(look.secondary).lineLimit(1)
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 8)
+            sourceSwitch(look)
+            searchBox(look)
+            Button { model.panel?.onRefresh?() } label: {
+                Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .medium)).foregroundStyle(look.secondary)
+                    .frame(width: 30, height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Refresh tasks").accessibilityLabel("Refresh tasks")
+            if model.source == .local {
+                Button { model.panel?.onCreate?() } label: { Label("New task", systemImage: "plus") }
+                    .buttonStyle(BoardButtonStyle(look: look, primary: true))
+            }
+        }
+        .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 10)
+    }
+
+    /// Local / Jira as a quiet segmented track.
+    private func sourceSwitch(_ look: TaskBoardLook) -> some View {
+        HStack(spacing: 2) {
+            ForEach([TaskSource.local, .jira], id: \.self) { source in
+                let on = model.source == source
+                let enabled = source == .local || model.jiraEnabled
+                Button {
+                    guard enabled, !on else { return }
+                    model.panel?.onSourceChange?(source)
+                    model.panel?.onRefresh?()
+                    query = ""
+                    selection = nil
+                } label: {
+                    Text(source == .local ? "Local" : "Jira")
+                        .font(look.ui(12, on ? .semibold : .medium))
+                        .foregroundStyle(on ? look.text : look.secondary)
+                        .padding(.horizontal, 12).frame(height: 24)
+                        .background(on ? look.card : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+                .opacity(enabled ? 1 : 0.45)
+                .help(enabled ? "" : "Set up Jira in Settings › Tasks & Jira")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(look.quietFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Source")
+    }
+
+    private func searchBox(_ look: TaskBoardLook) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(look.secondary)
+            TextField("Find tasks", text: $query)
+                .textFieldStyle(.plain).font(look.ui(13)).foregroundStyle(look.text)
+                .focused($searchFocused)
+        }
+        .padding(.horizontal, 10).frame(width: 190, height: 30)
+        .background(look.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(searchFocused ? look.color(look.chrome.accent) : look.rim, lineWidth: searchFocused ? 1.5 : 1)
+        }
+    }
+
+    // MARK: Lanes
+
+    private func lane(_ status: TaskStatus, look: TaskBoardLook, width: CGFloat, height: CGFloat) -> some View {
         let members = matches.filter { $0.status == status }
+        let stripe = TaskBoardLook.stripe(status)
+        let targeted = dropTarget == status
         return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Image(systemName: symbol(status)).foregroundStyle(tint(status))
-                Text(status.title).font(.headline)
+            HStack(spacing: 9) {
+                EnamelBadge(look: look, stripe: stripe, symbol: symbol(status), size: 24)
+                Text(status.title).font(look.heading(16)).foregroundStyle(look.text)
                 Spacer()
-                Text(String(members.count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }.padding(12)
-            Divider()
+                Text(String(members.count))
+                    .font(look.mono(11)).foregroundStyle(look.ink(stripe))
+                    .padding(.horizontal, 7).frame(minWidth: 22, minHeight: 18)
+                    .background(look.disc(stripe).opacity(0.7), in: Capsule())
+            }
+            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(members) { task in
-                        card(task, laneWidth: width, height: height)
+                        card(task, look: look, laneWidth: width, height: height)
                     }
                     if members.isEmpty {
-                        Text(query.isEmpty ? "No tasks" : "No matches")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity).padding(.vertical, 16)
+                        VStack(spacing: 6) {
+                            Image(systemName: symbol(status)).font(.system(size: 18, weight: .light))
+                            Text(query.isEmpty ? "No tasks" : "No matches").font(look.ui(12))
+                        }
+                        .foregroundStyle(look.secondary.opacity(0.7))
+                        .frame(maxWidth: .infinity).padding(.vertical, 22)
                     }
-                }.padding(8)
+                }.padding(.horizontal, 8).padding(.bottom, 8)
             }
         }
-        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+        .background(look.enamel(stripe).opacity(targeted ? 0.14 : (look.dark ? 0.07 : 0.06)),
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(alignment: .top) {
+            // A short enamel stroke on top of each lane: the board reads as a quiet rainbow from left to right.
+            Capsule().fill(look.enamel(stripe).opacity(0.75)).frame(width: 36, height: 3).padding(.top, 4)
+                .allowsHitTesting(false)
+        }
         .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(dropTarget == status ? Color.accentColor : .primary.opacity(0.09))
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(targeted ? look.enamel(stripe) : look.rim.opacity(0.6), lineWidth: targeted ? 1.5 : 1)
                 .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
@@ -174,53 +349,70 @@ private struct TaskWorkspace: View {
 
     private func destination(at point: CGPoint, width: CGFloat, height: CGFloat) -> TaskStatus? {
         guard point.x >= 0, (0...max(0, height)).contains(point.y) else { return nil }
-        let index = Int(point.x / (width + 10))
+        let index = Int(point.x / (width + 12))
         guard TaskStatus.allCases.indices.contains(index),
-              point.x - CGFloat(index) * (width + 10) <= width else { return nil }
+              point.x - CGFloat(index) * (width + 12) <= width else { return nil }
         return TaskStatus.allCases[index]
     }
 
-    private func card(_ task: TaskRecord, laneWidth: CGFloat, height: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+    // MARK: Cards
+
+    private func card(_ task: TaskRecord, look: TaskBoardLook, laneWidth: CGFloat, height: CGFloat) -> some View {
+        let selected = selection == task.id
+        let stripe = TaskBoardLook.stripe(task.status)
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(task.key).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(task.key).font(look.mono(11)).foregroundStyle(look.secondary)
                 Spacer(minLength: 2)
-                if let priority = task.priority { PriorityBadge(priority: priority) }
+                if let priority = task.priority { PriorityBadge(priority: priority, look: look) }
             }
-            Text(task.title).font(.system(size: 14, weight: .semibold)).lineLimit(3)
+            Text(task.title).font(look.ui(14, .semibold)).foregroundStyle(look.text).lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
             if task.statusMappingMissing {
                 Label(task.sourceStatusName ?? "Unmapped status", systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange).help("Unmapped Jira status")
+                    .font(look.ui(12)).foregroundStyle(look.enamel(.marigold)).help("Unmapped Jira status")
             } else if !task.description.isEmpty {
-                Text(task.description).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                Text(task.description).font(look.ui(12)).foregroundStyle(look.secondary).lineLimit(2)
             }
             if task.assignee != nil || task.sprint != nil {
-                Divider()
-                HStack(spacing: 8) {
-                    if let owner = task.assignee { Label(owner, systemImage: "person.crop.circle") }
+                HStack(spacing: 10) {
+                    if let owner = task.assignee {
+                        HStack(spacing: 5) {
+                            Text(Self.initials(owner)).font(look.ui(9, .bold)).foregroundStyle(look.ink(.lagoon))
+                                .frame(width: 18, height: 18).background(look.disc(.lagoon), in: Circle())
+                            Text(owner)
+                        }
+                    }
                     if let sprint = task.sprint { Label(sprint, systemImage: "flag") }
                     Spacer(minLength: 0)
-                }.lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                }.lineLimit(1).font(look.ui(11)).foregroundStyle(look.secondary)
             }
-            ForEach(model.activity[task.id] ?? []) { activity in
-                Button {
-                    model.panel?.openActivity(activity)
-                } label: {
-                    Label(activity.label, systemImage: activity.needsUser ? "exclamationmark.circle" : "play.circle")
-                        .font(.caption)
-                        .foregroundStyle(activity.needsUser ? Color.orange : Color.accentColor)
+            if !(model.activity[task.id] ?? []).isEmpty {
+                FlowingChips(spacing: 6) {
+                    ForEach(model.activity[task.id] ?? []) { activity in
+                        let chip: ChromeTheme.Stripe = activity.needsUser ? .marigold : .tangerine
+                        Button {
+                            model.panel?.openActivity(activity)
+                        } label: {
+                            Label(activity.label, systemImage: activity.needsUser ? "exclamationmark.circle.fill" : "play.circle.fill")
+                                .font(look.ui(11, .medium)).foregroundStyle(look.ink(chip))
+                                .padding(.horizontal, 8).frame(height: 22)
+                                .background(look.disc(chip).opacity(0.7), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(activity.title)
+                        .accessibilityLabel("\(activity.label), \(activity.title)")
+                    }
                 }
-                .buttonStyle(.plain)
-                .help(activity.title)
-                .accessibilityLabel("\(activity.label), \(activity.title)")
             }
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background, in: RoundedRectangle(cornerRadius: 11))
+        .background(look.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 11).strokeBorder(selection == task.id ? Color.accentColor : .primary.opacity(0.10))
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(selected ? look.enamel(stripe) : look.rim.opacity(0.8), lineWidth: selected ? 1.5 : 1)
         }
-        .shadow(color: .black.opacity(0.07), radius: 2, y: 1)
+        .shadow(color: .black.opacity(look.dark ? 0.25 : 0.06), radius: 6, y: 2)
         .contentShape(Rectangle())
         .onTapGesture { selection = task.id }
         .accessibilityAddTraits(.isButton)
@@ -247,106 +439,156 @@ private struct TaskWorkspace: View {
             }
         }
         .popover(isPresented: Binding(get: { selection == task.id }, set: { if !$0 && selection == task.id { selection = nil } })) {
-            detail(task).frame(width: 396)
+            detail(task, look: look).frame(width: 400)
         }
     }
 
-    private func detail(_ task: TaskRecord) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    /// "Dani Sanchez" → "DS"; one word → its first two letters.
+    static func initials(_ name: String) -> String {
+        let words = name.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "_" || $0 == "-" })
+        let letters = words.count > 1 ? words.prefix(2).compactMap(\.first).map(String.init).joined() : String(name.prefix(2))
+        return letters.uppercased()
+    }
+
+    // MARK: Detail
+
+    private func detail(_ task: TaskRecord, look: TaskBoardLook) -> some View {
+        let stripe = TaskBoardLook.stripe(task.status)
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: symbol(task.status))
-                    .font(.title3.bold()).foregroundStyle(tint(task.status))
-                    .frame(width: 34, height: 34)
-                    .background(tint(task.status).opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+                EnamelBadge(look: look, stripe: stripe, symbol: symbol(task.status), size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(task.source == .jira ? "Jira issue" : "Local task").font(.caption).foregroundStyle(.secondary)
-                    Text(task.key).font(.callout.monospaced())
+                    Text(task.source == .jira ? "Jira issue" : "Local task").font(look.ui(11)).foregroundStyle(look.secondary)
+                    Text(task.key).font(look.mono(13)).foregroundStyle(look.text)
                 }
                 Spacer()
-                if let priority = task.priority { PriorityBadge(priority: priority) }
-                Button { selection = nil } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Close details")
-            }.padding(.horizontal, 20).padding(.vertical, 14)
-            Divider()
+                if let priority = task.priority { PriorityBadge(priority: priority, look: look) }
+                Button { selection = nil } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(look.secondary)
+                        .frame(width: 24, height: 24).background(look.quietFill, in: Circle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Close details")
+            }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(task.title).font(.title2.weight(.semibold)).textSelection(.enabled)
+                    Text(task.title).font(look.heading(21)).foregroundStyle(look.text).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                     Button { model.panel?.onRequestMoves?(task) } label: {
                         HStack(spacing: 5) {
                             Image(systemName: symbol(task.status))
                             Text(task.sourceStatusName ?? task.status.title)
-                            Image(systemName: "chevron.down").font(.caption2)
-                        }.font(.callout.weight(.medium)).padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(tint(task.status).opacity(0.12), in: Capsule())
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                        }
+                        .font(look.ui(12, .semibold)).foregroundStyle(look.ink(stripe))
+                        .padding(.horizontal, 10).frame(height: 24)
+                        .background(look.disc(stripe).opacity(0.75), in: Capsule())
                     }.buttonStyle(.plain).help("Change task status")
-                    if let owner = task.assignee { LabeledContent("Assignee", value: owner) }
-                    if let sprint = task.sprint { LabeledContent("Sprint", value: sprint) }
-                    if task.statusMappingMissing {
-                        Text("Configure this Jira status in Settings › Tasks & Jira.").foregroundStyle(.orange)
+                    if task.assignee != nil || task.sprint != nil {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let owner = task.assignee { field("Assignee", owner, look: look) }
+                            if let sprint = task.sprint { field("Sprint", sprint, look: look) }
+                        }
                     }
-                    Divider()
+                    if task.statusMappingMissing {
+                        Text("Configure this Jira status in Settings › Tasks & Jira.")
+                            .font(look.ui(12)).foregroundStyle(look.enamel(.marigold))
+                    }
                     Text(task.description.isEmpty ? "No description" : task.description)
-                        .foregroundStyle(task.description.isEmpty ? Color.secondary : Color.primary)
+                        .font(look.ui(13))
+                        .foregroundStyle(task.description.isEmpty ? look.secondary : look.text)
                         .textSelection(.enabled)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-            }.frame(maxHeight: 340).fixedSize(horizontal: false, vertical: true)
-            Divider()
-            HStack {
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(look.quietFill.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 16)
+            }.frame(maxHeight: 360).fixedSize(horizontal: false, vertical: true)
+            Rectangle().fill(look.rim.opacity(0.7)).frame(height: 1)
+            HStack(spacing: 8) {
                 if task.source == .local {
-                    Button("Edit…") { model.panel?.onEdit?(task) }
+                    Button("Edit…") { model.panel?.onEdit?(task) }.buttonStyle(BoardButtonStyle(look: look))
                     Menu {
                         Button("Delete Task…", role: .destructive) { model.panel?.onDelete?(task) }
                     } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
                     .fixedSize().accessibilityLabel("More task actions")
-                } else if let url = task.sourceURL { Link("Open in Jira", destination: url) }
+                } else if let url = task.sourceURL { Link("Open in Jira", destination: url).font(look.ui(13, .medium)) }
                 Spacer()
                 if model.flowsAvailable {
-                    Button("Start Flow…", systemImage: "arrow.triangle.branch") { model.panel?.startFlow(task) }
+                    Button { model.panel?.startFlow(task) } label: { Label("Start Flow…", systemImage: "arrow.triangle.branch") }
+                        .buttonStyle(BoardButtonStyle(look: look))
                 }
-                Button(task.linkedSessionID == nil ? "Start Agent Session…" : "Open Agent Session", systemImage: "terminal") {
+                Button {
                     if let id = task.linkedSessionID { model.panel?.onOpenSession?(id) }
                     else { model.panel?.onStartSession?(task) }
-                }.buttonStyle(.borderedProminent)
+                } label: {
+                    Label(task.linkedSessionID == nil ? "Start Agent Session…" : "Open Agent Session", systemImage: "sparkles")
+                }
+                .buttonStyle(BoardButtonStyle(look: look, primary: true))
             }.padding(14)
+        }
+        .background(look.panel)
+    }
+
+    private func field(_ name: String, _ value: String, look: TaskBoardLook) -> some View {
+        HStack(spacing: 8) {
+            Text(name).font(look.ui(12)).foregroundStyle(look.secondary).frame(width: 64, alignment: .leading)
+            Text(value).font(look.ui(13)).foregroundStyle(look.text)
         }
     }
 
     private func symbol(_ status: TaskStatus) -> String {
         switch status {
-        case .todo: "circle"
+        case .todo: "circle.dashed"
         case .inProgress: "circle.lefthalf.filled"
         case .review: "eye"
-        case .done: "checkmark.circle.fill"
+        case .done: "checkmark"
         }
     }
+}
 
-    private func tint(_ status: TaskStatus) -> Color {
-        switch status {
-        case .todo: .secondary
-        case .inProgress: .blue
-        case .review: .orange
-        case .done: .green
+/// Lays chips out in rows, wrapping when a row is full.
+private struct FlowingChips: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > width { y += row + spacing; x = 0; row = 0 }
+            x += s.width + spacing; row = max(row, s.height); widest = max(widest, x - spacing)
+        }
+        return CGSize(width: min(widest, width), height: subviews.isEmpty ? 0 : y + row)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + s.width > bounds.maxX { y += row + spacing; x = bounds.minX; row = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: .unspecified)
+            x += s.width + spacing; row = max(row, s.height)
         }
     }
 }
 
 struct PriorityBadge: View {
     let priority: TaskPriority
+    var look: TaskBoardLook = TaskBoardLook(dark: false)
 
-    private var style: (icon: String, color: Color) {
+    private var icon: String {
         switch priority {
-        case .low: ("arrow.down", .teal)
-        case .medium: ("equal", .orange)
-        case .high: ("chevron.up.2", .red)
+        case .low: "arrow.down"
+        case .medium: "equal"
+        case .high: "chevron.up.2"
         }
     }
 
     var body: some View {
-        Label(priority.rawValue, systemImage: style.icon)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(style.color)
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(style.color.opacity(0.13), in: Capsule())
+        let stripe = TaskBoardLook.stripe(priority)
+        Label(priority.rawValue, systemImage: icon)
+            .font(look.ui(11, .semibold))
+            .foregroundStyle(look.ink(stripe))
+            .padding(.horizontal, 8).frame(height: 20)
+            .background(look.disc(stripe).opacity(0.75), in: Capsule())
             .accessibilityLabel("\(priority.rawValue) priority")
     }
 }
