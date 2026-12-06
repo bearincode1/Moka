@@ -66,6 +66,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private let scroll = NSScrollView()
     private var roots: [DBNode] = []
     weak var delegate: ConnectionTreeDelegate?
+    private var roastObserver: RoastAppearanceObserver?
     /// Persistent query consoles shown under each connection.
     var consoleFiles: ConsoleFileStore?
 
@@ -114,8 +115,19 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         reload()
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
+
+    /// Redraws the rows after a theme flip so the schema rows swap between the enamel `database` icon and the SF Symbol.
+    func refreshRoast() {
+        guard outline.numberOfRows > 0 else { return }
+        outline.reloadData(forRowIndexes: IndexSet(0..<outline.numberOfRows), columnIndexes: IndexSet(integer: 0))
+    }
+    /// True when schema rows draw the enamel icon.
+    var usesEnamelRowIconsForTesting: Bool { IconCatalog.isRoast(for: self) }
 
     // MARK: Data
 
@@ -321,7 +333,9 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             if let f = cfg?.schemaFilter, let total = n.totalSchemas {
                 sub = [sub, "\(f.count) of \(total) schemas"].compactMap { $0 }.joined(separator: " · ")
             }
-        case .database(_, let db): title = db; image = symbol("cylinder", DBChrome.secondary)
+        case .database(_, let db):
+            title = db
+            image = IconCatalog.isRoast(for: self) ? IconCatalog.image(.database, fallbackSymbol: "cylinder", for: self, pointSize: 14) : symbol("cylinder", DBChrome.secondary)
         case .table(_, _, let t):
             title = t.name
             image = t.kind == .view ? symbol("eye", DBChrome.secondary) : symbol("tablecells", DBChrome.secondary)

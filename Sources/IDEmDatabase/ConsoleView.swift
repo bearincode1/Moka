@@ -16,6 +16,12 @@ final class ConsoleView: NSView, NSMenuDelegate {
     private lazy var runButton = ToolbarIconButton(symbol: "play.fill", tip: "Run statement (⌘↩)", target: self, action: #selector(runStatement))
     private lazy var runAllButton = ToolbarIconButton(symbol: "forward.fill", tip: "Run script (⌘⇧↩)", target: self, action: #selector(runScript))
     private lazy var cancelButton = ToolbarIconButton(symbol: "stop.fill", tip: "Cancel", target: self, action: #selector(cancel))
+    /// Roast twins of run / cancel (enamel `run` and `stop`); `applyRoastHeader()` shows one set and hides the other.
+    private lazy var roastRunButton = RoastButton(kind: .icon(.run, fallbackSymbol: "play.fill"), title: "", target: self, action: #selector(runStatement))
+    private lazy var roastCancelButton = RoastButton(kind: .icon(.stop, fallbackSymbol: "stop.fill"), title: "", target: self, action: #selector(cancel))
+    private lazy var headerHeight = headerBox.heightAnchor.constraint(equalToConstant: UI.Control.header)
+    private let headerBox = ThemedView()
+    private var roastObserver: RoastAppearanceObserver?
     private lazy var historyButton = ToolbarIconButton(symbol: "clock.arrow.circlepath", tip: "History", target: self, action: #selector(showHistory(_:)))
     private let limitBox = FlatTextBox(placeholder: "500")
     private var limitField: NSTextField { limitBox.field }
@@ -85,12 +91,34 @@ final class ConsoleView: NSView, NSMenuDelegate {
         runAllButton.image = running ? DBChrome.coloredSymbol("forward.fill", DBChrome.secondary, tip: "Run script")
                                      : DBChrome.coloredSymbol("forward.fill", DBChrome.green, tip: "Run script")
         cancelButton.image = running ? DBChrome.coloredSymbol("stop.fill", UI.Status.danger, tip: "Cancel") : DBChrome.coloredSymbol("stop.fill", DBChrome.secondary, tip: "Cancel")
+        roastRunButton.isEnabled = !running; roastCancelButton.isEnabled = running
     }
 
+    /// Shows the Roast run / cancel icon buttons under a Roast theme and today's toolbar buttons otherwise. Only the
+    /// visible run button owns ⌘↩, so the shortcut is never handled twice.
+    func applyRoastHeader() {
+        let isRoast = IconCatalog.isRoast(for: self)
+        runButton.isHidden = isRoast; cancelButton.isHidden = isRoast
+        roastRunButton.isHidden = !isRoast; roastCancelButton.isHidden = !isRoast
+        for b in [runButton, roastRunButton] as [NSButton] { b.keyEquivalent = ""; b.keyEquivalentModifierMask = [] }
+        let owner: NSButton = isRoast ? roastRunButton : runButton
+        owner.keyEquivalent = "\r"; owner.keyEquivalentModifierMask = [.command]
+        headerHeight.constant = isRoast ? 40 : UI.Control.header
+        roastRunButton.toolTip = runButton.toolTip; roastCancelButton.toolTip = cancelButton.toolTip
+        needsLayout = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
+
+    /// The run / cancel buttons that are showing.
+    var visibleRunButtonsForTesting: [NSButton] { [runButton, roastRunButton, cancelButton, roastCancelButton].filter { !$0.isHidden } }
+    /// How many visible run buttons bind ⌘↩ (must be one).
+    var keyEquivalentOwnersForTesting: Int { visibleRunButtonsForTesting.filter { $0.keyEquivalent == "\r" }.count }
+
     private func setup() {
-        runButton.keyEquivalent = "\r"; runButton.keyEquivalentModifierMask = [.command]
         runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .shift]
         updateRunButtons()
+        roastObserver = RoastAppearanceObserver { [weak self] in self?.applyRoastHeader() }
         connPopup.onSelect = { [weak self] _ in self?.connectionChanged() }
         dbPopup.onSelect = { [weak self] _ in self?.databaseChanged() }
         limitField.alignment = .right
@@ -102,20 +130,19 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let header = NSStackView(views: [connPopup, dbPopup, runButton, runAllButton, cancelButton, historyButton, spacer, limitLabel, limitBox])
+        let header = NSStackView(views: [connPopup, dbPopup, runButton, roastRunButton, runAllButton, cancelButton, roastCancelButton, historyButton, spacer, limitLabel, limitBox])
         header.orientation = .horizontal
         header.spacing = 4
         header.setCustomSpacing(10, after: dbPopup)
         header.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
         header.translatesAutoresizingMaskIntoConstraints = false
-        let headerBox = ThemedView()
         headerBox.bottomBorder = true
         headerBox.translatesAutoresizingMaskIntoConstraints = false
         headerBox.addSubview(header)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: headerBox.topAnchor), header.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor),
             header.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor), header.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor),
-            headerBox.heightAnchor.constraint(equalToConstant: UI.Control.header),
+            headerHeight,
         ])
 
         statusLabel.lineBreakMode = .byTruncatingTail
@@ -158,6 +185,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
             return try await TableEditExecutor.submit(statements, on: conn)
         }
         grid.onSubmitted = { [weak self] report in self?.submitted(report) }
+        applyRoastHeader()
         setStatus("Ready. ⌘↩ runs the statement under the cursor, ⌘⇧↩ runs the whole script.", error: false)
     }
 
