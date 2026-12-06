@@ -111,7 +111,7 @@ import IDEmTasks
     let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold)
     let subtitleLabel = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
     let headerBadge = ProviderBadge(size: 26)
-    private let headerSpinner = NSProgressIndicator()
+    private let headerSpinner = MokaLoadingView()
     let headerPill = SessionPill()
     // Roast look (see SessionDetailView+Roast.swift): the controls below replace today's under a Roast theme.
     let pillContent = NSStackView()
@@ -202,7 +202,7 @@ import IDEmTasks
         for b in [worktreeButton, stopButton, windowButton] { b.target = self }
         worktreeButton.action = #selector(openWorktree); stopButton.action = #selector(stop); windowButton.action = #selector(openWindow)
         // Header: [tile | title / agent · branch | spinner] pill on the left, actions on the right.
-        headerSpinner.style = .spinning; headerSpinner.controlSize = .small; headerSpinner.isDisplayedWhenStopped = false
+        headerSpinner.isDisplayedWhenStopped = false
         headerSpinner.translatesAutoresizingMaskIntoConstraints = false
         let titles = NSStackView(views: [titleLabel, subtitleLabel])
         titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 0

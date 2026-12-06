@@ -20,6 +20,8 @@ import QuartzCore
 
     public var isDisplayedWhenStopped = false { didSet { syncHidden() } }
     public private(set) var isAnimating = false
+    /// False while stopped with `isDisplayedWhenStopped` off.
+    public var isShowing: Bool { alphaValue > 0 }
     public private(set) var variant: MokaLoadingVariant = .drop
 
     public init(reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
@@ -28,7 +30,7 @@ import QuartzCore
         wantsLayer = true
         art.bounds = CGRect(x: 0, y: 0, width: MokaArtwork.unit, height: MokaArtwork.unit)
         layer?.addSublayer(art)
-        isHidden = true
+        alphaValue = 0
         setAccessibilityElement(true)
         setAccessibilityRole(.progressIndicator)
         setAccessibilityLabel("Loading")
@@ -78,7 +80,9 @@ import QuartzCore
         observer?.appearanceChanged()
     }
 
-    private func syncHidden() { isHidden = !isAnimating && !isDisplayedWhenStopped }
+    /// Like `NSProgressIndicator`, a stopped indicator turns invisible but keeps its place in the layout, so a stack
+    /// view does not shift when loading starts. `isHidden` stays the owner's to set.
+    private func syncHidden() { alphaValue = isAnimating || isDisplayedWhenStopped ? 1 : 0 }
 
     /// Brings the layers in line with the size and the running state. Safe to call at any time.
     private func refresh() {

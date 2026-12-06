@@ -14,17 +14,17 @@ import AppKit
 
     func testHiddenUntilStartedAndAgainWhenStopped() {
         let (view, _) = make(side: 14)
-        XCTAssertTrue(view.isHidden)
+        XCTAssertFalse(view.isShowing); XCTAssertFalse(view.isHidden)
         view.startAnimation(nil)
-        XCTAssertFalse(view.isHidden); XCTAssertTrue(view.isAnimating); XCTAssertGreaterThan(view.animatedLayerCount, 0)
+        XCTAssertTrue(view.isShowing); XCTAssertTrue(view.isAnimating); XCTAssertGreaterThan(view.animatedLayerCount, 0)
         view.stopAnimation(nil)
-        XCTAssertTrue(view.isHidden); XCTAssertFalse(view.isAnimating); XCTAssertEqual(view.animatedLayerCount, 0)
+        XCTAssertFalse(view.isShowing); XCTAssertFalse(view.isHidden); XCTAssertFalse(view.isAnimating); XCTAssertEqual(view.animatedLayerCount, 0)
     }
 
     func testStaysVisibleWhenAskedTo() {
         let (view, _) = make(side: 14); view.isDisplayedWhenStopped = true
         view.stopAnimation(nil)
-        XCTAssertFalse(view.isHidden)
+        XCTAssertTrue(view.isShowing)
     }
 
     func testVariantFollowsSize() {
@@ -43,7 +43,7 @@ import AppKit
     func testReduceMotionShowsStillDrawing() {
         let (view, _) = make(side: 32, reduceMotion: true)
         view.startAnimation(nil)
-        XCTAssertFalse(view.isHidden); XCTAssertTrue(view.isAnimating); XCTAssertEqual(view.animatedLayerCount, 0)
+        XCTAssertTrue(view.isShowing); XCTAssertTrue(view.isAnimating); XCTAssertEqual(view.animatedLayerCount, 0)
     }
 
     func testResizeAcrossThresholdSwitchesVariantAndKeepsAnimating() {

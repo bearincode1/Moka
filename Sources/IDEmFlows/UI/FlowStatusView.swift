@@ -15,7 +15,7 @@ struct FlowStatusCue: Equatable {
 
 /// The status cue shared by the flow list, the header, the stage rail and the spec messages.
 @MainActor final class FlowStatusView: NSView {
-    let spinner = NSProgressIndicator()
+    let spinner = MokaLoadingView()
     let icon = NSImageView()
     private(set) var cue: FlowStatusCue?
     private var spinning = false
@@ -24,9 +24,6 @@ struct FlowStatusCue: Equatable {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         // The Agents panel's spinner: small and indeterminate, in a 14pt box.
-        spinner.style = .spinning
-        spinner.isIndeterminate = true
-        spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         icon.symbolConfiguration = .init(pointSize: UI.Icon.small, weight: .regular)
         for view in [spinner, icon] as [NSView] {

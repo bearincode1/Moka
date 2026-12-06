@@ -13,7 +13,7 @@ import IDEmGit
     private let logPanel: LogPanel
     private let branchesPanel: BranchesPanel
     private let status = ThemedView()
-    private let spinner = NSProgressIndicator()
+    private let spinner = MokaLoadingView()
     private let statusLabel = ThemedLabel("", size: 12, role: .secondary)
     private let detailsLink = LinkButton(title: "Details…", target: nil, action: nil)
     private let dismissButton = ToolbarIconButton(symbol: "xmark", tip: "Dismiss", target: nil, action: nil)
@@ -34,9 +34,9 @@ import IDEmGit
 
         status.topBorder = true
         status.isHidden = true
-        spinner.style = .spinning
-        spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
+        spinner.widthAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
+        spinner.heightAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
         detailsLink.target = self; detailsLink.action = #selector(showDetails)
         detailsLink.isHidden = true

@@ -91,7 +91,7 @@ import IDEmCore
     private let title = lineLabel(font: RV.sans(UI.Font.base, .medium), color: RV.text)
     private let status = lineLabel(font: RV.mono(10.5), color: RV.secondary)
     let cue = FlowStatusView()
-    var spinner: NSProgressIndicator { cue.spinner }
+    var spinner: MokaLoadingView { cue.spinner }
     var icon: NSImageView { cue.icon }
     private var flowStatus: FlowStatus
     var onClick: (() -> Void)?

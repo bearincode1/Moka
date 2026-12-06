@@ -53,7 +53,7 @@ import IDEmReview
     private let filterControl = FlatPopUpButton(pullsDown: false)
     // Roast sidebar: the heading with counts, the quiet filter tabs and a rounded search box. Today's filter row and
     // search field stay in the stack and swap with them when the theme changes.
-    private let roastSpinner = NSProgressIndicator()
+    private let roastSpinner = MokaLoadingView()
     private lazy var roastRefresh = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
     private lazy var roastHeader = SidebarHeader(title: "Reviews", accessories: [roastSpinner, roastRefresh])
     private let roastTabs = QuietSegmentedControl(titles: ReviewListFilter.allCases.map(CodeReviewPanel.shortTitle))
@@ -92,7 +92,7 @@ import IDEmReview
     private var listHeightPref: NSLayoutConstraint!
     private let listRows = ReviewRowsList()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
-    private let spinner = NSProgressIndicator()
+    private let spinner = MokaLoadingView()
     private let numberLabel = lineLabel(font: RV.mono(15, bold: true), color: RV.dim)
     private let titleLabel = NSTextField(wrappingLabelWithString: "Select a request")
     /// The request's state, branches, author, checks and decision, as tags.
@@ -135,9 +135,9 @@ import IDEmReview
     nonisolated static func shortTitle(_ f: ReviewListFilter) -> String { f == .reviewRequested ? "Requested" : f.title }
 
     private func buildRoastSidebar() {
-        roastSpinner.style = .spinning
-        roastSpinner.controlSize = .small
         roastSpinner.isDisplayedWhenStopped = false
+        roastSpinner.widthAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
+        roastSpinner.heightAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
         roastTabs.translatesAutoresizingMaskIntoConstraints = false
         roastTabs.heightAnchor.constraint(equalToConstant: QuietSegmentedControl.height).isActive = true
         roastTabs.setAccessibilityLabel("Request filter")
@@ -325,9 +325,9 @@ import IDEmReview
         searchField.action = #selector(searchChanged)
         searchField.controlSize = .small
 
-        spinner.style = .spinning
-        spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
+        spinner.widthAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
+        spinner.heightAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
 
         statusLabel.textColor = RV.secondary

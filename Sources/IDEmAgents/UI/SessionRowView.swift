@@ -151,7 +151,7 @@ final class BadgeView: NSView {
     private let cost = oneLineLabel(size: 11, color: TX.dim)
     private let age = oneLineLabel(size: 11, color: TX.dim)
     private let subtitle = oneLineLabel(size: 11, color: .secondaryLabelColor)
-    private let spinner = NSProgressIndicator()
+    private let spinner = MokaLoadingView()
     private let badge = BadgeView(text: "Needs you")
     private let dot = DotView()
     private let buttons = NSStackView()
@@ -186,8 +186,6 @@ final class BadgeView: NSView {
         chevron.target = self; chevron.action = #selector(toggleTapped)
         chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.toolTip = "Show changed files"
-        spinner.style = .spinning
-        spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         spinner.translatesAutoresizingMaskIntoConstraints = false
         dot.translatesAutoresizingMaskIntoConstraints = false
