@@ -164,4 +164,75 @@ final class AskAgentTests: XCTestCase {
         draft.composerForTesting.onDropFiles?([URL(fileURLWithPath: repo + "/README.md")])
         XCTAssertEqual(draft.chipsForTesting.chipTitles, ["README.md"])
     }
+
+    // MARK: Ask Agent popover
+
+    private func rec(_ title: String, _ status: SessionStatus) -> AgentSessionRecord {
+        AgentSessionRecord(title: title, profileID: "claude", worktreePath: repo, branch: "main", baseBranch: "main", status: status)
+    }
+
+    func testTargetsDefaultToSelectedIdleSession() {
+        let a = rec("Fix rounding", .idle), b = rec("Rename", .needsInput)
+        let t = AskAgentPopover.targets(tabs: [b, a], selected: a.id)
+        XCTAssertEqual(t.options, [.newSession, .session(b.id), .session(a.id)])
+        XCTAssertEqual(t.default, .session(a.id))
+        XCTAssertEqual(AskAgentPopover.targets(tabs: [a], selected: nil).default, .newSession, "nothing selected")
+        XCTAssertEqual(AskAgentPopover.targets(tabs: [a], selected: UUID()).default, .newSession, "selected is not a tab")
+    }
+
+    func testTargetsDefaultToNewWhenSelectedIsWorking() {
+        let w = rec("Busy", .working), s = rec("Starting", .starting)
+        XCTAssertEqual(AskAgentPopover.targets(tabs: [w], selected: w.id).default, .newSession)
+        XCTAssertEqual(AskAgentPopover.targets(tabs: [s], selected: s.id).default, .newSession)
+        XCTAssertEqual(AskAgentPopover.targets(tabs: [w], selected: w.id).options, [.newSession, .session(w.id)], "still offered")
+    }
+
+    private func popover(prefill: String = "", targets: [AskTarget] = [.newSession], default d: AskTarget = .newSession,
+                         titles: [UUID: String] = [:]) -> AskAgentPopover {
+        let p = AskAgentPopover(attachment: cart, targets: targets, default: d, titles: titles, prefill: prefill)
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        win.contentViewController = p
+        windows.append(win)
+        p.focusInstruction()
+        return p
+    }
+
+    func testFixPrefillPutsCursorAfterFix() {
+        let p = popover(prefill: "Fix ")
+        XCTAssertEqual(p.instructionText, "Fix ")
+        XCTAssertEqual(p.instructionSelectionForTesting, NSRange(location: 4, length: 0))
+        XCTAssertEqual(p.chipTitleForTesting, "Cart.php:40–58")
+    }
+
+    func testReturnSendsAndOptionReturnAddsOnly() {
+        let id = UUID()
+        let p = popover(targets: [.newSession, .session(id)], default: .session(id), titles: [id: "Fix rounding"])
+        XCTAssertEqual(p.targetTitlesForTesting, ["New session", "Fix rounding"])
+        var sent: (AskTarget, String, Attachment)?
+        var added: (AskTarget, Attachment)?
+        p.onSend = { sent = ($0, $1, $2) }
+        p.onAddOnly = { added = ($0, $1) }
+        p.instructionText = "check these lines"
+        p.pressReturnForTesting()
+        XCTAssertEqual(sent?.0, .session(id))
+        XCTAssertEqual(sent?.1, "check these lines")
+        XCTAssertEqual(sent?.2, cart)
+        XCTAssertNil(added)
+        sent = nil
+        p.chooseTargetForTesting(.newSession)
+        p.pressOptionReturnForTesting()
+        XCTAssertNil(sent)
+        XCTAssertEqual(added?.0, .newSession)
+        XCTAssertEqual(added?.1, cart)
+    }
+
+    func testReturnWithAnEmptyInstructionDoesNothing() {
+        let p = popover()
+        var sent = false
+        p.onSend = { _, _, _ in sent = true }
+        p.instructionText = "   "
+        p.pressReturnForTesting()
+        XCTAssertFalse(sent)
+    }
 }

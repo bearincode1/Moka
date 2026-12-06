@@ -229,7 +229,7 @@ extension ProjectWindowController {
         case #selector(addToAgentContext(_:)): return agentsEnabled && current?.activeDocument != nil
         case #selector(toggleAgentsFocusMode(_:)): return agentsEnabled
         case #selector(newAgentSession(_:)), #selector(launchClaudeCode(_:)), #selector(launchCodex(_:)): return agentsEnabled && repository != nil
-        case #selector(askAgentAboutSelection(_:)): return agentsEnabled && repository != nil && current?.activeDocument != nil
+        case #selector(askAgentAboutSelection(_:)), #selector(fixWithAgent(_:)): return agentsEnabled && repository != nil && current?.activeDocument != nil
         default: return nil
         }
     }
@@ -634,8 +634,7 @@ extension ProjectWindowController {
     /// ⌥⌘K: the selection, or the file, to the selected session's composer (or a draft), without a popover.
     @objc func addToAgentContext(_ sender: Any?) {
         guard agentsEnabled else { return }
-        if let a = selectionAttachment() { addAgentContext([a]) }
-        else if let doc = current?.activeDocument { addAgentContext([.file(path: doc.path, root: current.path)]) }
+        if let a = askAttachment() { addAgentContext([a]) }
     }
 
     /// The project tree's "Add to Agent Context".
@@ -649,12 +648,70 @@ extension ProjectWindowController {
         agentsPanel?.addContext(items, to: agentsPanel?.selectedSessionID)
     }
 
-    /// Opens a draft with the current selection (or the file) attached.
-    @objc func askAgentAboutSelection(_ sender: Any?) {
-        var attachments: [Attachment] = []
-        if let a = selectionAttachment() { attachments = [a] }
-        else if let doc = current?.activeDocument { attachments = [.file(path: doc.path, root: current.path)] }
-        presentNewSession(attachments: attachments)
+    /// What Ask Agent and Add to Agent Context pass: the selection, or the whole file when nothing is selected.
+    func askAttachment() -> Attachment? {
+        if let a = selectionAttachment() { return a }
+        guard let doc = current?.activeDocument else { return nil }
+        return .file(path: doc.path, root: current.path)
+    }
+
+    /// ⌃⌘K: the Ask Agent popover at the selection.
+    @objc func askAgentAboutSelection(_ sender: Any?) { showAskAgent(prefill: "") }
+    /// Fix with Agent…: the same popover, starting "Fix ".
+    @objc func fixWithAgent(_ sender: Any?) { showAskAgent(prefill: "Fix ") }
+
+    private func showAskAgent(prefill: String) {
+        guard agentsEnabled, let doc = current?.activeDocument, let attachment = askAttachment(),
+              let panel = makeAgentsPanel() else { return }
+        let tabs = panel.tabSessions
+        let t = AskAgentPopover.targets(tabs: tabs, selected: panel.selectedSessionID)
+        let vc = AskAgentPopover(attachment: attachment, targets: t.options, default: t.default,
+                                 titles: Dictionary(tabs.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a }), prefill: prefill)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = vc
+        vc.onSend = { [weak self, weak popover] target, text, att in
+            popover?.performClose(nil)
+            self?.askAgent(target, text: text, attachment: att)
+        }
+        vc.onAddOnly = { [weak self, weak popover] target, att in
+            popover?.performClose(nil)
+            guard let self else { return }
+            if self.rightTool != .agents { self.showTool(.agents) }
+            if case .session(let id) = target { self.agentsPanel?.addContext([att], to: id) }
+            else { self.agentsPanel?.addContext([att], to: nil) }
+        }
+        let editor = doc.editor
+        popover.show(relativeTo: editor.selectionRect() ?? editor.bounds, of: editor, preferredEdge: .maxY)
+    }
+
+    /// Return in Ask Agent: a new session starts at once (Where as a draft would default); an existing one gets the
+    /// message (queued if it is working).
+    func askAgent(_ target: AskTarget, text: String, attachment: Attachment) {
+        guard let m = ensureAgentManager() else { return }
+        switch target {
+        case .newSession:
+            let root = current?.path ?? project.rootPath
+            let isolation = AgentListModel.defaultIsolation(sessions: m.sessions, currentRoot: root, isInPlace: { [weak m] in m?.isInPlace($0) ?? false })
+            startAgentSession(NewSessionRequest(prompt: text, attachments: [attachment], profileID: settings.defaultAgentProfileID,
+                                                isolate: isolation.isolate, root: root))
+        case .session(let id):
+            if rightTool != .agents { showTool(.agents) }
+            agentsPanel?.select(id)
+            Task { await m.send(id, prompt: text, attachments: [attachment.block], names: [attachment.chipName]) }
+            agentsPanel?.onSendMessage?(id)
+        }
+    }
+
+    /// The editor's context menu: Ask Agent…, Fix with Agent…, Add to Agent Context (while Agents is on).
+    func extendEditorMenu(_ menu: NSMenu) {
+        guard agentsEnabled else { return }
+        for (title, sel) in [("Ask Agent…", #selector(askAgentAboutSelection(_:))), ("Fix with Agent…", #selector(fixWithAgent(_:))),
+                             ("Add to Agent Context", #selector(addToAgentContext(_:)))] {
+            let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            it.target = self
+            menu.addItem(it)
+        }
     }
 
     // MARK: Automation harness

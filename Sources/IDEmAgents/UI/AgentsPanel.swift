@@ -459,6 +459,8 @@ import IDEmGit
     /// Send in the draft: the host starts the session.
     public var onStartDraft: ((NewSessionRequest) -> Void)?
     public var hasDraft: Bool { draft != nil }
+    /// The sessions focus mode shows as tabs (Ask Agent's targets), selection included.
+    public var tabSessions: [AgentSessionRecord] { listModel().tabs(selected: selectedID) }
     /// Context with no session to go to and no draft open: the host opens a draft carrying it.
     public var onRequestDraft: (([Attachment]) -> Void)?
 

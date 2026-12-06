@@ -22,6 +22,7 @@ extension ProjectWindowController {
     }
 
     func documentOpened(_ doc: Document, in ctx: WorktreeContext) {
+        doc.editor.contextMenuExtender = { [weak self] menu in self?.extendEditorMenu(menu) }
         attachBreakpoints(doc)
         loadBlame(doc)
         Task { await self.lspOpen(doc, in: ctx) }

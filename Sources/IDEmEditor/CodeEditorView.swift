@@ -80,6 +80,21 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     public private(set) weak var primaryEditor: CodeEditorView?
 
     public var textView: NSTextView { editorTextView }
+    /// Adds the host's items (Ask Agent…, Fix with Agent…) to the editor's context menu.
+    public var contextMenuExtender: ((NSMenu) -> Void)?
+
+    /// The selection's bounding rect in this view's coordinates (the caret's line when nothing is selected).
+    public func selectionRect() -> NSRect? {
+        guard let lm = editorTextView.layoutManager, let tc = editorTextView.textContainer else { return nil }
+        let r = editorTextView.selectedRange()
+        let glyphs = lm.glyphRange(forCharacterRange: NSRange(location: r.location, length: max(r.length, 0)), actualCharacterRange: nil)
+        var rect = r.length > 0 ? lm.boundingRect(forGlyphRange: glyphs, in: tc)
+            : lm.lineFragmentRect(forGlyphAt: min(glyphs.location, max(lm.numberOfGlyphs - 1, 0)), effectiveRange: nil)
+        rect.origin.x += editorTextView.textContainerOrigin.x
+        rect.origin.y += editorTextView.textContainerOrigin.y
+        let visible = convert(rect, from: editorTextView).intersection(bounds)
+        return visible.isEmpty ? nil : visible
+    }
 
     public var language: Language {
         get { _language }

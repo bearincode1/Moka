@@ -201,4 +201,34 @@ final class AgentsRightDockTests: XCTestCase {
         c.fileTree.onAddToAgentContext = { _ in }
         XCTAssertTrue(c.fileTree.menuTitlesForTesting(node).contains("Add to Agent Context"))
     }
+
+    func testNoSelectionUsesWholeFile() throws {
+        let c = try controller()
+        c.switchToWorktree(path: root)
+        let file = root + "/Cart.php"
+        try "<?php\nfunction total() {}\n".write(toFile: file, atomically: true, encoding: .utf8)
+        c.openFile(file)
+        let doc = try XCTUnwrap(c.current.activeDocument)
+        doc.editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertEqual(c.askAttachment()?.kind, .file)
+        XCTAssertEqual(c.askAttachment()?.chipName, "Cart.php")
+        doc.editor.textView.setSelectedRange(NSRange(location: 6, length: 8))
+        XCTAssertEqual(c.askAttachment()?.chipName, "Cart.php:2")
+        // The editor's context menu offers the three agent actions.
+        let menu = NSMenu()
+        doc.editor.contextMenuExtender?(menu)
+        XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Ask Agent…", "Fix with Agent…", "Add to Agent Context"])
+    }
+
+    func testAskAgentToASessionShowsItAndHearsTheSend() throws {
+        let a = session("Fix rounding"), b = session("Rename")
+        let c = try controller([a, b])
+        c.focusAgentSession(a.id)
+        var sentTo: UUID?
+        c.agentsPanel?.onSendMessage = { sentTo = $0 }
+        c.askAgent(.session(b.id), text: "check these lines", attachment: .file(path: root + "/wt/Cart.php", root: root))
+        XCTAssertEqual(c.rightTool, .agents)
+        XCTAssertEqual(c.agentsPanel?.selectedSessionID, b.id)
+        XCTAssertEqual(sentTo, b.id, "the host's send hook runs, as for the composer")
+    }
 }
