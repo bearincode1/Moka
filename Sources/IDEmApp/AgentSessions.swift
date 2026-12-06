@@ -448,9 +448,66 @@ extension ProjectWindowController {
     /// The agent wrote a file: refresh the open buffer unless it has unsaved edits.
     func agentWrote(_ path: String) {
         let p = canonicalPath(path)
+        var conflicted = false
         for ctx in contexts.values {
-            if let d = ctx.documents.first(where: { Self.samePath($0.path, p) }), d.reloadFromDiskIfClean() { documentReloaded(d) }
+            guard let d = ctx.documents.first(where: { Self.samePath($0.path, p) }) else { continue }
+            if d.reloadFromDiskIfClean() { documentReloaded(d) }
+            else if d.noteAgentWriteIfDirty(by: likelyWriter(of: p)) { conflicted = true }
         }
+        if conflicted { refreshEditorArea() }
+    }
+
+    /// The session most likely to have written `path`: one working in a checkout that contains it, busy ones first,
+    /// then the most recently active; "an agent" when none is known.
+    func likelyWriter(of path: String) -> String {
+        let candidates = (agentManager?.sessions ?? []).filter { !$0.worktreeRemoved && path.hasPrefix(canonicalPath($0.worktreePath) + "/") }
+        let busy: (AgentSessionRecord) -> Bool = { [.needsYou, .working].contains(SessionGroup.group(of: $0.status)) }
+        return candidates.max { a, b in busy(a) != busy(b) ? !busy(a) : a.lastActivity < b.lastActivity }?.title ?? "an agent"
+    }
+
+    /// The bar above `area`'s editor for `doc`'s conflict, wired to that document.
+    func showDiskConflict(_ doc: Document?, in area: EditorArea) {
+        area.setConflict(doc?.diskConflict)
+        guard let doc, doc.diskConflict != nil else { return }
+        area.conflictBar.onReload = { [weak self, weak doc] in
+            guard let self, let doc else { return }
+            doc.reloadFromDisk()
+            self.documentReloaded(doc)
+            self.refreshEditorArea()
+        }
+        area.conflictBar.onKeepMine = { [weak self, weak doc] in
+            doc?.keepMine()
+            self?.refreshEditorArea()
+        }
+        area.conflictBar.onCompare = { [weak self, weak doc] in
+            guard let self, let doc else { return }
+            self.compareWithDisk(doc)
+        }
+    }
+
+    /// Compare: the unsaved buffer against the agent's version, in a sheet.
+    private func compareWithDisk(_ doc: Document) {
+        guard let window, let disk = Document.read(doc.path) else { return }
+        let diff = FileDiffView(title: doc.name, leftTitle: "Your edits", left: doc.text, rightTitle: "On disk", right: disk,
+                                language: doc.language, settings: settings)
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        sheet.title = "\(doc.name): your edits and the agent's"
+        let close = FlatButton(title: "Done", style: .primary, target: self, action: #selector(endDiskCompare(_:)))
+        close.keyEquivalent = "\u{1b}"
+        let host = NSView()
+        for v in [diff, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; host.addSubview(v) }
+        NSLayoutConstraint.activate([
+            diff.topAnchor.constraint(equalTo: host.topAnchor), diff.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            diff.trailingAnchor.constraint(equalTo: host.trailingAnchor), diff.bottomAnchor.constraint(equalTo: close.topAnchor, constant: -10),
+            close.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -14), close.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -12),
+        ])
+        sheet.contentView = host
+        window.beginSheet(sheet)
+    }
+
+    @objc private func endDiskCompare(_ sender: NSButton) {
+        guard let sheet = sender.window else { return }
+        sheet.sheetParent?.endSheet(sheet)
     }
 
     /// Opens a file (1-based line) from an agent, switching to the worktree that contains it.

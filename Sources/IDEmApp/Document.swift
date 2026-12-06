@@ -23,6 +23,8 @@ final class Document {
     var analysisDiagnostics: [Diagnostic] = []
     var lspOpened = false
     var onDirtyChange: (() -> Void)?
+    /// Set when an agent wrote the file over unsaved edits: the session's title (or "an agent"). The editor shows a bar.
+    var diskConflict: String?
     /// Second view on the same text, shown in the other split pane.
     var clone: CodeEditorView?
     var allEditors: [CodeEditorView] { [editor] + (clone.map { [$0] } ?? []) }
@@ -60,6 +62,7 @@ final class Document {
     func save() throws {
         try editor.text.write(toFile: path, atomically: true, encoding: .utf8)
         diskModificationDate = Document.modificationDate(path)
+        diskConflict = nil   // saving over an agent's write is keeping mine
         isDirty = false
         onDirtyChange?()
     }
@@ -77,6 +80,33 @@ final class Document {
             return true
         }
         return false
+    }
+
+    /// An agent wrote the file while the buffer has unsaved edits that differ from it. Returns true if so (the buffer
+    /// is left alone; the date is not taken, so Keep mine or Reload decides).
+    func noteAgentWriteIfDirty(by writer: String) -> Bool {
+        guard isDirty, let date = Document.modificationDate(path), date != diskModificationDate,
+              let disk = Document.read(path) else { return false }
+        if disk == editor.text { diskModificationDate = date; return false }
+        diskConflict = writer
+        return true
+    }
+
+    /// Keep mine: the disk version is acknowledged, so the next save writes the buffer and a later write is noticed.
+    func keepMine() {
+        diskModificationDate = Document.modificationDate(path)
+        diskConflict = nil
+    }
+
+    /// Reload: the buffer takes the disk text, dropping the unsaved edits.
+    func reloadFromDisk() {
+        guard let text = Document.read(path) else { return }
+        diskModificationDate = Document.modificationDate(path)
+        diskConflict = nil
+        let sel = editor.selectedRange
+        editor.text = text
+        editor.selectedRange = NSRange(location: min(sel.location, (text as NSString).length), length: 0)
+        if isDirty { isDirty = false; onDirtyChange?() }
     }
 
     func mergeDiagnostics() {

@@ -745,6 +745,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             self.workflowEditor.updateDirty(documents: self.flowDocuments)
             self.editorArea.updateDirty(documents: self.current.documents(inPane: 0))
             self.editorArea2.updateDirty(documents: self.current.documents(inPane: 1))
+            for (p, area) in [(0, self.editorArea), (1, self.editorArea2)] {
+                self.showDiskConflict(self.current.documents(inPane: p).first { $0.path == self.current.paneActive[p] }, in: area)
+            }
             self.window?.isDocumentEdited = self.contexts.values.contains { $0.documents.contains { $0.isDirty } }
         }
         ctx.pane[path] = ctx.focusedPane
@@ -798,6 +801,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 if v === d.editor, let md = d.markdownContainer(onOpen: { path in self?.openFile(path) }) { return md }
                 return v
             })
+            showDiskConflict(docs.indices.contains(active) ? docs[active] : nil, in: area)
         }
         syncReviewCompare()
         let showSecond = !current.documents(inPane: 1).isEmpty
