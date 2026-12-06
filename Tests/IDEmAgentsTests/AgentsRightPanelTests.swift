@@ -159,4 +159,75 @@ final class AgentsRightPanelTests: XCTestCase {
         p.workflowsAvailable = false
         XCTAssertEqual(p.sourcesMenuForTesting.items.filter { !$0.isHidden }.map(\.title), ["Mine", "Outside IDEm"])
     }
+
+    // MARK: Layout and focus mode (Task 3)
+
+    func testHostedPanelStacksListAboveConversation() {
+        let (p, _) = panel([record("One")])
+        XCTAssertFalse(p.isSideBySide, "list above the conversation in the dock")
+        XCTAssertGreaterThanOrEqual(p.detailPane.frame.minY, p.listPane.frame.maxY - 1, "conversation below the list (split views are flipped)")
+        XCTAssertFalse(p.listPane.isHidden)
+        XCTAssertTrue(p.tabStripForTesting.isHidden)
+    }
+
+    func testFocusModeHidesListAndShowsTabsInListOrder() {
+        let (p, _) = panel([record("Ask", .needsInput, ago: 50), record("Busy", .working, ago: 10), record("Old", .done)])
+        p.focusMode = true
+        settle(p)
+        XCTAssertTrue(p.listPane.isHidden)
+        XCTAssertFalse(p.tabStripForTesting.isHidden)
+        XCTAssertEqual(p.tabStripForTesting.tabTitles, ["Ask", "Busy"])
+        p.focusMode = false
+        settle(p)
+        XCTAssertFalse(p.listPane.isHidden)
+        XCTAssertTrue(p.tabStripForTesting.isHidden)
+    }
+
+    func testTabSelectsSession() {
+        let busy = record("Busy", .working)
+        let (p, _) = panel([record("Ask", .needsInput), busy])
+        p.focusMode = true
+        settle(p)
+        p.tabStripForTesting.clickTabForTesting("Busy")
+        XCTAssertEqual(p.selectedSessionID, busy.id)
+        XCTAssertEqual(p.tabStripForTesting.selectedTitle, "Busy")
+    }
+
+    func testSelectedDoneSessionIsATabToo() {
+        let old = record("Old", .done)
+        let (p, _) = panel([record("Busy", .working), old])
+        p.select(old.id)
+        p.focusMode = true
+        settle(p)
+        XCTAssertEqual(p.tabStripForTesting.tabTitles, ["Busy", "Old"])
+    }
+
+    func testFocusModeWithNoSessionsShowsOnlyControls() {
+        let (p, _) = panel([])
+        p.focusMode = true
+        settle(p)
+        XCTAssertEqual(p.tabStripForTesting.tabTitles, [])
+        XCTAssertFalse(p.tabStripForTesting.isHidden)
+        XCTAssertTrue(p.tabStripForTesting.overflowMenu.items.contains { $0.title == "New Session" })
+    }
+
+    func testFocusModeChangeCallbackFiresFromButtons() throws {
+        let (p, _) = panel([record("Busy", .working)])
+        var got: [Bool] = []
+        p.onFocusModeChange = { got.append($0) }
+        p.focusButtonForTesting.performClick(nil)
+        XCTAssertTrue(p.focusMode)
+        p.tabStripForTesting.exitButtonForTesting.performClick(nil)
+        XCTAssertFalse(p.focusMode)
+        XCTAssertEqual(got, [true, false])
+    }
+
+    func testOverflowMenuListsTabsAndDoneSessions() {
+        let (p, _) = panel([record("Busy", .working), record("Old", .done)])
+        p.focusMode = true
+        settle(p)
+        let titles = p.tabStripForTesting.overflowMenu.items.map(\.title)
+        XCTAssertTrue(titles.contains("Busy"))
+        XCTAssertTrue(titles.contains("Old"))
+    }
 }

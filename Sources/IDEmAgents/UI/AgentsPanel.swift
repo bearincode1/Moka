@@ -93,6 +93,25 @@ import IDEmGit
     let tableScroll = NSScrollView()
     let emptyLabel = NSTextField(wrappingLabelWithString: "")
     private let detail: SessionDetailView
+    /// Focus mode's tabs, above the conversation.
+    let tabStrip = SessionTabStrip()
+    let focusButton = ToolbarIconButton(symbol: "arrow.up.left.and.arrow.down.right", tip: "Focus the conversation (hide the list)",
+                                        target: nil, action: nil)
+    private var detailTopToPane: NSLayoutConstraint!
+    private var detailTopToStrip: NSLayoutConstraint!
+    /// Focus mode: the list is hidden and the sessions are tabs above the conversation.
+    public var focusMode = false { didSet { if focusMode != oldValue { applyFocusMode() } } }
+    public var onFocusModeChange: ((Bool) -> Void)?
+    /// The list's height above the conversation in the dock (the host remembers it).
+    public var listHeight: CGFloat {
+        get { leftPane.frame.height }
+        set {
+            listHeightPref.constant = max(120, newValue)
+            guard !split.isVertical, bounds.height > 0 else { return }
+            split.setPosition(listHeightPref.constant, ofDividerAt: 0)
+        }
+    }
+    public var onListHeightChange: ((CGFloat) -> Void)?
     private var expandedIDs: Set<UUID> = []
     private let split = ThemedSplitView()
     let leftPane = ThemedView()
@@ -169,6 +188,8 @@ import IDEmGit
     public var listPane: NSView { leftPane }
     public var detailPane: NSView { rightPane }
     var isSideBySide: Bool { split.isVertical }
+    var tabStripForTesting: SessionTabStrip { tabStrip }
+    var focusButtonForTesting: NSButton { focusButton }
     var headerText: String { countsLabel.stringValue }
     /// The group headers in display order; the collapsed Done group reads "Done · N".
     var sectionTitles: [String] {
@@ -329,11 +350,23 @@ import IDEmGit
 
         rightPane.fill = { $0.editor }
         detail.translatesAutoresizingMaskIntoConstraints = false
+        tabStrip.translatesAutoresizingMaskIntoConstraints = false
+        tabStrip.isHidden = true
+        tabStrip.onSelect = { [weak self] id in self?.select(id, focusComposer: true) }
+        tabStrip.onNew = { [weak self] in self?.newSession() }
+        tabStrip.onExitFocus = { [weak self] in self?.setFocusMode(false) }
+        rightPane.addSubview(tabStrip)
         rightPane.addSubview(detail)
+        detailTopToPane = detail.topAnchor.constraint(equalTo: rightPane.topAnchor)
+        detailTopToStrip = detail.topAnchor.constraint(equalTo: tabStrip.bottomAnchor)
         NSLayoutConstraint.activate([
+            tabStrip.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor), tabStrip.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
+            tabStrip.topAnchor.constraint(equalTo: rightPane.topAnchor),
             detail.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor), detail.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
-            detail.topAnchor.constraint(equalTo: rightPane.topAnchor), detail.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
+            detailTopToPane, detail.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
         ])
+        focusButton.target = self
+        focusButton.action = #selector(focusTapped)
         detail.onOpenFile = onOpenFile
         detail.onOpenInWindow = { [weak self] id in self?.openInWindow(id) }
         applyHostRules()
@@ -347,9 +380,8 @@ import IDEmGit
         if hosted {
             table.target = self
             table.action = #selector(activateClickedRow)
-            return
         }
-        split.isVertical = true
+        split.isVertical = !hosted
         split.delegate = self
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(leftPane)
@@ -368,8 +400,8 @@ import IDEmGit
 
     public override func layout() {
         super.layout()
-        guard !hosted else { return }
-        let wantVertical = bounds.width >= 760
+        // In the dock the list is always above the conversation; a wide detached panel puts them side by side.
+        let wantVertical = !hosted && bounds.width >= 760
         guard bounds.width > 0, bounds.height > 0, split.isVertical != wantVertical || !didPositionSplit else { return }
         didPositionSplit = true
         split.isVertical = wantVertical
@@ -384,7 +416,10 @@ import IDEmGit
     public func splitViewDidResizeSubviews(_ notification: Notification) {
         guard NSEvent.pressedMouseButtons != 0 else { return }
         if split.isVertical, leftPane.frame.width > 150 { listWidthPref.constant = leftPane.frame.width }
-        if !split.isVertical, leftPane.frame.height > 100 { listHeightPref.constant = leftPane.frame.height }
+        if !split.isVertical, leftPane.frame.height > 100, !leftPane.isHidden {
+            listHeightPref.constant = leftPane.frame.height
+            onListHeightChange?(leftPane.frame.height)
+        }
     }
     public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { splitView.isVertical ? 220 : 120 }
     public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
@@ -410,6 +445,33 @@ import IDEmGit
     }
 
     @objc func newSession() { onNewSession?() }
+
+    @objc private func focusTapped() { setFocusMode(!focusMode) }
+
+    /// Changes focus mode the way the user does: the host hears of it.
+    func setFocusMode(_ on: Bool) {
+        guard on != focusMode else { return }
+        focusMode = on
+        onFocusModeChange?(on)
+    }
+
+    private func applyFocusMode() {
+        leftPane.isHidden = focusMode
+        tabStrip.isHidden = !focusMode
+        detailTopToPane.isActive = !focusMode
+        detailTopToStrip.isActive = focusMode
+        split.adjustSubviews()
+        if !focusMode, !split.isVertical, bounds.height > 0 { split.setPosition(listHeightPref.constant, ofDividerAt: 0) }
+        refreshTabs()
+    }
+
+    /// The tabs follow the list: same sources, search and order, without the Done group (unless selected).
+    private func refreshTabs() {
+        guard focusMode else { return }
+        let model = listModel()
+        let done = model.groups().first { $0.0 == .done }?.1 ?? []
+        tabStrip.show(model.tabs(selected: selectedID), selected: selectedID, done: done.filter { $0.id != selectedID })
+    }
 
     /// The host's state behind `composerLock` changed (a workflow run paused or resumed): the open conversations
     /// re-read it.
@@ -605,6 +667,7 @@ import IDEmGit
             table.reloadData()
         }
         syncSelection()
+        refreshTabs()
     }
     /// Puts the table's selection back on the selected session after a reload.
     private func syncSelection() {

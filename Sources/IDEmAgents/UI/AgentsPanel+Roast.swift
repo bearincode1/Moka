@@ -45,6 +45,8 @@ extension AgentsPanel {
         // The search row: one field for every theme.
         r.tabsHost.translatesAutoresizingMaskIntoConstraints = false
         r.tabsHost.addSubview(searchField)
+        focusButton.translatesAutoresizingMaskIntoConstraints = false
+        r.tabsHost.addSubview(focusButton)
         searchField.setAccessibilityLabel("Search sessions")
         r.tabsHeight = r.tabsHost.heightAnchor.constraint(equalToConstant: UI.Control.header)
 
@@ -90,8 +92,9 @@ extension AgentsPanel {
         NSLayoutConstraint.activate([
             r.tabsHost.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), r.tabsHost.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
             r.tabsHost.topAnchor.constraint(equalTo: headerBox.bottomAnchor), r.tabsHeight,
-            searchField.leadingAnchor.constraint(equalTo: r.tabsHost.leadingAnchor, constant: 12), searchField.trailingAnchor.constraint(equalTo: r.tabsHost.trailingAnchor, constant: -12),
+            searchField.leadingAnchor.constraint(equalTo: r.tabsHost.leadingAnchor, constant: 12), searchField.trailingAnchor.constraint(equalTo: focusButton.leadingAnchor, constant: -6),
             searchField.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor),
+            focusButton.trailingAnchor.constraint(equalTo: r.tabsHost.trailingAnchor, constant: -10), focusButton.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor),
             r.bottomBar.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), r.bottomBar.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
             r.bottomBar.bottomAnchor.constraint(equalTo: leftPane.bottomAnchor), r.bottomHeight,
             newButton.leadingAnchor.constraint(equalTo: r.bottomBar.leadingAnchor, constant: 12), newButton.trailingAnchor.constraint(equalTo: r.bottomBar.trailingAnchor, constant: -12),
