@@ -244,6 +244,7 @@ extension ProjectWindowController {
                                projectSettings: projectSettings, profiles: settings.effectiveAgentProfiles)
         m.fileProvider = { [weak self] path in self?.unsavedText(forAgentPath: path) }
         m.fileWritten = { [weak self] path in self?.agentWrote(path) }
+        m.onProfileVerified = { id in AppEnvironment.shared.update { $0.verifiedAgentProfiles.insert(id) } }
         agentObserver = m.addObserver { [weak self] id in self?.agentSessionChanged(id) }
         agentManager = m
         taskManagerController?.updateActivity()

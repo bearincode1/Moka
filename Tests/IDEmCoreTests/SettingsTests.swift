@@ -17,4 +17,19 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(PluginID.flows.title, "Flows")
         XCTAssertFalse(PluginID.defaultEnabled.contains(.flows))
     }
+
+    func testReviewerHintSettingsDecodeDefaults() throws {
+        let s = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        XCTAssertTrue(s.suggestReviewerModel)
+        XCTAssertEqual(s.verifiedAgentProfiles, [])
+        var t = AppSettings(); t.suggestReviewerModel = false; t.verifiedAgentProfiles = ["codex"]
+        let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(t))
+        XCTAssertFalse(back.suggestReviewerModel)
+        XCTAssertEqual(back.verifiedAgentProfiles, ["codex"])
+    }
+
+    func testWithVerifiedKeepsProfilesVerifiedElsewhere() {
+        var s = AppSettings(); s.verifiedAgentProfiles = ["claude"]
+        XCTAssertEqual(s.withVerified(["codex"]).verifiedAgentProfiles, ["claude", "codex"])
+    }
 }

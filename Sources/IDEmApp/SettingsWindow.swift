@@ -9,7 +9,8 @@ import IDEmWorkflows
 @MainActor
 final class SettingsModel: ObservableObject {
     @Published var settings: AppSettings = AppEnvironment.shared.settings {
-        didSet { AppEnvironment.shared.update { $0 = settings } }
+        // Agents add verified profiles while this window is open: keep them when an edit here saves the whole settings.
+        didSet { AppEnvironment.shared.update { $0 = settings.withVerified($0.verifiedAgentProfiles) } }
     }
     @Published var installed: [String: Bool] = [:]
 
@@ -393,6 +394,7 @@ struct AgentsSettingsView: View {
         Task {
             let err = await SettingsModel.checkProfile(p)
             results[p.id] = err ?? "OK"
+            if err == nil { model.settings.verifiedAgentProfiles.insert(p.id) }
             checking.remove(p.id)
         }
     }
