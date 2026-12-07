@@ -976,6 +976,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                     preview.render(text, baseDir: baseDir, immediately: true)
                     return preview
                 }
+                r.ticketSource = reviewTicketSource
+                r.toolsExecutable = Bundle.main.executablePath
+                applyReviewProjectSettings(to: r)
                 reviewPanel = r
             }
             return reviewPanel ?? NSView()

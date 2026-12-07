@@ -71,13 +71,22 @@
         {
           "continueSession": true,
           "id": "implement",
-          "prompt": "Implement {{artifacts.tasks}} following {{artifacts.design}}.\nFindings to address (may be empty):\n{{code-aggregate.output}}",
+          "prompt": "Implement {{artifacts.tasks}} following {{artifacts.design}}.\nFindings to address (may be empty):\n{{code-aggregate.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}",
           "role": "coder",
+          "type": "step"
+        },
+        {
+          "id": "run-tests",
+          "prompt": "Build the project and run its tests and linters. Do not change any file.\nReport the commands you ran and their output as evidence. PASSED only if everything passes; anything else is FAILED.",
+          "role": "validator",
           "type": "step"
         },
         {
           "branches": [
             {
+              "checks": [
+                "run-tests"
+              ],
               "id": "review-correctness",
               "role": "reviewer",
               "type": "review"
@@ -95,7 +104,7 @@
         },
         {
           "id": "code-aggregate",
-          "prompt": "Merge these reviews into one list of must-fix findings.\n{{review-correctness.output}}\n{{review-tests.output}}",
+          "prompt": "Merge these reviews into one list of must-fix findings. Failing tests are must-fix.\n{{review-correctness.output}}\n{{review-tests.output}}\nTest results:\n{{run-tests.output}}",
           "role": "aggregator",
           "type": "step"
         }

@@ -2,6 +2,16 @@ import XCTest
 @testable import IDEmCodeReview
 
 final class ModelTests: XCTestCase {
+    func testOldReviewsAreNotDiffOnly() throws {
+        let json = #"{"runID":"r","profileID":"p","profileName":"P","startedAt":0,"completedAt":0,"batchCount":1,"contextMode":"worktree_agent","inputCharacters":10}"#
+        let run = try JSONDecoder().decode(ReviewRunMetadata.self, from: Data(json.utf8))
+        XCTAssertNil(run.repositoryAccess)
+        XCTAssertNil(run.toolCalls)
+        var stored = review(risk: 0)
+        stored.run = run
+        XCTAssertFalse(stored.isDiffOnly, "a review stored before reads were recorded is not called blind")
+    }
+
     func testLenientEnumParsing() {
         XCTAssertEqual(FindingSeverity(rawAIValue: "HIGH"), .high)
         XCTAssertEqual(FindingSeverity(rawAIValue: " high "), .high)

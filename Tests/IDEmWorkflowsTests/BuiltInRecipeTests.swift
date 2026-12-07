@@ -25,6 +25,30 @@ final class BuiltInRecipeTests: XCTestCase {
         }
     }
 
+    /// Every built-in review sees the tests' results: a validator step that runs right before it, named in `checks`.
+    func testEveryBuiltInReviewSeesTheTestsRunBeforeIt() throws {
+        // Recipes whose loop already ends with a validator step name that one instead of running the tests twice.
+        let existing = ["explore-plan-build": "check", "tdd": "green"]
+        var reviewed: [String] = []
+        for name in Self.names {
+            let r = try builtInRecipe(name)
+            for node in r.allNodes {
+                guard case .review(let rv) = node else { continue }
+                reviewed.append(name)
+                let expected = existing[name] ?? "run-tests"
+                XCTAssertEqual(rv.checks, [expected], "\(name): \(rv.id)")
+                guard case .step(let check)? = r.allNodes.first(where: { $0.id == expected }) else { XCTFail("\(name): no step \(expected)"); continue }
+                XCTAssertEqual(check.role, "validator", "\(name): \(expected)")
+                XCTAssertTrue(RecipeValidator.checkCandidates(for: rv.id, in: r).contains(expected), "\(name): runs before")
+            }
+        }
+        XCTAssertEqual(Set(reviewed), ["bugfix", "explore-plan-build", "feature-pipeline", "openspec-change", "openspec-cli",
+                                       "quick-fix", "tdd"])
+        // A loop's aggregator turns failing tests into must-fix findings.
+        guard case .step(let aggregate)? = try builtInRecipe("feature-pipeline").allNodes.first(where: { $0.id == "code-aggregate" }) else { return XCTFail() }
+        XCTAssertTrue(aggregate.prompt.contains("{{run-tests.output}}"), aggregate.prompt)
+    }
+
     /// A repeat that stops on a step's verdict only stops if that step is told to end with the verdict line.
     func testLoopVerdictSourcesAreToldToEndWithTheirVerdict() throws {
         for name in Self.names {
@@ -62,12 +86,12 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(gate.reviseStep, "design-draft")
 
         guard case .loop(let code) = r.steps[4] else { return XCTFail("code-loop is not a repeat") }
-        XCTAssertEqual(code.steps.map(\.id), ["implement", "reviews", "code-aggregate"])
+        XCTAssertEqual(code.steps.map(\.id), ["implement", "run-tests", "reviews", "code-aggregate"])
         XCTAssertEqual(code.maxIterations, 3)
         guard case .verdict(.approved, of: "code-aggregate")? = code.stopCondition else { return XCTFail("code-loop stop") }
         guard case .step(let implement) = code.steps[0] else { return XCTFail("implement is not a step") }
         XCTAssertTrue(implement.continueSession)
-        guard case .parallel(let reviews) = code.steps[1] else { return XCTFail("reviews is not a parallel") }
+        guard case .parallel(let reviews) = code.steps[2] else { return XCTFail("reviews is not a parallel") }
         XCTAssertEqual(reviews.joinPolicy, .allSettled)
         XCTAssertEqual(reviews.branches.map(\.id), ["review-correctness", "review-tests"])
         guard case .review(let correctness) = reviews.branches[0] else { return XCTFail("review-correctness is not a review") }
@@ -108,16 +132,21 @@ final class BuiltInRecipeTests: XCTestCase {
         let implement = try start(host, "implement")
         XCTAssertFalse(implement.readOnly)
         try await finish(host, "implement", "implemented")
+        try await finish(host, "run-tests", "swift test: 12 passed\nVERDICT: PASSED")
+        XCTAssertEqual(reviewer.briefs.first?.checks.map(\.name), ["run-tests"], "the review sees the tests' result")
         try await finish(host, "review-tests", "AC-1 covered.\nVERDICT: APPROVED")
         let aggregate1 = try start(host, "code-aggregate")
         XCTAssertTrue(aggregate1.prompt.contains("<<<output of review-correctness"), aggregate1.prompt)
+        XCTAssertTrue(aggregate1.prompt.contains("<<<output of run-tests\nswift test: 12 passed"), aggregate1.prompt)
         XCTAssertTrue(aggregate1.prompt.contains("Crash on empty cart"))
         try await finish(host, "code-aggregate", "Fix the crash.\nVERDICT: CHANGES_REQUESTED")
 
         // Pass 2: the coder's session continues with the findings; the aggregate approves.
         XCTAssertEqual(host.sends.map(\.id), [implement.id])
         XCTAssertTrue(host.sends[0].prompt.contains("<<<output of code-aggregate\nFix the crash."))
+        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of run-tests"), "the coder sees the last test run")
         host.complete(implement.id, "fixed the crash"); await settle()
+        try await finish(host, "run-tests", "swift test: 13 passed\nVERDICT: PASSED")
         try await finish(host, "review-tests", "VERDICT: APPROVED")
         try await finish(host, "code-aggregate", "Nothing left.\nVERDICT: APPROVED")
 
@@ -126,8 +155,8 @@ final class BuiltInRecipeTests: XCTestCase {
         let run = try XCTUnwrap(runner.run(id))
         XCTAssertEqual(run.status, .completed)
         XCTAssertEqual(host.starts.map(\.title).map { $0.replacingOccurrences(of: "My run · ", with: "") }, [
-            "requirements", "design-draft", "design-review", "plan", "implement", "review-tests", "code-aggregate",
-            "review-tests", "code-aggregate", "validate",
+            "requirements", "design-draft", "design-review", "plan", "implement", "run-tests", "review-tests",
+            "code-aggregate", "run-tests", "review-tests", "code-aggregate", "validate",
         ])
         XCTAssertEqual(run.executions["design-loop[1]/design-review"]?.verdict, .approved)
         XCTAssertEqual(run.executions["code-loop[1]/reviews/review-correctness"]?.verdict, .changesRequested)
@@ -163,13 +192,15 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertFalse(implement.readOnly)
         XCTAssertTrue(implement.prompt.contains(".idem/specs/my-run/spec.md"))
         try await finish(host, "implement", "trimmed")
+        try await finish(host, "run-tests", "swift test: all passed\nVERDICT: PASSED")
 
         let run = try XCTUnwrap(runner.run(id))
         XCTAssertEqual(run.status, .completed)
         XCTAssertEqual(reviewer.calls.count, 1)
+        XCTAssertEqual(reviewer.briefs.first?.checks.first?.state, "passed")
         XCTAssertEqual(run.executions["code-loop[1]/review"]?.verdict, .approved)
         XCTAssertEqual(run.executions["code-loop"]?.pass, 1)
-        XCTAssertEqual(host.starts.map(\.title), ["My run · plan", "My run · implement"])
+        XCTAssertEqual(host.starts.map(\.title), ["My run · plan", "My run · implement", "My run · run-tests"])
         XCTAssertEqual(try artifact(runner, id, "spec.md"), spec)
     }
 
@@ -193,17 +224,22 @@ final class BuiltInRecipeTests: XCTestCase {
         let fix = try start(host, "fix")
         XCTAssertTrue(fix.prompt.contains("failing test"), fix.prompt)
         try await finish(host, "fix", "added a failing test, then fixed the rounding")
+        try await finish(host, "run-tests", "1 failed: RoundingTest\nVERDICT: FAILED")
+        XCTAssertEqual(reviewer.briefs.first?.checks.first?.state, "failed")
         XCTAssertEqual(runner.run(id)?.executions["fix-loop[1]/fix-review"]?.verdict, .changesRequested)
         XCTAssertEqual(host.sends.map(\.id), [fix.id], "the coder's session continues")
         XCTAssertTrue(host.sends[0].prompt.contains("Off by one"))
+        XCTAssertTrue(host.sends[0].prompt.contains("1 failed: RoundingTest"), "the coder sees the failing test")
         host.complete(fix.id, "fixed the off-by-one"); await settle()
+        try await finish(host, "run-tests", "all passed\nVERDICT: PASSED")
         XCTAssertEqual(runner.run(id)?.executions["fix-loop[2]/fix-review"]?.verdict, .approved)
 
         try await finish(host, "verify", "Tests pass.\nVERDICT: PASSED")
         let run = try XCTUnwrap(runner.run(id))
         XCTAssertEqual(run.status, .completed)
         XCTAssertEqual(run.executions["verify"]?.verdict, .passed)
-        XCTAssertEqual(host.starts.map(\.title), ["My run · analyze", "My run · fix", "My run · verify"])
+        XCTAssertEqual(host.starts.map(\.title),
+                       ["My run · analyze", "My run · fix", "My run · run-tests", "My run · run-tests", "My run · verify"])
     }
 
     func testGoalLoopsUntilTheCheckPasses() async throws {
@@ -397,10 +433,12 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertFalse(apply.readOnly)
         XCTAssertTrue(apply.prompt.contains(".idem/specs/my-run/change.md"))
         try await finish(host, "apply", "Completed tasks: 1.1")
+        try await finish(host, "run-tests", "all passed\nVERDICT: PASSED")
         XCTAssertEqual(runner.run(id)?.executions["apply-loop[1]/review"]?.verdict, .changesRequested)
         XCTAssertEqual(host.sends.map(\.id), [apply.id], "the coder's session continues")
         XCTAssertTrue(host.sends[0].prompt.contains("Scenario untested"))
         host.complete(apply.id, "Completed tasks: 1.1 (scenario tested)"); await settle()
+        try await finish(host, "run-tests", "all passed\nVERDICT: PASSED")
 
         let archive = try start(host, "archive")
         XCTAssertFalse(archive.readOnly)
@@ -417,7 +455,8 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(run.executions["apply-loop[2]/review"]?.verdict, .approved)
         XCTAssertEqual(run.executions["apply-loop"]?.pass, 2)
         XCTAssertEqual(reviewer.calls.count, 2)
-        XCTAssertEqual(host.starts.map(\.title), ["My run · explore", "My run · propose", "My run · apply", "My run · archive"])
+        XCTAssertEqual(host.starts.map(\.title), ["My run · explore", "My run · propose", "My run · apply", "My run · run-tests",
+                                                 "My run · run-tests", "My run · archive"])
     }
 
     func testOpenSpecCliWritesTheChangeValidatesItAndArchivesWithTheCli() async throws {
@@ -470,6 +509,7 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertTrue(apply.prompt.contains("Mark each item you finish - [x] in tasks.md"))
         XCTAssertTrue(apply.prompt.contains("openspec/changes/add-two-factor/tasks.md"))
         try await finish(host, "apply", "Completed tasks: 1.1")
+        try await finish(host, "run-tests", "all passed\nVERDICT: PASSED")
 
         XCTAssertEqual(commands.calls.last?.command, "openspec archive 'add-two-factor' --yes")
         let run = try XCTUnwrap(runner.run(id))

@@ -35,7 +35,10 @@ public enum FindingSeverity: String, Codable, Sendable, CaseIterable {
 }
 
 public enum FindingCategory: String, Codable, Sendable, CaseIterable {
-    case correctness, security, performance, maintainability, testing, documentation, usability, unknown
+    case correctness, security, performance, maintainability, testing, documentation, usability
+    /// The change does not cover something its goal (description, ticket) asks for.
+    case goal
+    case unknown
 
     public init(rawAIValue: String?) {
         let normalized = rawAIValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -61,6 +64,7 @@ public enum FindingCategory: String, Codable, Sendable, CaseIterable {
         case .testing: return "Testing"
         case .documentation: return "Docs"
         case .usability: return "Usability"
+        case .goal: return "Goal"
         case .unknown: return "General"
         }
     }
@@ -262,13 +266,24 @@ public struct ReviewRunMetadata: Codable, Hashable, Sendable {
     public var batchCount: Int
     public var contextMode: String
     public var inputCharacters: Int
+    /// How often the reviewer used each of IDEm's review tools; reads it made with its own tools are under
+    /// `agent_read`. Nil for reviews stored before this was recorded.
+    public var toolCalls: [String: Int]?
+    /// Whether the reviewer read anything in the repository beyond the diff. Nil for reviews stored before this
+    /// was recorded.
+    public var repositoryAccess: Bool?
 
     public init(runID: String, profileID: String, profileName: String, startedAt: Date, completedAt: Date,
-                batchCount: Int, contextMode: String, inputCharacters: Int, model: String? = nil) {
+                batchCount: Int, contextMode: String, inputCharacters: Int, model: String? = nil,
+                toolCalls: [String: Int]? = nil, repositoryAccess: Bool? = nil) {
         self.runID = runID; self.profileID = profileID; self.profileName = profileName; self.startedAt = startedAt
         self.completedAt = completedAt; self.batchCount = batchCount; self.contextMode = contextMode
         self.inputCharacters = inputCharacters; self.model = model
+        self.toolCalls = toolCalls; self.repositoryAccess = repositoryAccess
     }
+
+    /// The tool-call key for reads an agent made with its own tools.
+    public static let agentReadKey = "agent_read"
 }
 
 /// Everything one review run produced, as persisted.
@@ -286,6 +301,9 @@ public struct StoredReview: Codable, Hashable, Sendable {
     public var stats: ReviewDiffStats
     public var run: ReviewRunMetadata
     public var ciStatus: String?
+
+    /// The reviewer read nothing beyond the diff: its findings rest on the changed lines alone.
+    public var isDiffOnly: Bool { run.repositoryAccess == false }
 
     public init(key: String, provider: String, number: Int, headSHA: String, baseSHA: String, summary: ReviewSummary,
                 risk: Int, riskRationale: String, findings: [ReviewFinding], coverage: ReviewCoverage,

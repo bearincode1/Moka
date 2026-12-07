@@ -40,7 +40,7 @@ final class ReviewSidebarRoastTests: XCTestCase {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let p = panel()
                 XCTAssertTrue(p.sidebarIsRoast)
-                XCTAssertEqual(p.roastCountsForTesting, "3 open")
+                XCTAssertEqual(p.roastCountsForTesting, "3 requested")
                 let cards = p.listRowViewsForTesting.compactMap { $0 as? RequestCardView }
                 XCTAssertEqual(cards.count, 3)
                 XCTAssertEqual(cards.map(\.disc.stripe), [.meadow, .marigold, .plum])

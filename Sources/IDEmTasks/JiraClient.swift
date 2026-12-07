@@ -45,7 +45,8 @@ public enum JSONValue: Decodable, Sendable {
     public var plainText: String {
         switch self {
         case .string(let value): return value
-        case .object(let values): return values["text"]?.plainText ?? values.values.map(\.plainText).filter { !$0.isEmpty }.joined(separator: " ")
+        // An Atlassian Document Format node: its text, else its children. Its type, attrs and marks are not text.
+        case .object(let values): return values["text"]?.plainText ?? values["content"]?.plainText ?? ""
         case .array(let values): return values.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n")
         default: return ""
         }
@@ -62,6 +63,8 @@ public actor JiraClient {
     private struct SearchResult: Decodable { var issues: [JiraIssue]; var nextPageToken: String?; var isLast: Bool? }
     private struct TransitionResult: Decodable { var transitions: [Transition] }
     private struct Page<T: Decodable>: Decodable { var values: [T]; var startAt: Int?; var maxResults: Int?; var total: Int?; var isLast: Bool? }
+
+    static let notFoundMessage = "The Jira project or issue could not be found. Check the project key in Settings."
 
     private let configuration: JiraConfiguration
     private let token: String
@@ -139,6 +142,17 @@ public actor JiraClient {
         return all
     }
 
+    /// One issue by key, with its summary, description and status; nil when Jira has no such issue (or hides it).
+    public func issue(key: String) async throws -> JiraIssue? {
+        let request = try makeRequest(path: "/rest/api/3/issue/\(escaped(key))",
+                                      query: [URLQueryItem(name: "fields", value: "summary,description,status")])
+        do {
+            return try decode(JiraIssue.self, from: try await send(request))
+        } catch TaskProviderError.unavailable(let message) where message == Self.notFoundMessage {
+            return nil
+        }
+    }
+
     public func transitions(issueKey: String) async throws -> [Transition] {
         let data = try await request(path: "/rest/api/3/issue/\(escaped(issueKey))/transitions", query: [])
         return try decode(TransitionResult.self, from: data).transitions
@@ -178,7 +192,7 @@ public actor JiraClient {
                 switch http.statusCode {
                 case 401: message = "Jira rejected the account email or API token. Check Settings."
                 case 403: message = "This Jira account does not have permission to access that project or issue."
-                case 404: message = "The Jira project or issue could not be found. Check the project key in Settings."
+                case 404: message = Self.notFoundMessage
                 default: message = "Jira request failed with HTTP \(http.statusCode)."
                 }
                 throw TaskProviderError.unavailable(message)

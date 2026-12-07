@@ -78,12 +78,17 @@ extension ProjectWindowController {
                 let reviewer = EngineWorkflowReviewer(projectRoot: root, projectID: project.id.uuidString,
                                                       store: ReviewStore(directory: workflowStoreDirectory),
                                                       profiles: { [environment] in environment.settings.effectiveAgentProfiles },
-                                                      excluding: excluding)
+                                                      excluding: excluding, tickets: reviewTicketSource,
+                                                      projectInstructions: { [weak self] in
+                                                          self?.projectSettings.projectInstructions ?? true
+                                                      },
+                                                      toolsExecutable: Bundle.main.executablePath)
                 let git = GitWorkflowWorkspace(projectRoot: root, excluding: excluding)
                 let library = WorkflowLibrary(projectRoot: root, userDirectory: workflowUserDirectory)
                 let runner = WorkflowRunner(store: WorkflowStore(directory: workflowStoreDirectory), sessions: host,
                                             reviewer: reviewer, git: git, commands: ShellCommandRunner(),
                                             roles: { [weak library] id in library?.role(id) })
+                runner.reviewLevel = { [weak self] in self?.projectSettings.reviewLevel ?? .balanced }
                 installWorkflows(runner, library: library, git: git)
             }
         } else if workflowRunner != nil {
@@ -125,6 +130,7 @@ extension ProjectWindowController {
             try AppEnvironment.shared.store.saveProjectSettings(next, root: self.project.rootPath)
             self.projectSettings = next
             self.agentManager?.setProjectInstructions(on)
+            if let panel = self.reviewPanel { self.applyReviewProjectSettings(to: panel) }
         })
     }
 

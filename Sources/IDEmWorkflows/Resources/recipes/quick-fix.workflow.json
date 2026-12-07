@@ -34,11 +34,20 @@
         {
           "continueSession": true,
           "id": "implement",
-          "prompt": "Implement this task exactly as the approved spec in {{artifacts.spec}} says.\n\nTask:\n{{task}}\n\nReview findings to address (may be empty):\n{{review.output}}\n\nRun the project's tests if there are any. Reply with a short summary of what changed and anything left undone.",
+          "prompt": "Implement this task exactly as the approved spec in {{artifacts.spec}} says.\n\nTask:\n{{task}}\n\nReview findings to address (may be empty):\n{{review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}\n\nRun the project's tests if there are any. Reply with a short summary of what changed and anything left undone.",
           "role": "coder",
           "type": "step"
         },
         {
+          "id": "run-tests",
+          "prompt": "Build the project and run its tests and linters. Do not change any file.\nReport the commands you ran and their output as evidence. PASSED only if everything passes; anything else is FAILED.",
+          "role": "validator",
+          "type": "step"
+        },
+        {
+          "checks": [
+            "run-tests"
+          ],
           "id": "review",
           "role": "reviewer",
           "type": "review"

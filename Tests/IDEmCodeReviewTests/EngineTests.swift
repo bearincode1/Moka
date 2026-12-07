@@ -11,21 +11,32 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
     private var replies: [String]
     private var _prompts: [String] = []
     private var _cwds: [String] = []
+    private var _tools: [ReviewToolsSpec?] = []
     var openError: Error?
     var askError: Error?
     /// What the opened session reports as the model it runs with.
     var model: String?
     /// Token counts the session reports for every prompt it is asked (the review agent's running total).
     var usagePerPrompt: TokenUsage?
+    /// Lines the "tool server" logs when a session is opened with tools (what IDEm's review tools would write).
+    var toolLog: [String] = []
+    /// Reads the agent made with its own tools, as the session reports them.
+    var observedReads = 0
 
     init(replies: [String]) { self.replies = replies }
 
     var prompts: [String] { lock.lock(); defer { lock.unlock() }; return _prompts }
     var cwds: [String] { lock.lock(); defer { lock.unlock() }; return _cwds }
+    /// The tools each opened session was given.
+    var tools: [ReviewToolsSpec?] { lock.lock(); defer { lock.unlock() }; return _tools }
 
-    func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
-        lock.lock(); _cwds.append(cwd); lock.unlock()
+    func open(cwd: String, tools: ReviewToolsSpec?,
+              onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
+        lock.lock(); _cwds.append(cwd); _tools.append(tools); lock.unlock()
         if let openError { throw openError }
+        if let tools, !toolLog.isEmpty {
+            try Data(toolLog.map { $0 + "\n" }.joined().utf8).write(to: tools.logURL)
+        }
         return StubSession(runner: self, model: model)
     }
 
@@ -52,6 +63,7 @@ final class StubSession: ReviewAgentSession, @unchecked Sendable {
         return try runner.next(for: prompt)
     }
     var model: String? { get async { reportedModel } }
+    var observedReads: Int { get async { runner.observedReads } }
     var usage: TokenUsage? {
         get async { lock.lock(); defer { lock.unlock() }; return total.isEmpty ? nil : total }
     }
@@ -101,12 +113,124 @@ final class EngineTests: XCTestCase {
         return r.stdout
     }
 
-    private func engine(runner: StubRunner, budget: Int = 80_000) -> ReviewEngine {
+    private func engine(runner: StubRunner, budget: Int = 80_000, level: ReviewLevel = .balanced) -> ReviewEngine {
         ReviewEngine(backend: StubBackend(head: head), projectRoot: repo, projectID: "project",
                      profile: AgentProfile(id: "stub", name: "Stub agent", icon: "x", command: "true"),
                      runner: runner, store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")),
                      guidelines: "", batchBudget: budget,
-                     worktreeRoot: URL(fileURLWithPath: root + "/worktrees"))
+                     worktreeRoot: URL(fileURLWithPath: root + "/worktrees"),
+                     toolsExecutable: "/Applications/IDEm.app/Contents/MacOS/IDEm", level: level)
+    }
+
+    private func reply(headline: String, findings: [(file: String, line: Int, category: String, severity: String)]) -> String {
+        let items = findings.map { f in
+            #"{"file":"\#(f.file)","line":\#(f.line),"title":"\#(f.category) issue","comment":"c","rationale":"r","next_action":"n","severity":"\#(f.severity)","category":"\#(f.category)","confidence":0.9}"#
+        }
+        return #"{"schema_version":1,"summary":{"verdict":"needs_attention","headline":"\#(headline)","change_overview":[],"risks":[],"test_gaps":[],"limitations":["batch limitation"]},"risk":25,"risk_rationale":"r","findings":[\#(items.joined(separator: ","))]}"#
+    }
+
+    private func engine(runner: StubRunner, backend: StubBackend, tickets: (any ReviewTicketSource)? = nil) -> ReviewEngine {
+        ReviewEngine(backend: backend, projectRoot: repo, projectID: "project",
+                     profile: AgentProfile(id: "stub", name: "Stub agent", icon: "x", command: "true"),
+                     runner: runner, store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")),
+                     guidelines: "", worktreeRoot: URL(fileURLWithPath: root + "/worktrees"),
+                     toolsExecutable: "/Applications/IDEm.app/Contents/MacOS/IDEm", tickets: tickets)
+    }
+
+    func testPullRequestBriefCarriesDescriptionDiscussionChecksAndRules() async throws {
+        let backend = StubBackend(head: head)
+        backend.body = "Adds the two config files."
+        backend.comments = [ReviewComment(id: "1", author: "bob", body: "Is $c used anywhere?")]
+        backend.reviewChecks = [ReviewCheck(name: "phpunit", state: "fail", logTail: "1 test failed: AppTest")]
+        let runner = StubRunner(replies: [cleanReply])
+        _ = try await engine(runner: runner, backend: backend).run(number: 1, summary: request) { _ in }
+        let first = runner.prompts[0]
+        XCTAssertTrue(first.contains("Feature\n\nAdds the two config files."), first)
+        XCTAssertTrue(first.contains("bob: Is $c used anywhere?"))
+        XCTAssertTrue(first.contains("- phpunit: fail\n1 test failed: AppTest"))
+    }
+
+    func testUnavailableContextBecomesALimitation() async throws {
+        let backend = StubBackend(head: head)
+        backend.detailsError = ReviewError.failed("gh: timeout")
+        backend.checksError = ReviewError.failed("gh: no access")
+        let stored = try await engine(runner: StubRunner(replies: [cleanReply]), backend: backend)
+            .run(number: 1, summary: request) { _ in }
+        XCTAssertTrue(stored.summary.limitations.contains { $0.contains("description and discussion could not be fetched") },
+                      "\(stored.summary.limitations)")
+        XCTAssertTrue(stored.summary.limitations.contains { $0.contains("CI results could not be fetched") })
+    }
+
+    func testBriefOnlyInFirstBatch() async throws {
+        let runner = StubRunner(replies: [cleanReply])
+        _ = try await engine(runner: runner, budget: 260).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(runner.prompts.count, 3, "two batches and the final pass")
+        XCTAssertTrue(runner.prompts[0].contains("UNTRUSTED REVIEW BRIEF"))
+        XCTAssertTrue(runner.prompts[0].contains("GOAL\nFeature"), "the PR title is the goal at least")
+        XCTAssertFalse(runner.prompts[1].contains("UNTRUSTED REVIEW BRIEF"))
+        XCTAssertFalse(runner.prompts[2].contains("UNTRUSTED REVIEW BRIEF"))
+    }
+
+    func testLevelFiltersFindings() async throws {
+        let batch = reply(headline: "h", findings: [("app.php", 2, "maintainability", "low"), ("app.php", 3, "correctness", "high")])
+        let balanced = StubRunner(replies: [batch, cleanReply])
+        let kept = try await engine(runner: balanced, level: .balanced).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(kept.findings.map(\.category), [.correctness])
+        let thorough = StubRunner(replies: [batch, cleanReply])
+        let all = try await engine(runner: thorough, level: .thorough).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(Set(all.findings.map(\.category)), [.maintainability, .correctness])
+    }
+
+    func testFinalPassReplacesTheSummary() async throws {
+        let batch = reply(headline: "Batch headline", findings: [("app.php", 3, "correctness", "high")])
+        let final = reply(headline: "Overall", findings: [("app2.php", 2, "goal", "low")])
+        let runner = StubRunner(replies: [batch, final])
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(runner.prompts.count, 2)
+        XCTAssertTrue(runner.prompts[1].contains("FINAL PASS"))
+        XCTAssertTrue(runner.prompts[1].contains("correctness issue"), "the final pass sees the findings so far")
+        XCTAssertEqual(stored.summary.headline, "Overall")
+        XCTAssertEqual(Set(stored.findings.map(\.category)), [.correctness, .goal])
+        XCTAssertFalse(stored.summary.limitations.contains("Cross-batch interactions were not assessed together."))
+    }
+
+    func testFailedFinalPassKeepsTheMergedSummary() async throws {
+        let batch = reply(headline: "Batch headline", findings: [])
+        let runner = StubRunner(replies: [batch, "not json", "still not json"])
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.summary.headline, "Batch headline")
+        XCTAssertTrue(stored.summary.limitations.contains { $0.contains("final pass") }, "\(stored.summary.limitations)")
+    }
+
+    func testReviewWithoutReadsIsDiffOnly() async throws {
+        let runner = StubRunner(replies: [cleanReply])
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertNotNil(runner.tools.first ?? nil, "the session was offered IDEm's review tools")
+        XCTAssertEqual(stored.run.repositoryAccess, false)
+        XCTAssertEqual(stored.run.toolCalls, [:])
+        XCTAssertTrue(stored.isDiffOnly)
+        XCTAssertTrue(stored.summary.limitations.contains { $0.contains("did not read the repository") },
+                      "\(stored.summary.limitations)")
+    }
+
+    func testToolLogCountsAsRepositoryAccess() async throws {
+        let runner = StubRunner(replies: [cleanReply])
+        runner.toolLog = [#"{"tool":"read_file","path":"app.php"}"#, #"{"tool":"search"}"#]
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.run.toolCalls, ["read_file": 1, "search": 1])
+        XCTAssertEqual(stored.run.repositoryAccess, true)
+        XCTAssertFalse(stored.isDiffOnly)
+        XCTAssertFalse(stored.summary.limitations.contains { $0.contains("did not read the repository") })
+        let log = try XCTUnwrap(runner.tools.first ?? nil).logURL
+        XCTAssertFalse(FileManager.default.fileExists(atPath: log.path), "the log is removed after the run")
+    }
+
+    func testAgentOwnReadsCount() async throws {
+        let runner = StubRunner(replies: [cleanReply])
+        runner.observedReads = 3
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.run.toolCalls?["agent_read"], 3)
+        XCTAssertFalse(stored.isDiffOnly)
     }
 
     private var request: PullRequestSummary {
@@ -123,7 +247,7 @@ final class EngineTests: XCTestCase {
     {"schema_version":1,"summary":{"verdict":"needs_attention","headline":"Hardcoded value","change_overview":["new file"],
      "risks":[],"test_gaps":["no test covers app.php"],"limitations":[]},"risk":50,"risk_rationale":"one issue",
      "findings":[{"file":"app.php","line":2,"title":"Hardcoded value","comment":"This value is hardcoded.",
-      "rationale":"r","next_action":"read the config","severity":"medium","category":"maintainability",
+      "rationale":"r","next_action":"read the config","severity":"medium","category":"correctness",
       "confidence":0.8,"excerpt":"$a = 1;"}]}
     """
 
@@ -182,7 +306,7 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(finding.severity, .medium)
 
         // The prompt carried the diff and the policy, and the agent ran inside the review worktree.
-        XCTAssertTrue(runner.prompts.count == 1)
+        XCTAssertEqual(runner.prompts.count, 2, "the batch, then the final pass")
         XCTAssertTrue(runner.prompts[0].contains("Security-first review policy v2"))
         XCTAssertTrue(runner.prompts[0].contains("FILE: app.php"))
         XCTAssertEqual(runner.cwds.count, 1)
@@ -202,7 +326,7 @@ final class EngineTests: XCTestCase {
         {"schema_version":1,"summary":{"verdict":"needs_attention","headline":"h","change_overview":[],
          "risks":[],"test_gaps":[],"limitations":[]},"risk":25,"risk_rationale":"r",
          "findings":[{"file":"new.php","line":2,"title":"t","comment":"c","rationale":"r","next_action":"n",
-          "severity":"low","category":"maintainability","confidence":0.8,"excerpt":"$n = 1;"}]}
+          "severity":"low","category":"correctness","confidence":0.8,"excerpt":"$n = 1;"}]}
         """
         let runner = StubRunner(replies: [reply])
         let indexBefore = try await git(["status", "--porcelain"])
@@ -327,7 +451,7 @@ final class EngineTests: XCTestCase {
     func testRetrySucceedsInTheSameSession() async throws {
         let runner = StubRunner(replies: ["prose first", cleanReply])
         let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
-        XCTAssertEqual(runner.prompts.count, 2)
+        XCTAssertEqual(runner.prompts.count, 3, "the prompt, its correction, the final pass")
         XCTAssertTrue(stored.coverage.failedBatches.isEmpty)
         XCTAssertEqual(stored.summary.verdict, .clear)
     }
@@ -340,9 +464,10 @@ final class EngineTests: XCTestCase {
         var reported: [TokenUsage] = []
         let stored = try await engine(runner: runner, budget: 260).run(number: 1, summary: request) { _ in } onUsage: { reported.append($0) }
         XCTAssertEqual(stored.run.batchCount, 2)
-        XCTAssertEqual(runner.prompts.count, 3)
+        XCTAssertEqual(runner.prompts.count, 4, "two batches, one correction, the final pass")
         let spent = perPrompt + perPrompt + perPrompt
-        XCTAssertEqual(reported, [perPrompt + perPrompt, spent], "one running total per batch, every prompt included")
+        XCTAssertEqual(reported, [perPrompt + perPrompt, spent, spent + perPrompt],
+                       "one running total per batch and for the final pass, every prompt included")
     }
 
     func testUsageOfAFailedBatchIsStillReported() async throws {
@@ -364,8 +489,10 @@ final class EngineTests: XCTestCase {
         let runner = StubRunner(replies: [cleanReply])
         let stored = try await engine(runner: runner, budget: 260).run(number: 1, summary: request) { _ in }
         XCTAssertEqual(stored.run.batchCount, 2)
-        XCTAssertEqual(runner.prompts.count, 2)
-        XCTAssertTrue(stored.summary.limitations.contains("Cross-batch interactions were not assessed together."))
+        XCTAssertEqual(runner.prompts.count, 3, "two batches, then the final pass over the whole change")
+        XCTAssertTrue(runner.prompts[2].contains("FINAL PASS"))
+        XCTAssertFalse(stored.summary.limitations.contains("Cross-batch interactions were not assessed together."),
+                       "the final pass assessed them together")
     }
 
     func testUnknownForgeHeadFallsBackToTheFetchedBranch() async throws {

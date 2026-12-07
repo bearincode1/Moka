@@ -38,11 +38,20 @@
         {
           "continueSession": true,
           "id": "fix",
-          "prompt": "Fix the bug described in {{artifacts.bugfix}}.\nFirst reproduce it with a failing test that fails for the reason under Root cause, then fix the code so the test passes. Keep everything under Unchanged behavior working.\nTest command (empty: use the project's usual one): {{testCommand}}\nReview findings to address (may be empty):\n{{fix-review.output}}",
+          "prompt": "Fix the bug described in {{artifacts.bugfix}}.\nFirst reproduce it with a failing test that fails for the reason under Root cause, then fix the code so the test passes. Keep everything under Unchanged behavior working.\nTest command (empty: use the project's usual one): {{testCommand}}\nReview findings to address (may be empty):\n{{fix-review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}",
           "role": "coder",
           "type": "step"
         },
         {
+          "id": "run-tests",
+          "prompt": "Build the project and run its tests and linters. Do not change any file.\nTest command (may be empty: use the project's usual one): {{testCommand}}\nReport the commands you ran and their output as evidence. PASSED only if everything passes; anything else is FAILED.",
+          "role": "validator",
+          "type": "step"
+        },
+        {
+          "checks": [
+            "run-tests"
+          ],
           "id": "fix-review",
           "role": "reviewer",
           "type": "review"

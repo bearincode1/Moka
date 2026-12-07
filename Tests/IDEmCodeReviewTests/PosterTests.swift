@@ -11,6 +11,12 @@ final class StubBackend: ReviewBackend, @unchecked Sendable {
     var revisionsError: Error?
     var lineCommentError: Error?
     var provider: ReviewProvider = .github
+    /// What `details` and `checks` report.
+    var body = ""
+    var comments: [ReviewComment] = []
+    var detailsError: Error?
+    var reviewChecks: [ReviewCheck] = []
+    var checksError: Error?
 
     init(base: String? = nil, head: String = "head") { _revisions = (base, head) }
 
@@ -24,7 +30,16 @@ final class StubBackend: ReviewBackend, @unchecked Sendable {
 
     func list(state: ReviewListFilter) async throws -> [PullRequestSummary] { [] }
     func summary(number: Int) async throws -> PullRequestSummary { throw ReviewError.failed("unused") }
-    func details(number: Int) async throws -> PullRequestDetails { throw ReviewError.failed("unused") }
+    func details(number: Int) async throws -> PullRequestDetails {
+        if let detailsError { throw detailsError }
+        return (summary: PullRequestSummary(number: number, title: "", author: "", sourceBranch: "", targetBranch: "",
+                                            state: "open", isDraft: false, url: ""),
+                body: body, comments: comments, files: [])
+    }
+    func checks(number: Int) async throws -> [ReviewCheck] {
+        if let checksError { throw checksError }
+        return reviewChecks
+    }
     func diff(number: Int) async throws -> String { "" }
     func revisions(number: Int) async throws -> (base: String?, head: String) {
         if let revisionsError { throw revisionsError }

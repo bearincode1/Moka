@@ -86,11 +86,20 @@
         {
           "continueSession": true,
           "id": "apply",
-          "prompt": "Apply the approved OpenSpec change `{{changeId}}`: implement the items in {{artifacts.tasks}} in order, following {{artifacts.design}}, so the code meets every requirement and scenario in openspec/changes/{{changeId}}/specs/. Mark each item you finish - [x] in tasks.md. Do not edit the other change files or openspec/specs/.\n\nReview findings to address (may be empty):\n{{review.output}}\n\nReply with the task numbers completed so far and anything left undone.",
+          "prompt": "Apply the approved OpenSpec change `{{changeId}}`: implement the items in {{artifacts.tasks}} in order, following {{artifacts.design}}, so the code meets every requirement and scenario in openspec/changes/{{changeId}}/specs/. Mark each item you finish - [x] in tasks.md. Do not edit the other change files or openspec/specs/.\n\nReview findings to address (may be empty):\n{{review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}\n\nReply with the task numbers completed so far and anything left undone.",
           "role": "coder",
           "type": "step"
         },
         {
+          "id": "run-tests",
+          "prompt": "Build the project and run its tests and linters. Do not change any file.\nReport the commands you ran and their output as evidence. PASSED only if everything passes; anything else is FAILED.",
+          "role": "validator",
+          "type": "step"
+        },
+        {
+          "checks": [
+            "run-tests"
+          ],
           "id": "review",
           "role": "reviewer",
           "type": "review"
