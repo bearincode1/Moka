@@ -718,7 +718,9 @@ extension ProjectWindowController {
         guard r.length > 0 else { return nil }
         let text = (doc.text as NSString).substring(with: r)
         let start = doc.text.position(ofUTF16Offset: r.location).line + 1
-        let end = doc.text.position(ofUTF16Offset: NSMaxRange(r)).line + 1
+        // A selection of whole lines ends at the start of the next one; that line is not part of it.
+        let last = doc.text.position(ofUTF16Offset: NSMaxRange(r))
+        let end = max(start, last.character == 0 ? last.line : last.line + 1)
         return .selection(path: doc.path, root: current.path, text: text, startLine: start, endLine: end)
     }
 
