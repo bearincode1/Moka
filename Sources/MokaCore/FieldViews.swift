@@ -1,0 +1,112 @@
+import AppKit
+import SwiftUI
+
+/// The form kit's single-line box (`FieldTextBox`) for SwiftUI sheets.
+public struct FieldText: NSViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    let focusOnAppear: Bool
+    let label: String
+
+    public init(_ placeholder: String, text: Binding<String>, label: String? = nil, focusOnAppear: Bool = false) {
+        self.placeholder = placeholder
+        _text = text
+        self.label = label ?? placeholder
+        self.focusOnAppear = focusOnAppear
+    }
+
+    public func makeNSView(context: Context) -> FieldTextBox {
+        let box = FieldTextBox(placeholder: placeholder)
+        box.field.stringValue = text
+        box.field.setAccessibilityLabel(label)
+        box.field.delegate = context.coordinator
+        box.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        if focusOnAppear {
+            DispatchQueue.main.async { [weak box] in if let box { box.window?.makeFirstResponder(box.field) } }
+        }
+        return box
+    }
+    public func updateNSView(_ box: FieldTextBox, context: Context) {
+        context.coordinator.text = $text
+        if box.field.stringValue != text { box.field.stringValue = text }
+    }
+    public func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    public final class Coordinator: NSObject, NSTextFieldDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+        public func controlTextDidChange(_ note: Notification) {
+            guard let field = note.object as? NSTextField else { return }
+            text.wrappedValue = field.stringValue
+        }
+    }
+}
+
+/// The form kit's pop-up (`FieldPopUpButton`) for SwiftUI sheets.
+public struct FieldChoice: NSViewRepresentable {
+    let titles: [String]
+    let selection: Int
+    let label: String
+    let onSelect: (Int) -> Void
+
+    public init(titles: [String], selection: Int, label: String, onSelect: @escaping (Int) -> Void) {
+        self.titles = titles; self.selection = selection; self.label = label; self.onSelect = onSelect
+    }
+
+    public func makeNSView(context: Context) -> FieldPopUpButton {
+        let pop = FieldPopUpButton()
+        pop.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        pop.setAccessibilityLabel(label)
+        return pop
+    }
+    public func updateNSView(_ pop: FieldPopUpButton, context: Context) {
+        if pop.itemTitles != titles {
+            pop.removeAllItems()
+            pop.addItems(withTitles: titles)
+        }
+        if pop.indexOfSelectedItem != selection { pop.selectItem(at: selection); pop.needsDisplay = true }
+        pop.onChange = onSelect
+    }
+}
+
+/// The form kit's multi-line box (`FieldTextArea`) for SwiftUI sheets.
+public struct FieldLongText: NSViewRepresentable {
+    @Binding var text: String
+    let height: CGFloat
+    let label: String
+
+    public init(text: Binding<String>, height: CGFloat = 120, label: String) {
+        _text = text; self.height = height; self.label = label
+    }
+
+    public func makeNSView(context: Context) -> FieldTextArea {
+        let area = FieldTextArea(editable: true, mono: false, height: height)
+        area.textView.string = text
+        area.textView.delegate = context.coordinator
+        area.textView.setAccessibilityLabel(label)
+        return area
+    }
+    public func updateNSView(_ area: FieldTextArea, context: Context) {
+        context.coordinator.text = $text
+        if area.textView.string != text { area.textView.string = text }
+    }
+    public func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    public final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+        public func textDidChange(_ note: Notification) {
+            guard let view = note.object as? NSTextView else { return }
+            text.wrappedValue = view.string
+        }
+    }
+}
+
+/// The label over a field of the form kit.
+public struct FieldLabel: View {
+    let title: String
+    public init(_ title: String) { self.title = title }
+    public var body: some View {
+        Text(title).font(Font(UI.Font.ui(12, .medium))).foregroundStyle(.secondary)
+    }
+}
