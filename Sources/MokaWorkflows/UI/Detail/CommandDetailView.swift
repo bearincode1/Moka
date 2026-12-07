@@ -17,7 +17,7 @@ import MokaCore
     private let commandLabel = WrapLabel("", font: RV.mono(UI.Font.body), color: RV.text)
     private let text = StepDetailView.textView()
     private lazy var scroll = StepDetailView.scroll(text)
-    private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
+    let placeholder = DetailPlaceholder(font: RV.sans(UI.Font.base))
     private var execution: NodeExecution?
     private var shown = false
 
@@ -54,6 +54,7 @@ import MokaCore
         }
         placeholder.stringValue = message ?? ""
         placeholder.isHidden = message == nil
+        placeholder.working = execution?.state == .running
         scroll.isHidden = message != nil
     }
 

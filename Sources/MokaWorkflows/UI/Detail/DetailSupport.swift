@@ -39,6 +39,48 @@ let waitingForBranchesNote = "Waiting for the other branches to finish."
     WorkflowStyle.passes(in: key).last.map { "\(title) · pass \($0.pass)" } ?? title
 }
 
+// MARK: - Placeholder
+
+/// The note a detail pane shows in place of content that is not there ("No output yet."). While the node is at work
+/// (`working`), the moka pot heats beside the text; any other note is plain text from the leading edge.
+@MainActor final class DetailPlaceholder: NSView {
+    static let potSide: CGFloat = 40
+    let pot = MokaLoadingView()
+    let label: WrapLabel
+    private let row = NSStackView()
+
+    var stringValue: String {
+        get { label.stringValue }
+        set { label.stringValue = newValue }
+    }
+
+    var working = false {
+        didSet {
+            guard working != oldValue else { return }
+            pot.isHidden = !working   // hidden, the stack gives its place to the text
+            if working { pot.startAnimation(nil) } else { pot.stopAnimation(nil) }
+        }
+    }
+
+    init(font: NSFont) {
+        label = WrapLabel("", font: font, color: RV.secondary)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        pot.translatesAutoresizingMaskIntoConstraints = false
+        pot.isHidden = true
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 12
+        row.addArrangedSubview(pot)
+        row.addArrangedSubview(label)
+        pin(row, to: self)
+        NSLayoutConstraint.activate([
+            pot.widthAnchor.constraint(equalToConstant: Self.potSide), pot.heightAnchor.constraint(equalToConstant: Self.potSide),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
 // MARK: - Other nodes
 
 /// Until their own detail views exist: a container's or gate's state and error.

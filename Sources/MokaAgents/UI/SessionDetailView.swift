@@ -183,6 +183,12 @@ import MokaTasks
     let sendButton = SendButton()
     private let cancelButton = ToolbarIconButton(symbol: "stop.circle", tip: "Cancel the running turn (⎋)", target: nil, action: nil)
     private var transcriptView: TranscriptView!
+    /// Shown in the middle of the conversation while the session starts and its transcript is still empty.
+    let startingPot = MokaLoadingView()
+    private let startingLabel = oneLineLabel(size: 13, color: .secondaryLabelColor)
+    static let startingPotSide: CGFloat = 40
+    /// The text under the starting pot, or nil when it is not shown (tests).
+    var startingNote: String? { startingLabel.isHidden ? nil : startingLabel.stringValue }
     private var modeIDs: [String] = []
     private var shownModes: [String] = []
     private var configMenuChoices: [(id: String, value: String)] = []
@@ -283,6 +289,18 @@ import MokaTasks
         transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) }) // font-sweep: allow transcript code font
         transcriptView.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(transcriptView)
+        for v in [startingPot, startingLabel] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        startingLabel.alignment = .center
+        startingLabel.isHidden = true
+        NSLayoutConstraint.activate([
+            startingPot.widthAnchor.constraint(equalToConstant: Self.startingPotSide),
+            startingPot.heightAnchor.constraint(equalToConstant: Self.startingPotSide),
+            startingPot.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            startingPot.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: -16),
+            startingLabel.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            startingLabel.topAnchor.constraint(equalTo: startingPot.bottomAnchor, constant: 10),
+            startingLabel.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 12),
+        ])
 
         composer.delegate = self
         composer.isRichText = false
@@ -513,6 +531,7 @@ import MokaTasks
         roastBadgeSpec = ("claude", .idle, "terminal")
         applyRoast()
         headerSpinner.stopAnimation(nil)
+        showStarting(false)
         transcriptView.reset()
         transcriptView.update(items, forceBottom: true)
         syncRoastControls()
@@ -568,8 +587,16 @@ import MokaTasks
         refreshConfigControls()
         if !modelButton.isHidden { modelChip.isHidden = true }
         chips.isHidden = [modelChip, modelButton, effortButton, modeButton].allSatisfy(\.isHidden)
-        transcriptView.update(manager.transcript(rec.id).items, forceBottom: forceBottom, running: active)
+        let items = manager.transcript(rec.id).items
+        transcriptView.update(items, forceBottom: forceBottom, running: active)
+        showStarting(rec.status == .starting && items.isEmpty)
         syncRoastControls()
+    }
+
+    private func showStarting(_ on: Bool) {
+        startingLabel.stringValue = RoastWording.startingNote(roast: IconCatalog.isRoast(for: self))
+        startingLabel.isHidden = !on
+        if on { startingPot.startAnimation(nil) } else { startingPot.stopAnimation(nil) }
     }
 
     /// Whether the composer takes messages, and its placeholder: a removed worktree, the first message's title still

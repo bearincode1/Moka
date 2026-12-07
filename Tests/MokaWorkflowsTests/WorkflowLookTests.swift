@@ -150,6 +150,46 @@ final class WorkflowLookTests: XCTestCase {
         XCTAssertNotNil(step.shownSessionView, "the transcript is shown")
     }
 
+    /// A running step with no output yet shows the heating pot (24 to under 48 pt) beside its note, until output arrives.
+    func testRunningStepShowsTheHeatingPot() throws {
+        let session = UUID()
+        let manager = transcriptManager(session: session)
+        let run = designRun(session: session)
+        let store = WorkflowStore(directory: root.appendingPathComponent("store"))
+        try store.save(run)
+        let runner = makeRunner(store: store, host: FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws")))
+        let lib = WorkflowLibrary(projectRoot: root.path, userDirectory: root.appendingPathComponent("user"))
+        let panel = WorkflowsPanel(runner: runner, library: lib, git: FakeGit())
+        panel.makeSessionView = { SessionTranscriptPane(manager: manager, sessionID: $0) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 620),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = panel
+        windows.append(window)
+        settle(panel)
+        let runView = try XCTUnwrap(panel.runView)
+        panel.select(run: run.id)
+        runner.update(run.id) { r in
+            r.status = .running
+            r.executions["design-loop[2]/design-draft"]?.state = .running
+        }
+        runView.select(node: "design-draft")
+        settle(panel)
+        let step = try XCTUnwrap(runView.detailView as? StepDetailView)
+        XCTAssertEqual(step.placeholder.stringValue, "The step is working on it…")
+        XCTAssertTrue(step.placeholder.working)
+        XCTAssertTrue(step.placeholder.pot.isAnimating)
+        XCTAssertEqual(step.placeholder.pot.variant, .pot)
+        XCTAssertFalse(step.placeholder.pot.isHidden)
+        snapshot(panel, "step-running")
+
+        // Another tab's note is plain text: no pot.
+        step.selectTab(StepDetailView.Tab.transcript.rawValue)
+        settle(panel)
+        XCTAssertFalse(step.placeholder.working)
+        XCTAssertFalse(step.placeholder.pot.isAnimating)
+        XCTAssertTrue(step.placeholder.pot.isHidden)
+    }
+
     func testNarrowPanelKeepsTheLayoutOnTheTranscriptTab() throws {
         let (panel, window, run) = try panel(width: 760, height: 560)
         let runView = try XCTUnwrap(panel.runView)

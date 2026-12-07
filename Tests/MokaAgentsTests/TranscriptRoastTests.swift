@@ -253,6 +253,38 @@ final class TranscriptRoastTests: XCTestCase {
         return (d, rec)
     }
 
+    /// While a session starts with nothing in its transcript, the pot heats in the middle of the conversation.
+    func testStartingSessionHeatsThePot() {
+        for (dark, roast) in [(true, true), (false, true), (true, false)] {
+            RoastTestTheme.with(dark: dark, roast: roast) {
+                let (d, rec) = detail([], status: .starting)
+                managers.last?.setStatusForTesting(rec.id, .starting)
+                d.refresh()
+                settle(d)
+                XCTAssertTrue(d.startingPot.isAnimating)
+                XCTAssertEqual(d.startingPot.variant, .pot)
+                XCTAssertEqual(d.startingPot.frame.width, 40)
+                XCTAssertEqual(d.startingNote, roast ? "Heating up…" : "Starting the agent…")
+                if roast { ViewSnapshot.write(d, size: d.bounds.size, dark: dark, name: "session-starting-\(dark ? "dark" : "light")-roast") }
+
+                managers.last?.setStatusForTesting(rec.id, .working)
+                d.refresh()
+                XCTAssertFalse(d.startingPot.isAnimating)
+                XCTAssertNil(d.startingNote)
+            }
+        }
+    }
+
+    func testStartingSessionWithMessagesShowsNoPot() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            let (d, rec) = detail([.user(text: "Validate the login email", attachments: [])], status: .starting)
+            managers.last?.setStatusForTesting(rec.id, .starting)
+            d.refresh()
+            XCTAssertFalse(d.startingPot.isAnimating)
+            XCTAssertNil(d.startingNote)
+        }
+    }
+
     private func settle(_ v: NSView) {
         for _ in 0..<3 { v.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
         v.layoutSubtreeIfNeeded()

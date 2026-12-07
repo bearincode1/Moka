@@ -34,7 +34,7 @@ import MokaCore
     private var instructions: InjectedInstructions?
     private var instructionsShown = false
     private let body = NSView()
-    private let placeholder = WrapLabel("", font: WF.text(13.5), color: RV.secondary)
+    let placeholder = DetailPlaceholder(font: WF.text(13.5))
     private let outputText = StepDetailView.textView()
     private let promptText = StepDetailView.textView()
     private lazy var outputScroll = StepDetailView.scroll(outputText)
@@ -142,9 +142,11 @@ import MokaCore
         if tab == .files { refreshFiles() }
 
         let message: String?
+        var working = false
         switch tab {
         case .output where output == nil:
-            message = execution?.state == .running || execution?.state == .needsUser ? "The step is working on it…"
+            working = execution?.state == .running || execution?.state == .needsUser
+            message = working ? "The step is working on it…"
                 : execution?.hasOutput == false && execution?.state == .done ? "This step's output is not captured."
                 : "No output yet."
         case .prompt where prompt == nil: message = "The step has not started yet."
@@ -154,6 +156,7 @@ import MokaCore
         }
         placeholder.stringValue = message ?? ""
         placeholder.isHidden = message == nil
+        placeholder.working = working
     }
 
     private func showSession() {
