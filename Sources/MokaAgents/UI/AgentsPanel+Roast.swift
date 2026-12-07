@@ -8,9 +8,12 @@ import MokaCore
     static let newSessionShortcut = "\u{2303}\u{21E7}\u{2318}N"
 
     var headerHeight: NSLayoutConstraint!
-    /// The search row under the header (both themes).
+    /// The Recent / History switch and the sources filter, under the header (both themes).
     let tabsHost = NSView()
     var tabsHeight: NSLayoutConstraint!
+    /// The search field, on a row of its own under the switch.
+    let searchHost = NSView()
+    var searchHeight: NSLayoutConstraint!
     let bottomBar = ThemedView()
     var bottomHeight: NSLayoutConstraint!
     var newButton: RoastButton?
@@ -26,7 +29,8 @@ import MokaCore
 
     static let plainHeaderHeight: CGFloat = UI.Control.header
     static let roastHeaderHeight: CGFloat = 44
-    static let roastTabsHeight: CGFloat = 44
+    static let roastTabsHeight: CGFloat = 40
+    static let roastSearchHeight: CGFloat = 36
     static let roastBottomHeight: CGFloat = 56
     /// The empty-state mark is drawn at this alpha over the panel: the enamel mixed 55/45 toward the panel colour.
     static let emptyImageAlpha: CGFloat = 0.55
@@ -42,13 +46,17 @@ extension AgentsPanel {
         leftPane.addSubview(tableScroll)
         r.headerHeight = headerBox.heightAnchor.constraint(equalToConstant: AgentsRoastChrome.plainHeaderHeight)
 
-        // The search row: one field for every theme.
+        // The filter row (Recent / History, then the sources filter) and the search row under it: every theme.
         r.tabsHost.translatesAutoresizingMaskIntoConstraints = false
-        r.tabsHost.addSubview(searchField)
-        focusButton.translatesAutoresizingMaskIntoConstraints = false
-        r.tabsHost.addSubview(focusButton)
-        searchField.setAccessibilityLabel("Search sessions")
+        listModeControl.translatesAutoresizingMaskIntoConstraints = false
+        sourcesButton.translatesAutoresizingMaskIntoConstraints = false
+        r.tabsHost.addSubview(listModeControl)
+        r.tabsHost.addSubview(sourcesButton)
         r.tabsHeight = r.tabsHost.heightAnchor.constraint(equalToConstant: UI.Control.header)
+        r.searchHost.translatesAutoresizingMaskIntoConstraints = false
+        r.searchHost.addSubview(searchField)
+        searchField.setAccessibilityLabel("Search sessions")
+        r.searchHeight = r.searchHost.heightAnchor.constraint(equalToConstant: UI.Control.header)
 
         // Bottom bar: zero height (and hidden) outside the roasts.
         r.bottomBar.translatesAutoresizingMaskIntoConstraints = false
@@ -68,10 +76,10 @@ extension AgentsPanel {
         src.translatesAutoresizingMaskIntoConstraints = false
         src.isHidden = true
         src.toolTip = "Which sessions to list"
-        headerBox.addSubview(src)
-        NSLayoutConstraint.activate([src.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -12), src.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor), src.heightAnchor.constraint(equalToConstant: 30)])
+        r.tabsHost.addSubview(src)
+        NSLayoutConstraint.activate([src.trailingAnchor.constraint(equalTo: r.tabsHost.trailingAnchor, constant: -12), src.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor), src.heightAnchor.constraint(equalToConstant: 30)])
         r.sources = src
-        r.countsRoastTrailing = countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: src.leadingAnchor, constant: -6)
+        r.countsRoastTrailing = countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerBox.trailingAnchor, constant: -12)
 
         // Empty state: two coffee beans in faded print above "Nothing brewing".
         r.emptyImage.imageScaling = .scaleProportionallyUpOrDown
@@ -88,13 +96,18 @@ extension AgentsPanel {
         r.emptyStack.translatesAutoresizingMaskIntoConstraints = false
         r.emptyStack.isHidden = true
 
-        for v in [r.tabsHost, r.bottomBar, r.emptyStack] as [NSView] { leftPane.addSubview(v) }
+        for v in [r.tabsHost, r.searchHost, r.bottomBar, r.emptyStack] as [NSView] { leftPane.addSubview(v) }
         NSLayoutConstraint.activate([
             r.tabsHost.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), r.tabsHost.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
             r.tabsHost.topAnchor.constraint(equalTo: headerBox.bottomAnchor), r.tabsHeight,
-            searchField.leadingAnchor.constraint(equalTo: r.tabsHost.leadingAnchor, constant: 12), searchField.trailingAnchor.constraint(equalTo: focusButton.leadingAnchor, constant: -6),
-            searchField.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor),
-            focusButton.trailingAnchor.constraint(equalTo: r.tabsHost.trailingAnchor, constant: -10), focusButton.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor),
+            listModeControl.leadingAnchor.constraint(equalTo: r.tabsHost.leadingAnchor, constant: 12), listModeControl.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor),
+            sourcesButton.trailingAnchor.constraint(equalTo: r.tabsHost.trailingAnchor, constant: -12), sourcesButton.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor),
+            sourcesButton.leadingAnchor.constraint(greaterThanOrEqualTo: listModeControl.trailingAnchor, constant: 8),
+            src.leadingAnchor.constraint(greaterThanOrEqualTo: listModeControl.trailingAnchor, constant: 8),
+            r.searchHost.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), r.searchHost.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
+            r.searchHost.topAnchor.constraint(equalTo: r.tabsHost.bottomAnchor), r.searchHeight,
+            searchField.leadingAnchor.constraint(equalTo: r.searchHost.leadingAnchor, constant: 12), searchField.trailingAnchor.constraint(equalTo: r.searchHost.trailingAnchor, constant: -12),
+            searchField.centerYAnchor.constraint(equalTo: r.searchHost.centerYAnchor),
             r.bottomBar.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), r.bottomBar.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
             r.bottomBar.bottomAnchor.constraint(equalTo: leftPane.bottomAnchor), r.bottomHeight,
             newButton.leadingAnchor.constraint(equalTo: r.bottomBar.leadingAnchor, constant: 12), newButton.trailingAnchor.constraint(equalTo: r.bottomBar.trailingAnchor, constant: -12),
@@ -117,8 +130,12 @@ extension AgentsPanel {
         countsLabel.textColor = isRoast ? TX.secondary : .secondaryLabelColor
         r.countsPlainTrailing.isActive = !isRoast
         r.countsRoastTrailing.isActive = isRoast
-        r.headerHeight.constant = isRoast ? AgentsRoastChrome.roastHeaderHeight : AgentsRoastChrome.plainHeaderHeight
+        // Under a roast the header holds only the title and the counts; with the title in the dock it goes away.
+        let collapse = isRoast && !showsTitle
+        r.headerHeight.constant = collapse ? 0 : isRoast ? AgentsRoastChrome.roastHeaderHeight : AgentsRoastChrome.plainHeaderHeight
+        countsLabel.isHidden = collapse
         r.tabsHeight.constant = isRoast ? AgentsRoastChrome.roastTabsHeight : UI.Control.header
+        r.searchHeight.constant = isRoast ? AgentsRoastChrome.roastSearchHeight : UI.Control.header
         r.bottomBar.isHidden = !isRoast
         r.bottomHeight.constant = isRoast ? AgentsRoastChrome.roastBottomHeight : 0
         r.plus?.isHidden = isRoast   // new session moves to the bottom bar

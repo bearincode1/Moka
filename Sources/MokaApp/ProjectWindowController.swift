@@ -49,6 +49,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var reviewCodeView: ReviewCodeView?
     /// How a review file is shown: the unified diff, the side-by-side diff, or the plain editor.
     var reviewViewMode: ReviewViewMode = .unified
+    /// The centre (editor or conversation) beside a session's details or review.
+    let conversationReviewSplit = ThemedSplitView()
     let editorSplit = ThemedSplitView()
     let statusBar = StatusBar()
     /// leftDock | center | rightDock
@@ -59,9 +61,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let rightDock = ToolDock(anchor: .right)
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
-    let leftStripe = ToolStripe(top: [.workflows, .taskManager, .project, .git, .review], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
-    /// Agents sits on the right, beside the code, above Database.
-    let rightStripe = ToolStripe(top: [.agents, .database], bottom: [], edge: .maxX)
+    let leftStripe = ToolStripe(top: [.agents, .workflows, .taskManager, .project, .git, .review], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
+    let rightStripe = ToolStripe(top: [.database], bottom: [], edge: .maxX)
     private var structureTask: Task<Void, Never>?
     private weak var structureDocument: Document?
     var terminalPanel: TerminalPanel!
@@ -75,8 +76,6 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var agentReview: ReviewChangesView?
     /// A Git diff shown over the editor (see GitDiffInEditor.swift); nil when the editor shows.
     var gitDiffPreview: GitDiffPreview?
-    /// The side docks a maximized review hid, shown again when it is restored.
-    var reviewHiddenDocks: [ToolDock] = []
     /// Called with the new session's id when the open draft is sent (a task links itself to the session).
     var draftOnCreated: ((UUID) -> Void)?
     var agentsPanel: AgentsPanel?
@@ -257,7 +256,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             editorSplit.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
             editorSplit.bottomAnchor.constraint(equalTo: workspace.bottomAnchor),
         ])
-        rightSplit.addArrangedSubview(workspace)
+        conversationReviewSplit.isVertical = true
+        conversationReviewSplit.dividerStyle = .thin
+        conversationReviewSplit.addArrangedSubview(workspace)
+        rightSplit.addArrangedSubview(conversationReviewSplit)
         rightSplit.addArrangedSubview(bottomDock)
         mainSplit.addArrangedSubview(leftDock)
         mainSplit.addArrangedSubview(rightSplit)
@@ -297,7 +299,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         ])
 
         islandLayout = IslandLayout(backdrop: content, chrome: [rightStripe, statusBar],
-                                    splits: [mainSplit, rightSplit, editorSplit, workflowSplit],
+                                    splits: [mainSplit, rightSplit, editorSplit, conversationReviewSplit, workflowSplit],
                                     toolIslands: [rightDock, bottomDock],
                                     editorIslands: [editorArea, editorArea2, workflowEditor],
                                     edges: [(splitTop, 1), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1)])
@@ -370,7 +372,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let theme = registry.resolvedTheme(dark: dark)
         islandLayout.apply(style, theme: theme)
         let radius = style.islands ? CGFloat(style.cornerRadius) : 0
-        // The session review stands in for the editor and is created on demand, so it takes the island radius here too.
+        // The conversation and the session review stand in for the editor and are created on demand like the details
+        // sidebar, so they take the island radius here too.
+        (agentsPanel?.detailPane as? ThemedView)?.cornerRadius = radius
         agentReview?.cornerRadius = radius
         // The task board and the workflows tool take the place of the whole split, and the review banner is a surface of
         // its own above the editor.
@@ -398,7 +402,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                                 workflowsAvailable: Bool = true) -> StatusBar.Tool? {
         if saved == "" { return nil }
         let tool = saved.flatMap(StatusBar.Tool.init(rawValue:)) ?? .project
-        if tool.anchor != .left { return .project }   // Agents moved to the right dock
+        if tool.anchor != .left { return .project }
+        if tool == .agents && !agentsAvailable { return .project }
         if tool == .taskManager && !taskManagerAvailable { return .project }
         if tool == .workflows && !workflowsAvailable { return .project }
         return tool
@@ -613,11 +618,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if saved == "Structure" { state.structureExpanded = true }
         fileTree.setStructureExpanded(state.structureExpanded ?? false)
         let restored = saved == "Pull Requests" ? StatusBar.Tool.review.rawValue : saved   // the tool was renamed
-        if let tool = Self.initialLeftTool(saved: restored, agentsAvailable: agentsEnabled && repository != nil,
+        // A left tool shown while start-up ran (a session focused from a notification, say) is kept.
+        if leftTool == nil, let tool = Self.initialLeftTool(saved: restored, agentsAvailable: agentsEnabled && repository != nil,
                                            taskManagerAvailable: taskManagerEnabled,
                                            workflowsAvailable: workflowRunner != nil) { showTool(tool) }
         if let saved = UserDefaults.standard.string(forKey: rightToolKey), let tool = StatusBar.Tool(rawValue: saved),
-           tool.anchor == .right, tool != .agents || (agentsEnabled && repository != nil) { showTool(tool) }
+           tool.anchor == .right { showTool(tool) }   // a saved "Agents" (it was a right tool) is dropped
         refreshGitStatus()
     }
 
@@ -755,7 +761,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     /// Opens (or focuses) a file in the current worktree, optionally jumping to a position.
     func openFile(_ rawPath: String, line: Int? = nil, column: Int = 0, length: Int = 0, recordHistory: Bool = true) {
-        if sideEditor == nil { closeAgentReview() }
+        if sideEditor == nil { displayConversation(false) }
         closeGitDiff()
         let path = canonicalPath(rawPath)
         // A file from another worktree of this repo → switch worktree first.
@@ -965,7 +971,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case .agents:
             let panel = makeAgentsPanel()
             panel?.refreshExternalInBackground()
-            return panel ?? NSView()
+            return panel?.listPane ?? NSView()
         case .taskManager:
             guard let controller = ensureTaskManagerController() else { return NSView() }
             _ = ensureAgentManager()
@@ -1045,6 +1051,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         d.show(tool, view: view(for: tool))
         switch anchor {
         case .left:
+            displayConversation(tool == .agents)
             leftTool = tool
             UserDefaults.standard.set(tool.rawValue, forKey: leftToolKey)
         case .right:
@@ -1176,6 +1183,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         d.clear()
         switch anchor {
         case .left:
+            displayConversation(false)
             leftTool = nil
             UserDefaults.standard.set("", forKey: leftToolKey)
         case .right:

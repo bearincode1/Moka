@@ -123,6 +123,7 @@ import MokaTasks
     private let manager: SessionManager
     private let settings: AppSettings
     let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold)
+    static let titleCompression = NSLayoutConstraint.Priority(300)
     let subtitleLabel = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
     let headerBadge = ProviderBadge(size: 26)
     private let headerSpinner = MokaLoadingView()
@@ -145,10 +146,11 @@ import MokaTasks
     let glow = ComposerGlowView()
     private let moreButton: ToolbarIconButton
     private let inspectorButton: ToolbarIconButton
-    /// The session's full details (status, agent, workspace, changes), shown in a popover from the header; nil (detached
-    /// windows) hides the button.
-    public var makeDetails: ((UUID) -> NSView?)? { didSet { inspectorButton.isHidden = makeDetails == nil || externalSession != nil } }
-    private var detailsPopover: NSPopover?
+    /// Shows or hides the details sidebar beside the conversation (the host owns it); nil (detached windows) hides
+    /// the button.
+    public var onToggleInspector: (() -> Void)? { didSet { inspectorButton.isHidden = onToggleInspector == nil || externalSession != nil } }
+    /// Whether the host shows the details sidebar now: the button is tinted while it does.
+    public var inspectorShown = false { didSet { inspectorButton.contentTintColor = inspectorShown ? TX.accent : nil; inspectorButton.needsDisplay = true } }
     /// Opens a terminal in the session's worktree (the ⋯ menu); nil leaves the item out.
     public var onOpenTerminal: ((UUID) -> Void)?
     /// Rename / delete from the ⋯ menu (the panel owns the dialogs).
@@ -192,7 +194,7 @@ import MokaTasks
         stopButton = ToolbarIconButton(symbol: "stop.fill", tip: "Stop", target: nil, action: nil)
         windowButton = ToolbarIconButton(symbol: "macwindow.badge.plus", tip: "Open in Window", target: nil, action: nil)
         moreButton = ToolbarIconButton(symbol: "ellipsis", tip: "More", target: nil, action: nil)
-        inspectorButton = ToolbarIconButton(symbol: "info.circle", tip: "Session Details (⌥⌘I)", target: nil, action: nil)
+        inspectorButton = ToolbarIconButton(symbol: "sidebar.right", tip: "Show / Hide Session Details (⌥⌘I)", target: nil, action: nil)
         super.init(frame: .zero)
         build()
         roastObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
@@ -227,7 +229,9 @@ import MokaTasks
         titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 0
         titles.translatesAutoresizingMaskIntoConstraints = false
         titles.setContentHuggingPriority(.init(100), for: .horizontal)
-        titles.setContentCompressionResistancePriority(.init(100), for: .horizontal)
+        // Above the stack's own hugging (250), so free space goes to the spacer and not into cutting the title;
+        // below the controls (900), so a narrow header still cuts the title first.
+        titles.setContentCompressionResistancePriority(Self.titleCompression, for: .horizontal)
         for v in [headerBadge, titles, headerSpinner] as [NSView] { pillContent.addArrangedSubview(v) }
         pillContent.orientation = .horizontal; pillContent.spacing = UI.Space.s; pillContent.alignment = .centerY
         pillContent.translatesAutoresizingMaskIntoConstraints = false
@@ -238,8 +242,7 @@ import MokaTasks
             headerSpinner.widthAnchor.constraint(equalToConstant: 14), headerSpinner.heightAnchor.constraint(equalToConstant: 14),
         ])
         pillHeight = headerPill.heightAnchor.constraint(equalToConstant: 38); pillHeight.isActive = true
-        headerPill.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(headerClicked)))
-        headerPill.setContentCompressionResistancePriority(.init(100), for: .horizontal)
+        headerPill.setContentCompressionResistancePriority(Self.titleCompression, for: .horizontal)
         let pillMin = headerPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 200)
         self.pillMin = pillMin
         pillMin.priority = .init(800); pillMin.isActive = true
@@ -271,7 +274,7 @@ import MokaTasks
         strip.orientation = .horizontal; strip.spacing = UI.Space.m; strip.alignment = .centerY
         strip.translatesAutoresizingMaskIntoConstraints = false
         headerBox.addSubview(strip)
-        titleLabel.setContentCompressionResistancePriority(.init(100), for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(Self.titleCompression, for: .horizontal)
         NSLayoutConstraint.activate([
             strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: UI.Space.s), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -UI.Space.s),
             strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: UI.Space.s), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -UI.Space.xs),
@@ -483,7 +486,7 @@ import MokaTasks
             externalSession = nil
             resumeButton.isHidden = true; continueButton.isHidden = true
             for v in [reviewButton, finishButton, divider, moreButton] as [NSView] { v.isHidden = false }
-            inspectorButton.isHidden = makeDetails == nil
+            inspectorButton.isHidden = onToggleInspector == nil
         }
         let has = record != nil
         for v in [headerBox, content, composerBox] as [NSView] { v.isHidden = !has }
@@ -504,6 +507,7 @@ import MokaTasks
         for v in [reviewButton, finishButton, divider, moreButton, inspectorButton] as [NSView] { v.isHidden = true }
         resumeButton.isHidden = false; continueButton.isHidden = false
         titleLabel.stringValue = session.title
+        titleLabel.toolTip = session.title
         subtitleLabel.stringValue = "Ran in Claude Code CLI · read-only" + (session.branch.map { " · \($0)" } ?? "")
         headerBadge.profileID = "claude"; headerBadge.symbol = "terminal"; headerBadge.muted = false
         roastBadgeSpec = ("claude", .idle, "terminal")
@@ -528,6 +532,7 @@ import MokaTasks
             return
         }
         titleLabel.stringValue = rec.title
+        titleLabel.toolTip = rec.title
         let profile = manager.profile(rec.profileID) ?? AgentProfile.builtIns.first { $0.id == rec.profileID }
         let agent = profile?.name ?? rec.profileID
         let task = rec.taskOrigin.map { " · \($0.source == .jira ? "Jira" : "Task") \($0.key)" } ?? ""
@@ -663,7 +668,7 @@ import MokaTasks
     @objc private func openWorktree() { if let r = record { onOpenWorktree?(r.worktreePath) } }
     @objc private func stop() { if let id = sessionID { manager.stop(id) } }
     @objc private func openWindow() { if let id = sessionID { onOpenInWindow?(id) } }
-    @objc private func toggleInspector() { showDetails() }
+    @objc private func toggleInspector() { onToggleInspector?() }
 
     /// "Claude · Opus · Current checkout · $0.42 · 3 files": agent, model, where it works (the branch for a worktree),
     /// cost and files changed in the last turn; parts without a value are left out.
@@ -684,22 +689,9 @@ import MokaTasks
         return option.options.first { $0.value == option.currentValue }?.name ?? option.currentValue
     }
 
-    /// The session's details in a popover under the header (the host builds the view).
-    public func showDetails() {
-        guard let id = sessionID, let view = makeDetails?(id) else { return }
-        if let p = detailsPopover, p.isShown { p.performClose(nil); return }
-        let vc = NSViewController()
-        vc.view = view
-        let p = NSPopover()
-        p.behavior = .transient
-        p.contentViewController = vc
-        p.contentSize = NSSize(width: 320, height: 420)
-        detailsPopover = p
-        let anchor: NSView = inspectorButton.isHidden ? headerPill : inspectorButton
-        p.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
-    }
+    /// Brings up the details sidebar (the kept Changes list of a session whose worktree is gone, for one).
+    public func showDetails() { if !inspectorShown { onToggleInspector?() } }
 
-    @objc private func headerClicked() { showDetails() }
     @objc private func showMoreMenu() {
         guard let rec = record else { return }
         let menu = NSMenu()
@@ -742,7 +734,8 @@ import MokaTasks
     }
     var subtitleText: String { subtitleLabel.stringValue }
 
-    /// Below this width (the right dock) the header keeps Changes, ⋯ and ⓘ; Finish moves into the ⋯ menu.
+    /// Below this width (a narrow window or detached panel) the header keeps Changes, ⋯ and the details toggle; Finish
+    /// moves into the ⋯ menu.
     static let compactHeaderWidth: CGFloat = 520
     private(set) var compactHeader = false
     private weak var pillMin: NSLayoutConstraint?
@@ -764,7 +757,6 @@ import MokaTasks
     }
     var headerBoundsForTesting: NSRect { headerBox.bounds }
     var detailsButtonForTesting: NSButton { inspectorButton }
-    var detailsPopoverForTesting: NSPopover? { detailsPopover }
     @objc private func revealWorktree() { if let r = record { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.worktreePath)]) } }
     @objc private func copyBranch() {
         guard let r = record else { return }

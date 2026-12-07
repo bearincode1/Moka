@@ -119,7 +119,7 @@ final class AskAgentTests: XCTestCase {
         let p = AgentsPanel(manager: m, settings: AppSettings(), hosted: true, externalScanner: nil)
         hosted(p)
         var requested: [Attachment]?
-        p.onRequestDraft = { requested = $0 }
+        p.onRequestDraft = { items, _ in requested = items }
         p.addContext([cart], to: nil)
         XCTAssertEqual(requested, [cart], "no session: the host opens a draft with the context")
         // With a draft open, the context joins it.
@@ -165,74 +165,64 @@ final class AskAgentTests: XCTestCase {
         XCTAssertEqual(draft.chipsForTesting.chipTitles, ["README.md"])
     }
 
-    // MARK: Ask Agent popover
+    // MARK: Ask Agent / Fix with Agent
 
-    private func rec(_ title: String, _ status: SessionStatus) -> AgentSessionRecord {
-        AgentSessionRecord(title: title, profileID: "claude", worktreePath: repo, branch: "main", baseBranch: "main", status: status)
+    private func panel(_ seed: [AgentSessionRecord]) -> (AgentsPanel, SessionManager) {
+        let m = manager(seed)
+        let p = AgentsPanel(manager: m, settings: AppSettings(), hosted: false, externalScanner: nil)
+        hosted(p)
+        return (p, m)
     }
 
-    func testTargetsDefaultToSelectedIdleSession() {
-        let a = rec("Fix rounding", .idle), b = rec("Rename", .needsInput)
-        let t = AskAgentPopover.targets(tabs: [b, a], selected: a.id)
-        XCTAssertEqual(t.options, [.newSession, .session(b.id), .session(a.id)])
-        XCTAssertEqual(t.default, .session(a.id))
-        XCTAssertEqual(AskAgentPopover.targets(tabs: [a], selected: nil).default, .newSession, "nothing selected")
-        XCTAssertEqual(AskAgentPopover.targets(tabs: [a], selected: UUID()).default, .newSession, "selected is not a tab")
+    func testAskPutsTheChipInTheSelectedSessionAndSendsNothing() {
+        let a = record("Fix rounding")
+        let (p, m) = panel([a])
+        p.select(a.id)
+        p.ask(cart, prefill: "Fix ")
+        XCTAssertEqual(p.detailView.pendingAttachmentNames, ["Cart.php:40–58"])
+        XCTAssertEqual(p.detailView.composerText, "Fix ")
+        XCTAssertEqual(m.transcript(a.id).items.count, 0, "nothing is sent")
     }
 
-    func testTargetsDefaultToNewWhenSelectedIsWorking() {
-        let w = rec("Busy", .working), s = rec("Starting", .starting)
-        XCTAssertEqual(AskAgentPopover.targets(tabs: [w], selected: w.id).default, .newSession)
-        XCTAssertEqual(AskAgentPopover.targets(tabs: [s], selected: s.id).default, .newSession)
-        XCTAssertEqual(AskAgentPopover.targets(tabs: [w], selected: w.id).options, [.newSession, .session(w.id)], "still offered")
+    func testAskKeepsWhatWasTyped() {
+        let a = record("Fix rounding")
+        let (p, _) = panel([a])
+        p.select(a.id)
+        p.detailView.composerText = "look at this"
+        p.ask(cart, prefill: "Fix ")
+        XCTAssertEqual(p.detailView.composerText, "look at this")
     }
 
-    private func popover(prefill: String = "", targets: [AskTarget] = [.newSession], default d: AskTarget = .newSession,
-                         titles: [UUID: String] = [:]) -> AskAgentPopover {
-        let p = AskAgentPopover(attachment: cart, targets: targets, default: d, titles: titles, prefill: prefill)
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-        win.isReleasedWhenClosed = false
-        win.contentViewController = p
-        windows.append(win)
-        p.focusInstruction()
-        return p
+    func testAskOnASessionThatCannotTakeAMessageOpensADraft() {
+        var w = record("Busy"); w.status = .working
+        var d = record("Served"); d.status = .done
+        var gone = record("Gone"); gone.worktreeGone = true
+        var locked = record("Locked")
+        locked.status = .idle
+        for r in [w, d, gone, locked] {
+            let (p, m) = panel([r])
+            if r.status == .working { m.setStatusForTesting(r.id, .working) }   // a stored working session loads idle
+            if r.id == locked.id { p.composerLock = { _ in "A workflow drives this session" } }
+            p.select(r.id)
+            var requested: ([Attachment], String)?
+            p.onRequestDraft = { requested = ($0, $1) }
+            p.ask(cart, prefill: "Fix ")
+            XCTAssertEqual(requested?.0, [cart], r.title)
+            XCTAssertEqual(requested?.1, "Fix ", r.title)
+            XCTAssertEqual(p.detailView.pendingAttachmentNames, [], r.title)
+        }
     }
 
-    func testFixPrefillPutsCursorAfterFix() {
-        let p = popover(prefill: "Fix ")
-        XCTAssertEqual(p.instructionText, "Fix ")
-        XCTAssertEqual(p.instructionSelectionForTesting, NSRange(location: 4, length: 0))
-        XCTAssertEqual(p.chipTitleForTesting, "Cart.php:40–58")
-    }
-
-    func testReturnSendsAndOptionReturnAddsOnly() {
-        let id = UUID()
-        let p = popover(targets: [.newSession, .session(id)], default: .session(id), titles: [id: "Fix rounding"])
-        XCTAssertEqual(p.targetTitlesForTesting, ["New session", "Fix rounding"])
-        var sent: (AskTarget, String, Attachment)?
-        var added: (AskTarget, Attachment)?
-        p.onSend = { sent = ($0, $1, $2) }
-        p.onAddOnly = { added = ($0, $1) }
-        p.instructionText = "check these lines"
-        p.pressReturnForTesting()
-        XCTAssertEqual(sent?.0, .session(id))
-        XCTAssertEqual(sent?.1, "check these lines")
-        XCTAssertEqual(sent?.2, cart)
-        XCTAssertNil(added)
-        sent = nil
-        p.chooseTargetForTesting(.newSession)
-        p.pressOptionReturnForTesting()
-        XCTAssertNil(sent)
-        XCTAssertEqual(added?.0, .newSession)
-        XCTAssertEqual(added?.1, cart)
-    }
-
-    func testReturnWithAnEmptyInstructionDoesNothing() {
-        let p = popover()
-        var sent = false
-        p.onSend = { _, _, _ in sent = true }
-        p.instructionText = "   "
-        p.pressReturnForTesting()
-        XCTAssertFalse(sent)
+    func testAskWithADraftOpenAddsToItAndKeepsItsText() {
+        let (p, _) = panel([])
+        let draft = NewSessionDraftView(profiles: [], defaultProfileID: "", isolationDefault: (false, nil), prefill: DraftPrefill())
+        p.showDraft(draft)
+        draft.promptText = "already typed"
+        var requested = false
+        p.onRequestDraft = { _, _ in requested = true }
+        p.ask(cart, prefill: "Fix ")
+        XCTAssertFalse(requested)
+        XCTAssertEqual(draft.attachmentLabels, [cart.label])
+        XCTAssertEqual(draft.promptText, "already typed")
     }
 }

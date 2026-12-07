@@ -306,19 +306,13 @@ final class AgentsUITests: XCTestCase {
         XCTAssertEqual(stripCodeFences("```php\nx\n```\n"), "x")
     }
 
-    func testRowsGroupedAndCounters() async throws {
+    func testRowsFlatAndCounters() async throws {
         let (recs, _) = seedSet()
         let m = try makeManager(seed: recs)
         let panel = AgentsPanel(manager: m, settings: AppSettings())
         _ = host(panel, 400, 800)
-        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle", "Done · 1"], "failed sessions are idle; Done collapsed")
-        XCTAssertEqual(panel.rowTitles.first, recs[0].title)
-        XCTAssertEqual(panel.rowTitles.suffix(2), ["Crashed run", "Refactor invoice export"], "idle group newest first")
-        panel.doneExpanded = true
-        settle(panel)
-        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle", "Done"])
-        panel.doneExpanded = false
-        settle(panel)
+        XCTAssertEqual(panel.sectionTitles, [], "one flat list: no status groups")
+        XCTAssertEqual(panel.rowTitles, [recs[0].title, "Crashed run", "Refactor invoice export", "Old spike"], "newest first, done included")
 
         let p1 = try await m.start(title: "perm one", prompt: "go", attachments: [], profileID: "perm")
         let p2 = try await m.start(title: "perm two", prompt: "go", attachments: [], profileID: "perm")
@@ -327,7 +321,8 @@ final class AgentsUITests: XCTestCase {
         try await Task.sleep(nanoseconds: 150_000_000)
         settle(panel)
         XCTAssertEqual(panel.headerText, "1 working · 2 need you")
-        XCTAssertEqual(panel.sectionTitles, ["Needs you", "Working", "Ready for review", "Idle", "Done · 1"])
+        XCTAssertEqual(panel.sectionTitles, [])
+        XCTAssertEqual(Set(panel.rowTitles.prefix(3)), ["perm one", "perm two", "silent one"], "the new sessions are the newest")
         XCTAssertNotNil(button(panel, titled: "Allow"))
         _ = (p1, p2)
     }
@@ -346,7 +341,6 @@ final class AgentsUITests: XCTestCase {
         panel.sources = SessionSources(rawValue: ~0)
         settle(panel)
         XCTAssertEqual(panel.rowTitles, ["Started here", "Stored before origins"])
-        XCTAssertEqual(panel.sectionTitles, ["Idle"])
         panel.select(flow.id)
         settle(panel)
         XCTAssertEqual(panel.rowTitles, ["Started here", "Stored before origins"], "selecting one does not list it")

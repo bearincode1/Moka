@@ -2,8 +2,9 @@ import AppKit
 import MokaCore
 import MokaGit
 
-/// The Agents tool window: a grouped session list plus the selected session's transcript.
-/// Side by side when wide, list above detail when narrow.
+/// The Agents tool window: a flat session list, newest first, plus the selected session's transcript. Hosted in the
+/// dock, the panel is the list alone and the host shows `detailPane` in the centre; detached, the two sit side by side
+/// when wide and the list above the detail when narrow.
 @MainActor public final class AgentsPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, NSMenuDelegate,
                                               NSMenuItemValidation {
     public var onOpenFile: ((String, Int) -> Void)? { didSet { detail.onOpenFile = onOpenFile } }
@@ -45,8 +46,16 @@ import MokaGit
     }
     /// The user changed `sources` from the filter menu (the host remembers it).
     public var onSourcesChange: ((SessionSources) -> Void)?
-    /// Whether the Done group is listed; collapsed it is one "Done · N" row.
-    public var doneExpanded = false { didSet { if doneExpanded != oldValue { refreshRows(force: true) } } }
+    /// Recent (the last days and anything live) or History (every session).
+    public var listMode: SessionListMode = .recent {
+        didSet {
+            guard listMode != oldValue else { return }
+            listModeControl.selectedSegment = listMode == .recent ? 0 : 1
+            refreshRows(force: true)
+        }
+    }
+    /// The user switched Recent / History (the host remembers it).
+    public var onListModeChange: ((SessionListMode) -> Void)?
     /// Filters the listed sessions by title.
     var searchText: String {
         get { searchField.stringValue }
@@ -61,8 +70,6 @@ import MokaGit
         /// The open new-session draft, first in the list.
         case draft
         case header(String, Int)
-        /// The collapsed Done group: one row with its count.
-        case doneToggle(Int)
         case file(UUID, PendingReviewFile)
         case session(AgentSessionRecord, PendingPermission?)
         case external(ExternalSession)
@@ -70,7 +77,6 @@ import MokaGit
             switch self {
             case .header: return 26
             case .draft: return 32
-            case .doneToggle: return 28
             case .external: return 32
             case .file: return 24
             case .session(_, let p): return SessionRowView.height(roast: roast, approval: p != nil)
@@ -94,25 +100,8 @@ import MokaGit
     let tableScroll = NSScrollView()
     let emptyLabel = NSTextField(wrappingLabelWithString: "")
     private let detail: SessionDetailView
-    /// Focus mode's tabs, above the conversation.
-    let tabStrip = SessionTabStrip()
-    let focusButton = ToolbarIconButton(symbol: "arrow.up.left.and.arrow.down.right", tip: "Focus the conversation (hide the list)",
-                                        target: nil, action: nil)
-    private var detailTopToPane: NSLayoutConstraint!
-    private var detailTopToStrip: NSLayoutConstraint!
-    /// Focus mode: the list is hidden and the sessions are tabs above the conversation.
-    public var focusMode = false { didSet { if focusMode != oldValue { applyFocusMode() } } }
-    public var onFocusModeChange: ((Bool) -> Void)?
-    /// The list's height above the conversation in the dock (the host remembers it).
-    public var listHeight: CGFloat {
-        get { leftPane.frame.height }
-        set {
-            listHeightPref.constant = max(120, newValue)
-            guard !split.isVertical, bounds.height > 0 else { return }
-            split.setPosition(listHeightPref.constant, ofDividerAt: 0)
-        }
-    }
-    public var onListHeightChange: ((CGFloat) -> Void)?
+    /// Recent / History, beside the search field.
+    let listModeControl = NSSegmentedControl(labels: ["Recent", "History"], trackingMode: .selectOne, target: nil, action: nil)
     private var expandedIDs: Set<UUID> = []
     private let split = ThemedSplitView()
     let leftPane = ThemedView()
@@ -121,7 +110,7 @@ import MokaGit
     private var listHeightPref: NSLayoutConstraint!
     private var didPositionSplit = false
     private var rows: [Row] = []
-    /// A session's place among the idle sessions of its group (most recent first); the roast card fades with it.
+    /// A session's place among the listed idle sessions (most recent first); the roast card fades with it.
     private var idleIndex: [UUID: Int] = [:]
     private var rowsWereRoast = false
     /// The roast chrome (segmented tabs, bottom bar, roast empty state, heading title), built and styled in `AgentsPanel+Roast.swift`.
@@ -195,19 +184,10 @@ import MokaGit
     public var listPane: NSView { leftPane }
     public var detailPane: NSView { rightPane }
     var isSideBySide: Bool { split.isVertical }
-    var tabStripForTesting: SessionTabStrip { tabStrip }
-    var focusButtonForTesting: NSButton { focusButton }
+    var listModeControlForTesting: NSSegmentedControl { listModeControl }
     var headerText: String { countsLabel.stringValue }
-    /// The group headers in display order; the collapsed Done group reads "Done · N".
-    var sectionTitles: [String] {
-        rows.compactMap {
-            switch $0 {
-            case .header(let t, _): return t
-            case .doneToggle(let n): return "Done · \(n)"
-            default: return nil
-            }
-        }
-    }
+    /// The section headers in display order (only the outside sessions have one).
+    var sectionTitles: [String] { rows.compactMap { if case .header(let t, _) = $0 { return t }; return nil } }
     var externalRowTitles: [String] { rows.compactMap { if case .external(let e) = $0 { return e.title }; return nil } }
     var sourcesMenuForTesting: NSMenu { rebuildSourcesMenu(); return sourcesMenu }
     func setExternalSessionsForTesting(_ list: [ExternalSession]) { applyExternal(list) }
@@ -231,7 +211,7 @@ import MokaGit
     }
     var listIsEmpty: Bool { rows.isEmpty }
     var selectedTableRowForTesting: Int { table.selectedRow }
-    /// The attributed text of a status group's header row (live cell, made on demand).
+    /// The attributed text of a section header row (live cell, made on demand).
     func groupHeaderForTesting(_ title: String) -> NSAttributedString? {
         guard let i = rows.firstIndex(where: { if case .header(let t, _) = $0 { return t == title }; return false }),
               let cell = table.view(atColumn: 0, row: i, makeIfNecessary: true) else { return nil }
@@ -246,13 +226,16 @@ import MokaGit
         titleLabel.isHidden = !showsTitle
         countsAfterTitle.isActive = showsTitle
         countsAtEdge.isActive = !showsTitle
+        applyRoastChrome()   // under a roast the header row goes when it would hold nothing
     }
 
-    /// "Mine" while only the panel's own sessions are listed, else how many sources are.
+    static let mineTitle = "My brews"
+
+    /// "My brews" for the panel's own sessions, a single other source by its name, and "Blend" for a mix of sources.
     static func sourcesTitle(_ s: SessionSources) -> String {
-        if s == .default { return "Mine ▾" }
-        let n = [SessionSources.mine, .workflows, .outside].filter { s.contains($0) }.count
-        return "\(n) source\(n == 1 ? "" : "s") ▾"
+        let named: [(SessionSources, String)] = [(.mine, mineTitle), (.workflows, "Workflows"), (.outside, outsideTitle)]
+        let on = named.filter { s.contains($0.0) }
+        return (on.count == 1 ? on[0].1 : "Blend") + " ▾"
     }
 
     func applySourcesTitle() {
@@ -264,7 +247,7 @@ import MokaGit
     /// The filter menu: one checkable item per source; plugins that are off are not offered.
     func rebuildSourcesMenu() {
         sourcesMenu.removeAllItems()
-        let items: [(String, SessionSources, Bool)] = [("Mine", .mine, true),
+        let items: [(String, SessionSources, Bool)] = [(Self.mineTitle, .mine, true),
                                                        ("Workflows", .workflows, workflowsAvailable), (Self.outsideTitle, .outside, true)]
         for (title, source, available) in items {
             let it = NSMenuItem(title: title, action: #selector(toggleSource(_:)), keyEquivalent: "")
@@ -288,6 +271,13 @@ import MokaGit
 
     @objc private func searchChanged() { refreshRows(force: true) }
 
+    @objc private func listModeChanged() {
+        let mode: SessionListMode = listModeControl.selectedSegment == 1 ? .history : .recent
+        guard mode != listMode else { return }
+        listMode = mode
+        onListModeChange?(mode)
+    }
+
     // MARK: Build
 
     private func build() {
@@ -296,7 +286,7 @@ import MokaGit
         let plus = ToolbarIconButton(symbol: "plus", tip: "New Agent Session", target: self, action: #selector(newSession))
         sourcesButton = FlatButton(title: Self.sourcesTitle(sources), style: .secondary, size: .small, target: self, action: #selector(showSourcesMenu(_:)))
         sourcesButton.toolTip = "Which sessions to list"
-        for v in [titleLabel, countsLabel, sourcesButton, plus] as [NSView] { headerBox.addSubview(v) }
+        for v in [titleLabel, countsLabel, plus] as [NSView] { headerBox.addSubview(v) }
         roast.plus = plus
         searchField.placeholderString = "Search sessions"
         searchField.controlSize = .small
@@ -307,7 +297,7 @@ import MokaGit
         searchField.translatesAutoresizingMaskIntoConstraints = false
         headerBox.translatesAutoresizingMaskIntoConstraints = false
         buildRoastChrome()
-        roast.countsPlainTrailing = countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: sourcesButton.leadingAnchor, constant: -6)
+        roast.countsPlainTrailing = countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: plus.leadingAnchor, constant: -6)
 
         let col = NSTableColumn(identifier: .init("session"))
         col.resizingMask = .autoresizingMask
@@ -342,10 +332,9 @@ import MokaGit
             titleLabel.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14), titleLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             countsLabel.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             roast.countsPlainTrailing,
-            sourcesButton.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -4), sourcesButton.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             plus.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -8), plus.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
             tableScroll.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), tableScroll.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
-            tableScroll.topAnchor.constraint(equalTo: roast.tabsHost.bottomAnchor, constant: 2), tableScroll.bottomAnchor.constraint(equalTo: roast.bottomBar.topAnchor),
+            tableScroll.topAnchor.constraint(equalTo: roast.searchHost.bottomAnchor, constant: 2), tableScroll.bottomAnchor.constraint(equalTo: roast.bottomBar.topAnchor),
             emptyLabel.centerXAnchor.constraint(equalTo: tableScroll.centerXAnchor), emptyLabel.centerYAnchor.constraint(equalTo: tableScroll.centerYAnchor),
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: tableScroll.widthAnchor, constant: -24),
         ])
@@ -357,24 +346,18 @@ import MokaGit
 
         rightPane.fill = { $0.editor }
         detail.translatesAutoresizingMaskIntoConstraints = false
-        tabStrip.translatesAutoresizingMaskIntoConstraints = false
-        tabStrip.isHidden = true
-        tabStrip.onSelect = { [weak self] id in self?.select(id, focusComposer: true) }
-        tabStrip.onNew = { [weak self] in self?.newSession() }
-        tabStrip.onSelectDraft = { [weak self] in self?.activateDraft() }
-        tabStrip.onExitFocus = { [weak self] in self?.setFocusMode(false) }
-        rightPane.addSubview(tabStrip)
         rightPane.addSubview(detail)
-        detailTopToPane = detail.topAnchor.constraint(equalTo: rightPane.topAnchor)
-        detailTopToStrip = detail.topAnchor.constraint(equalTo: tabStrip.bottomAnchor)
         NSLayoutConstraint.activate([
-            tabStrip.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor), tabStrip.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
-            tabStrip.topAnchor.constraint(equalTo: rightPane.topAnchor),
             detail.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor), detail.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
-            detailTopToPane, detail.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
+            detail.topAnchor.constraint(equalTo: rightPane.topAnchor), detail.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
         ])
-        focusButton.target = self
-        focusButton.action = #selector(focusTapped)
+        listModeControl.target = self
+        listModeControl.action = #selector(listModeChanged)
+        listModeControl.selectedSegment = 0
+        listModeControl.controlSize = .small
+        listModeControl.segmentStyle = .rounded
+        listModeControl.setToolTip("The last 3 days, and anything running or waiting for you", forSegment: 0)
+        listModeControl.setToolTip("Every session", forSegment: 1)
         detail.onOpenFile = onOpenFile
         detail.onOpenInWindow = { [weak self] id in self?.openInWindow(id) }
         applyHostRules()
@@ -386,10 +369,17 @@ import MokaGit
         }
 
         if hosted {
+            // In the dock the panel is the list alone: the host shows `detailPane` in the centre.
             table.target = self
             table.action = #selector(activateClickedRow)
+            addSubview(leftPane)
+            NSLayoutConstraint.activate([
+                leftPane.leadingAnchor.constraint(equalTo: leadingAnchor), leftPane.trailingAnchor.constraint(equalTo: trailingAnchor),
+                leftPane.topAnchor.constraint(equalTo: topAnchor), leftPane.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
+            return
         }
-        split.isVertical = !hosted
+        split.isVertical = true
         split.delegate = self
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(leftPane)
@@ -408,8 +398,9 @@ import MokaGit
 
     public override func layout() {
         super.layout()
-        // In the dock the list is always above the conversation; a wide detached panel puts them side by side.
-        let wantVertical = !hosted && bounds.width >= 760
+        // A wide detached panel puts the list beside the conversation, a narrow one above it.
+        guard !hosted else { return }
+        let wantVertical = bounds.width >= 760
         guard bounds.width > 0, bounds.height > 0, split.isVertical != wantVertical || !didPositionSplit else { return }
         didPositionSplit = true
         split.isVertical = wantVertical
@@ -424,10 +415,7 @@ import MokaGit
     public func splitViewDidResizeSubviews(_ notification: Notification) {
         guard NSEvent.pressedMouseButtons != 0 else { return }
         if split.isVertical, leftPane.frame.width > 150 { listWidthPref.constant = leftPane.frame.width }
-        if !split.isVertical, leftPane.frame.height > 100, !leftPane.isHidden {
-            listHeightPref.constant = leftPane.frame.height
-            onListHeightChange?(leftPane.frame.height)
-        }
+        if !split.isVertical, leftPane.frame.height > 100 { listHeightPref.constant = leftPane.frame.height }
     }
     public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { splitView.isVertical ? 220 : 120 }
     public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
@@ -438,11 +426,15 @@ import MokaGit
 
     public func select(_ id: UUID, focusComposer: Bool = false) {
         guard let record = manager.sessions.first(where: { $0.id == id }) else { return }
-        // A session that is not listed cannot be the selection: its source is turned on, Done is opened, search cleared.
+        // A session that is not listed cannot be the selection: its source is turned on, History shown if it is
+        // older than Recent keeps, and the search cleared if it still hides it.
         let revealed = listModel().sourcesRevealing(record)
         if revealed != sources { sources = revealed; onSourcesChange?(revealed) }
-        if record.status == .done { doneExpanded = true }
-        if !listModel().groups().flatMap(\.1).contains(where: { $0.id == id }) { searchField.stringValue = "" }
+        if listMode == .recent, !listModel().rows(mode: .recent).contains(where: { $0.id == id }) {
+            listMode = .history
+            onListModeChange?(.history)
+        }
+        if !listModel().rows(mode: listMode).contains(where: { $0.id == id }) { searchField.stringValue = "" }
         selectedID = id
         selectedExternalID = nil
         selectionRevision += 1
@@ -464,22 +456,44 @@ import MokaGit
     /// Send in the draft: the host starts the session.
     public var onStartDraft: ((NewSessionRequest) -> Void)?
     public var hasDraft: Bool { draft != nil }
-    /// The sessions focus mode shows as tabs (Ask Agent's targets), selection included.
-    public var tabSessions: [AgentSessionRecord] { listModel().tabs(selected: selectedID) }
-    /// Context with no session to go to and no draft open: the host opens a draft carrying it.
-    public var onRequestDraft: (([Attachment]) -> Void)?
+    /// Context with no session to go to and no draft open: the host opens a draft carrying it, its message prefilled.
+    public var onRequestDraft: (([Attachment], String) -> Void)?
 
     /// Add to Agent Context: into `session`'s composer (selecting it), or with no session into the open draft, or a
     /// new one.
     public func addContext(_ items: [Attachment], to session: UUID?) {
         guard !items.isEmpty else { return }
         guard let id = session, manager.sessions.contains(where: { $0.id == id }) else {
-            if let draft { draft.addAttachments(items); activateDraft() } else { onRequestDraft?(items) }
+            if let draft { draft.addAttachments(items); activateDraft() } else { onRequestDraft?(items, "") }
             return
         }
         if selectedID != id || draftActive { select(id) }
         detail.addContext(items)
         detail.window?.makeFirstResponder(detail.composerView)
+    }
+
+    /// Ask Agent / Fix with Agent: the code goes as a chip to the session on screen when it can take a message now,
+    /// else to the open draft (keeping what was typed), else to a new draft. `prefill` fills an empty composer.
+    /// Nothing is sent.
+    public func ask(_ item: Attachment, prefill: String) {
+        if let id = contextSessionID, canTakeMessage(id) {
+            addContext([item], to: id)
+            if detail.composerText.isEmpty { detail.composerText = prefill }
+        } else if let draft {
+            draft.addAttachments([item])
+            if draft.promptText.isEmpty { draft.promptText = prefill }
+            activateDraft()
+        } else {
+            onRequestDraft?([item], prefill)
+        }
+    }
+
+    /// Whether a message typed now would go to the session: not while a turn runs, nor to a finished session, one
+    /// whose worktree is gone, or one the host locks (a workflow's).
+    func canTakeMessage(_ id: UUID) -> Bool {
+        guard let r = manager.sessions.first(where: { $0.id == id }) else { return false }
+        if r.worktreeRemoved || composerLock(id) != nil { return false }
+        return ![.starting, .working, .done].contains(r.status)
     }
 
     /// Shows a new-session draft first in the list and in the conversation's place. With one already open, that one
@@ -555,34 +569,6 @@ import MokaGit
         }
     }
 
-    @objc private func focusTapped() { setFocusMode(!focusMode) }
-
-    /// Changes focus mode the way the user does: the host hears of it.
-    public func setFocusMode(_ on: Bool) {
-        guard on != focusMode else { return }
-        focusMode = on
-        onFocusModeChange?(on)
-    }
-
-    private func applyFocusMode() {
-        leftPane.isHidden = focusMode
-        tabStrip.isHidden = !focusMode
-        detailTopToPane.isActive = !focusMode
-        detailTopToStrip.isActive = focusMode
-        split.adjustSubviews()
-        if !focusMode, !split.isVertical, bounds.height > 0 { split.setPosition(listHeightPref.constant, ofDividerAt: 0) }
-        refreshTabs()
-    }
-
-    /// The tabs follow the list: same sources, search and order, without the Done group (unless selected).
-    private func refreshTabs() {
-        guard focusMode else { return }
-        let model = listModel()
-        let done = model.groups().first { $0.0 == .done }?.1 ?? []
-        tabStrip.show(model.tabs(selected: selectedID), selected: draftActive ? nil : selectedID, done: done.filter { $0.id != selectedID },
-                      draft: draft == nil ? nil : draftActive)
-    }
-
     /// The host's state behind `composerLock` changed (a workflow run paused or resumed): the open conversations
     /// re-read it.
     public func refreshComposerLock() {
@@ -651,16 +637,12 @@ import MokaGit
     private func buildRows() -> [Row] {
         var out: [Row] = draft == nil ? [] : [.draft]
         idleIndex = [:]
-        for (group, recs) in listModel().groups() {
-            if group == .done && !doneExpanded { out.append(.doneToggle(recs.count)); continue }
-            out.append(.header(group.rawValue, recs.count))
-            for (i, record) in recs.enumerated() {
-                if group == .idle { idleIndex[record.id] = i }
-                out.append(.session(record, pending(record)))
-                guard expandedIDs.contains(record.id) else { continue }
-                let files = manager.pendingFiles(record.id)
-                out.append(contentsOf: (files.filter(\.isLastTurn) + files.filter { !$0.isLastTurn }).map { .file(record.id, $0) })
-            }
+        for record in listModel().rows(mode: listMode) {
+            if record.status == .idle || record.status == .failed { idleIndex[record.id] = idleIndex.count }
+            out.append(.session(record, pending(record)))
+            guard expandedIDs.contains(record.id) else { continue }
+            let files = manager.pendingFiles(record.id)
+            out.append(contentsOf: (files.filter(\.isLastTurn) + files.filter { !$0.isLastTurn }).map { .file(record.id, $0) })
         }
         let q = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let outside = externalSessions.filter { q.isEmpty || $0.title.localizedCaseInsensitiveContains(q) }
@@ -766,7 +748,7 @@ import MokaGit
         if new == rows, !force { return }
         let sameShape = new.count == rows.count && zip(new, rows).allSatisfy { a, b in
             switch (a, b) {
-            case (.doneToggle, .doneToggle), (.draft, .draft): return true
+            case (.draft, .draft): return true
             case (.file(let x, let f), .file(let y, let g)): return x == y && f.path == g.path
             case (.header(let x, _), .header(let y, _)): return x == y
             case (.session(let x, let p), .session(let y, let q)): return x.id == y.id && (p != nil) == (q != nil)
@@ -783,7 +765,6 @@ import MokaGit
             table.reloadData()
         }
         syncSelection()
-        refreshTabs()
     }
     /// Puts the table's selection back on the selected session after a reload.
     private func syncSelection() {
@@ -806,7 +787,7 @@ import MokaGit
     public func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { if case .header = rows[row] { return true }; return false }
     public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         switch rows[row] {
-        case .session, .external, .doneToggle, .draft: return true
+        case .session, .external, .draft: return true
         default: return false
         }
     }
@@ -823,8 +804,6 @@ import MokaGit
             return groupCell(title: title, count: n)
         case .draft:
             return draftCell()
-        case .doneToggle(let n):
-            return groupCell(title: "▸ Done", count: n)
         case .external(let e):
             return externalCell(e)
         case .file(_, let file):
@@ -934,8 +913,6 @@ import MokaGit
         case .session(let r, _): select(r.id)
         case .external(let e): selectExternal(e)
         case .draft: activateDraft()
-        case .doneToggle:
-            doneExpanded = true
         default: break
         }
     }

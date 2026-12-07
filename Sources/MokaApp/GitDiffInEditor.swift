@@ -7,7 +7,7 @@ import MokaGitUI
 /// Close button or Escape bring the editor back.
 extension ProjectWindowController {
     func showGitDiff(_ request: GitDiffRequest) {
-        closeAgentReview()   // it covers the editor area
+        displayConversation(false)   // the diff shows in the editor area
         let preview = gitDiffPreview ?? makeGitDiffPreview()
         preview.show(request)
         gitDiffPreview = preview

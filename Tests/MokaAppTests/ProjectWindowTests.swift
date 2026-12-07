@@ -134,10 +134,12 @@ final class ProjectWindowTests: XCTestCase {
         controller.showTool(.taskManager)
         XCTAssertEqual(try XCTUnwrap(controller.taskManagerController?.panel).cornerRadius, radius)
 
-        // The Agents panel sits in the right dock, which carries the island radius checked above.
+        // The Agents list sits in the left dock; the conversation stands in for the editor and takes the radius too.
         try XCTSkipUnless(controller.agentsEnabled, "the agents plugin is switched off in Settings")
         controller.showTool(.agents)
-        XCTAssertTrue(try XCTUnwrap(controller.agentsPanel).isDescendant(of: controller.rightDock))
+        let panel = try XCTUnwrap(controller.agentsPanel)
+        XCTAssertTrue(panel.listPane.isDescendant(of: controller.leftDock))
+        XCTAssertEqual((panel.detailPane as? ThemedView)?.cornerRadius, radius)
 
         // The review opens in place of the editor and is created on demand.
         let manager = try XCTUnwrap(controller.agentManager)

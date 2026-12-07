@@ -33,6 +33,13 @@ final class AgentsPanelRoastTests: XCTestCase {
         [record("busy", .doneUnreviewed, ago: 5)] + (0..<8).map { record("idle\($0)", .idle, ago: 600 + Double($0) * 600) }
     }
 
+    private func showOutside(_ panel: AgentsPanel) {
+        panel.setExternalSessionsForTesting([ExternalSession(id: "abc", title: "CLI work", cwd: tempRoot, branch: nil,
+                                                             lastActivity: Date(), messageCount: 3, path: tempRoot + "/x.jsonl")])
+        panel.sources = [.mine, .outside]
+        settle(panel)
+    }
+
     private func makePanel(_ recs: [AgentSessionRecord]) -> AgentsPanel {
         let store = SessionStore(directory: URL(fileURLWithPath: tempRoot + "/store"))
         store.save(recs)
@@ -143,15 +150,13 @@ final class AgentsPanelRoastTests: XCTestCase {
 
     private func doneRecord() -> AgentSessionRecord { record("finished", .done, ago: 900) }
 
-    func testRoastSearchRowAndCollapsedDone() throws {
+    func testRoastSearchRowAndFlatList() throws {
         try RoastTestTheme.with(dark: true, roast: true) {
             let panel = makePanel(seed() + [doneRecord()])
             XCTAssertFalse(panel.searchFieldForTesting.isHiddenOrHasHiddenAncestor)
-            XCTAssertFalse(panel.rowTitles.contains("finished"))
-            XCTAssertEqual(panel.sectionTitles.last, "Done · 1")
-            panel.doneExpanded = true
-            settle(panel)
-            XCTAssertTrue(panel.rowTitles.contains("finished"))
+            XCTAssertFalse(panel.listModeControlForTesting.isHiddenOrHasHiddenAncestor)
+            XCTAssertTrue(panel.rowTitles.contains("finished"), "a recent done session is listed with the others")
+            XCTAssertEqual(panel.sectionTitles, [])
         }
     }
 
@@ -166,7 +171,43 @@ final class AgentsPanelRoastTests: XCTestCase {
             XCTAssertLessThanOrEqual(panel.listPane.frame.width, 220.5)
             let search = panel.searchFieldForTesting
             XCTAssertLessThanOrEqual(search.frame.width, 220)
-            XCTAssertGreaterThan(search.frame.width, 100)
+            XCTAssertGreaterThanOrEqual(search.frame.width, 220 - 24 - 0.5, "the search has a row of its own")
+            assertFilterRowAboveSearch(panel, width: 220)
+        }
+    }
+
+    /// Recent / History on the left and the sources filter on the right share one row; the search sits under it.
+    private func assertFilterRowAboveSearch(_ panel: AgentsPanel, width: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
+        let mode = panel.listModeControlForTesting
+        guard let filter = panel.visibleSourcesButtonForTesting else { return XCTFail("no filter", file: file, line: line) }
+        func inPanel(_ v: NSView) -> NSRect { v.convert(v.bounds, to: panel) }
+        let m = inPanel(mode), f = inPanel(filter), s = inPanel(panel.searchFieldForTesting)
+        XCTAssertEqual(m.midY, f.midY, accuracy: 1, "same row", file: file, line: line)
+        XCTAssertLessThanOrEqual(m.maxX, f.minX, file: file, line: line)
+        XCTAssertLessThanOrEqual(f.maxX, width - 11.5, file: file, line: line)
+        let below = panel.isFlipped ? s.minY >= max(m.maxY, f.maxY) : s.maxY <= min(m.minY, f.minY)
+        XCTAssertTrue(below, "the search is under the filter row", file: file, line: line)
+    }
+
+    func testFilterRowAndSearchRowInBothThemes() throws {
+        for roast in [true, false] {
+            try RoastTestTheme.with(dark: true, roast: roast) {
+                let panel = makePanel(seed())
+                assertFilterRowAboveSearch(panel, width: 400)
+            }
+        }
+    }
+
+    func testRoastHeaderCollapsesWhenTheDockShowsTheTitle() throws {
+        try RoastTestTheme.with(dark: true, roast: true) {
+            let panel = makePanel(seed())
+            XCTAssertEqual(panel.headerBox.frame.height, 44)
+            panel.showsTitle = false
+            settle(panel)
+            XCTAssertEqual(panel.headerBox.frame.height, 0, "no row left holding only the filter")
+            setTheme(roast: false, panel)
+            settle(panel)
+            XCTAssertGreaterThan(panel.headerBox.frame.height, 0, "today's header keeps its + button")
         }
     }
 
@@ -179,7 +220,8 @@ final class AgentsPanelRoastTests: XCTestCase {
             XCTAssertEqual(panel.titleFontForTesting, NSFont.systemFont(ofSize: 13, weight: .semibold))
             XCTAssertFalse(panel.headerPlusForTesting.isHidden)
             XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton, "today's sources filter")
-            XCTAssertEqual(panel.groupHeaderForTesting("Idle")?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, NSFont.systemFont(ofSize: 11, weight: .medium))
+            showOutside(panel)
+            XCTAssertEqual(panel.groupHeaderForTesting("Outside Moka")?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, NSFont.systemFont(ofSize: 11, weight: .medium))
         }
     }
 
@@ -196,14 +238,13 @@ final class AgentsPanelRoastTests: XCTestCase {
             panel.onNewSession = { fired += 1 }
             b.performClick(nil)
             XCTAssertEqual(fired, 1)
-            // Group headers: sentence case, secondary text, mono counts.
-            let h = try XCTUnwrap(panel.groupHeaderForTesting("Ready for review"))
-            XCTAssertEqual(h.string, "Ready for review  1")
+            // Section headers (only the outside sessions have one): sentence case, secondary text, mono counts.
+            showOutside(panel)
+            let h = try XCTUnwrap(panel.groupHeaderForTesting("Outside Moka"))
+            XCTAssertEqual(h.string, "Outside Moka  1")
             XCTAssertEqual(h.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, UI.Font.ui(12, .medium))
             XCTAssertEqual(h.attribute(.font, at: h.length - 1, effectiveRange: nil) as? NSFont, UI.Font.monoUI(11))
             XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton, "the sources filter is a RoastButton under a roast")
-            let seedOnly = panel.sectionTitles
-            XCTAssertTrue(seedOnly.contains("Ready for review") && seedOnly.contains("Idle"), "section keys keep their wording")
         }
     }
 
@@ -229,18 +270,17 @@ final class AgentsPanelRoastTests: XCTestCase {
             panel.sources = [.mine, .workflows]
             setTheme(roast: false, panel)
             XCTAssertEqual(panel.sources, [.mine, .workflows])
-            XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "2 sources ▾")
+            XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend ▾")
             XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton)
             XCTAssertTrue(panel.bottomBarForTesting.isHidden)
             XCTAssertEqual(panel.titleFontForTesting, NSFont.systemFont(ofSize: 13, weight: .semibold))
             XCTAssertFalse(panel.headerPlusForTesting.isHidden)
-            panel.doneExpanded = true
+            panel.listMode = .history
             setTheme(roast: true, panel)
-            XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "2 sources ▾")
+            XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend ▾")
             XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton)
             XCTAssertFalse(panel.bottomBarForTesting.isHidden)
             XCTAssertEqual(panel.titleFontForTesting, UI.Font.heading(19))
-            XCTAssertEqual(panel.groupHeaderForTesting("Done")?.string, "Done  1", "headers are rebuilt in the roast style")
         }
     }
 
@@ -253,7 +293,7 @@ final class AgentsPanelRoastTests: XCTestCase {
                 let panel = makePanel(recs)
                 // A stored working/needs-input session is reset to idle on load, so these two are set live.
                 for r in recs where ["needs", "work"].contains(r.title) { managers.last?.setStatusForTesting(r.id, r.title == "needs" ? .needsInput : .working) }
-                panel.doneExpanded = true
+                panel.listMode = .history
                 let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 960), styleMask: [.titled], backing: .buffered, defer: false)
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 host.contentView = panel.listPane

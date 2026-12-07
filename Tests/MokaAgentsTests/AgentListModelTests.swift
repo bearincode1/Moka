@@ -16,49 +16,58 @@ final class AgentListModelTests: XCTestCase {
         AgentListModel(sessions: recs, source: { $0.origin }, sources: sources, search: search)
     }
 
-    func testGroupsInOrderSkippingEmptyAndMostRecentFirst() {
-        let recs = [rec("working", .working, t: 1), rec("needs", .needsApproval, t: 2), rec("failed", .failed, t: 3),
-                    rec("idle", .idle, t: 4), rec("done", .done, t: 5)]
-        let g = model(recs).groups()
-        XCTAssertEqual(g.map(\.0), [.needsYou, .working, .idle, .done])
-        XCTAssertEqual(g[2].1.map(\.title), ["idle", "failed"])
+    private let day: TimeInterval = 24 * 3600
+
+    func testRowsAreNewestFirstAcrossStatuses() {
+        let recs = [rec("working", .working, t: 1), rec("done", .done, t: 5), rec("idle", .idle, t: 3)]
+        XCTAssertEqual(model(recs).rows(mode: .history).map(\.title), ["done", "idle", "working"])
+    }
+
+    func testRecentKeepsLastThreeDaysAndLiveOnly() {
+        let now = Date(timeIntervalSince1970: 10 * day)
+        let recs = [rec("old done", .done, t: 1 * day), rec("recent done", .done, t: 8 * day),
+                    rec("old idle", .idle, t: 6.9 * day), rec("edge", .failed, t: 7 * day),
+                    rec("old working", .working, t: 0), rec("old asks", .needsInput, t: 2 * day),
+                    rec("old approval", .needsApproval, t: 2 * day), rec("old starting", .starting, t: 2 * day)]
+        let recent = model(recs).rows(mode: .recent, now: now).map(\.title)
+        XCTAssertEqual(Set(recent), ["recent done", "edge", "old working", "old asks", "old approval", "old starting"])
+        XCTAssertEqual(recent.first, "recent done", "newest first")
+        XCTAssertEqual(model(recs).rows(mode: .history, now: now).count, recs.count, "history lists everything")
+    }
+
+    func testLiveStatuses() {
+        for s in [SessionStatus.starting, .working, .needsApproval, .needsInput] { XCTAssertTrue(AgentListModel.isLive(s)) }
+        for s in [SessionStatus.idle, .doneUnreviewed, .done, .failed] { XCTAssertFalse(AgentListModel.isLive(s)) }
+        XCTAssertEqual(AgentListModel.recentWindow, 3 * 24 * 3600)
+    }
+
+    func testSearchAndSourcesApplyInBothModes() {
+        let now = Date(timeIntervalSince1970: 10 * day)
+        let recs = [rec("Fix rounding", .done, t: 9 * day), rec("Fix old", .done, t: 1 * day),
+                    rec("Rename", .done, t: 9 * day), rec("Fix wf", .done, t: 9 * day, origin: .workflow)]
+        XCTAssertEqual(model(recs, search: "fix").rows(mode: .recent, now: now).map(\.title), ["Fix rounding"])
+        XCTAssertEqual(Set(model(recs, search: "fix").rows(mode: .history, now: now).map(\.title)), ["Fix rounding", "Fix old"])
     }
 
     func testGroupOfEveryStatus() {
         XCTAssertEqual(SessionGroup.group(of: .needsInput), .needsYou)
         XCTAssertEqual(SessionGroup.group(of: .starting), .working)
-        XCTAssertEqual(SessionGroup.group(of: .doneUnreviewed), .readyForReview)
         XCTAssertEqual(SessionGroup.group(of: .failed), .idle)
-        XCTAssertEqual(SessionGroup.group(of: .done), .done)
-        XCTAssertEqual(SessionGroup.readyForReview.rawValue, "Ready for review")
     }
 
     func testFilterHidesWorkflowUntilTurnedOnAndFlowsAlways() {
         let mine = rec("mine", .working), flow = rec("flow", .working, origin: .flow), wf = rec("wf", .working, origin: .workflow)
-        XCTAssertEqual(model([mine, flow, wf]).groups().flatMap(\.1).map(\.id), [mine.id])
+        XCTAssertEqual(model([mine, flow, wf]).rows(mode: .history).map(\.id), [mine.id])
         let all = model([mine, flow, wf], sources: [.mine, .workflows, .outside])
-        XCTAssertEqual(Set(all.groups().flatMap(\.1).map(\.id)), [mine.id, wf.id], "Flows were removed: their sessions are not listed")
-        XCTAssertEqual(model([flow], sources: SessionSources(rawValue: ~0)).groups().count, 0, "not even with every bit on")
+        XCTAssertEqual(Set(all.rows(mode: .history).map(\.id)), [mine.id, wf.id], "Flows were removed: their sessions are not listed")
+        XCTAssertEqual(model([flow], sources: SessionSources(rawValue: ~0)).rows(mode: .history).count, 0, "not even with every bit on")
         XCTAssertEqual(model([mine], sources: [.mine]).sourcesRevealing(flow), [.mine])
     }
 
     func testSearchMatchesTitleCaseInsensitively() {
         let m = model([rec("Fix rounding", .working), rec("Rename DTOs", .working)], search: "fix")
-        XCTAssertEqual(m.groups().flatMap(\.1).map(\.title), ["Fix rounding"])
-        XCTAssertEqual(model([rec("Fix rounding", .working)], search: "  ").groups().flatMap(\.1).count, 1)
-    }
-
-    func testTabsAreNonDoneInListOrderPlusSelectedDone() {
-        let done = rec("done", .done, t: 9)
-        let m = model([rec("idle", .idle, t: 1), rec("review", .doneUnreviewed, t: 2), rec("working", .working, t: 3),
-                       rec("needs", .needsInput, t: 4), done])
-        XCTAssertEqual(m.tabs(selected: nil).map(\.title), ["needs", "working", "review", "idle"])
-        XCTAssertEqual(m.tabs(selected: done.id).map(\.title), ["needs", "working", "review", "idle", "done"])
-    }
-
-    func testTabsEmptyWhenNothingActiveAndNothingSelected() {
-        XCTAssertEqual(model([rec("done", .done)]).tabs(selected: nil), [])
-        XCTAssertEqual(model([]).tabs(selected: UUID()), [])
+        XCTAssertEqual(m.rows(mode: .history).map(\.title), ["Fix rounding"])
+        XCTAssertEqual(model([rec("Fix rounding", .working)], search: "  ").rows(mode: .history).count, 1)
     }
 
     func testSourcesRevealingAddsTheSessionsSource() {

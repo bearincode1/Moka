@@ -497,7 +497,7 @@ final class AgentUIPolishTests: XCTestCase {
         let m = makeManager(seed: sessions, transcripts: [big.id: events, sessions[6].id: [.user(text: "Add pagination", attachments: []), permission]],
                             profiles: [try fakeProfile("claude", "silent"), try fakeProfile("codex", "silent")])
         let panel = AgentsPanel(manager: m, settings: AppSettings(), hosted: true, externalScanner: nil)
-        panel.doneExpanded = true
+        panel.listMode = .history
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 2000, height: 1050))
         let left = panel.listPane, right = panel.detailPane
         for v in [left, right] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }

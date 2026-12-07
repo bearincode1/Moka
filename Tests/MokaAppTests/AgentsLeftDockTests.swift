@@ -1,0 +1,323 @@
+import XCTest
+import AppKit
+@testable import MokaApp
+import MokaCore
+import MokaTasks
+@testable import MokaAgents
+
+/// Agents is a left tool: the list in the left dock, the selected conversation in the centre in place of the editor,
+/// the details sidebar or a review beside it, and the panel's filter and Recent / History remembered per project.
+@MainActor
+final class AgentsLeftDockTests: XCTestCase {
+    private var root = ""
+    private var record: ProjectRecord!
+    private var controllers: [ProjectWindowController] = []
+    private var managers: [SessionManager] = []
+
+    override func setUp() async throws {
+        root = canonicalPath(NSTemporaryDirectory() + "agents-dock-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: root + "/wt", withIntermediateDirectories: true)
+        record = ProjectRecord(name: "dock", rootPath: root)
+    }
+
+    override func tearDown() async throws {
+        for m in managers { m.shutdown() }
+        for c in controllers {
+            for key in [c.leftToolKey, c.rightToolKey, c.agentsSourcesKey, c.agentsListModeKey] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            c.close()
+        }
+        controllers = []
+        managers = []
+        let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
+        for suffix in [".json", "-agents", "-tasks"] {
+            try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
+        }
+        try? FileManager.default.removeItem(atPath: root)
+    }
+
+    private func controller(_ seed: [AgentSessionRecord] = []) throws -> ProjectWindowController {
+        let c = ProjectWindowController(project: record)
+        controllers.append(c)
+        try XCTSkipUnless(c.agentsEnabled, "the agents plugin is switched off in Settings")
+        let store = SessionStore(directory: URL(fileURLWithPath: root + "/store-\(controllers.count)"))
+        store.save(seed)
+        let m = SessionManager(projectRoot: root, store: store, settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [])
+        managers.append(m)
+        c.agentManager = m
+        return c
+    }
+
+    private func session(_ title: String) -> AgentSessionRecord {
+        AgentSessionRecord(title: title, profileID: "none", worktreePath: root + "/wt", branch: "agent/x", baseBranch: "main", status: .idle)
+    }
+
+    func testAgentsIsALeftToolFirstOnTheStripe() throws {
+        XCTAssertEqual(StatusBar.Tool.agents.anchor, .left)
+        XCTAssertEqual(StatusBar.Tool.agents.shortcutHint, "⌘9")
+        let c = try controller()
+        XCTAssertEqual(c.leftStripe.topTools.first, .agents)
+        XCTAssertEqual(c.rightStripe.topTools, [.database])
+    }
+
+    func testSavedToolsMigrate() throws {
+        XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: "Agents", agentsAvailable: true), .agents)
+        XCTAssertEqual(ProjectWindowController.initialLeftTool(saved: "Agents", agentsAvailable: false), .project)
+        let c = try controller()
+        c.showTool(.agents)
+        XCTAssertEqual(c.leftTool, .agents)
+        XCTAssertTrue(c.rightDock.isHidden, "nothing of Agents sits in the right dock")
+    }
+
+    /// Start-up restores the saved left tool after finding the repository; a session focused before that stays shown.
+    func testSessionFocusedDuringStartUpIsNotReplacedByTheRestoredTool() async throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        UserDefaults.standard.set(StatusBar.Tool.project.rawValue, forKey: c.leftToolKey)
+        c.focusAgentSession(s.id)
+        await c.bootstrapTask?.value
+        XCTAssertEqual(c.leftTool, .agents)
+        XCTAssertTrue(c.conversationVisible)
+    }
+
+    func testSelectingSessionShowsConversationInCentreWithDetails() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        UserDefaults.standard.removeObject(forKey: ProjectWindowController.sessionDetailsKey)
+        c.focusAgentSession(s.id)
+        XCTAssertEqual(c.leftTool, .agents)
+        XCTAssertTrue(c.editorSplit.isHidden, "the conversation takes the editor's place")
+        XCTAssertTrue(c.agentsPanel?.detailPane.isDescendant(of: c.workspace) ?? false)
+        XCTAssertTrue(c.conversationVisible)
+        XCTAssertTrue(c.sessionInspector?.isDescendant(of: c.conversationReviewSplit) ?? false, "details beside it by default")
+        XCTAssertTrue(c.agentsPanel?.detailView.inspectorShown ?? false)
+    }
+
+    /// In a full window, with the details beside it, the conversation title is shown whole while there is room.
+    func testConversationTitleIsWholeInTheCentre() throws {
+        try RoastTestTheme.with(dark: true, roast: true) {
+            let s = session("Fix rounding in Cart totals")
+            let c = try controller([s])
+            c.window?.setContentSize(NSSize(width: 1400, height: 860))
+            c.focusAgentSession(s.id)
+            let content = try XCTUnwrap(c.window?.contentView)
+            for _ in 0..<4 { content.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+            let title = try XCTUnwrap(c.agentsPanel?.detailView.titleLabel)
+            XCTAssertGreaterThanOrEqual(title.frame.width, title.intrinsicContentSize.width - 0.5,
+                                        "\(c.agentsPanel?.detailView.headerFramesForTesting ?? [])")
+        }
+    }
+
+    func testDetailsSidebarToggleIsRemembered() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        UserDefaults.standard.removeObject(forKey: ProjectWindowController.sessionDetailsKey)
+        defer { UserDefaults.standard.removeObject(forKey: ProjectWindowController.sessionDetailsKey) }
+        c.focusAgentSession(s.id)
+        c.agentsPanel?.detailView.detailsButtonForTesting.performClick(nil)
+        XCTAssertNil(c.sessionInspector?.superview)
+        XCTAssertFalse(c.sessionDetailsPreferred)
+        XCTAssertFalse(c.agentsPanel?.detailView.inspectorShown ?? true)
+        c.toggleSessionDetails(nil)
+        XCTAssertNotNil(c.sessionInspector?.superview)
+        XCTAssertTrue(c.sessionDetailsPreferred)
+    }
+
+    func testOpeningAFileShowsTheEditorAgainAndSelectingBringsTheConversationBack() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.focusAgentSession(s.id)
+        c.switchToWorktree(path: root)
+        let file = root + "/Cart.php"
+        try "<?php\n".write(toFile: file, atomically: true, encoding: .utf8)
+        c.openFile(file)
+        XCTAssertFalse(c.editorSplit.isHidden)
+        XCTAssertFalse(c.conversationVisible)
+        c.agentsPanel?.select(s.id)
+        XCTAssertTrue(c.conversationVisible)
+    }
+
+    /// The conversation header's Review button (the turn summary's calls the same `onReview`) opens the review beside
+    /// the conversation, in place of the details; Close brings the details back.
+    func testChatReviewButtonOpensReviewBesideTheConversation() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.focusAgentSession(s.id)
+        let detail = try XCTUnwrap(c.agentsPanel?.detailView)
+        detail.reviewButton.performClick(nil)
+        let review = try XCTUnwrap(c.agentReview)
+        XCTAssertTrue(review.isDescendant(of: c.conversationReviewSplit))
+        XCTAssertFalse(review.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(c.conversationVisible, "the conversation stays")
+        XCTAssertNil(c.sessionInspector?.superview, "the review takes the details' place")
+        review.onClose?()
+        XCTAssertNil(c.agentReview)
+        XCTAssertNotNil(c.sessionInspector?.superview)
+    }
+
+    func testReviewFromAnotherToolOpensAgents() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.showTool(.project)
+        c.showAgentReview(s.id)
+        XCTAssertEqual(c.leftTool, .agents)
+        XCTAssertEqual(c.agentsPanel?.selectedSessionID, s.id)
+        XCTAssertTrue(c.agentReview?.isDescendant(of: c.conversationReviewSplit) ?? false)
+    }
+
+    func testSourcesAndListModePersistPerProject() throws {
+        let c1 = try controller()
+        let p1 = try XCTUnwrap(c1.makeAgentsPanel())
+        let menu = p1.sourcesMenuForTesting
+        menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == "Workflows" }))
+        p1.listModeControlForTesting.selectedSegment = 1
+        p1.listModeControlForTesting.sendAction(p1.listModeControlForTesting.action, to: p1.listModeControlForTesting.target)
+        let c2 = try controller()
+        let p2 = try XCTUnwrap(c2.makeAgentsPanel())
+        XCTAssertEqual(p2.sources, [.mine, .workflows])
+        XCTAssertEqual(p2.listMode, .history)
+    }
+
+    func testTerminalOpensInSelectedWorktreeSession() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        XCTAssertNil(c.agentTerminalPath(), "no session shown")
+        c.focusAgentSession(s.id)
+        XCTAssertEqual(c.agentTerminalPath(), root + "/wt")
+        c.showTool(.project)
+        XCTAssertNil(c.agentTerminalPath(), "Agents is closed")
+        XCTAssertFalse(c.conversationVisible)
+        XCTAssertFalse(c.editorSplit.isHidden)
+    }
+
+    func testAskAgentOpensAgentsWithTheChipAndSendsNothing() throws {
+        let a = session("Fix rounding")
+        let c = try controller([a])
+        c.switchToWorktree(path: root)
+        let file = root + "/Cart.php"
+        try "<?php\nfunction total() {}\n".write(toFile: file, atomically: true, encoding: .utf8)
+        c.focusAgentSession(a.id)
+        c.openFile(file)
+        var sent = false
+        c.agentsPanel?.onSendMessage = { _ in sent = true }
+        c.fixWithAgent(nil)
+        XCTAssertEqual(c.leftTool, .agents)
+        XCTAssertTrue(c.conversationVisible)
+        XCTAssertEqual(c.agentsPanel?.detailView.pendingAttachmentNames, ["Cart.php"])
+        XCTAssertEqual(c.agentsPanel?.detailView.composerText, "Fix ")
+        XCTAssertFalse(sent)
+    }
+
+    func testNewSessionDraftDefaultsFollowTheCheckoutAndTheTask() throws {
+        var busy = session("Fix rounding")
+        busy.worktreePath = root
+        busy.status = .working
+        let c = try controller([busy])
+        c.agentManager?.setStatusForTesting(busy.id, .working)
+        let plain = try XCTUnwrap(c.makeNewSessionDraft(DraftPrefill(profileID: "codex"), root: root))
+        XCTAssertTrue(plain.whereIsIsolated, "another session is working in this checkout")
+        XCTAssertEqual(plain.busyLine, "Fix rounding is already editing this checkout.")
+        XCTAssertEqual(plain.request?.root, root)
+        let task = try XCTUnwrap(c.makeNewSessionDraft(DraftPrefill(taskOrigin: TaskOrigin(source: .jira, key: "P-1", title: "t")), root: root))
+        XCTAssertTrue(task.whereIsIsolated)
+        XCTAssertNil(task.busyLine, "a task defaults to a worktree without the busy line")
+    }
+
+    func testAddFilesToAgentContextGoesToTheSelectedSession() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.focusAgentSession(s.id)
+        c.addFilesToAgentContext([root + "/wt/Cart.php"])
+        XCTAssertEqual(c.agentsPanel?.detailView.pendingAttachmentNames, ["Cart.php"])
+        XCTAssertNotNil(MainMenu.build().items.lazy.compactMap { $0.submenu }.flatMap(\.items)
+            .first { $0.action == #selector(ProjectActions.addToAgentContext(_:)) && $0.title == "Add to Agent Context" })
+    }
+
+    /// A draft on screen is where context goes, not the session selected behind it.
+    func testAddContextWhileADraftShowsGoesToTheDraft() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.focusAgentSession(s.id)
+        let draft = try XCTUnwrap(c.makeNewSessionDraft(DraftPrefill(), root: root))
+        c.agentsPanel?.showDraft(draft)
+        c.addFilesToAgentContext([root + "/wt/Cart.php"])
+        XCTAssertEqual(draft.chipsForTesting.chipTitles, ["Cart.php"], "into the draft on screen")
+        XCTAssertEqual(c.agentsPanel?.detailView.pendingAttachmentNames, [], "not the hidden session's composer")
+        XCTAssertTrue(c.agentsPanel?.detailView.isHidden ?? false, "the draft stays on screen")
+    }
+
+    func testProjectTreeDragsFilesAsURLs() throws {
+        let c = try controller()
+        let node = FileNode(path: root + "/wt/Cart.php", isDirectory: false, parent: nil)
+        let writer = c.fileTree.pasteboardWriterForTesting(node) as? NSURL
+        XCTAssertEqual(writer?.path, root + "/wt/Cart.php")
+        c.fileTree.onAddToAgentContext = { _ in }
+        XCTAssertTrue(c.fileTree.menuTitlesForTesting(node).contains("Add to Agent Context"))
+    }
+
+    func testNoSelectionUsesWholeFile() throws {
+        let c = try controller()
+        c.switchToWorktree(path: root)
+        let file = root + "/Cart.php"
+        try "<?php\nfunction total() {}\n".write(toFile: file, atomically: true, encoding: .utf8)
+        c.openFile(file)
+        let doc = try XCTUnwrap(c.current.activeDocument)
+        doc.editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertEqual(c.askAttachment()?.kind, .file)
+        XCTAssertEqual(c.askAttachment()?.chipName, "Cart.php")
+        doc.editor.textView.setSelectedRange(NSRange(location: 6, length: 8))
+        XCTAssertEqual(c.askAttachment()?.chipName, "Cart.php:2")
+        // The editor's context menu offers the three agent actions.
+        let menu = NSMenu()
+        doc.editor.contextMenuExtender?(menu)
+        XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Ask Agent…", "Fix with Agent…", "Add to Agent Context"])
+    }
+
+    func testStartAgentMenuItemsNameTheAgentNotAWorktree() throws {
+        let titles = MainMenu.build().items.compactMap { $0.submenu }.flatMap(\.items).map(\.title)
+        XCTAssertTrue(titles.contains("Start Claude Code…"))
+        XCTAssertTrue(titles.contains("Start Codex…"))
+        XCTAssertFalse(titles.contains { $0.hasSuffix("in Worktree…") }, "drafts default to the current checkout")
+    }
+
+    /// Writes window snapshots under Dark Roast when MOKA_SNAPSHOT_DIR is set: the list with a conversation and its
+    /// details, History, and the review beside the conversation.
+    func testSnapshotsUnderDarkRoast() throws {
+        try RoastTestTheme.with(dark: true, roast: true) {
+            var seeds: [AgentSessionRecord] = []
+            let day: TimeInterval = 24 * 3600
+            for (title, status, ago) in [("Fix rounding in Cart totals", SessionStatus.idle, 120.0),
+                                         ("Rename DTOs to readonly classes", .done, 3600),
+                                         ("Why is /orders slow?", .failed, 5 * 3600),
+                                         ("Export orders CSV", .done, 2 * day),
+                                         ("Paginate the orders API", .done, 6 * day)] as [(String, SessionStatus, TimeInterval)] {
+                var r = session(title)
+                r.status = status
+                r.lastActivity = Date().addingTimeInterval(-ago)
+                seeds.append(r)
+            }
+            let c = try controller(seeds)
+            let content = try XCTUnwrap(c.window?.contentView)
+            let size = NSSize(width: 1400, height: 860)
+            c.window?.setContentSize(size)
+            c.focusAgentSession(seeds[0].id)
+            settle(content)
+            ViewSnapshot.write(content, size: size, dark: true, name: "agents-recent")
+            c.agentsPanel?.listMode = .history
+            settle(content)
+            ViewSnapshot.write(content, size: size, dark: true, name: "agents-history")
+            c.agentsPanel?.listMode = .recent
+            c.agentsPanel?.detailView.reviewButton.performClick(nil)
+            settle(content)
+            ViewSnapshot.write(content, size: size, dark: true, name: "agents-review")
+        }
+    }
+
+    private func settle(_ v: NSView) {
+        for _ in 0..<4 {
+            v.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+}

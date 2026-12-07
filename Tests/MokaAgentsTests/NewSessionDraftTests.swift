@@ -171,11 +171,15 @@ final class NewSessionDraftTests: XCTestCase {
         XCTAssertFalse(p.hasDraft)
     }
 
-    func testDraftIsTheSelectedTabInFocusMode() {
+    func testDraftStaysFirstInRecentAndHistory() {
         let p = panel()
-        p.focusMode = true
         p.showDraft(draft())
-        XCTAssertEqual(p.tabStripForTesting.selectedTitle, "New session")
+        XCTAssertEqual(p.rowTitlesForTesting.first, "New session")
+        p.listModeControlForTesting.selectedSegment = 1
+        p.listModeControlForTesting.sendAction(p.listModeControlForTesting.action, to: p.listModeControlForTesting.target)
+        XCTAssertEqual(p.listMode, .history)
+        XCTAssertEqual(p.rowTitlesForTesting.first, "New session")
+        XCTAssertTrue(p.hasDraft)
     }
 
     func testASecondPlusKeepsTheOpenDraft() {

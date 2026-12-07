@@ -258,13 +258,13 @@ final class TranscriptRoastTests: XCTestCase {
         v.layoutSubtreeIfNeeded()
     }
 
-    /// In the right dock the conversation is ~400pt wide: the header's buttons must fit it without overlapping, and
+    /// A narrow conversation (~400pt, a small window or detached panel): the header's buttons must fit it without overlapping, and
     /// Finish moves into the ⋯ menu.
     func testHeaderControlsFitThePanelWidth() {
         for roast in [true, false] {
             RoastTestTheme.with(dark: false, roast: roast) {
                 let (d, _) = detail(status: .doneUnreviewed)
-                d.makeDetails = { _ in NSView() }
+                d.onToggleInspector = {}
                 d.window?.setContentSize(NSSize(width: 400, height: 700))
                 d.frame = NSRect(x: 0, y: 0, width: 400, height: 700)
                 settle(d)

@@ -3,10 +3,10 @@ import AppKit
 import MokaCore
 @testable import MokaAgents
 
-/// The Agents panel as the right-dock tool: list grouped by attention, a sources filter, search, a collapsed Done row,
-/// a stacked layout with a focus mode, and the conversation header.
+/// The Agents list: one flat list, newest first, with Recent / History, a sources filter and search; the list alone in
+/// the dock; and the conversation header.
 @MainActor
-final class AgentsRightPanelTests: XCTestCase {
+final class AgentsListTests: XCTestCase {
     private var root = ""
     private var managers: [SessionManager] = []
     private var windows: [NSWindow] = []
@@ -72,19 +72,39 @@ final class AgentsRightPanelTests: XCTestCase {
 
     // MARK: List (Task 2)
 
-    func testDefaultListShowsOnlyMineGroupedWithDoneCollapsed() {
-        let (p, _) = panel([record("Ask", .needsInput), record("Busy", .working), record("Old", .done),
+    func testDefaultListIsFlatNewestFirstAndOnlyMine() {
+        let (p, _) = panel([record("Ask", .needsInput, ago: 50), record("Busy", .working, ago: 10), record("Old", .done, ago: 90),
                             record("Flow coder", .idle, origin: .flow)])
-        XCTAssertEqual(p.sectionTitles, ["Needs you", "Working", "Done · 1"])
-        XCTAssertEqual(p.rowTitles, ["Ask", "Busy"])
+        XCTAssertEqual(p.sectionTitles, [], "no status groups")
+        XCTAssertEqual(p.rowTitles, ["Busy", "Ask", "Old"])
     }
 
-    func testDoneToggleExpands() {
-        let (p, _) = panel([record("Busy", .working), record("Old", .done)])
-        p.doneExpanded = true
+    func testHistoryShowsSessionsOlderThanRecentKeeps() {
+        let day: TimeInterval = 24 * 3600
+        let (p, _) = panel([record("Fresh", .done, ago: 60), record("Last week", .done, ago: 7 * day),
+                            record("Stuck asking", .needsInput, ago: 9 * day)])
+        XCTAssertEqual(p.listMode, .recent)
+        XCTAssertEqual(p.rowTitles, ["Fresh", "Stuck asking"], "live sessions stay in Recent however old")
+        var told: SessionListMode?
+        p.onListModeChange = { told = $0 }
+        p.listModeControlForTesting.selectedSegment = 1
+        p.listModeControlForTesting.sendAction(p.listModeControlForTesting.action, to: p.listModeControlForTesting.target)
         settle(p)
-        XCTAssertEqual(p.sectionTitles, ["Working", "Done"])
-        XCTAssertEqual(p.rowTitles, ["Busy", "Old"])
+        XCTAssertEqual(told, .history)
+        XCTAssertEqual(p.rowTitles, ["Fresh", "Last week", "Stuck asking"])
+    }
+
+    func testSelectingAnOldSessionSwitchesToHistory() {
+        let old = record("Last week", .done, ago: 7 * 24 * 3600)
+        let (p, _) = panel([record("Fresh", .idle), old])
+        var told: SessionListMode?
+        p.onListModeChange = { told = $0 }
+        p.select(old.id)
+        settle(p)
+        XCTAssertEqual(p.listMode, .history)
+        XCTAssertEqual(told, .history)
+        XCTAssertEqual(p.listModeControlForTesting.selectedSegment, 1)
+        XCTAssertTrue(p.rowTitles.contains("Last week"))
     }
 
     func testTurningOnWorkflowsAddsTheirSessionsWithBadge() throws {
@@ -108,15 +128,6 @@ final class AgentsRightPanelTests: XCTestCase {
         XCTAssertEqual(p.selectedSessionID, wf.id)
     }
 
-    func testSelectingDoneSessionExpandsDone() {
-        let old = record("Old", .done)
-        let (p, _) = panel([record("Busy", .working), old])
-        p.select(old.id)
-        settle(p)
-        XCTAssertTrue(p.doneExpanded)
-        XCTAssertTrue(p.rowTitles.contains("Old"))
-    }
-
     func testSearchFiltersRows() {
         let (p, _) = panel([record("Fix rounding", .working), record("Rename DTOs", .working)])
         p.searchText = "fix"
@@ -134,10 +145,11 @@ final class AgentsRightPanelTests: XCTestCase {
         let (p, _) = panel([record("Mine")])
         p.setExternalSessionsForTesting([ExternalSession(id: "abc", title: "CLI work", cwd: root, branch: nil,
                                                          lastActivity: Date(), messageCount: 3, path: root + "/x.jsonl")])
-        XCTAssertEqual(p.sectionTitles, ["Idle"], "outside sessions are hidden by default")
+        XCTAssertEqual(p.sectionTitles, [], "outside sessions are hidden by default")
         p.sources = [.mine, .outside]
         settle(p)
-        XCTAssertEqual(p.sectionTitles, ["Idle", "Outside Moka"])
+        XCTAssertEqual(p.sectionTitles, ["Outside Moka"])
+        XCTAssertEqual(p.rowTitles, ["Mine"], "Moka's own sessions first, flat")
         XCTAssertEqual(p.externalRowTitles, ["CLI work"])
     }
 
@@ -146,89 +158,41 @@ final class AgentsRightPanelTests: XCTestCase {
         var got: SessionSources?
         p.onSourcesChange = { got = $0 }
         let menu = p.sourcesMenuForTesting
-        XCTAssertEqual(menu.items.map(\.title), ["Mine", "Workflows", "Outside Moka"], "Flows were removed")
+        XCTAssertEqual(menu.items.map(\.title), ["My brews", "Workflows", "Outside Moka"], "Flows were removed")
         let i = try XCTUnwrap(menu.items.firstIndex { $0.title == "Workflows" })
         menu.performActionForItem(at: i)
         XCTAssertEqual(got, [.mine, .workflows])
         XCTAssertEqual(p.sources, [.mine, .workflows])
-        XCTAssertEqual(menu.items.first { $0.title == "Mine" }?.state, .on)
+        XCTAssertEqual(menu.items.first { $0.title == "My brews" }?.state, .on)
+    }
+
+    func testSourcesFilterSpeaksCoffee() {
+        XCTAssertEqual(AgentsPanel.sourcesTitle(.default), "My brews ▾")
+        XCTAssertEqual(AgentsPanel.sourcesTitle([.mine, .workflows]), "Blend ▾", "more than one source is a blend")
+        XCTAssertEqual(AgentsPanel.sourcesTitle([.mine, .workflows, .outside]), "Blend ▾")
+        XCTAssertEqual(AgentsPanel.sourcesTitle([.workflows]), "Workflows ▾", "one source names itself")
+        XCTAssertEqual(AgentsPanel.sourcesTitle([.outside]), "Outside Moka ▾")
     }
 
     func testSourcesMenuHidesUnavailablePlugins() {
         let (p, _) = panel([record("Mine")])
         p.workflowsAvailable = false
-        XCTAssertEqual(p.sourcesMenuForTesting.items.filter { !$0.isHidden }.map(\.title), ["Mine", "Outside Moka"])
+        XCTAssertEqual(p.sourcesMenuForTesting.items.filter { !$0.isHidden }.map(\.title), ["My brews", "Outside Moka"])
     }
 
-    // MARK: Layout and focus mode (Task 3)
+    // MARK: Layout
 
-    func testHostedPanelStacksListAboveConversation() {
+    func testHostedPanelIsTheListAlone() {
         let (p, _) = panel([record("One")])
-        XCTAssertFalse(p.isSideBySide, "list above the conversation in the dock")
-        XCTAssertGreaterThanOrEqual(p.detailPane.frame.minY, p.listPane.frame.maxY - 1, "conversation below the list (split views are flipped)")
-        XCTAssertFalse(p.listPane.isHidden)
-        XCTAssertTrue(p.tabStripForTesting.isHidden)
+        XCTAssertTrue(p.listPane.superview === p, "the list fills the dock")
+        XCTAssertNil(p.detailPane.superview, "the host shows the conversation in the centre")
     }
 
-    func testFocusModeHidesListAndShowsTabsInListOrder() {
-        let (p, _) = panel([record("Ask", .needsInput, ago: 50), record("Busy", .working, ago: 10), record("Old", .done)])
-        p.focusMode = true
-        settle(p)
-        XCTAssertTrue(p.listPane.isHidden)
-        XCTAssertFalse(p.tabStripForTesting.isHidden)
-        XCTAssertEqual(p.tabStripForTesting.tabTitles, ["Ask", "Busy"])
-        p.focusMode = false
-        settle(p)
-        XCTAssertFalse(p.listPane.isHidden)
-        XCTAssertTrue(p.tabStripForTesting.isHidden)
-    }
-
-    func testTabSelectsSession() {
-        let busy = record("Busy", .working)
-        let (p, _) = panel([record("Ask", .needsInput), busy])
-        p.focusMode = true
-        settle(p)
-        p.tabStripForTesting.clickTabForTesting("Busy")
-        XCTAssertEqual(p.selectedSessionID, busy.id)
-        XCTAssertEqual(p.tabStripForTesting.selectedTitle, "Busy")
-    }
-
-    func testSelectedDoneSessionIsATabToo() {
-        let old = record("Old", .done)
-        let (p, _) = panel([record("Busy", .working), old])
-        p.select(old.id)
-        p.focusMode = true
-        settle(p)
-        XCTAssertEqual(p.tabStripForTesting.tabTitles, ["Busy", "Old"])
-    }
-
-    func testFocusModeWithNoSessionsShowsOnlyControls() {
-        let (p, _) = panel([])
-        p.focusMode = true
-        settle(p)
-        XCTAssertEqual(p.tabStripForTesting.tabTitles, [])
-        XCTAssertFalse(p.tabStripForTesting.isHidden)
-        XCTAssertTrue(p.tabStripForTesting.overflowMenu.items.contains { $0.title == "New Session" })
-    }
-
-    func testFocusModeChangeCallbackFiresFromButtons() throws {
-        let (p, _) = panel([record("Busy", .working)])
-        var got: [Bool] = []
-        p.onFocusModeChange = { got.append($0) }
-        p.focusButtonForTesting.performClick(nil)
-        XCTAssertTrue(p.focusMode)
-        p.tabStripForTesting.exitButtonForTesting.performClick(nil)
-        XCTAssertFalse(p.focusMode)
-        XCTAssertEqual(got, [true, false])
-    }
-
-    func testOverflowMenuListsTabsAndDoneSessions() {
-        let (p, _) = panel([record("Busy", .working), record("Old", .done)])
-        p.focusMode = true
-        settle(p)
-        let titles = p.tabStripForTesting.overflowMenu.items.map(\.title)
-        XCTAssertTrue(titles.contains("Busy"))
-        XCTAssertTrue(titles.contains("Old"))
+    func testDetachedPanelPutsListBesideConversationWhenWide() {
+        let m = manager([record("One")])
+        let p = AgentsPanel(manager: m, settings: AppSettings(), hosted: false, externalScanner: nil)
+        host(p, width: 1000)
+        XCTAssertTrue(p.isSideBySide)
     }
 
     // MARK: Conversation header (Task 4)
@@ -256,19 +220,43 @@ final class AgentsRightPanelTests: XCTestCase {
         XCTAssertTrue(p.detailView.subtitleText.contains("Current checkout"), p.detailView.subtitleText)
     }
 
-    func testHeaderClickShowsDetailsPopover() throws {
+    func testDetailsButtonTogglesTheSidebar() throws {
         let r = record("Busy", .working)
-        let (p, _) = panel([r])
-        let details = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 420))
-        var asked: UUID?
-        p.detailView.makeDetails = { asked = $0; return details }
+        let (p, _) = panel([r], hosted: false)
+        var toggled = 0
+        p.detailView.onToggleInspector = { toggled += 1 }
         p.select(r.id)
-        p.window?.orderFront(nil)   // a popover needs its anchor on screen
         settle(p)
+        XCTAssertFalse(p.detailView.detailsButtonForTesting.isHidden)
         p.detailView.detailsButtonForTesting.performClick(nil)
-        XCTAssertEqual(asked, r.id)
-        XCTAssertTrue(p.detailView.detailsPopoverForTesting?.isShown ?? false)
-        XCTAssertTrue(p.detailView.detailsPopoverForTesting?.contentViewController?.view === details)
+        XCTAssertEqual(toggled, 1)
+        p.detailView.inspectorShown = true
+        p.detailView.showDetails()
+        XCTAssertEqual(toggled, 1, "already shown: showDetails leaves it")
+    }
+
+    /// The conversation title is cut only when the header has no room left, not while there is space beside it.
+    func testHeaderTitleIsNotCutWhileThereIsRoom() throws {
+        try RoastTestTheme.with(dark: true, roast: true) {
+            let r = record("Fix rounding in Cart totals")
+            let m = manager([r])
+            let p = AgentsPanel(manager: m, settings: AppSettings(), hosted: true, externalScanner: nil)
+            let detail = p.detailView
+            host(p, width: 320)
+            // Laid out narrow first, as when the app moves the conversation into the centre, then widened.
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 700), styleMask: [.titled, .resizable],
+                               backing: .buffered, defer: false)
+            windows.append(win)
+            win.contentView = p.detailPane
+            p.select(r.id)
+            settle(p.detailPane)
+            let title = detail.titleLabel
+            XCTAssertLessThan(title.frame.width, title.intrinsicContentSize.width, "too narrow: cut")
+            win.setContentSize(NSSize(width: 640, height: 700))
+            settle(p.detailPane)
+            XCTAssertGreaterThanOrEqual(title.frame.width, title.intrinsicContentSize.width - 0.5, "room to spare: the whole title")
+            XCTAssertEqual(title.toolTip, r.title)
+        }
     }
 
     func testMoreMenuHasTerminalRenameAndDelete() {

@@ -25,7 +25,7 @@ public extension SessionOrigin {
     }
 }
 
-/// The list's groups, in display order: what needs attention first.
+/// A session's state in broad terms: what needs attention, what is busy.
 public enum SessionGroup: String, CaseIterable, Sendable {
     case needsYou = "Needs you"
     case working = "Working"
@@ -44,7 +44,11 @@ public enum SessionGroup: String, CaseIterable, Sendable {
     }
 }
 
-/// What the Agents list shows: groups, focus-mode tabs, and the source filter. Pure; the panel renders it.
+/// Which sessions the list shows: the recent and live ones, or every one.
+public enum SessionListMode: String, Codable, Sendable { case recent, history }
+
+/// What the Agents list shows: one flat list, newest first, under the source filter and search. Pure; the panel
+/// renders it.
 public struct AgentListModel {
     public let sessions: [AgentSessionRecord]
     public let source: (AgentSessionRecord) -> SessionOrigin
@@ -62,22 +66,20 @@ public struct AgentListModel {
         return q.isEmpty || r.title.localizedCaseInsensitiveContains(q)
     }
 
-    /// Non-empty groups in display order, each most recent activity first.
-    public func groups() -> [(SessionGroup, [AgentSessionRecord])] {
-        let shown = sessions.filter(visible)
-        return SessionGroup.allCases.compactMap { g in
-            let recs = shown.filter { SessionGroup.group(of: $0.status) == g }.sorted { $0.lastActivity > $1.lastActivity }
-            return recs.isEmpty ? nil : (g, recs)
-        }
+    /// How long a quiet session stays in Recent after its last activity.
+    public static let recentWindow: TimeInterval = 3 * 24 * 3600
+
+    /// A session that is running or waiting for the user: always in Recent, however old.
+    public static func isLive(_ status: SessionStatus) -> Bool {
+        status == .starting || status == .working || status.needsUser
     }
 
-    /// Focus-mode tabs: the listed sessions outside Done, in list order, plus the selected one wherever it is.
-    public func tabs(selected: UUID?) -> [AgentSessionRecord] {
-        var out = groups().filter { $0.0 != .done }.flatMap(\.1)
-        if let selected, !out.contains(where: { $0.id == selected }), let r = sessions.first(where: { $0.id == selected }) {
-            out.append(r)
-        }
-        return out
+    /// The listed sessions, most recent activity first. Recent keeps the last `recentWindow` plus anything live;
+    /// History keeps everything.
+    public func rows(mode: SessionListMode, now: Date = Date()) -> [AgentSessionRecord] {
+        sessions.filter(visible)
+            .filter { mode == .history || Self.isLive($0.status) || now.timeIntervalSince($0.lastActivity) <= Self.recentWindow }
+            .sorted { $0.lastActivity > $1.lastActivity }
     }
 
     /// The filter with `r`'s source turned on, so a selected session is always listed.
