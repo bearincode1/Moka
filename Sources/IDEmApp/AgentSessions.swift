@@ -671,6 +671,12 @@ extension ProjectWindowController {
             guard let self, let repo = self.repository else { return }
             Task { @MainActor in self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
         }
+        // A fresh writer agent per draft (Regenerate asks again); the sheet stops it when it closes.
+        sheet.describe = { [weak self] id in
+            guard let self else { return (PRContext(agentName: "agent"), nil) }
+            let context = await self.pullRequestContext(for: id)
+            return (context, await self.pullRequestWriterAgent())
+        }
         sheet.present(in: window)
     }
 
