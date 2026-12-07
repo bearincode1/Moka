@@ -289,7 +289,7 @@ func stripCodeFences(_ text: String) -> String {
     private let name = oneLineLabel(size: 12, weight: .semibold, color: TX.text)
     private let title = oneLineLabel(size: 12, color: TX.secondary)
     private let state = oneLineLabel(size: 12, color: TX.secondary)
-    private let spinner = NSProgressIndicator()
+    private let spinner = MokaLoadingView()
     private let chevron = oneLineLabel(size: 10, color: TX.dim)
     private let summary = oneLineLabel(size: 11, color: TX.dim)
     private let summaryRow = NSView()
@@ -305,7 +305,6 @@ func stripCodeFences(_ text: String) -> String {
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        spinner.style = .spinning; spinner.controlSize = .small; spinner.isIndeterminate = true
         spinner.isDisplayedWhenStopped = false
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.widthAnchor.constraint(equalToConstant: 12).isActive = true

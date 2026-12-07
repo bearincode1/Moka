@@ -19,6 +19,13 @@ import IDEmGitUI
     private let fileTitle = lineLabel(font: RV.mono(UI.Font.body, bold: true))
     private let fileStats = lineLabel(font: RV.mono(11))
     private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
+    /// The pouring pot above "Loading…" while a file's two versions are read.
+    private let loadingArt = MokaLoadingView()
+    var loadingArtAnimating: Bool { loadingArt.isAnimating }
+    var diffHiddenForTesting: Bool { diffView.isHidden }
+    /// The load the pot is waiting on. A quick local read finishes before `loadingArtDelay` and never shows it.
+    private var pendingLoad: Int?
+    static let loadingArtDelay: Duration = .milliseconds(200)
     private lazy var diffView = FileDiffView(title: "", leftTitle: "", left: "", rightTitle: "", right: "",
                                              language: .plain, settings: settings, showsToolbar: false)
     private let findingsBox = NSStackView()
@@ -119,7 +126,8 @@ import IDEmGitUI
         placeholder.alignment = .center
         let right = NSView()
         right.translatesAutoresizingMaskIntoConstraints = false
-        for v in [headerBar, diffView, findingsPane, placeholder] as [NSView] { right.addSubview(v) }
+        loadingArt.translatesAutoresizingMaskIntoConstraints = false
+        for v in [headerBar, diffView, findingsPane, placeholder, loadingArt] as [NSView] { right.addSubview(v) }
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor), header.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
             header.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
@@ -139,6 +147,9 @@ import IDEmGitUI
             fdoc.leadingAnchor.constraint(equalTo: findingsScroll.contentView.leadingAnchor),
             fdoc.widthAnchor.constraint(equalTo: findingsScroll.contentView.widthAnchor),
             placeholder.centerYAnchor.constraint(equalTo: diffView.centerYAnchor),
+            loadingArt.widthAnchor.constraint(equalToConstant: 64), loadingArt.heightAnchor.constraint(equalToConstant: 64),
+            loadingArt.centerXAnchor.constraint(equalTo: placeholder.centerXAnchor),
+            loadingArt.bottomAnchor.constraint(equalTo: placeholder.topAnchor, constant: -12),
             placeholder.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 24),
             placeholder.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -24),
             right.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
@@ -229,6 +240,8 @@ import IDEmGitUI
             diffView.isHidden = true
             placeholder.stringValue = files.isEmpty ? "" : "Select a file to see its changes."
             placeholder.isHidden = placeholder.stringValue.isEmpty
+            pendingLoad = nil
+            loadingArt.stopAnimation(nil)
             showFindings()
             return
         }
@@ -242,14 +255,25 @@ import IDEmGitUI
             diffView.isHidden = true
             placeholder.stringValue = "Binary file: no text to compare."
             placeholder.isHidden = false
+            pendingLoad = nil
+            loadingArt.stopAnimation(nil)
             return
         }
         placeholder.stringValue = "Loading…"
         placeholder.isHidden = false
+        pendingLoad = token
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.loadingArtDelay)
+            guard let self, self.pendingLoad == token, token == self.loadToken else { return }
+            self.diffView.isHidden = true   // the pot must not be drawn over the previous file's diff
+            self.loadingArt.startAnimation(nil)
+        }
         Task { [weak self] in
             guard let self else { return }
             let contents = await self.loadContents?(file)
             guard token == self.loadToken else { return }
+            self.pendingLoad = nil
+            self.loadingArt.stopAnimation(nil)
             guard let contents else {
                 self.diffView.isHidden = true
                 self.placeholder.stringValue = "This file's versions could not be read. Open it in the editor instead."
