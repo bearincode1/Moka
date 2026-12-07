@@ -90,14 +90,11 @@ final class FlowsIntegrationTests: XCTestCase {
         controllers = []
         try? FileManager.default.removeItem(atPath: root)
         try? FileManager.default.removeItem(at: storeDir)
-        let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
-        for suffix in [".json", "-flows", "-agents", "-tasks"] {
-            try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
-        }
     }
 
     private func controller() -> ProjectWindowController {
-        let c = ProjectWindowController(project: record)
+        let environment = AppEnvironment(store: ProjectStore(baseURL: storeDir.appendingPathComponent("app-data")))
+        let c = ProjectWindowController(project: record, environment: environment)
         controllers.append(c)
         return c
     }
@@ -292,7 +289,7 @@ final class FlowsIntegrationTests: XCTestCase {
         style.islands = true
         style.cornerRadius = 8
         registry.userThemes = [Theme(id: registry.resolvedTheme(dark: dark).id, name: "Islands", isDark: dark, style: style)]
-        let resolved = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
+        let resolved = registry.resolvedStyle(dark: dark, settings: c.settings)
         try XCTSkipUnless(resolved.islands, "islands are switched off in Settings")
         let radius = CGFloat(resolved.cornerRadius)
 

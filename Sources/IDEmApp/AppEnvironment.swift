@@ -10,13 +10,15 @@ extension Notification.Name {
 final class AppEnvironment {
     static let shared = AppEnvironment()
 
-    let store = ProjectStore.shared
+    let store: ProjectStore
     /// User themes in Application Support, published to `ThemeRegistry.shared`.
-    let themeStore = ThemeStore(directory: ThemeStore.defaultDirectory, registry: .shared)
+    let themeStore: ThemeStore
     private(set) var settings: AppSettings
 
-    private init() {
-        settings = ProjectStore.shared.loadSettings()
+    init(store: ProjectStore = .shared) {
+        self.store = store
+        themeStore = ThemeStore(directory: store.baseURL.appendingPathComponent("themes", isDirectory: true), registry: .shared)
+        settings = store.loadSettings()
         ThemeRegistry.shared.apply(settings: settings)
     }
 

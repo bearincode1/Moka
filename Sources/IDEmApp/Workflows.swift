@@ -27,8 +27,8 @@ extension ProjectWindowController {
     }
 
     /// `<AppSupport>/IDEm/workflows/`: the user's own recipes (and `roles/`).
-    static var workflowUserDirectory: URL {
-        AppEnvironment.shared.store.baseURL.appendingPathComponent("workflows", isDirectory: true)
+    var workflowUserDirectory: URL {
+        environment.store.baseURL.appendingPathComponent("workflows", isDirectory: true)
     }
 
     /// nil = not a workflows action; otherwise whether the menu item is enabled.
@@ -50,16 +50,16 @@ extension ProjectWindowController {
         if enabled ?? workflowsEnabled {
             if workflowRunner == nil, let manager = ensureAgentManager() {
                 let root = project.rootPath
-                let host = SessionManagerWorkflowHost(manager: manager, projectID: project.id.uuidString, defaultProfile: {
-                    Self.workflowDefaultProfile(AppEnvironment.shared.settings)
+                let host = SessionManagerWorkflowHost(manager: manager, projectID: project.id.uuidString, defaultProfile: { [environment] in
+                    Self.workflowDefaultProfile(environment.settings)
                 })
                 let excluding = Self.workflowCopiedFiles(host: host, manager: manager)
                 let reviewer = EngineWorkflowReviewer(projectRoot: root, projectID: project.id.uuidString,
                                                       store: ReviewStore(directory: workflowStoreDirectory),
-                                                      profiles: { AppEnvironment.shared.settings.effectiveAgentProfiles },
+                                                      profiles: { [environment] in environment.settings.effectiveAgentProfiles },
                                                       excluding: excluding)
                 let git = GitWorkflowWorkspace(projectRoot: root, excluding: excluding)
-                let library = WorkflowLibrary(projectRoot: root, userDirectory: Self.workflowUserDirectory)
+                let library = WorkflowLibrary(projectRoot: root, userDirectory: workflowUserDirectory)
                 let runner = WorkflowRunner(store: WorkflowStore(directory: workflowStoreDirectory), sessions: host,
                                             reviewer: reviewer, git: git, commands: ShellCommandRunner(),
                                             roles: { [weak library] id in library?.role(id) })
@@ -98,7 +98,7 @@ extension ProjectWindowController {
         guard projectSettings.workflowRoleAgents != choices else { return }
         var next = projectSettings
         next.workflowRoleAgents = choices
-        try AppEnvironment.shared.store.saveProjectSettings(next, root: project.rootPath)
+        try environment.store.saveProjectSettings(next, root: project.rootPath)
         projectSettings = next
     }
 

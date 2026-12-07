@@ -79,14 +79,11 @@ final class WorkflowsIntegrationTests: XCTestCase {
         managers = []
         try? FileManager.default.removeItem(atPath: root)
         try? FileManager.default.removeItem(at: storeDir)
-        let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
-        for suffix in [".json", "-flows", "-workflows", "-agents", "-tasks"] {
-            try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
-        }
     }
 
     private func controller() -> ProjectWindowController {
-        let c = ProjectWindowController(project: record)
+        let environment = AppEnvironment(store: ProjectStore(baseURL: storeDir.appendingPathComponent("app-data")))
+        let c = ProjectWindowController(project: record, environment: environment)
         controllers.append(c)
         return c
     }

@@ -218,7 +218,7 @@ extension ProjectWindowController {
 
     /// `<AppSupport>/IDEm/projects/<project-id>-agents/`
     var agentStoreDirectory: URL {
-        AppEnvironment.shared.store.baseURL.appendingPathComponent("projects/\(project.id.uuidString)-agents", isDirectory: true)
+        environment.store.baseURL.appendingPathComponent("projects/\(project.id.uuidString)-agents", isDirectory: true)
     }
 
     /// nil = not an agent action; otherwise whether the menu item is enabled.
@@ -399,6 +399,7 @@ extension ProjectWindowController {
     func shutdownAgents() {
         if let o = agentObserver { agentManager?.removeObserver(o) }
         agentObserver = nil
+        agentChangeThrottle.cancelAll()
         agentManager?.shutdown()
         agentCenter.forget(project: project.id)
     }
@@ -477,17 +478,21 @@ extension ProjectWindowController {
     // MARK: Status changes (badge, notifications)
 
     func agentSessionChanged(_ id: UUID) {
-        taskManagerController?.updateActivity()
         guard let m = agentManager else { return }
-        updateAgentsStripe()
         guard let rec = m.sessions.first(where: { $0.id == id }) else {
+            agentChangeThrottle.cancel(id)
             agentStatuses[id] = nil
             notifiedAgentPermissions[id] = nil
+            refreshAgentActivity(id)
             return
         }
-        if let i = sessionInspector, i.superview != nil, i.sessionID == id { i.update() }
         let previous = agentStatuses.updateValue(rec.status, forKey: id)
-        guard previous != rec.status || rec.status == .needsApproval else { return }
+        guard previous != rec.status || rec.status == .needsApproval else {
+            agentChangeThrottle.submit(id)
+            return
+        }
+        agentChangeThrottle.cancel(id)
+        refreshAgentActivity(id)
         let flow = flowOrchestrator?.flows.first(where: { requestingSession(in: $0) == id })
         // A completed stage advances the Flow. Its decision or outcome has its own banner.
         if flow != nil && rec.status == .doneUnreviewed { return }
@@ -522,6 +527,12 @@ extension ProjectWindowController {
                                    run: rec.status.needsUser ? run : nil)
             }
         }
+    }
+
+    func refreshAgentActivity(_ id: UUID) {
+        taskManagerController?.updateActivity()
+        updateAgentsStripe()
+        if let inspector = sessionInspector, inspector.superview != nil, inspector.sessionID == id { inspector.update() }
     }
 
     // MARK: New session sheet

@@ -357,17 +357,13 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(added.old, "")
     }
 
-    func testXalIsRefusedReadOnly() async throws {
-        let m = manager([try xalProfile()])
+    func testXalUsesPlanModeForReadOnlySessions() async throws {
+        let m = manager([try xalProfile("require-plan-mode")])
         let host = SessionManagerFlowHost(manager: m, defaults: defaults)
-        do {
-            _ = try await host.startSession(title: "F · Plan", prompt: "plan", choice: FlowStageChoice(profileID: "xal"),
-                                            worktree: .readOnlyAt(path: repo), readOnly: true, taskOrigin: nil)
-            XCTFail("a Xal session cannot run read-only")
-        } catch {
-            XCTAssertTrue(error.localizedDescription.contains("cannot run read-only"), error.localizedDescription)
-        }
-        XCTAssertTrue(m.sessions.isEmpty)
+        let id = try await host.startSession(title: "F · Plan", prompt: "plan", choice: FlowStageChoice(profileID: "xal"),
+                                             worktree: .readOnlyAt(path: repo), readOnly: true, taskOrigin: nil)
+        try await waitFor("read-only Xal turn") { !(host.status(id)?.isActive ?? true) }
+        XCTAssertEqual(host.lastReply(id), "hello from Xal")
     }
 
     func testXalFixRoundIsRefusedInTheProjectCheckout() async throws {

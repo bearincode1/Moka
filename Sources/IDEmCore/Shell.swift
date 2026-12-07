@@ -41,6 +41,14 @@ public enum Shell {
         return env
     }
 
+    static func environment(for exe: String) -> [String: String] {
+        var env = environment
+        if (exe as NSString).lastPathComponent == "git" {
+            env["GIT_OPTIONAL_LOCKS"] = "0"
+        }
+        return env
+    }
+
     /// Finds an executable on the user PATH.
     public static func which(_ name: String) -> String? {
         if name.hasPrefix("/") { return FileManager.default.isExecutableFile(atPath: name) ? name : nil }
@@ -88,7 +96,7 @@ public enum Shell {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: exe)
             p.arguments = args
-            p.environment = environment
+            p.environment = environment(for: exe)
             if let cwd { p.currentDirectoryURL = URL(fileURLWithPath: cwd) }
             let out = Pipe(), err = Pipe()
             p.standardOutput = out

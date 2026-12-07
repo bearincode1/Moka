@@ -5,6 +5,9 @@ import time
 
 scenario = sys.argv[1]
 
+if scenario == "require-plan-mode" and sys.argv[sys.argv.index("--mode") + 1] != "plan":
+    sys.exit("read-only sessions must use plan mode")
+
 def emit(event):
     print(json.dumps(event), flush=True)
 

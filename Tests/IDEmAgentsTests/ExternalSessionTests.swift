@@ -142,11 +142,12 @@ final class ExternalSessionPanelTests: XCTestCase {
         return (p, m)
     }
 
-    private func fixture(_ name: String) throws -> String {
+    private func fixture(_ name: String, messages: Int = 1) throws -> String {
         let dir = tmp + "/claude/" + ExternalSessionScanner.encode(tmp + "/proj")
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let line = #"{"type":"user","cwd":"\#(tmp)/proj","gitBranch":"main","sessionId":"\#(name)","timestamp":"2026-12-01T10:00:00.000Z","message":{"role":"user","content":"Hello there"}}"#
-        try (line + "\n").write(toFile: dir + "/\(name).jsonl", atomically: true, encoding: .utf8)
+        try String(repeating: line + "\n", count: messages)
+            .write(toFile: dir + "/\(name).jsonl", atomically: true, encoding: .utf8)
         return tmp + "/claude"
     }
 
@@ -171,10 +172,30 @@ final class ExternalSessionPanelTests: XCTestCase {
         table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
         XCTAssertEqual(p.selectedExternalSessionID, "abc-123")
         XCTAssertTrue(p.detailView.isReadOnlyExternal)
+        XCTAssertEqual(p.detailView.transcript.itemCount, 0)
+        for _ in 0..<100 where p.detailView.transcript.itemCount == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(p.detailView.transcript.itemCount, 1)
         XCTAssertTrue(p.detailView.headerNote.contains("Ran in Claude Code CLI · read-only"))
         XCTAssertTrue(p.detailView.resumeVisible)
         p.detailView.onResumeExternal?(try XCTUnwrap(p.detailView.externalSession))
         XCTAssertEqual(resumed?.id, "abc-123")
+    }
+
+    func testSelectingAnotherExternalSessionDiscardsPreviousLoad() async throws {
+        let home = try fixture("first")
+        _ = try fixture("second", messages: 2)
+        let (p, _) = panel(claudeHome: home)
+        await p.refreshExternal()
+        let first = try XCTUnwrap(p.externalSessionsForTesting.first { $0.id == "first" })
+        let second = try XCTUnwrap(p.externalSessionsForTesting.first { $0.id == "second" })
+        let firstLoad = p.selectExternal(first)
+        let secondLoad = p.selectExternal(second)
+        await secondLoad.value
+        await firstLoad.value
+        XCTAssertEqual(p.detailView.externalSession?.id, "second")
+        XCTAssertEqual(p.detailView.transcript.itemCount, 2)
     }
 
     func testHiddenWhenAgentsPluginOff() async throws {

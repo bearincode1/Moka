@@ -62,7 +62,7 @@ extension ProjectWindowController {
                 let root = project.rootPath
                 let excluding = Self.flowCopiedFiles(host: host, manager: manager)
                 let reviewer = EngineFlowReviewer(projectRoot: root, projectID: project.id.uuidString, store: reviews,
-                                                  profiles: { AppEnvironment.shared.settings.effectiveAgentProfiles },
+                                                  profiles: { [environment] in environment.settings.effectiveAgentProfiles },
                                                   excluding: excluding)
                 let orchestrator = FlowOrchestrator(store: FlowStore(directory: flowStoreDirectory), sessions: host,
                                                     reviewer: reviewer,
@@ -310,13 +310,13 @@ extension ProjectWindowController {
     private func saveFlowDefaults(_ defaults: [String: FlowStageChoice]) {
         guard projectSettings.flowDefaults != defaults else { return }
         projectSettings.flowDefaults = defaults
-        try? AppEnvironment.shared.store.saveProjectSettings(projectSettings, root: project.rootPath)
+        try? environment.store.saveProjectSettings(projectSettings, root: project.rootPath)
     }
 
     private func saveFlowMaxRounds(_ rounds: Int) {
         guard projectSettings.flowMaxRounds != rounds else { return }
         projectSettings.flowMaxRounds = rounds
-        try? AppEnvironment.shared.store.saveProjectSettings(projectSettings, root: project.rootPath)
+        try? environment.store.saveProjectSettings(projectSettings, root: project.rootPath)
     }
 
     /// A finding's path is relative to the coder's worktree of the selected flow.
