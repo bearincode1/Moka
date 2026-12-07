@@ -105,7 +105,7 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         super.init()
     }
 
-    private func deliver(_ content: UNMutableNotificationContent, identifier: String) {
+    func deliver(_ content: UNMutableNotificationContent, identifier: String) {
         content.sound = .default
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         if let submitRequest { submitRequest(request) }
@@ -230,6 +230,7 @@ extension ProjectWindowController {
         m.onProfileVerified = { id in AppEnvironment.shared.update { $0.verifiedAgentProfiles.insert(id) } }
         agentObserver = m.addObserver { [weak self] id in self?.agentSessionChanged(id) }
         agentManager = m
+        installPRWatcher(for: m)
         taskManagerController?.updateActivity()
         agentCenter.register(self)
         for r in m.sessions { agentStatuses[r.id] = r.status }
@@ -386,6 +387,7 @@ extension ProjectWindowController {
         if let o = agentObserver { agentManager?.removeObserver(o) }
         agentObserver = nil
         agentChangeThrottle.cancelAll()
+        stopPRWatcher()
         agentManager?.shutdown()
         agentCenter.forget(project: project.id)
     }

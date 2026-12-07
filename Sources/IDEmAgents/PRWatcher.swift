@@ -14,7 +14,7 @@ public final class PRWatcher {
     public static let activeInterval: TimeInterval = 90
     public static let inactiveInterval: TimeInterval = 300
 
-    private let manager: SessionManager
+    public let manager: SessionManager
     private let backend: @MainActor () async -> ReviewBackend?
     private let now: () -> Date
     public var onEvent: ((UUID, PREvent) -> Void)?

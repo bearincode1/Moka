@@ -132,6 +132,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var testResultsPanel: TestResultsPanel?
     var reviewPanel: CodeReviewPanel?
     var agentCenter = AgentCenter.shared
+    /// Polls the project's open pull/merge requests (created with the session manager).
+    var prWatcher: PRWatcher?
+    /// Tests: the forge the watcher asks instead of detecting one from the project's remote.
+    var prBackendOverride: ReviewBackend?
+    var prObservers: [NSObjectProtocol] = []
     var notifiedAgentPermissions: [UUID: Set<UUID>] = [:]
     /// Each run's status when last seen, to notify on a change only (seeded when the window starts observing the runner,
     /// so runs restored by a relaunch or a reload do not notify again).
@@ -1490,7 +1495,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func windowDidResize(_ notification: Notification) { scheduleStateSave() }
-    func windowDidBecomeKey(_ notification: Notification) { refreshGitStatus(debounce: 0.3) }
+    func windowDidBecomeKey(_ notification: Notification) { refreshGitStatus(debounce: 0.3); pullRequestsNeedRefresh() }
     func windowDidResignKey(_ notification: Notification) { autoSaveAll() }
     func windowDidMove(_ notification: Notification) { scheduleStateSave() }
 
