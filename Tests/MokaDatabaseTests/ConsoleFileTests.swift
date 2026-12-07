@@ -1,4 +1,5 @@
 import XCTest
+import MokaCore
 @testable import MokaDatabase
 
 final class ConsoleFileTests: XCTestCase {
@@ -109,7 +110,7 @@ final class SchemaFilterSheetUITests: XCTestCase {
         let panel = try XCTUnwrap(window.attachedSheet)
         let root = try XCTUnwrap(panel.contentView)
 
-        let search = try XCTUnwrap(views(NSSearchField.self, in: root).first)
+        let search = try XCTUnwrap(views(FieldTextBox.self, in: root).first?.field)
         for q in ["b", "bi", "bida", "bida_1", "", "bida"] {
             search.stringValue = q
             NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: search)

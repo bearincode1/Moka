@@ -65,3 +65,50 @@ open class RoastSheetRoot: ThemedView {
         roastObserver?.appearanceChanged()
     }
 }
+
+/// The buttons at the foot of a sheet, right-aligned: Cancel as text, then the confirm button. Under a Roast theme they
+/// are the Roast buttons (cream primary); otherwise the flat ones. Follows theme and appearance changes by itself.
+@MainActor public final class DialogButtonRow: NSStackView {
+    public let confirm: RoastButtonTwin
+    public let cancel: RoastButtonTwin?
+    private var observer: NSObjectProtocol?
+
+    /// - Parameter shortcut: the hint drawn after the confirm title (it must equal the real binding, Return).
+    public init(confirm title: String, cancel cancelTitle: String? = "Cancel", shortcut: String? = nil,
+                target: AnyObject?, confirmAction: Selector, cancelAction: Selector? = nil) {
+        confirm = RoastButtonTwin(native: FlatButton(title: title, style: .primary, target: nil, action: nil),
+                                  kind: .primary(shortcut: shortcut), title: title, key: "\r", target: target, action: confirmAction)
+        cancel = cancelTitle.map {
+            RoastButtonTwin(native: FlatButton(title: $0, style: .secondary, target: nil, action: nil),
+                            kind: .text(quiet: false), title: $0, key: "\u{1b}", target: target, action: cancelAction)
+        }
+        super.init(frame: .zero)
+        orientation = .horizontal
+        spacing = 8
+        translatesAutoresizingMaskIntoConstraints = false
+        for v in (cancel?.views ?? []) + confirm.views { addArrangedSubview(v) }
+        observer = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        refresh()
+    }
+    @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+    public var visibleButtons: [NSButton] { [cancel?.visible, confirm.visible].compactMap { $0 } }
+
+    private func refresh() {
+        let isRoast = IconCatalog.isRoast(for: self)
+        confirm.apply(isRoast: isRoast)
+        cancel?.apply(isRoast: isRoast)
+    }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
+    public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
+}
+
+public extension UI.Font {
+    /// The title of a sheet: the heading face under a Roast theme, the semibold UI face otherwise.
+    @MainActor static func sheetTitle(for view: NSView) -> NSFont {
+        IconCatalog.isRoast(for: view) ? heading(20) : ui(16, .semibold)
+    }
+}

@@ -194,8 +194,7 @@ final class ConnectionEditorController: NSViewController {
     let model: ConnectionEditorModel
     private let onSave: () -> Void
     private let onCancel: () -> Void
-    private lazy var okButton = FlatButton(title: "OK", style: .primary, target: self, action: #selector(save))
-    private lazy var cancelButton = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancel))
+    private(set) lazy var buttons = DialogButtonRow(confirm: "OK", target: self, confirmAction: #selector(save), cancelAction: #selector(cancel))
 
     init(model: ConnectionEditorModel, onSave: @escaping () -> Void, onCancel: @escaping () -> Void) {
         self.model = model; self.onSave = onSave; self.onCancel = onCancel
@@ -207,9 +206,9 @@ final class ConnectionEditorController: NSViewController {
         let root = ThemedView()
         let form = NSHostingView(rootView: ConnectionEditorForm(model: model))
         let bar = ThemedView(); bar.topBorder = true
-        okButton.keyEquivalent = "\r"; cancelButton.keyEquivalent = "\u{1b}"
         for v in [form, bar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
-        for v in [cancelButton, okButton] as [NSView] { bar.addSubview(v) }
+        let okButton = buttons
+        bar.addSubview(okButton)
         NSLayoutConstraint.activate([
             root.widthAnchor.constraint(equalToConstant: 520), root.heightAnchor.constraint(equalToConstant: 640),
             form.topAnchor.constraint(equalTo: root.topAnchor), form.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -217,7 +216,6 @@ final class ConnectionEditorController: NSViewController {
             bar.leadingAnchor.constraint(equalTo: root.leadingAnchor), bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             bar.bottomAnchor.constraint(equalTo: root.bottomAnchor), bar.heightAnchor.constraint(equalToConstant: 52),
             okButton.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -16), okButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            cancelButton.trailingAnchor.constraint(equalTo: okButton.leadingAnchor, constant: -8), cancelButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
         ])
         view = root
     }
