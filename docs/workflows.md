@@ -1,6 +1,6 @@
 # Workflows
 
-Workflows run **recipes**: trees of agent steps, loops, parallel reviews, shell commands and approval gates. IDEm runs
+Workflows run **recipes**: trees of agent steps, loops, parallel reviews, shell commands and approval gates. Moka runs
 them in the background in one git worktree per run, and each agent step gets its own session. You edit a recipe as an
 outline, and the run view shows the same outline with live state. That lets you go from a task to an approved spec to
 reviewed code without holding the agent's hand at every step, and stop only where you asked to.
@@ -19,12 +19,12 @@ set. Old flow runs and the sessions they started are no longer shown.
   and whether it may write.
 - **Read-only is enforced**: read-only steps run with a read-only session policy, and the worktree's files are made
   unwritable while only read-only work runs.
-- **Spec documents** (`requirements.md`, `design.md`, and others) are written to `.idem/specs/<run>/` in the run's
+- **Spec documents** (`requirements.md`, `design.md`, and others) are written to `.moka/specs/<run>/` in the run's
   branch. Approval gates show them rendered, record what you approved, and can send your requested changes back to the
   step that wrote them.
 - **Survives quitting**: every state change is saved. On relaunch, an interrupted run is paused and **Resume**
   continues where it stopped, without redoing finished steps.
-- **Recipes are files** (`.idem/workflows/*.workflow.json`), committed with your project and reviewable in git.
+- **Recipes are files** (`.moka/workflows/*.workflow.json`), committed with your project and reviewable in git.
   The editor keeps the JSON diff to the lines you changed.
 
 ## Running a recipe
@@ -44,9 +44,9 @@ set. Old flow runs and the sessions they started are no longer shown.
      when it can, offers **Use ‹another agent or model›**: an agent you've seen work on this Mac, else another model of
      the same agent. Turn it off in Settings › Workflows ("Suggest a different model for reviewers");
    - any validation problems. **Start** stays disabled until there are none.
-4. IDEm creates a worktree and branch (`agent/<title>`) from the base commit and starts the first step.
+4. Moka creates a worktree and branch (`agent/<title>`) from the base commit and starts the first step.
 5. Each step's session gets the project's instructions before its prompt, like any Agents session (see "Project
-   instructions" in the README). File-specific rules in `.idem/steering/` are included when the run's changed files or
+   instructions" in the README). File-specific rules in `.moka/steering/` are included when the run's changed files or
    the step's artifacts match them. The step's Prompt tab shows "+ project instructions (N files)" to see the block.
 
 ### The run view
@@ -128,7 +128,7 @@ that step in the review's `checks`. The coder sees the last test run next to the
 blocking finding, so a loop doesn't approve until the tests pass. Don't want that? Duplicate the recipe and remove the
 step.
 
-Built-ins are read-only. **Duplicate to project** makes an editable copy in `.idem/workflows/`. A project recipe with
+Built-ins are read-only. **Duplicate to project** makes an editable copy in `.moka/workflows/`. A project recipe with
 the same name takes precedence over the built-in.
 
 ## Building blocks
@@ -141,7 +141,7 @@ the same name takes precedence over the built-in.
 | **Parallel** | Runs branches at the same time. The join policy is `all` (the first failure cancels the rest), `allSettled` (wait for all of them) or `any` (the first success wins). Only read-only work may run in parallel. |
 | **Approval** | Stops for you on named spec documents, and names the step that revises them. |
 | **Command** | Runs a shell command in the worktree (600 s timeout by default). Exit 0 means `passed`, anything else `failed`. A failure is a verdict for a loop to act on, not a run failure. |
-| **Review** | Runs IDEm's code review engine on the run's diff against its base. No blocking findings means `approved`, otherwise `changesRequested`. The default blocking severities are critical, high and medium. Optional `checks` names earlier steps or commands whose latest result the reviewer sees, and `level` (`essential`, `balanced`, `thorough`) overrides the project's pickiness. |
+| **Review** | Runs Moka's code review engine on the run's diff against its base. No blocking findings means `approved`, otherwise `changesRequested`. The default blocking severities are critical, high and medium. Optional `checks` names earlier steps or commands whose latest result the reviewer sees, and `level` (`essential`, `balanced`, `thorough`) overrides the project's pickiness. |
 
 **Verdicts.** Agent steps get a verdict by ending their reply with `VERDICT: APPROVED`, `CHANGES_REQUESTED`, `PASSED`
 or `FAILED`. The built-in reviewer and validator roles are told to do so.
@@ -207,7 +207,7 @@ Select a project or user recipe to edit it in place:
   access and resolved agent), the prompt with **Insert reference**, documents, loop stop conditions and limits, join
   policy, and blocking severities. With nothing selected, it shows the recipe's name, description and inputs.
 - **Issues**: problems show on the block they belong to and in a footer, using the same rules as the launch sheet.
-- **Saving** is automatic, written to the file in one step. If the file changes on disk while you edit, IDEm asks
+- **Saving** is automatic, written to the file in one step. If the file changes on disk while you edit, Moka asks
   before overwriting it, and it never overwrites a file it can't parse. **Open JSON** opens the file itself.
   Renaming a recipe renames its file.
 - New recipes come from **+** in the Recipes header: blank, or from a built-in.
@@ -216,11 +216,11 @@ Select a project or user recipe to edit it in place:
 
 | What | Where |
 | --- | --- |
-| Project recipes and roles | `.idem/workflows/<name>.workflow.json`, `.idem/workflows/roles/<id>.role.json` (commit them) |
-| Your own recipes and roles | `~/Library/Application Support/IDEm/workflows/` |
-| A run's spec documents | `.idem/specs/<run>/` in the run's worktree and branch |
-| Run records, outputs, prompts, approval revisions | `~/Library/Application Support/IDEm/projects/<project-id>-workflows/runs/<run-id>/` |
-| Per-role agent choices | `.idem/project.json`, edited in Settings › Workflows |
+| Project recipes and roles | `.moka/workflows/<name>.workflow.json`, `.moka/workflows/roles/<id>.role.json` (commit them) |
+| Your own recipes and roles | `~/Library/Application Support/Moka/workflows/` |
+| A run's spec documents | `.moka/specs/<run>/` in the run's worktree and branch |
+| Run records, outputs, prompts, approval revisions | `~/Library/Application Support/Moka/projects/<project-id>-workflows/runs/<run-id>/` |
+| Per-role agent choices | `.moka/project.json`, edited in Settings › Workflows |
 
 When the same name exists in several places, the project wins over your user folder, which wins over the built-ins.
 
@@ -228,7 +228,7 @@ When the same name exists in several places, the project wins over your user fol
 
 - Writing steps and commands run one at a time, because a run has one worktree. Parallel branches are read-only.
 - A gate sends requested changes to a single step.
-- `openspec-cli` needs the OpenSpec CLI on the PATH IDEm runs commands with. Without it the run pauses at its first
+- `openspec-cli` needs the OpenSpec CLI on the PATH Moka runs commands with. Without it the run pauses at its first
   step; install it, then **Run one more pass**. If validation or archiving still fails after the last pass, the run
   pauses for you too.
 - At most 50 agent, command and review steps per recipe, nested up to 8 levels deep.

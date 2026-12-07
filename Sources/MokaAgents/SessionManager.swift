@@ -1,0 +1,1393 @@
+import Foundation
+import MokaCore
+import MokaGit
+import MokaGitUI
+import MokaTasks
+
+public enum SessionManagerError: LocalizedError {
+    case unknownProfile(String)
+    case notAGitRepository(String)
+    case unknownSession
+    case failed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unknownProfile(let p): return "Unknown agent profile: \(p)"
+        case .notAGitRepository(let p): return "Not a git repository: \(p)"
+        case .unknownSession: return "Unknown session"
+        case .failed(let m): return m
+        }
+    }
+}
+
+/// Owns all agent sessions of a project: worktrees, ACP clients, transcripts, status and the run queue.
+@MainActor
+public final class SessionManager {
+    public private(set) var sessions: [AgentSessionRecord] = []
+    public var onChange: ((UUID) -> Void)?
+
+    public final class ObserverToken: Hashable {
+        public static func == (a: ObserverToken, b: ObserverToken) -> Bool { a === b }
+        public func hash(into h: inout Hasher) { h.combine(ObjectIdentifier(self)) }
+    }
+    private var observers: [(token: ObserverToken, fn: (UUID) -> Void)] = []
+
+    /// Multicast change notification (in addition to `onChange`).
+    @discardableResult
+    public func addObserver(_ f: @escaping (UUID) -> Void) -> ObserverToken {
+        let t = ObserverToken(); observers.append((t, f)); return t
+    }
+    public func removeObserver(_ t: ObserverToken) { observers.removeAll { $0.token === t } }
+    public var fileProvider: ((String) -> String?)?
+    public var fileWritten: ((String) -> Void)?
+    /// Called with a profile id once an agent of that profile connected (ACP) or completed a run (Xal).
+    public var onProfileVerified: ((String) -> Void)?
+
+    /// Unsent composer text and attachments per session, so switching sessions (or windows) keeps what was typed.
+    public struct Draft: Equatable {
+        public var text: String
+        public var attachments: [(name: String, block: ContentBlock)]
+        public init(text: String, attachments: [(name: String, block: ContentBlock)]) {
+            self.text = text
+            self.attachments = attachments
+        }
+        public var isEmpty: Bool { text.isEmpty && attachments.isEmpty }
+        public static func == (a: Draft, b: Draft) -> Bool { a.text == b.text && a.attachments.map(\.name) == b.attachments.map(\.name) }
+    }
+    private var drafts: [UUID: Draft] = [:]
+    public func draft(_ id: UUID) -> Draft? { drafts[id] }
+    public func setDraft(_ id: UUID, _ draft: Draft?) { drafts[id] = (draft?.isEmpty ?? true) ? nil : draft }
+
+    public var counts: (working: Int, needsUser: Int) {
+        (sessions.filter { $0.status == .working }.count, sessions.filter { $0.status.needsUser }.count)
+    }
+
+    private struct PendingTurn {
+        var text: String
+        var attachments: [ContentBlock]
+        /// Resume: only (re)connect the agent, send no prompt. Queued like a turn so `maxConcurrentAgents` bounds live processes.
+        var connectOnly = false
+        /// The project-instructions block sent before `text` (first prompt only).
+        var instructions: String?
+    }
+
+    private final class Runtime {
+        var review = FileReview()
+        var reviewRevision = 0
+        var turnStart: [String: String]?
+        var transcript = Transcript()
+        var transcriptLoaded = false
+        var client: ACPClient?
+        var xalRunner: XalRunner?
+        var xalProvider: String?
+        var xalModel: String?
+        var acpModel: String?
+        /// Apply `acpModel` on the next connect even when the agent restores the session with `session/load`.
+        var forceAcpModel = false
+        var xalFailedMessage: String?
+        var xalFailureRecorded = false
+        /// Earlier exchanges, replayed into each new headless run because `xal run` keeps no session between invocations.
+        var xalHistory: [(user: String, reply: String)] = []
+        var xalReply = ""
+        /// Token counts per turn, from what the agent reports (seeded with the record's totals after a relaunch).
+        var usage = TokenUsageTracker()
+        var connecting: Task<ACPClient, Error>?
+        var connectingClient: ACPClient?
+        var pendingPermissions: [UUID: CheckedContinuation<String?, Never>] = [:]
+        var queued: [PendingTurn] = []
+        var turnTask: Task<Void, Never>?
+        var turnActive = false
+        var stopRequested = false
+        var replaySuppressed = false
+        var exited = false
+        var rawPermission: [String: Any]?
+        var summaryForNextPrompt: String?
+        var resumeWaiters: [CheckedContinuation<Error?, Never>] = []
+        /// Root-relative paths that decide which `fileMatch` steering files the first prompt inlines.
+        var contextPaths: [String] = []
+    }
+
+    private let projectRoot: String
+    public var projectRootPath: String { projectRoot }
+    private let store: SessionStore
+    private var settings: AppSettings
+    private var projectSettings: ProjectSettings
+    private var profiles: [AgentProfile]
+    private var runtimes: [UUID: Runtime] = [:]
+    private var waiting: [UUID] = []
+    private var isShutDown = false
+    private var reservedBranches: Set<String> = []
+
+    public init(projectRoot: String, store: SessionStore, settings: AppSettings,
+                projectSettings: ProjectSettings, profiles: [AgentProfile]) {
+        self.projectRoot = canonicalPath(projectRoot)
+        self.store = store
+        self.settings = settings
+        self.projectSettings = projectSettings
+        self.profiles = profiles
+        var loaded = store.load()
+        var repaired = false
+        for i in loaded.indices {
+            let rt = Runtime()
+            rt.review = loaded[i].worktreeRemoved ? FileReview() : store.review(loaded[i].id)
+            rt.usage = TokenUsageTracker(snapshot: loaded[i].reportedTokens, total: loaded[i].tokenUsage ?? TokenUsage())
+            if loaded[i].status == .idle, !rt.review.pending.isEmpty { loaded[i].status = .doneUnreviewed; repaired = true }
+            if loaded[i].status.isActive {
+                loaded[i].status = rt.review.pending.isEmpty ? .idle : .doneUnreviewed
+                loaded[i].interrupted = true
+                repaired = true
+            }
+            runtimes[loaded[i].id] = rt
+        }
+        sessions = loaded
+        if repaired { store.save(sessions) }
+    }
+
+    // MARK: Queries
+
+    /// True while an agent connection for the session is being established (test hook).
+    func isConnecting(_ id: UUID) -> Bool { runtimes[id]?.connecting != nil }
+
+    /// True while an agent client is connected for the session (test hook).
+    func isLive(_ id: UUID) -> Bool { runtimes[id]?.client != nil }
+
+    func isTranscriptLoaded(_ id: UUID) -> Bool { runtimes[id]?.transcriptLoaded == true }
+
+    public func transcript(_ id: UUID) -> Transcript { ensureTranscript(id)?.transcript ?? Transcript() }
+
+    @discardableResult
+    private func ensureTranscript(_ id: UUID) -> Runtime? {
+        guard let runtime = runtimes[id] else { return nil }
+        if !runtime.transcriptLoaded {
+            for line in store.transcript(session: id) {
+                if let event = TranscriptEvent(line: line) { runtime.transcript.apply(event) }
+            }
+            runtime.transcriptLoaded = true
+        }
+        return runtime
+    }
+
+    /// Number of prompts waiting behind the running turn (the last that many user items of the transcript).
+    public func queuedCount(_ id: UUID) -> Int { runtimes[id]?.queued.filter { !$0.connectOnly }.count ?? 0 }
+
+    private var extraProfiles: [AgentProfile] = []
+
+    /// Registers an extra profile after creation (automation harness / tests); it survives `updateConfiguration`.
+    public func addProfile(_ p: AgentProfile) {
+        extraProfiles.removeAll { $0.id == p.id }
+        extraProfiles.append(p)
+        if let i = profiles.firstIndex(where: { $0.id == p.id }) { profiles[i] = p } else { profiles.append(p) }
+    }
+
+    /// Applies edited settings and profiles. Affects sessions started or connected from now on (and the run limit).
+    /// The project's instructions switch (Settings › Agents); applies to first prompts sent from now on.
+    public func setProjectInstructions(_ on: Bool) { projectSettings.projectInstructions = on }
+
+    public func updateConfiguration(settings: AppSettings, profiles: [AgentProfile]) {
+        self.settings = settings
+        let extra = extraProfiles.filter { e in !profiles.contains { $0.id == e.id } }
+        self.profiles = profiles + extra
+        pump()
+    }
+
+    /// The agent's profile for a profile id (nil when it is no longer configured).
+    public func profile(_ id: String) -> AgentProfile? { profiles.first { $0.id == id } }
+
+    /// Modes the connected agent offers; empty while not connected.
+    public func modes(_ id: UUID) -> [(id: String, name: String)] { runtimes[id]?.client?.modes ?? [] }
+
+    /// A read-only session (a flow's planner) cannot switch to a mode that lets the agent act without asking
+    /// (bypass permissions, accept edits, full access, auto …): read-only relies on the agent asking first.
+    public func isModeAllowed(_ id: UUID, modeID: String, name: String) -> Bool {
+        guard sessions.first(where: { $0.id == id })?.readOnly == true else { return true }
+        return !Self.isPermissiveMode(modeID) && !Self.isPermissiveMode(name)
+    }
+
+    nonisolated static func isPermissiveMode(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return ["bypass", "accept", "full", "yolo", "danger", "auto", "never ask", "dontask"].contains { t.contains($0) }
+    }
+    /// The model / mode the connected agent reports (nil until connected or when it does not report them).
+    public func currentModel(_ id: UUID) -> String? { runtimes[id]?.client?.currentModel }
+    public func currentMode(_ id: UUID) -> String? { runtimes[id]?.client?.currentMode }
+
+    /// Token counts the session's agent reported for its latest turn; nil when it reported none.
+    public func turnUsage(_ id: UUID) -> TokenUsage? {
+        guard let usage = runtimes[id]?.usage.turn, !usage.isEmpty else { return nil }
+        return usage
+    }
+
+    /// Token counts the session's agent reported so far; nil when it never reported any.
+    public func tokenUsage(_ id: UUID) -> TokenUsage? {
+        guard let usage = sessions.first(where: { $0.id == id })?.tokenUsage, !usage.isEmpty else { return nil }
+        return usage
+    }
+
+    /// Context-window occupancy the agent last reported; nil when it reported none.
+    public func contextUsage(_ id: UUID) -> ContextUsage? { sessions.first(where: { $0.id == id })?.contextUsage }
+
+    /// Session config options advertised by the connected ACP agent.
+    public func configOptions(_ id: UUID) -> [AgentConfigOption] { runtimes[id]?.client?.configOptions ?? [] }
+
+    /// Text of the last agent message after the last user prompt; nil when there is none.
+    public func lastAgentReply(_ id: UUID) -> String? {
+        var reply: String?
+        for item in transcript(id).items {
+            switch item {
+            case .user: reply = nil
+            case .agent(_, let t): reply = t
+            default: break
+            }
+        }
+        return reply
+    }
+
+    /// Text of every agent message after the last user prompt, oldest first.
+    public func agentReplies(_ id: UUID) -> [String] {
+        var replies: [String] = []
+        for item in transcript(id).items {
+            switch item {
+            case .user: replies = []
+            case .agent(_, let t): replies.append(t)
+            default: break
+            }
+        }
+        return replies
+    }
+
+    /// Text of the last error recorded after the last user prompt (agent exit, refused prompt …); nil when none.
+    public func lastError(_ id: UUID) -> String? {
+        var error: String?
+        for item in transcript(id).items {
+            switch item {
+            case .user: error = nil
+            case .error(_, let t): error = t
+            default: break
+            }
+        }
+        return error
+    }
+
+    /// Models the profile's agent advertised the last time a session of it connected; empty when never seen.
+    public func advertisedModels(profileID: String) -> [AgentConfigChoice] {
+        AgentModelCatalog.advertised(profileID: profileID)
+    }
+
+    private var modelLookups: [AgentProfile: Task<[AgentConfigChoice], Never>] = [:]
+    private var profilesWithoutModels: Set<AgentProfile> = []
+
+    /// Uses an ACP session with no prompt, transcript or worktree to obtain the profile's advertised model IDs.
+    public func discoverModels(profileID: String) async -> [AgentConfigChoice] {
+        let cached = advertisedModels(profileID: profileID)
+        guard cached.isEmpty, !isShutDown, let profile = profile(profileID),
+              profile.runner != .xalHeadless, !profilesWithoutModels.contains(profile) else { return cached }
+        if let lookup = modelLookups[profile] { return await lookup.value }
+
+        let lookup = Task<[AgentConfigChoice], Never> { @MainActor in
+            defer { modelLookups[profile] = nil }
+            let choices = await AgentModelCatalog.discover(profile: profile, cwd: projectRoot)
+            guard !isShutDown, self.profile(profileID) == profile else { return [] }
+            if choices.isEmpty { profilesWithoutModels.insert(profile) }
+            return choices
+        }
+        modelLookups[profile] = lookup
+        return await lookup.value
+    }
+
+    /// Switches the agent's mode; a no-op when not connected.
+    public func setMode(_ id: UUID, _ modeId: String) async {
+        guard let c = runtimes[id]?.client else { return }
+        if let name = c.modes.first(where: { $0.id == modeId })?.name, !isModeAllowed(id, modeID: modeId, name: name) { return }
+        try? await c.setMode(modeId)
+    }
+
+    /// The model an ACP session should use from its next connect on, also when the agent restores the session with
+    /// `session/load` (e.g. after a relaunch, where the start's `acpModel` is gone). Ignored when not advertised.
+    public func setPreferredModel(_ id: UUID, _ model: String) {
+        guard let rt = runtimes[id] else { return }
+        rt.acpModel = model
+        rt.forceAcpModel = true
+    }
+
+    /// Changes one agent-advertised session setting, such as model or thinking effort.
+    public func setConfigOption(_ id: UUID, configID: String, value: String) async {
+        guard let c = runtimes[id]?.client else { return }
+        do {
+            try await c.setConfigOption(id: configID, value: value)
+        } catch {
+            record(id, .error(text: "Could not change \(configID): \(error.localizedDescription)"))
+        }
+    }
+
+    // MARK: Start
+
+    /// A session that works directly in the project checkout (no worktree of its own, branch == the project's branch).
+    /// Credential-like files Moka copies into new worktrees; Finish never commits them.
+    public var worktreeCopyFiles: [String] { projectSettings.worktreeCopyFiles }
+
+    /// The credential files Moka copied into this session's worktree (exact list; patterns only for old records).
+    public func copiedFiles(_ rec: AgentSessionRecord) -> CopiedFileSet {
+        // In place nothing was copied, but the user's own .env/auth.json must still stay out of review.json: patterns apply.
+        CopiedFileSet(paths: isInPlace(rec) ? nil : rec.copiedPaths, patterns: projectSettings.worktreeCopyFiles)
+    }
+
+    public func isInPlace(_ rec: AgentSessionRecord) -> Bool {
+        canonicalPath(rec.worktreePath) == canonicalPath(projectRoot) || rec.branch == rec.baseBranch
+    }
+
+    public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
+                      isolate: Bool = true, inPlaceRoot: String? = nil, taskOrigin: TaskOrigin? = nil,
+                      origin: SessionOrigin = .agents,
+                      branchTitle: String? = nil, provider: String? = nil, model: String? = nil,
+                      readOnly: Bool = false, acpModel: String? = nil, baseCommit: String? = nil,
+                      initialDraft: Draft? = nil, attachmentNames: [String]? = nil,
+                      contextPaths: [String] = []) async throws -> UUID {
+        guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
+        guard let repo = await GitRepository.discover(path: projectRoot) else { throw SessionManagerError.notAGitRepository(projectRoot) }
+        let resolvedTitle = Self.makeTitle(title, prompt: prompt)
+        // Where the agent works when not isolated: the worktree the user is viewing (default: the project root).
+        let root = (!isolate ? inPlaceRoot.map(canonicalPath) : nil) ?? projectRoot
+        guard FileManager.default.fileExists(atPath: root) else { throw SessionManagerError.failed("The worktree \(root) does not exist.") }
+        var base = await GitOperations(root: root).currentBranch() ?? "HEAD"
+        if base == "HEAD",
+           let sha = try? await Shell.output("git", ["rev-parse", "HEAD"], cwd: root) {
+            let t = sha.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { base = t }
+        }
+        let worktree: String
+        let branch: String
+        if isolate {
+            let local = Set((try? await repo.localBranches()) ?? [])
+            // No suspension between computing the name and reserving it, so concurrent starts cannot collide.
+            let existing = local.union(sessions.map(\.branch)).union(reservedBranches)
+            branch = BranchNaming.branch(for: branchTitle ?? resolvedTitle, existing: existing)
+            reservedBranches.insert(branch)
+            defer { reservedBranches.remove(branch) }
+            // `baseCommit` only moves the branch's starting point; the session still targets `base` when finished.
+            let w = try await repo.createWorktree(WorktreeCreateRequest(mode: .newBranch(name: branch, base: baseCommit ?? base), path: nil),
+                                                  settings: projectSettings)
+            worktree = canonicalPath(w.path)
+        } else {
+            worktree = root
+            branch = base
+        }
+        guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
+        var rec = AgentSessionRecord(title: resolvedTitle, profileID: profileID, worktreePath: worktree,
+                                     branch: branch, baseBranch: base, status: .starting)
+        if let initialDraft {
+            let unnamed = title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+            rec.firstMessageTitle = unnamed ? .useMessage : .keepName
+            setDraft(rec.id, initialDraft)
+        }
+        rec.taskOrigin = taskOrigin
+        rec.startedFrom = origin
+        if readOnly { rec.readOnly = true }
+        rec.instructionsPending = true
+        let runtime = Runtime()
+        runtime.contextPaths = contextPaths
+        runtime.acpModel = acpModel
+        runtime.xalProvider = provider
+        runtime.xalModel = model
+        runtimes[rec.id] = runtime
+        sessions.append(rec)
+        persist()
+        changed(rec.id)
+        if isolate { await prepareWorktree(rec.id, repo: repo, path: worktree) }
+        // Stop, delete or shutdown may have happened while the setup command ran.
+        guard let rt = runtimes[rec.id] else { return rec.id }
+        if initialDraft != nil {
+            if !rt.stopRequested && !isShutDown { setStatus(rec.id, .idle) }
+            return rec.id
+        }
+        guard !isShutDown else {
+            record(rec.id, .user(text: prompt, attachments: attachmentNames ?? attachments.map(Self.attachmentName)))
+            return rec.id
+        }
+        if rt.stopRequested {
+            record(rec.id, .user(text: prompt, attachments: attachmentNames ?? attachments.map(Self.attachmentName)))
+            return rec.id
+        }
+        enqueue(rec.id, prompt: prompt, attachments: attachments, names: attachmentNames)
+        return rec.id
+    }
+
+    /// Brings a Claude Code CLI session into Moka: an in-place session (no worktree) on the directory and branch it ran on,
+    /// whose transcript is seeded from `events`. The agent resumes lazily via `session/load` (or the summary prompt when the
+    /// agent cannot load sessions) on the first message or `resume`.
+    public func adoptExternal(_ ext: ExternalSession, events: [TranscriptEvent], profileID: String = "claude") async throws -> UUID {
+        guard profiles.contains(where: { $0.id == profileID }) else { throw SessionManagerError.unknownProfile(profileID) }
+        if let existing = sessions.first(where: { $0.agentSessionID == ext.id }) { return existing.id }
+        let dir = ext.cwd.isEmpty ? projectRoot : canonicalPath(ext.cwd)
+        guard FileManager.default.fileExists(atPath: dir) else { throw SessionManagerError.failed("The directory \(dir) does not exist.") }
+        var base = await GitOperations(root: dir).currentBranch() ?? "HEAD"
+        if base == "HEAD", let sha = try? await Shell.output("git", ["rev-parse", "HEAD"], cwd: dir) {
+            let t = sha.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { base = t }
+        }
+        guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
+        if let existing = sessions.first(where: { $0.agentSessionID == ext.id }) { return existing.id }
+        var rec = AgentSessionRecord(title: ext.title, profileID: profileID, worktreePath: dir, branch: base, baseBranch: base,
+                                     createdAt: ext.lastActivity, status: .idle, agentSessionID: ext.id)
+        rec.lastActivity = ext.lastActivity
+        let rt = Runtime()
+        runtimes[rec.id] = rt
+        sessions.append(rec)
+        persist()
+        ensureTranscript(rec.id)
+        for e in events { rt.transcript.apply(e); store.appendTranscript(e.data(), session: rec.id) }
+        if let i = sessions.firstIndex(where: { $0.id == rec.id }) { sessions[i].lastActivity = ext.lastActivity }
+        persist()
+        changed(rec.id)
+        return rec.id
+    }
+
+    private static func makeTitle(_ title: String?, prompt: String) -> String {
+        let explicit = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let source = explicit.isEmpty ? prompt : explicit
+        let first = source.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let trimmed = first.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? "New session" : String(trimmed.prefix(80))
+    }
+
+    private func prepareWorktree(_ id: UUID, repo: GitRepository, path: String) async {
+        do {
+            let copied = try repo.copyUntrackedFiles(projectSettings.worktreeCopyFiles, to: path)
+            let hashed = await Finisher.hashCopies(copied, root: path)
+            mutate(id, save: true, touch: false) { $0.copiedPaths = copied; $0.copiedBlobs = hashed.blobs; $0.copiedUnhashable = hashed.unhashable }
+        } catch { record(id, .error(text: "Copying files into the worktree failed: \(error.localizedDescription)")) }
+        guard let cmd = projectSettings.worktreeSetupCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty else { return }
+        do {
+            let r = try await runSetupCommand(cmd, in: path)
+            if !r.succeeded {
+                let out = (r.stderr.isEmpty ? r.stdout : r.stderr + "\n" + r.stdout).trimmingCharacters(in: .whitespacesAndNewlines)
+                record(id, .error(text: "Setup command failed (exit \(r.exitCode)): \(String(out.suffix(2000)))"))
+            }
+        } catch {
+            record(id, .error(text: "Setup command failed: \(error.localizedDescription)"))
+        }
+    }
+
+    // MARK: Turns and queue
+
+    /// `names`: how the transcript lists the attachments (a chip's `Cart.php:40–58`); nil derives them from the blocks.
+    public func send(_ id: UUID, prompt: String, attachments: [ContentBlock], names: [String]? = nil) async {
+        guard let rec = sessions.first(where: { $0.id == id }), !isShutDown else { return }
+        if rec.worktreeRemoved {
+            record(id, .error(text: "This session's worktree was removed; start a new session to continue."))
+            return
+        }
+        if let titlePolicy = rec.firstMessageTitle {
+            mutate(id, save: true) { record in
+                if titlePolicy == .useMessage { record.title = Self.makeTitle(nil, prompt: prompt) }
+                record.firstMessageTitle = nil
+            }
+        }
+        enqueue(id, prompt: prompt, attachments: attachments, names: names)
+    }
+
+    private func enqueue(_ id: UUID, prompt: String, attachments: [ContentBlock], names: [String]? = nil) {
+        guard let rt = runtimes[id], sessions.first(where: { $0.id == id })?.worktreeRemoved != true else { return }
+        let names = names ?? attachments.map(Self.attachmentName)
+        let block = firstPromptInstructions(id, rt, prompt: prompt, attachments: attachments)
+        if let block { record(id, .instructions(text: block.text, files: block.files)) }
+        record(id, .user(text: prompt, attachments: names))
+        rt.queued.append(PendingTurn(text: prompt, attachments: attachments, instructions: block?.text))
+        if !rt.turnActive {
+            if let s = status(id), !s.isActive || s == .starting { setStatus(id, .starting) }
+            if !waiting.contains(id) { waiting.append(id) }
+        }
+        pump()
+    }
+
+    /// The block for a session's first non-empty prompt, if it is still owed one; clears the flag either way.
+    private func firstPromptInstructions(_ id: UUID, _ rt: Runtime, prompt: String,
+                                         attachments: [ContentBlock]) -> InjectedInstructions? {
+        guard !prompt.isEmpty, let rec = sessions.first(where: { $0.id == id }), rec.instructionsPending == true else { return nil }
+        mutate(id, save: true) { $0.instructionsPending = false }
+        guard projectSettings.projectInstructions else { return nil }
+        let native = profile(rec.profileID)?.effectiveNativeInstructions ?? .builtIn(for: rec.profileID)
+        let root = canonicalPath(rec.worktreePath)
+        var paths = rt.contextPaths
+        for a in attachments {
+            let uri: String
+            switch a {
+            case .resource(let u, _, _), .resourceLink(let u, _): uri = u
+            case .text: continue
+            }
+            guard let url = URL(string: uri), url.isFileURL else { continue }
+            let path = canonicalPath(url.path)
+            if path.hasPrefix(root + "/") { paths.append(String(path.dropFirst(root.count + 1))) }
+        }
+        return ProjectInstructions.block(ProjectInstructions.scan(root: rec.worktreePath), native: native, contextPaths: paths)
+    }
+
+    /// The project-instructions block recorded for the session, if one was sent.
+    public func instructions(_ id: UUID) -> InjectedInstructions? {
+        for item in transcript(id).items {
+            if case .instructions(_, let text, let files) = item { return InjectedInstructions(text: text, files: files) }
+        }
+        return nil
+    }
+
+    private static func attachmentName(_ b: ContentBlock) -> String {
+        switch b {
+        case .text(let t): return String(t.prefix(40))
+        case .resourceLink(_, let name): return name
+        case .resource(let uri, _, _): return (uri as NSString).lastPathComponent
+        }
+    }
+
+    private func isBusy(_ s: SessionStatus) -> Bool { s == .working || s == .needsApproval || s == .needsInput }
+
+    private func pump() {
+        guard !isShutDown else { return }
+        let limit = max(1, settings.maxConcurrentAgents)
+        // Connecting (resume) jobs hold a slot too: each one starts an agent process.
+        func occupied() -> Int { sessions.filter { isBusy($0.status) || runtimes[$0.id]?.turnActive == true }.count }
+        while !waiting.isEmpty, occupied() < limit {
+            let id = waiting.removeFirst()
+            guard let rt = runtimes[id], !rt.turnActive, !rt.queued.isEmpty else { continue }
+            launchTurn(id, rt)
+        }
+    }
+
+    private func launchTurn(_ id: UUID, _ rt: Runtime) {
+        var turn = rt.queued.removeFirst()
+        rt.turnActive = true
+        rt.stopRequested = false
+        rt.usage.beginTurn()
+        if !turn.connectOnly { setStatus(id, nextStatus(status(id) ?? .idle, .promptSent, hasChanges: false)) }
+        rt.turnTask = Task { [weak self] in
+            guard let self else { return }
+            await self.runTurn(id, rt, &turn)
+        }
+    }
+
+    private func resolveResumeWaiters(_ rt: Runtime, _ error: Error?) {
+        let w = rt.resumeWaiters
+        rt.resumeWaiters = []
+        for c in w { c.resume(returning: error) }
+    }
+
+    private func runConnectOnly(_ id: UUID, _ rt: Runtime) async {
+        var failure: Error?
+        if !rt.stopRequested {
+            do {
+                let hadSession = sessions.first { $0.id == id }?.agentSessionID != nil
+                let client = try await ensureClient(id)
+                if hadSession, !client.supportsLoad, let s = rt.summaryForNextPrompt, !isShutDown {
+                    rt.summaryForNextPrompt = nil
+                    rt.queued.append(PendingTurn(text: s, attachments: []))
+                }
+            } catch { failure = error }
+        }
+        resolveResumeWaiters(rt, failure)
+        guard !isShutDown else { return }
+        endTurn(id, rt)
+    }
+
+    private func runTurn(_ id: UUID, _ rt: Runtime, _ turn: inout PendingTurn) async {
+        if turn.connectOnly { await runConnectOnly(id, rt); return }
+        if sessions.first(where: { $0.id == id }).flatMap({ profile($0.profileID)?.runner }) == .xalHeadless {
+            await runXalTurn(id, rt, turn)
+            return
+        }
+        // The first prompt's instructions count as sent only once the prompt reaches the agent; a turn that
+        // fails or is stopped before that leaves them for the next prompt, restored before the turn reports its end.
+        var delivered = turn.instructions == nil
+        func keepInstructions() { if !delivered { delivered = true; restoreInstructions(id) } }
+        defer { keepInstructions() }
+        do {
+            if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
+            let client = try await ensureClient(id)
+            guard !isShutDown else { return }
+            if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
+            var blocks = turn.attachments
+            var text = turn.text
+            if let summary = rt.summaryForNextPrompt { text = summary + "\n\n" + text; rt.summaryForNextPrompt = nil }
+            if let instructions = turn.instructions { text = instructions + "\n\n" + text }
+            blocks.insert(.text(text), at: 0)
+            await refreshReview(id)
+            rt.turnStart = rt.review.pending.mapValues(\.version)
+            guard !isShutDown else { return }
+            if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
+            delivered = true
+            let reason = try await client.prompt(blocks)
+            guard !isShutDown else { return }
+            await finishTurn(id, rt, reason)
+        } catch {
+            keepInstructions()
+            guard !isShutDown else { return }
+            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
+            let msg = (error as? JSONRPCError)?.message ?? error.localizedDescription
+            if msg.contains("agent exited") {
+                // The exit callback carries stderr; give it a moment to land before reporting.
+                for _ in 0..<100 where !rt.exited { try? await Task.sleep(nanoseconds: 20_000_000) }
+            }
+            if !rt.exited {
+                answerAllPending(id, rt)
+                record(id, .error(text: msg))
+                rt.client?.stop(); rt.client = nil
+                setStatus(id, nextStatus(status(id) ?? .failed, .processExited, hasChanges: false))
+                if status(id) != .failed { setStatus(id, .failed) }
+            }
+            await updateReview(id, start: rt.turnStart)
+            endTurn(id, rt)
+        }
+    }
+
+    private func runXalTurn(_ id: UUID, _ rt: Runtime, _ turn: PendingTurn) async {
+        guard let rec = sessions.first(where: { $0.id == id }),
+              let profile = profile(rec.profileID) else {
+            record(id, .error(text: "Xal profile is no longer configured."))
+            setStatus(id, .failed)
+            endTurn(id, rt)
+            return
+        }
+        guard !rt.stopRequested, !isShutDown else { await finishTurn(id, rt, .cancelled); return }
+        // A read-only session (a flow's planner) runs in Xal's plan mode, which withholds every file-modifying tool.
+        var args = profile.args + ["run", "--format", "jsonl", "--mode", rec.readOnly == true ? "plan" : "normal"]
+        if let provider = rt.xalProvider?.trimmingCharacters(in: .whitespacesAndNewlines), !provider.isEmpty {
+            args += ["--provider", provider]
+        }
+        if let model = rt.xalModel?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
+            args += ["--model", model]
+        }
+        // Each Xal run is a new process, so every run gets the session's block again (it is in the transcript, which
+        // survives a relaunch, unlike `xalHistory`).
+        let preamble = instructions(id).map { $0.text + "\n\n" } ?? ""
+        args.append(Self.xalPrompt(preamble + Self.xalContext(rt.xalHistory) + turn.text, attachments: turn.attachments))
+        rt.xalReply = ""
+        let runner = XalRunner(command: profile.command, arguments: args, cwd: rec.worktreePath)
+        rt.xalRunner = runner
+        rt.xalFailedMessage = nil
+        rt.xalFailureRecorded = false
+        await refreshReview(id)
+        guard !rt.stopRequested, !isShutDown else { await finishTurn(id, rt, .cancelled); return }
+        rt.turnStart = rt.review.pending.mapValues(\.version)
+        do {
+            let status = try await runner.run { [weak self, weak rt] line in
+                guard let self, let rt else { return }
+                self.consumeXalLine(line, id: id, runtime: rt)
+            }
+            rt.xalRunner = nil
+            if isShutDown { return }
+            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
+            if let message = rt.xalFailedMessage { throw SessionManagerError.failed(message) }
+            guard status == 0 else {
+                let stderr = runner.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw SessionManagerError.failed("Xal exited with code \(status)" + (stderr.isEmpty ? "" : ": \(stderr)"))
+            }
+            rt.xalHistory.append((turn.text, rt.xalReply))
+            onProfileVerified?(profile.id)
+            await finishTurn(id, rt, .end_turn)
+        } catch {
+            rt.xalRunner = nil
+            guard !isShutDown else { return }
+            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
+            if !rt.xalFailureRecorded { record(id, .error(text: error.localizedDescription)) }
+            await updateReview(id, start: rt.turnStart)
+            setStatus(id, .failed)
+            endTurn(id, rt)
+        }
+    }
+
+    private func consumeXalLine(_ line: String, id: UUID, runtime rt: Runtime) {
+        do {
+            switch try XalJSONLParser.parseLine(line) {
+            case .assistantMessage(let text), .textDelta(let text):
+                rt.xalReply += text
+                record(id, .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": text]]))
+            case .reasoning(let text):
+                record(id, .update(["sessionUpdate": "agent_thought_chunk", "content": ["type": "text", "text": text]]))
+            case .toolStarted(let callID, let tool, let title, _):
+                record(id, .update(["sessionUpdate": "tool_call", "toolCallId": callID, "title": title,
+                                    "kind": Self.xalToolKind(tool), "status": "in_progress"]))
+            case .toolFinished(let callID, _, _, let output, _):
+                record(id, .update(["sessionUpdate": "tool_call_update", "toolCallId": callID, "status": "completed",
+                                    "content": [["type": "content", "content": ["type": "text", "text": output]]]]))
+            case .turnFailed(let message, let usage, let context):
+                rt.xalFailedMessage = message
+                rt.xalFailureRecorded = true
+                applyXalUsage(usage, context: context, id: id, runtime: rt)
+                record(id, .error(text: message))
+            case .error(let message):
+                rt.xalFailedMessage = message
+                rt.xalFailureRecorded = true
+                record(id, .error(text: message))
+            case .turnEnded(let usage, let context):
+                applyXalUsage(usage, context: context, id: id, runtime: rt)
+            case .sessionStarted, .userMessage, .stateChanged, .turnInterrupted, .ignored:
+                break
+            }
+        } catch {
+            record(id, .error(text: error.localizedDescription))
+        }
+    }
+
+    /// A Xal turn's own counts (reported even when the turn failed) and the context-window occupancy of its last
+    /// provider request, kept apart: only the former is work done.
+    private func applyXalUsage(_ usage: TokenUsage?, context: ContextUsage?, id: UUID, runtime rt: Runtime) {
+        guard usage != nil || context != nil else { return }
+        if let usage { rt.usage.apply(turn: usage) }
+        mutate(id, save: true, touch: false) { r in
+            r.tokenUsage = rt.usage.total
+            if let context { r.contextUsage = context }
+        }
+    }
+
+    /// The conversation so far as a preface, so a follow-up continues the same work (files are already in the worktree).
+    private static func xalContext(_ history: [(user: String, reply: String)]) -> String {
+        guard !history.isEmpty else { return "" }
+        let body = history.suffix(6).map { "User: \($0.user.prefix(4000))\nAssistant: \($0.reply.prefix(4000))" }
+            .joined(separator: "\n\n")
+        return "Earlier in this conversation (the work is already in the working directory):\n\n\(body)\n\nNew message from the user:\n"
+    }
+
+    private static func xalToolKind(_ name: String) -> String {
+        let value = name.lowercased()
+        if value.contains("read") || value.contains("grep") || value.contains("glob") { return "read" }
+        if value.contains("edit") || value.contains("write") || value.contains("patch") { return "edit" }
+        if value.contains("delete") || value.contains("remove") { return "delete" }
+        if value.contains("move") || value.contains("rename") { return "move" }
+        if value.contains("search") { return "search" }
+        if value.contains("bash") || value.contains("shell") || value.contains("command") { return "execute" }
+        return "other"
+    }
+
+    private static func xalPrompt(_ prompt: String, attachments: [ContentBlock]) -> String {
+        var parts = [prompt]
+        for attachment in attachments {
+            switch attachment {
+            case .text(let text):
+                parts.append("Attached context:\n\(text)")
+            case .resourceLink(let uri, let name):
+                parts.append("Attached file \(name): \(uri)")
+            case .resource(let uri, let text, _):
+                parts.append("Attached context from \((URL(string: uri)?.lastPathComponent).flatMap { $0.isEmpty ? nil : $0 } ?? uri):\n\(text)")
+            }
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
+    private func finishTurn(_ id: UUID, _ rt: Runtime, _ reason: StopReason) async {
+        await updateReview(id, start: rt.turnStart)
+        let changes = !rt.review.pending.isEmpty
+        answerAllPending(id, rt)
+        if let cur = status(id) {
+            var next = nextStatus(cur == .needsApproval ? .working : cur, .turnEnded(reason), hasChanges: changes)
+            if changes && next == .idle { next = .doneUnreviewed }
+            if cur == .failed || cur == .done { next = cur }
+            setStatus(id, next)
+        }
+        mutate(id) { r in
+            if r.status == .doneUnreviewed || r.status == .idle { r.unread = true }
+            if r.status == .doneUnreviewed { r.reviewed = false }
+        }
+        if rt.stopRequested { rt.client?.stop(); rt.client = nil }
+        endTurn(id, rt)
+        await refreshDiffStat(id)
+    }
+
+    private func endTurn(_ id: UUID, _ rt: Runtime) {
+        rt.turnStart = nil
+        rt.turnActive = false
+        rt.stopRequested = false
+        rt.turnTask = nil
+        if !rt.queued.isEmpty, !waiting.contains(id) { waiting.append(id) }
+        pump()
+    }
+
+    // MARK: Client management
+
+    private func ensureClient(_ id: UUID) async throws -> ACPClient {
+        guard let rt = runtimes[id] else { throw SessionManagerError.unknownSession }
+        if let c = rt.client { return c }
+        if let t = rt.connecting { return try await t.value }
+        let task = Task { [self] in try await connect(id, rt) }
+        rt.connecting = task
+        defer { if rt.connecting == task { rt.connecting = nil } }
+        return try await task.value
+    }
+
+    private func connect(_ id: UUID, _ rt: Runtime) async throws -> ACPClient {
+        guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        guard let profile = profiles.first(where: { $0.id == rec.profileID }) else { throw SessionManagerError.unknownProfile(rec.profileID) }
+        let client = ACPClient(profile: profile, cwd: rec.worktreePath)
+        client.readOnly = rec.readOnly ?? false
+        rt.exited = false
+        client.readFile = { [weak self] p in self?.fileProvider?(p) }
+        client.writeFile = { [weak self] p, _ in self?.fileWritten?(p) }
+        client.onRawUpdate = { [weak self, weak rt] raw in
+            guard let self, let rt else { return }
+            if raw["sessionUpdate"] as? String == "usage_update", case .usage(let report) = SessionUpdate.parse(raw) {
+                self.applyUsage(report, id: id, rt: rt, counting: !rt.replaySuppressed)
+            }
+            guard !rt.replaySuppressed else { return }
+            self.record(id, .update(raw))
+        }
+        client.onConfigOptionsChanged = { [weak self] _ in self?.changed(id) }
+        client.onRawPermission = { [weak rt] raw in rt?.rawPermission = raw }
+        client.onPermission = { [weak self, weak rt] req in
+            guard let self, let rt else { return nil }
+            return await self.requestPermission(id, rt, req)
+        }
+        client.onExit = { [weak self, weak rt, weak client] msg in
+            guard let self, let rt, let client, rt.client === client || rt.connectingClient === client else { return }
+            self.handleExit(id, rt, msg)
+        }
+        rt.connectingClient = client
+        defer { if rt.connectingClient === client { rt.connectingClient = nil } }
+        do {
+            try await client.start()
+            if let existing = rec.agentSessionID, client.supportsLoad {
+                rt.replaySuppressed = true
+                defer { rt.replaySuppressed = false }
+                try await client.loadSession(existing)
+            } else {
+                let newID = try await client.newSession()
+                if rec.agentSessionID != nil { rt.summaryForNextPrompt = summary(id) }
+                mutate(id, save: true) { $0.agentSessionID = newID }
+            }
+            AgentModelCatalog.cache(profileID: profile.id, options: client.configOptions)
+            if let wanted = rt.acpModel, rt.forceAcpModel || !(rec.agentSessionID != nil && client.supportsLoad),
+               let opt = client.configOptions.first(where: { $0.category.lowercased() == "model" }),
+               opt.options.contains(where: { $0.value == wanted }), opt.currentValue != wanted {
+                try? await client.setConfigOption(id: opt.id, value: wanted)
+            }
+            rt.forceAcpModel = false
+        } catch {
+            client.stop()
+            throw error
+        }
+        guard rt.connectingClient === client, !isShutDown else {
+            client.stop()
+            throw SessionManagerError.failed("agent connection was stopped")
+        }
+        rt.client = client
+        onProfileVerified?(profile.id)
+        return client
+    }
+
+    /// An ACP `usage_update`: the cumulative session cost, the context-window occupancy and, when the agent reports
+    /// them, cumulative session token counts — of which only what they gained since the previous snapshot is this
+    /// turn's. Replayed history (`counting == false`) only moves the baseline, so a resumed session never counts its
+    /// past again.
+    private func applyUsage(_ report: UsageReport, id: UUID, rt: Runtime, counting: Bool) {
+        guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        var record = sessions[i]
+        if counting, let cost = report.cost, (report.currency ?? "USD") == "USD" { record.costUSD = cost }
+        if counting, let context = report.context { record.contextUsage = context }
+        if let cumulative = report.tokens {
+            if counting { rt.usage.apply(cumulative: cumulative) } else { rt.usage.rebase(cumulative) }
+            record.reportedTokens = cumulative
+            record.tokenUsage = rt.usage.total
+        }
+        // A snapshot that repeats what is already known changes nothing, and must not save or notify again.
+        guard record != sessions[i] else { return }
+        mutate(id, save: true, touch: false) { $0 = record }
+    }
+
+    private func summary(_ id: UUID) -> String {
+        let lines: [String] = transcript(id).items.suffix(20).compactMap { item in
+            switch item {
+            case .user(_, let t, _): return "User: \(t)"
+            case .agent(_, let t): return "Agent: \(t)"
+            case .thought: return nil
+            case .tool(let info): return "Tool: \(info.title) (\(info.status.rawValue))"
+            case .plan: return nil
+            case .permission(_, let r, let a): return "Permission: \(r.toolCall.title) -> \(a ?? "pending")"
+            case .error(_, let t): return "Error: \(t)"
+            case .instructions: return nil
+            }
+        }
+        return "Continue the task. Previous conversation summary:\n" + lines.joined(separator: "\n")
+    }
+
+    private func handleExit(_ id: UUID, _ rt: Runtime, _ msg: String) {
+        rt.exited = true
+        rt.client = nil
+        answerAllPending(id, rt)
+        guard let s = status(id) else { return }
+        if s.isActive {
+            record(id, .error(text: msg))
+            setStatus(id, nextStatus(s, .processExited, hasChanges: false))
+        }
+    }
+
+    public func resume(_ id: UUID) async throws {
+        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        if profile(rec.profileID)?.runner == .xalHeadless {
+            throw SessionManagerError.failed("Xal headless sessions run one prompt at a time and cannot be resumed.")
+        }
+        if rec.worktreeRemoved { throw SessionManagerError.failed("This session's worktree was removed; start a new session to continue.") }
+        mutate(id, save: true) { $0.interrupted = false }
+        if rt.client != nil || rt.turnActive { return }
+        guard !isShutDown else { return }
+        if !rt.queued.contains(where: \.connectOnly) {
+            rt.queued.append(PendingTurn(text: "", attachments: [], connectOnly: true))
+            if !waiting.contains(id) { waiting.append(id) }
+        }
+        let failure: Error? = await withCheckedContinuation { (c: CheckedContinuation<Error?, Never>) in
+            rt.resumeWaiters.append(c)
+            pump()
+        }
+        if let failure { throw failure }
+    }
+
+    // MARK: Permissions
+
+    private func requestPermission(_ id: UUID, _ rt: Runtime, _ req: PermissionRequest) async -> String? {
+        let pid = UUID()
+        let raw = rt.rawPermission ?? Self.params(of: req)
+        rt.rawPermission = nil
+        record(id, .permission(id: pid, params: raw))
+        if let s = status(id), s != .needsApproval { setStatus(id, nextStatus(s, .permissionAsked, hasChanges: false)) }
+        mutate(id) { $0.unread = true }
+        return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+            if rt.stopRequested || isShutDown { c.resume(returning: nil); record(id, .answer(id: pid, option: nil)); return }
+            rt.pendingPermissions[pid] = c
+        }
+    }
+
+    private static func params(of req: PermissionRequest) -> [String: Any] {
+        ["toolCall": ["toolCallId": req.toolCall.id, "title": req.toolCall.title, "kind": req.toolCall.kind.rawValue,
+                      "status": req.toolCall.status.rawValue],
+         "options": req.options.map { ["optionId": $0.id, "name": $0.name, "kind": $0.kind] }]
+    }
+
+    public func answer(_ id: UUID, permission: UUID, optionId: String?) {
+        guard let rt = runtimes[id], let c = rt.pendingPermissions.removeValue(forKey: permission) else { return }
+        record(id, .answer(id: permission, option: optionId))
+        c.resume(returning: optionId)
+        if rt.pendingPermissions.isEmpty, let s = status(id), s == .needsApproval {
+            setStatus(id, nextStatus(s, .permissionAnswered, hasChanges: false))
+        }
+    }
+
+    private func answerAllPending(_ id: UUID, _ rt: Runtime) {
+        let pending = rt.pendingPermissions
+        rt.pendingPermissions = [:]
+        for (pid, c) in pending {
+            record(id, .answer(id: pid, option: nil))
+            c.resume(returning: nil)
+        }
+        if !pending.isEmpty, let s = status(id), s == .needsApproval {
+            setStatus(id, nextStatus(s, .permissionAnswered, hasChanges: false))
+        }
+    }
+
+    // MARK: Cancel / stop
+
+    public func cancel(_ id: UUID) {
+        guard let rt = runtimes[id] else { return }
+        answerAllPending(id, rt)
+        if let runner = rt.xalRunner {
+            rt.stopRequested = true
+            runner.cancel()
+        } else {
+            rt.client?.cancel()
+        }
+        dropQueued(id, rt)
+    }
+
+    public func stop(_ id: UUID) {
+        guard let rt = runtimes[id] else { return }
+        rt.stopRequested = true
+        answerAllPending(id, rt)
+        dropQueued(id, rt)
+        rt.xalRunner?.cancel()
+        rt.connecting = nil
+        if let c = rt.connectingClient { rt.connectingClient = nil; c.stop() }
+        guard let client = rt.client else {
+            if status(id) == .starting { setStatus(id, .idle) }
+            return
+        }
+        rt.client = nil
+        if rt.turnActive {
+            // Let the agent see the cancellation (and finish the turn) before the process is terminated.
+            client.cancel()
+            Task { try? await Task.sleep(nanoseconds: 250_000_000); client.stop() }
+        } else {
+            client.stop()
+        }
+    }
+
+    /// Puts back a first prompt's instructions that never reached the agent, for the next prompt.
+    private func restoreInstructions(_ id: UUID) {
+        mutate(id, save: true, touch: false) { $0.instructionsPending = true }
+    }
+
+    private func dropQueued(_ id: UUID, _ rt: Runtime) {
+        if rt.queued.contains(where: { $0.instructions != nil }) { restoreInstructions(id) }
+        let droppedConnect = rt.queued.contains(where: \.connectOnly)
+        let droppedTurns = rt.queued.contains { !$0.connectOnly }
+        rt.queued.removeAll()
+        if !rt.turnActive || droppedConnect { resolveResumeWaiters(rt, nil) }
+        waiting.removeAll { $0 == id }
+        if !rt.turnActive, status(id) == .starting { setStatus(id, .idle) }
+        if droppedTurns { changed(id) } // `queuedCount` changed, also when the status did not
+    }
+
+    public func shutdown() {
+        isShutDown = true
+        for (id, rt) in runtimes {
+            rt.stopRequested = true
+            let pending = rt.pendingPermissions
+            rt.pendingPermissions = [:]
+            for (pid, c) in pending { record(id, .answer(id: pid, option: nil)); c.resume(returning: nil) }
+            rt.client?.cancel()
+            rt.client?.stop()
+            rt.client = nil
+            rt.xalRunner?.cancel()
+            rt.xalRunner = nil
+            rt.connectingClient?.stop()
+            rt.connectingClient = nil
+            rt.connecting = nil
+            if rt.queued.contains(where: { $0.instructions != nil }) { restoreInstructions(id) }
+            rt.queued.removeAll()
+            resolveResumeWaiters(rt, nil)
+            store.closeTranscript(session: id)
+        }
+        waiting.removeAll()
+        for i in sessions.indices where sessions[i].status.isActive {
+            sessions[i].status = pendingFiles(sessions[i].id).isEmpty ? .idle : .doneUnreviewed
+            sessions[i].interrupted = true
+        }
+        persist()
+    }
+
+    // MARK: Simple mutations
+
+    public func rename(_ id: UUID, to title: String) {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        mutate(id, save: true) { record in
+            record.title = t
+            if record.firstMessageTitle != nil { record.firstMessageTitle = .keepName }
+        }
+    }
+
+    public func markDone(_ id: UUID) {
+        guard let s = status(id) else { return }
+        setStatus(id, nextStatus(s, .markedDone, hasChanges: false))
+        mutate(id, save: true) { $0.reviewed = true }
+    }
+
+    public func markRead(_ id: UUID) {
+        guard let rec = sessions.first(where: { $0.id == id }), rec.unread else { return }
+        mutate(id, save: true) { $0.unread = false }
+    }
+
+    /// The user reviewed the session's changes: Ready for review becomes Idle.
+    public func markReviewed(_ id: UUID) {
+        guard pendingFiles(id).isEmpty, let s = status(id) else { return }
+        mutate(id, save: true) { r in
+            r.unread = false
+            if s == .doneUnreviewed { r.reviewed = true }
+        }
+        if s == .doneUnreviewed { setStatus(id, nextStatus(s, .reviewed, hasChanges: false)) }
+    }
+
+    /// What happens to the session branch when its worktree is removed.
+    public enum BranchDisposal: Sendable { case keep, deleteIfMerged, force }
+
+    /// Records how the session was finished (merge request opened, merged, discarded).
+    public func markFinished(_ id: UUID, _ state: FinishState) {
+        mutate(id, save: true) { $0.finish = state }
+        if state != .discarded { markDone(id) }
+    }
+
+    func setBaseBranchForTesting(_ id: UUID, _ base: String) { mutate(id, save: true) { $0.baseBranch = base } }
+    func setStatusForTesting(_ id: UUID, _ s: SessionStatus) { setStatus(id, s) }
+
+    /// Removes the worktree (and per `branch` the session branch) but keeps the record as history.
+    @discardableResult
+    public func removeWorktree(_ id: UUID, branch: BranchDisposal) async throws -> [String] {
+        guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        stop(id)
+        if isInPlace(rec) { return [] }   // the project checkout is never removed
+        let warnings = try await removeWorktreeAndBranch(rec, branch)
+        runtimes[id]?.review = FileReview()
+        runtimes[id]?.reviewRevision += 1
+        store.deleteReview(id)
+        mutate(id, save: true) { $0.worktreeGone = true }
+        return warnings
+    }
+
+    /// Returns non-fatal warnings (a branch that could not be deleted).
+    private func removeWorktreeAndBranch(_ rec: AgentSessionRecord, _ branch: BranchDisposal) async throws -> [String] {
+        guard !isInPlace(rec) else {
+            let msg = "This session worked directly in the project: only the session record was removed. The project folder and branch \(rec.branch) were kept."
+            return [msg]
+        }
+        if !rec.worktreeRemoved {
+            if let repo = await GitRepository.discover(path: projectRoot) {
+                try? await repo.removeWorktree(path: rec.worktreePath, force: true)
+                try? await repo.prune()
+            }
+            if FileManager.default.fileExists(atPath: rec.worktreePath) {
+                throw SessionManagerError.failed("Could not remove worktree \(rec.worktreePath)")
+            }
+        }
+        // The worktree is gone by now: a failing branch deletion is reported in the transcript, not thrown.
+        defer { store.closeTranscript(session: rec.id) }
+        let ops = GitOperations(root: projectRoot)
+        guard branch != .keep, await ops.refExists("refs/heads/\(rec.branch)") else { return [] }
+        do { try await ops.deleteBranch(name: rec.branch, force: branch == .force) }
+        catch {
+            let msg = "Could not delete branch \(rec.branch): \(error.localizedDescription)"
+            record(rec.id, .error(text: msg))
+            return [msg]
+        }
+        return []
+    }
+
+    /// Returns non-fatal warnings (e.g. the branch could not be deleted) for the UI to show.
+    @discardableResult
+    public func delete(_ id: UUID, removeWorktree: Bool, branch: BranchDisposal = .force) async throws -> [String] {
+        guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
+        stop(id)
+        var warnings: [String] = []
+        if removeWorktree { warnings = try await removeWorktreeAndBranch(rec, branch) }
+        sessions.removeAll { $0.id == id }
+        runtimes[id] = nil
+        drafts[id] = nil
+        waiting.removeAll { $0 == id }
+        store.delete(session: id)
+        persist()
+        changed(id)
+        pump()
+        return warnings
+    }
+
+    // MARK: Git state
+
+    func artifactPaths(_ id: UUID) -> [String] {
+        guard let review = runtimes[id]?.review else { return [] }
+        return Set(review.pending.keys).union(review.kept.keys).sorted()
+    }
+
+    public func pendingFiles(_ id: UUID) -> [PendingReviewFile] {
+        guard sessions.first(where: { $0.id == id })?.worktreeRemoved != true else { return [] }
+        return runtimes[id]?.review.pending.values.map(\.file).sorted { $0.path < $1.path } ?? []
+    }
+
+    func reviewRevision(_ id: UUID) -> Int? { runtimes[id]?.reviewRevision }
+
+    public func refreshReview(_ id: UUID) async { await updateReview(id, start: nil) }
+
+    private func updateReview(_ id: UUID, start: [String: String]?) async {
+        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
+        for attempt in 0..<4 {
+            guard !isShutDown, runtimes[id] === rt else { return }
+            let revision = rt.reviewRevision
+            let next: FileReview
+            do { next = try await FileReview.scan(rec, previous: rt.review, turnStart: start,
+                                                         excluding: copiedFiles(rec)) }
+            catch { record(id, .error(text: "Refreshing review: \(error.localizedDescription)")); return }
+            guard !isShutDown, runtimes[id] === rt else { return }
+            // Raced by another update three times: this last scan wins instead of leaving the review stale.
+            if revision != rt.reviewRevision, attempt < 3 { continue }
+            applyReview(next, id, rt)
+            return
+        }
+    }
+
+    private func applyReview(_ next: FileReview, _ id: UUID, _ rt: Runtime) {
+        let differs = next != rt.review
+        if differs {
+            do { try store.saveReview(next, id) }
+            catch { record(id, .error(text: "Saving review: \(error.localizedDescription)")); return }
+            rt.review = next
+            rt.reviewRevision += 1
+        }
+        if let s = status(id), s == .idle || s == .doneUnreviewed {
+            let desired = nextStatus(s, .reviewChanged, hasChanges: !next.pending.isEmpty)
+            if s != desired {
+                setStatus(id, desired, touch: false)
+                mutate(id, save: true, touch: false) { $0.reviewed = next.pending.isEmpty }
+                return
+            }
+        }
+        if differs { changed(id) }
+    }
+
+    /// Keeps every pending file whose current version is still the pending one, with a single review update.
+    public func keepAll(_ id: UUID) async {
+        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
+        var next = rt.review
+        var stale = false
+        for (path, entry) in rt.review.pending {
+            if let value = try? ReviewSnapshot.read(root: rec.worktreePath, path: path), value.version == entry.version {
+                next.keep(path, value); next.pending[path] = nil
+            } else { stale = true }
+        }
+        guard runtimes[id] === rt else { return }
+        applyReview(next, id, rt)
+        if stale { await refreshReview(id) }
+    }
+
+    public func keepFile(_ id: UUID, file: PendingReviewFile) async {
+        guard let rt = runtimes[id], rt.review.pending[file.path]?.version == file.version,
+              let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
+        guard let value = try? ReviewSnapshot.read(root: rec.worktreePath, path: file.path), value.version == file.version else {
+            await refreshReview(id); return
+        }
+        var next = rt.review
+        next.keep(file.path, value)
+        next.pending[file.path] = nil
+        applyReview(next, id, rt)
+    }
+
+    /// Whether the review compares this file with a version the user kept earlier (otherwise: with the base branch).
+    func hasKeptVersion(_ id: UUID, path: String) -> Bool { runtimes[id]?.review.kept[path] != nil }
+
+    public func reviewSides(_ id: UUID, file: PendingReviewFile) async -> ReviewSides {
+        guard let rt = runtimes[id], let entry = rt.review.pending[file.path], entry.version == file.version,
+              let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved,
+              let value = try? ReviewSnapshot.read(root: rec.worktreePath, path: file.path), value.version == entry.version
+        else { return .notShown(.stale) }
+        func hidden(_ s: ReviewSnapshot) -> NotShownReason? {
+            switch s.skip {
+            case .tooLarge?: return .tooLarge(size: s.size)
+            case .binary?: return .binary(size: s.size)
+            case .unreadable?: return .unreadable
+            case nil: return nil
+            }
+        }
+        if let r = hidden(value) { return .notShown(r) }
+        let right = value.mode == 0 ? "" : String(data: value.bytes ?? Data(), encoding: .utf8) ?? ""
+        let left: String
+        if let kept = rt.review.kept[file.path] {
+            if let r = hidden(kept) { return .notShown(r) }
+            left = String(data: kept.bytes ?? Data(), encoding: .utf8) ?? ""
+        } else if entry.kind == "added" { left = "" }
+        else {
+            let spec = "\(entry.base):\(entry.oldPath ?? entry.path)"
+            if let n = (try? await Shell.output("git", ["cat-file", "-s", spec], cwd: rec.worktreePath)).flatMap({ Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }),
+               n > ReviewSnapshot.maxBytes { return .notShown(.tooLarge(size: n)) }
+            guard let text = try? await Shell.output("git", ["cat-file", "blob", spec], cwd: rec.worktreePath) else { return .notShown(.binary(size: 0)) }
+            if text.contains("\0") { return .notShown(.binary(size: text.utf8.count)) }
+            left = text
+        }
+        return .text(left: left, right: right)
+    }
+
+    /// Where the session branch forked from its base, resolved from the BRANCH ref (never the worktree's HEAD, which the agent can
+    /// move). Throws a readable message when the base or the branch is gone or they share no history (fail closed).
+    func mergeBaseOfBranch(_ rec: AgentSessionRecord, tip: String? = nil) async throws -> String {
+        let cwd = rec.worktreePath
+        let ref = tip ?? "refs/heads/\(rec.branch)"
+        guard let r = try? await Shell.run("git", ["rev-parse", "--verify", "-q", "\(rec.baseBranch)^{commit}"], cwd: cwd), r.succeeded else {
+            throw SessionManagerError.failed("The base '\(rec.baseBranch)' of this session no longer exists, so Moka cannot tell what the session added. Nothing was pushed or merged.")
+        }
+        guard let b = try? await Shell.run("git", ["rev-parse", "--verify", "-q", ref], cwd: cwd), b.succeeded else {
+            throw SessionManagerError.failed("The session branch '\(rec.branch)' no longer exists. Nothing was pushed or merged.")
+        }
+        guard let m = try? await Shell.run("git", ["merge-base", rec.baseBranch, ref], cwd: cwd), m.succeeded,
+              !m.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SessionManagerError.failed("The session branch '\(rec.branch)' and its base '\(rec.baseBranch)' have no common history. Nothing was pushed or merged.")
+        }
+        return m.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// For display (diff stat): the branch's merge-base, or the worktree HEAD's when the branch ref is not there (e.g. in place).
+    func mergeBase(_ rec: AgentSessionRecord) async -> String? {
+        if let b = try? await mergeBaseOfBranch(rec) { return b }
+        guard let out = try? await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: rec.worktreePath) else { return nil }
+        let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+
+    /// A line in the session transcript about a Finish decision (never contains secret values).
+    /// Each distinct note is written once per session (a retry or a second check must not repeat it).
+    func recordFinishNote(_ id: UUID, _ text: String) {
+        guard finishNotes.insert("\(id.uuidString) \(text)").inserted else { return }
+        record(id, .error(text: text))
+    }
+    private var finishNotes = Set<String>()
+
+    public func refreshDiffStat(_ id: UUID) async {
+        guard let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
+        var added = 0, removed = 0, files = 0
+        if let out = try? await Shell.output("git", ["diff", "--numstat", await mergeBase(rec) ?? rec.baseBranch], cwd: rec.worktreePath) {
+            for line in out.split(separator: "\n") {
+                let f = line.split(separator: "\t")
+                guard f.count >= 3 else { continue }
+                files += 1
+                added += Int(f[0]) ?? 0
+                removed += Int(f[1]) ?? 0
+            }
+        }
+        if let st = try? await GitOperations(root: rec.worktreePath).status() {
+            for e in st where e.isUntracked {
+                files += 1
+                if let snapshot = try? ReviewSnapshot.read(root: rec.worktreePath, path: e.path) {
+                    added += Self.lineCount(snapshot.bytes ?? Data())
+                }
+            }
+        }
+        mutate(id, save: true, touch: false) { $0.diffStat = DiffStat(added: added, removed: removed, files: files) }
+    }
+
+    /// Lines of a new (untracked) text file; 0 for binary or unreadable files.
+    static func lineCount(_ d: Data) -> Int {
+        guard !d.isEmpty, !d.contains(0) else { return 0 }
+        let newlines = d.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
+        return newlines + (d.last == 10 ? 0 : 1)
+    }
+
+    // MARK: Plumbing
+
+    private func status(_ id: UUID) -> SessionStatus? { sessions.first { $0.id == id }?.status }
+
+    private func setStatus(_ id: UUID, _ s: SessionStatus, touch: Bool = true) {
+        guard let cur = status(id), cur != s else { return }
+        mutate(id, save: true, touch: touch) { $0.status = s }
+        pump()
+    }
+
+    private func mutate(_ id: UUID, save: Bool = false, touch: Bool = true, _ f: (inout AgentSessionRecord) -> Void) {
+        guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        f(&sessions[i])
+        if touch { sessions[i].lastActivity = Date() }
+        if save { persist() }
+        changed(id)
+    }
+
+    func record(_ id: UUID, _ e: TranscriptEvent) {
+        guard let rt = ensureTranscript(id) else { return }
+        rt.transcript.apply(e)
+        store.appendTranscript(e.data(), session: id)
+        if isShutDown { store.closeTranscript(session: id) }
+        if let i = sessions.firstIndex(where: { $0.id == id }) { sessions[i].lastActivity = Date() }
+        changed(id)
+    }
+
+    private func changed(_ id: UUID) { onChange?(id); for o in observers { o.fn(id) } }
+    private func persist() { store.save(sessions) }
+}
+
+public enum NotShownReason: Equatable, Sendable {
+    case binary(size: Int), tooLarge(size: Int), unreadable, stale
+
+    public var message: String {
+        switch self {
+        case .binary(let n): return "Binary file \u{2014} \(n) bytes"
+        case .tooLarge(let n): return "Too large to show \u{2014} \(n) bytes"
+        case .unreadable: return "Not a regular readable file"
+        case .stale: return "Changed since last scan"
+        }
+    }
+}
+
+public enum ReviewSides: Equatable, Sendable {
+    case text(left: String, right: String)
+    case notShown(NotShownReason)
+
+    public var text: (left: String, right: String)? {
+        if case .text(let l, let r) = self { return (l, r) }
+        return nil
+    }
+}
