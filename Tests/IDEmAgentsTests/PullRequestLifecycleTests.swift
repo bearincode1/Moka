@@ -103,4 +103,88 @@ final class PullRequestLifecycleTests: SessionGitTestCase {
         XCTAssertEqual(rec(m2, id)?.pr?.status?.hasConflicts, true)
         XCTAssertEqual(m2.watchedPullRequests.map(\.id), [id])
     }
+
+    // MARK: Clean up (Task 5)
+
+    /// A session pushed to a bare origin with an open PR #1.
+    private func pushedSession(_ m: SessionManager, backend: MockBackend) async throws -> (UUID, String) {
+        let bare = try await addOrigin()
+        let id = try await session(m)
+        backend.createdURL = "https://github.com/o/r/pull/1"
+        let f = Finisher(manager: m, mainWorktree: repo, backend: backend)
+        try await f.commitPending(id, message: "x")
+        _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false)
+        return (id, bare)
+    }
+
+    private func branchExists(_ name: String, in dir: String) async throws -> Bool {
+        try await git(["branch", "--list", name], cwd: dir).contains(name)
+    }
+
+    func testCleanUpAfterMerge() async throws {
+        let m = try manager(); let mock = MockBackend()
+        let (id, bare) = try await pushedSession(m, backend: mock)
+        let wt = try XCTUnwrap(rec(m, id)).worktreePath
+        m.updatePullRequest(id, status: .mock(.merged), error: nil, at: Date())
+        let warnings = try await Finisher(manager: m, mainWorktree: repo, backend: mock).cleanUp(id, deleteRemoteBranch: true)
+        XCTAssertEqual(warnings, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: wt))
+        let local = try await branchExists("agent/add-a-file", in: repo)
+        let remote = try await branchExists("agent/add-a-file", in: bare)
+        XCTAssertFalse(local)
+        XCTAssertFalse(remote)
+        let ref = try await Shell.run("git", ["rev-parse", "--verify", "-q", SessionManager.historyRef(id)], cwd: repo)
+        XCTAssertTrue(ref.succeeded)
+        XCTAssertEqual(rec(m, id)?.worktreeRemoved, true)
+    }
+
+    func testCleanUpKeepsRemoteBranchWhenAsked() async throws {
+        let m = try manager(); let mock = MockBackend()
+        let (id, bare) = try await pushedSession(m, backend: mock)
+        m.updatePullRequest(id, status: .mock(.closed), error: nil, at: Date())
+        _ = try await Finisher(manager: m, mainWorktree: repo, backend: mock).cleanUp(id, deleteRemoteBranch: false)
+        let remote = try await branchExists("agent/add-a-file", in: bare)
+        XCTAssertTrue(remote)
+    }
+
+    func testCleanUpRefusesOpenPR() async throws {
+        let m = try manager(); let mock = MockBackend()
+        let (id, bare) = try await pushedSession(m, backend: mock)
+        let wt = try XCTUnwrap(rec(m, id)).worktreePath
+        do { _ = try await Finisher(manager: m, mainWorktree: repo, backend: mock).cleanUp(id, deleteRemoteBranch: true); XCTFail("must refuse") } catch {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wt))
+        let remote = try await branchExists("agent/add-a-file", in: bare)
+        XCTAssertTrue(remote)
+    }
+
+    func testCleanUpRemoteAlreadyDeleted() async throws {
+        let m = try manager(); let mock = MockBackend()
+        let (id, _) = try await pushedSession(m, backend: mock)
+        try await git(["push", "origin", "--delete", "agent/add-a-file"])
+        m.updatePullRequest(id, status: .mock(.merged), error: nil, at: Date())
+        let warnings = try await Finisher(manager: m, mainWorktree: repo, backend: mock).cleanUp(id, deleteRemoteBranch: true)
+        XCTAssertEqual(warnings, [])
+    }
+
+    func testLetGoClosesPR() async throws {
+        let m = try manager(); let mock = MockBackend()
+        let (id, _) = try await pushedSession(m, backend: mock)
+        try await Finisher(manager: m, mainWorktree: repo, backend: mock).letGoOfOpenRequest(id, close: true)
+        XCTAssertEqual(mock.closed, [1])
+        XCTAssertEqual(rec(m, id)?.pr?.watching, false)
+    }
+
+    func testLetGoLeavesPROpen() async throws {
+        let m = try manager(); let mock = MockBackend()
+        let (id, _) = try await pushedSession(m, backend: mock)
+        try await Finisher(manager: m, mainWorktree: repo, backend: mock).letGoOfOpenRequest(id, close: false)
+        XCTAssertEqual(mock.closed, [])
+        XCTAssertTrue(m.watchedPullRequests.isEmpty)
+    }
+
+    func testDefaultDeleteRemote() {
+        XCTAssertTrue(Finisher.defaultDeleteRemote(.merged))
+        XCTAssertFalse(Finisher.defaultDeleteRemote(.closed))
+        XCTAssertFalse(Finisher.defaultDeleteRemote(.inReview))
+    }
 }
