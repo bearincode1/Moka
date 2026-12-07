@@ -298,6 +298,8 @@ private struct FindingReviewBackend: ReviewBackend {
     func merge(number: Int, method: MergeMethod) async throws { throw unsupported }
     func checkout(number: Int) async throws { throw unsupported }
     func createRequest(title: String, body: String, source: String, target: String) async throws -> String { throw unsupported }
+    func status(number: Int) async throws -> PullRequestStatus { throw unsupported }
+    func close(number: Int) async throws { throw unsupported }
 
     private var unsupported: ReviewError { .failed("Unexpected operation in finding navigation test") }
 }

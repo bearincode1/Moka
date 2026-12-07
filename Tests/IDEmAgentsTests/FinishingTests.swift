@@ -24,7 +24,31 @@ final class MockBackend: ReviewBackend, @unchecked Sendable {
     func checkout(number: Int) async throws {}
     func createRequest(title: String, body: String, source: String, target: String) async throws -> String {
         lock.withLock { _calls.append(Call(title: title, body: body, source: source, target: target)) }
-        return "https://example.com/pr/1"
+        return createdURL
+    }
+    /// The URL `createRequest` returns.
+    var createdURL = "https://example.com/pr/1"
+    /// What `status` returns (or throws), in order; the last one repeats.
+    var statuses: [Result<PullRequestStatus, Error>] = [.success(.mock())]
+    private var _statusCalls = 0
+    var statusCalls: Int { lock.withLock { _statusCalls } }
+    private var _closed: [Int] = []
+    var closed: [Int] { lock.withLock { _closed } }
+    func status(number: Int) async throws -> PullRequestStatus {
+        let r: Result<PullRequestStatus, Error> = lock.withLock {
+            _statusCalls += 1
+            return statuses.count > 1 ? statuses.removeFirst() : statuses[0]
+        }
+        return try r.get()
+    }
+    func close(number: Int) async throws { lock.withLock { _closed.append(number) } }
+}
+
+extension PullRequestStatus {
+    static func mock(_ state: State = .open, decision: String? = nil, checks: String? = nil, conflicts: Bool = false,
+                     unresolved: Int? = 0, head: String = "h") -> PullRequestStatus {
+        PullRequestStatus(state: state, title: "T", isDraft: false, reviewDecision: decision, checksStatus: checks,
+                          hasConflicts: conflicts, headSHA: head, unresolvedThreads: unresolved)
     }
 }
 

@@ -45,19 +45,21 @@ public struct GitHubBackend: ReviewBackend {
     static func parseSummary(_ o: [String: Any]) -> PullRequestSummary? {
         guard let number = (o["number"] as? NSNumber)?.intValue else { return nil }
         let author = ((o["author"] as? [String: Any])?["login"] as? String) ?? ""
-        let decision: String?
-        switch (o["reviewDecision"] as? String) ?? "" {
-        case "APPROVED": decision = "approved"
-        case "CHANGES_REQUESTED": decision = "changes_requested"
-        case "REVIEW_REQUIRED": decision = "review_required"
-        default: decision = nil
-        }
         return PullRequestSummary(
             number: number, title: (o["title"] as? String) ?? "", author: author,
             sourceBranch: (o["headRefName"] as? String) ?? "", targetBranch: (o["baseRefName"] as? String) ?? "",
             state: ((o["state"] as? String) ?? "OPEN").lowercased(), isDraft: (o["isDraft"] as? Bool) ?? false,
             url: (o["url"] as? String) ?? "", updatedAt: ReviewDates.parse(o["updatedAt"] as? String),
-            reviewDecision: decision, checksStatus: checks(o["statusCheckRollup"] as? [[String: Any]]))
+            reviewDecision: decision(o["reviewDecision"] as? String), checksStatus: checks(o["statusCheckRollup"] as? [[String: Any]]))
+    }
+
+    static func decision(_ raw: String?) -> String? {
+        switch raw ?? "" {
+        case "APPROVED": return "approved"
+        case "CHANGES_REQUESTED": return "changes_requested"
+        case "REVIEW_REQUIRED": return "review_required"
+        default: return nil
+        }
     }
 
     static func checks(_ rollup: [[String: Any]]?) -> String? {
@@ -205,4 +207,41 @@ public struct GitHubBackend: ReviewBackend {
         guard let url = Self.createdURL(out) else { throw ReviewError.parse(String(out.prefix(200))) }
         return url
     }
+
+    // MARK: Status
+
+    static let statusFields = "state,title,isDraft,reviewDecision,statusCheckRollup,mergeable,headRefOid"
+    static let threadsQuery = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved}}}}}"
+    static func threadsArguments(_ n: Int) -> [String] {
+        ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", "number=\(n)", "-f", "query=\(threadsQuery)"]
+    }
+
+    static func parseStatus(_ json: String, unresolved: Int?) throws -> PullRequestStatus {
+        guard let o = try jsonObject(json) as? [String: Any] else { throw ReviewError.parse("pr view") }
+        let state: PullRequestStatus.State
+        switch ((o["state"] as? String) ?? "OPEN").uppercased() {
+        case "MERGED": state = .merged
+        case "CLOSED": state = .closed
+        default: state = .open
+        }
+        return PullRequestStatus(state: state, title: (o["title"] as? String) ?? "", isDraft: (o["isDraft"] as? Bool) ?? false,
+                                 reviewDecision: decision(o["reviewDecision"] as? String), checksStatus: checks(o["statusCheckRollup"] as? [[String: Any]]),
+                                 hasConflicts: (o["mergeable"] as? String)?.uppercased() == "CONFLICTING",
+                                 headSHA: (o["headRefOid"] as? String) ?? "", unresolvedThreads: unresolved)
+    }
+
+    static func parseUnresolvedThreads(_ json: String) -> Int? {
+        guard let o = (try? jsonObject(json)) as? [String: Any],
+              let pr = ((o["data"] as? [String: Any])?["repository"] as? [String: Any])?["pullRequest"] as? [String: Any],
+              let nodes = (pr["reviewThreads"] as? [String: Any])?["nodes"] as? [[String: Any]] else { return nil }
+        return nodes.filter { ($0["isResolved"] as? Bool) == false }.count
+    }
+
+    public func status(number: Int) async throws -> PullRequestStatus {
+        let view = try await cli.run(["pr", "view", String(number), "--json", Self.statusFields])
+        let threads = (try? await cli.run(Self.threadsArguments(number))).flatMap(Self.parseUnresolvedThreads)
+        return try Self.parseStatus(view, unresolved: threads)
+    }
+
+    public func close(number: Int) async throws { _ = try await cli.run(["pr", "close", String(number)]) }
 }

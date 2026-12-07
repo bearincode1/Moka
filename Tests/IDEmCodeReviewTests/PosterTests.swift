@@ -55,6 +55,11 @@ final class StubBackend: ReviewBackend, @unchecked Sendable {
     func merge(number: Int, method: MergeMethod) async throws {}
     func checkout(number: Int) async throws {}
     func createRequest(title: String, body: String, source: String, target: String) async throws -> String { "" }
+    func status(number: Int) async throws -> PullRequestStatus {
+        PullRequestStatus(state: .open, title: "", isDraft: false, reviewDecision: nil, checksStatus: nil,
+                          hasConflicts: false, headSHA: "", unresolvedThreads: nil)
+    }
+    func close(number: Int) async throws {}
 }
 
 final class PosterTests: XCTestCase {
