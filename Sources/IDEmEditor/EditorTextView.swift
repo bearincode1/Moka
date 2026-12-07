@@ -7,6 +7,19 @@ final class EditorTextView: NSTextView {
     private var trackingArea: NSTrackingArea?
     private var linkRange: NSRange?
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        if let extend = owner?.contextMenuExtender {
+            if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+            let mark = menu.items.count
+            extend(menu)
+            // The host's items go first, where the user looks.
+            let added = Array(menu.items[mark...])
+            for (i, item) in added.enumerated() { menu.removeItem(item); menu.insertItem(item, at: i) }
+        }
+        return menu
+    }
+
     // MARK: Key handling
 
     private func modifiers(_ e: NSEvent) -> NSEvent.ModifierFlags {

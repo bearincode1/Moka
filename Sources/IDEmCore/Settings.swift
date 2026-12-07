@@ -15,7 +15,6 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case codeReview             // Review tab for GitHub/GitLab requests, with an optional AI review
     case taskManager            // Local and Jira task boards
     case jiraIntegration        // Jira Cloud issue provider for Task Manager
-    case flows                  // Plan → code → review agent orchestration
     case workflows              // Recipes of agent steps, loops, parallel reviews and approval gates
 
     public var id: String { rawValue }
@@ -35,7 +34,6 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .codeReview: return "Code Review"
         case .taskManager: return "Task Manager"
         case .jiraIntegration: return "Jira Integration"
-        case .flows: return "Flows"
         case .workflows: return "Workflows"
         }
     }
@@ -55,7 +53,6 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .codeReview: return "Review GitHub pull requests and GitLab merge requests in a tool window, with an AI review that scores the change and drafts inline comments."
         case .taskManager: return "Track local tasks and start agent sessions directly from a task."
         case .jiraIntegration: return "Connect a Jira Cloud project as a task board and start agent sessions from issues."
-        case .flows: return "Take a task from a spec to reviewed code: a planner writes the spec you approve, a coder implements it, a reviewer checks it and sends findings back. The planner is read-only only as far as its agent asks for permission: an agent's own allow-list can bypass that. Requires the Agents plugin."
         case .workflows: return "Run recipes of agent steps, loops, parallel reviews and approval gates, edited as an outline and stored in .idem/workflows. Read-only steps are enforced by the session policy and a write-protected worktree. Requires the Agents plugin."
         }
     }
@@ -69,17 +66,22 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .gitIntegration: return "Low"
         case .staticAnalysis: return "Medium (runs on save only)"
         case .agents: return "Medium (one agent process per session)"
-        case .flows: return "Medium (up to three agent processes per running flow)"
         case .workflows: return "Medium (one agent process per running step)"
         case .codeReview: return "Low (one agent process per AI review)"
         case .taskManager, .jiraIntegration: return "Low"
         }
     }
 
+    /// A saved set of plugins, skipping any this version no longer has (Flows) rather than dropping the whole set.
+    static func decodeSet<K: CodingKey>(_ c: KeyedDecodingContainer<K>, forKey key: K) -> Set<PluginID>? {
+        guard let raw = try? c.decodeIfPresent([String].self, forKey: key) else { return nil }
+        return Set(raw.compactMap(PluginID.init(rawValue:)))
+    }
+
     public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .swiftIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents, .codeReview, .taskManager]
 }
 
-/// Agent profile and model chosen for a flow stage.
+/// Agent profile and model chosen for a workflow role.
 public struct FlowStageChoice: Codable, Hashable, Sendable {
     public var profileID: String
     public var model: String?
@@ -154,6 +156,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var reviewAgentProfileID: String? = nil
     /// Code review: the model AI reviews run with unless one is chosen when the review starts (nil = the agent's own).
     public var reviewModel: String? = nil
+    /// Workflows launch sheet: suggest a different agent or model for a reviewing role that shares the writer's.
+    public var suggestReviewerModel: Bool = true
+    /// Agent profiles seen working on this machine (a Check passed or a session connected), for that suggestion.
+    public var verifiedAgentProfiles: Set<String> = []
     /// Self-hosted GitLab host used by the Review tab (e.g. gitlab.example.com); empty infers it from the remote.
     public var gitlabHost: String = ""
     /// Set once the Code Review plugin has been switched on by default for a settings file that predates it.
@@ -201,7 +207,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         chromeOpacityOverride = try? c.decode(Double.self, forKey: .chromeOpacityOverride)
         editorOpacityOverride = try? c.decode(Double.self, forKey: .editorOpacityOverride)
         showMinimapLikeOverview = (try? c.decode(Bool.self, forKey: .showMinimapLikeOverview)) ?? d.showMinimapLikeOverview
-        enabledPlugins = (try? c.decode(Set<PluginID>.self, forKey: .enabledPlugins)) ?? d.enabledPlugins
+        enabledPlugins = PluginID.decodeSet(c, forKey: .enabledPlugins) ?? d.enabledPlugins
         phpServer = (try? c.decode(LanguageServerCommand.self, forKey: .phpServer)) ?? d.phpServer
         pythonServer = (try? c.decode(LanguageServerCommand.self, forKey: .pythonServer)) ?? d.pythonServer
         jsServer = (try? c.decode(LanguageServerCommand.self, forKey: .jsServer)) ?? d.jsServer
@@ -234,6 +240,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         if !agentsPluginMigrated { enabledPlugins.insert(.agents); agentsPluginMigrated = true }   // new default-on plugin
         reviewAgentProfileID = try? c.decode(String.self, forKey: .reviewAgentProfileID)
         reviewModel = try? c.decode(String.self, forKey: .reviewModel)
+        suggestReviewerModel = (try? c.decode(Bool.self, forKey: .suggestReviewerModel)) ?? d.suggestReviewerModel
+        verifiedAgentProfiles = (try? c.decode(Set<String>.self, forKey: .verifiedAgentProfiles)) ?? []
         gitlabHost = (try? c.decode(String.self, forKey: .gitlabHost)) ?? d.gitlabHost
         codeReviewPluginMigrated = (try? c.decode(Bool.self, forKey: .codeReviewPluginMigrated)) ?? false
         if !codeReviewPluginMigrated { enabledPlugins.insert(.codeReview); codeReviewPluginMigrated = true }
@@ -243,6 +251,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         if !taskManagerPluginMigrated { enabledPlugins.insert(.taskManager); taskManagerPluginMigrated = true }
     }
     private static func makeDefault() -> AppSettings { AppSettings() }
+
+    /// These settings with `other` added to the verified agent profiles.
+    public func withVerified(_ other: Set<String>) -> AppSettings {
+        var s = self
+        s.verifiedAgentProfiles.formUnion(other)
+        return s
+    }
 }
 
 /// Per-project settings that teams can commit: `<repo>/.idem/project.json`.
@@ -257,12 +272,10 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     public var excludedFolders: [String] = []
     /// Plugins force-disabled for this project.
     public var disabledPlugins: Set<PluginID> = []
-    /// Default agent profile/model per flow stage, keyed by "plan" | "code" | "review".
-    public var flowDefaults: [String: FlowStageChoice] = [:]
-    /// Maximum code/review rounds in a flow.
-    public var flowMaxRounds: Int = 3
     /// Agent profile/model per workflow role id (Settings › Workflows); a step's own profile or model overrides it.
     public var workflowRoleAgents: [String: FlowStageChoice] = [:]
+    /// Give every agent IDEm starts this project's instruction files and `.idem/steering/` rules.
+    public var projectInstructions: Bool = true
 
     public init() {}
 
@@ -272,9 +285,21 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
         worktreeCopyFiles = (try? c.decode([String].self, forKey: .worktreeCopyFiles)) ?? [".env", ".env.local", "auth.json"]
         worktreeDirectory = try? c.decode(String.self, forKey: .worktreeDirectory)
         excludedFolders = (try? c.decode([String].self, forKey: .excludedFolders)) ?? []
-        disabledPlugins = (try? c.decode(Set<PluginID>.self, forKey: .disabledPlugins)) ?? []
-        flowDefaults = (try? c.decodeIfPresent([String: FlowStageChoice].self, forKey: .flowDefaults)) ?? [:]
-        flowMaxRounds = (try? c.decodeIfPresent(Int.self, forKey: .flowMaxRounds)) ?? 3
+        disabledPlugins = PluginID.decodeSet(c, forKey: .disabledPlugins) ?? []
         workflowRoleAgents = (try? c.decodeIfPresent([String: FlowStageChoice].self, forKey: .workflowRoleAgents)) ?? [:]
+        projectInstructions = (try? c.decodeIfPresent(Bool.self, forKey: .projectInstructions)) ?? true
+        // Flows were removed: their stage agents become the matching roles' unless the user set those.
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+        let flowAgents = (try? legacy.decodeIfPresent([String: FlowStageChoice].self, forKey: .flowDefaults)) ?? [:]
+        for (stage, role) in [("plan", "planner"), ("code", "coder"), ("review", "reviewer")] where workflowRoleAgents[role] == nil {
+            if let choice = flowAgents[stage] { workflowRoleAgents[role] = choice }
+        }
+    }
+
+    private enum LegacyKeys: String, CodingKey { case flowDefaults }
+
+    private enum CodingKeys: String, CodingKey {
+        case worktreeSetupCommand, worktreeCopyFiles, worktreeDirectory, excludedFolders, disabledPlugins, workflowRoleAgents,
+             projectInstructions
     }
 }

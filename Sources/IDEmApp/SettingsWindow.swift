@@ -9,7 +9,8 @@ import IDEmWorkflows
 @MainActor
 final class SettingsModel: ObservableObject {
     @Published var settings: AppSettings = AppEnvironment.shared.settings {
-        didSet { AppEnvironment.shared.update { $0 = settings } }
+        // Agents add verified profiles while this window is open: keep them when an edit here saves the whole settings.
+        didSet { AppEnvironment.shared.update { $0 = settings.withVerified($0.verifiedAgentProfiles) } }
     }
     @Published var installed: [String: Bool] = [:]
 
@@ -66,7 +67,16 @@ final class SettingsModel: ObservableObject {
         let roles = workflowRolesProvider()
         roles?.onProjectClosed = { [weak self] in self?.refreshWorkflowRoles() }
         workflowRoles = roles
+        let instructions = projectInstructionsProvider()
+        instructions?.onProjectClosed = { [weak self] in self?.refreshWorkflowRoles() }
+        projectInstructions = instructions
     }
+
+    // MARK: Project instructions
+
+    /// Builds Settings › Agents › Project instructions for the frontmost project; nil when no project window is open.
+    var projectInstructionsProvider: () -> ProjectInstructionsSettingsModel? = { nil }
+    @Published var projectInstructions: ProjectInstructionsSettingsModel?
 
     func binding(_ p: PluginID) -> Binding<Bool> {
         Binding(get: { self.settings.enabledPlugins.contains(p) },
@@ -318,6 +328,7 @@ struct AgentsSettingsView: View {
                     Text("Merge locally").tag("merge")
                 }
             }
+            ProjectInstructionsSection(model: model.projectInstructions)
             Section("Agent profiles") {
                 ForEach(model.settings.effectiveAgentProfiles) { p in
                     profileEditor(p)
@@ -344,6 +355,16 @@ struct AgentsSettingsView: View {
                 model.updateProfile(p.id) { $0.env = ProfileText.parseEnv(v) }
             }
             .id("\(p.id)-env-\(model.profilesResetGeneration)")
+            LinesEditor(title: "Reads natively (one file per line)",
+                        initial: p.effectiveNativeInstructions.files.joined(separator: "\n")) { v in
+                model.updateProfile(p.id) { $0.nativeInstructions = Self.native($0, files: v, fallback: nil) }
+            }
+            .id("\(p.id)-native-\(model.profilesResetGeneration)")
+            LinesEditor(title: "…only when none of those exist",
+                        initial: p.effectiveNativeInstructions.fallback.joined(separator: "\n")) { v in
+                model.updateProfile(p.id) { $0.nativeInstructions = Self.native($0, files: nil, fallback: v) }
+            }
+            .id("\(p.id)-native-fallback-\(model.profilesResetGeneration)")
             HStack {
                 Button(checking.contains(p.id) ? "Checking…" : "Check") { check(p) }
                     .disabled(checking.contains(p.id))
@@ -357,12 +378,23 @@ struct AgentsSettingsView: View {
         .padding(.vertical, UI.Space.xs)
     }
 
+    /// The profile's native list with one side replaced by the editor's lines (blank lines dropped).
+    static func native(_ p: AgentProfile, files: String?, fallback: String?) -> NativeInstructions {
+        let lines = { (t: String) in t.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty } }
+        var n = p.effectiveNativeInstructions
+        if let files { n.files = lines(files) }
+        if let fallback { n.fallback = lines(fallback) }
+        return n
+    }
+
     private func check(_ p: AgentProfile) {
         checking.insert(p.id)
         results[p.id] = nil
         Task {
             let err = await SettingsModel.checkProfile(p)
             results[p.id] = err ?? "OK"
+            if err == nil { model.settings.verifiedAgentProfiles.insert(p.id) }
             checking.remove(p.id)
         }
     }
@@ -560,6 +592,12 @@ struct WorkflowsSettingsView: View {
 
     var body: some View {
         Form {
+            Section("Launching") {
+                Toggle("Suggest a different model for reviewers", isOn: $model.settings.suggestReviewerModel)
+                Text("Applies to you, in every project. When a role that reviews runs on the same agent and model as a "
+                     + "role that writes, the launch sheet says so and offers another agent or model.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if let roles = model.workflowRoles {
                 WorkflowRoleRows(roles: roles)
             } else {
@@ -659,6 +697,7 @@ final class SettingsWindowController: NSWindowController {
         w.setContentSize(NSSize(width: 800, height: 560))
         w.center()
         model.workflowRolesProvider = { ProjectWindowController.frontmost?.workflowRoleSettings() }
+        model.projectInstructionsProvider = { ProjectWindowController.frontmost?.projectInstructionsSettings() }
         // Settings › Workflows follows the project window that was in front when Settings came forward.
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w,
                                                                 queue: .main) { [weak self] _ in

@@ -154,16 +154,18 @@ final class ExternalSessionPanelTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: tmp + "/claude", withIntermediateDirectories: true)
         let (p, _) = panel(claudeHome: tmp + "/claude")
         await p.refreshExternal()
-        XCTAssertFalse(p.sectionTitles.contains(AgentsPanel.externalTitle))
+        p.sources = [.mine, .outside]
+        XCTAssertFalse(p.sectionTitles.contains(AgentsPanel.outsideTitle))
     }
 
     func testSectionCollapsedThenSelectShowsReadOnlyTranscript() async throws {
         let home = try fixture("abc-123")
         let (p, _) = panel(claudeHome: home)
         await p.refreshExternal()
-        XCTAssertEqual(p.sectionTitles, [AgentsPanel.externalTitle])
-        XCTAssertTrue(p.externalRowTitles.isEmpty, "collapsed by default")
-        p.externalExpandedState = true
+        XCTAssertEqual(p.sectionTitles, [], "outside sessions are not listed by default")
+        XCTAssertTrue(p.externalRowTitles.isEmpty)
+        p.sources = [.mine, .outside]
+        XCTAssertEqual(p.sectionTitles, [AgentsPanel.outsideTitle])
         XCTAssertEqual(p.externalRowTitles, ["Hello there"])
         var resumed: ExternalSession?
         p.onResumeExternal = { resumed = $0 }
@@ -182,6 +184,7 @@ final class ExternalSessionPanelTests: XCTestCase {
         var s = AppSettings(); s.enabledPlugins.remove(.agents)
         let (p, _) = panel(settings: s, claudeHome: home)
         await p.refreshExternal()
+        p.sources = [.mine, .outside]
         XCTAssertTrue(p.sectionTitles.isEmpty)
     }
 

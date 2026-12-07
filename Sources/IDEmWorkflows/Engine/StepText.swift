@@ -82,6 +82,30 @@ public enum StepText {
         "Revise \(artifacts.joined(separator: ", ")) based on this feedback:\n\n\(feedback)"
     }
 
+    /// The feedback an approval gate sends: the passage comments grouped per artifact (in `order`, then any other
+    /// artifact in the order its first comment appears), numbered from 1 in each group, then `General:` and the
+    /// general text when there is one. Quotes over 300 characters keep their first 149 and last 150.
+    public static func gateFeedback(comments: [GateComment], general: String, order: [String] = []) -> String {
+        var names: [String] = order.filter { n in comments.contains { $0.artifact == n } }
+        for c in comments where !names.contains(c.artifact) { names.append(c.artifact) }
+        var groups: [String] = names.map { name in
+            let file = (name as NSString).pathExtension.isEmpty ? name + ".md" : name
+            let items = comments.filter { $0.artifact == name }.enumerated().map { i, c in
+                "\(i + 1). On \"\(shortQuote(c.quote))\":\n" + c.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .components(separatedBy: "\n").map { "   " + $0 }.joined(separator: "\n")
+            }
+            return "Comments on \(file):\n" + items.joined(separator: "\n")
+        }
+        let general = general.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !general.isEmpty { groups.append(comments.isEmpty ? general : "General:\n" + general) }
+        return groups.joined(separator: "\n\n")
+    }
+
+    static func shortQuote(_ q: String) -> String {
+        guard q.count > 300 else { return q }
+        return String(q.prefix(149)) + "…" + String(q.suffix(150))
+    }
+
     /// What a step that asked questions is sent: each question, numbered from 1, with the user's answer or, when there
     /// is none, its guess.
     public static func answers(_ questions: [WorkflowQuestion]) -> String {

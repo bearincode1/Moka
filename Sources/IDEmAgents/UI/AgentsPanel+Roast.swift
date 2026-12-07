@@ -4,21 +4,20 @@ import IDEmCore
 /// The views and layout constraints that differ between a Roast theme and every other theme. Both sets exist all the
 /// time; `applyRoastChrome()` shows one and hides the other, so a theme flip never rebuilds the panel.
 @MainActor final class AgentsRoastChrome {
-    static let titles = ["Active", "Running", "Done", "All"]
     /// What today's New-session menu command (Code menu) is bound to.
     static let newSessionShortcut = "\u{2303}\u{21E7}\u{2318}N"
 
     var headerHeight: NSLayoutConstraint!
+    /// The search row under the header (both themes).
     let tabsHost = NSView()
     var tabsHeight: NSLayoutConstraint!
-    let tabs = QuietSegmentedControl(titles: AgentsRoastChrome.titles)
     let bottomBar = ThemedView()
     var bottomHeight: NSLayoutConstraint!
     var newButton: RoastButton?
-    var flowsQuiet: RoastButton?
-    var flowsPlain: RoastButton?
+    /// The sources filter under a roast.
+    var sources: RoastButton?
     var plus: NSView?
-    /// The counts label stops before the Flows toggle: before today's button, or before the roast one.
+    /// The counts label stops before the sources filter: before today's button, or before the roast one.
     var countsPlainTrailing: NSLayoutConstraint!
     var countsRoastTrailing: NSLayoutConstraint!
     let emptyStack = NSStackView()
@@ -43,12 +42,12 @@ extension AgentsPanel {
         leftPane.addSubview(tableScroll)
         r.headerHeight = headerBox.heightAnchor.constraint(equalToConstant: AgentsRoastChrome.plainHeaderHeight)
 
-        // Tabs: today's bar and the quiet segmented control share one slot.
+        // The search row: one field for every theme.
         r.tabsHost.translatesAutoresizingMaskIntoConstraints = false
-        r.tabsHost.addSubview(filterBar)
-        r.tabsHost.addSubview(r.tabs)
-        r.tabs.onSelect = { [weak self] i in self?.filter = Filter(rawValue: i) ?? .active }
-        r.tabs.setAccessibilityLabel("Session filter")
+        r.tabsHost.addSubview(searchField)
+        focusButton.translatesAutoresizingMaskIntoConstraints = false
+        r.tabsHost.addSubview(focusButton)
+        searchField.setAccessibilityLabel("Search sessions")
         r.tabsHeight = r.tabsHost.heightAnchor.constraint(equalToConstant: UI.Control.header)
 
         // Bottom bar: zero height (and hidden) outside the roasts.
@@ -64,16 +63,15 @@ extension AgentsPanel {
         r.bottomBar.addSubview(newButton)
         r.bottomHeight = r.bottomBar.heightAnchor.constraint(equalToConstant: 0)
 
-        // The Flows toggle: quiet (filled) while flow sessions are listed, plain otherwise.
-        for quiet in [true, false] {
-            let b = RoastButton(kind: .text(quiet: quiet), title: "Flows", target: self, action: #selector(toggleFlowSessions))
-            b.translatesAutoresizingMaskIntoConstraints = false
-            b.isHidden = true
-            headerBox.addSubview(b)
-            NSLayoutConstraint.activate([b.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -12), b.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor), b.heightAnchor.constraint(equalToConstant: 30)])
-            if quiet { r.flowsQuiet = b } else { r.flowsPlain = b }
-        }
-        r.countsRoastTrailing = countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: r.flowsQuiet!.leadingAnchor, constant: -6)
+        // The sources filter under a roast: a plain text button that opens the same menu.
+        let src = RoastButton(kind: .text(quiet: false), title: Self.sourcesTitle(sources), target: self, action: #selector(showSourcesMenu(_:)))
+        src.translatesAutoresizingMaskIntoConstraints = false
+        src.isHidden = true
+        src.toolTip = "Which sessions to list"
+        headerBox.addSubview(src)
+        NSLayoutConstraint.activate([src.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -12), src.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor), src.heightAnchor.constraint(equalToConstant: 30)])
+        r.sources = src
+        r.countsRoastTrailing = countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: src.leadingAnchor, constant: -6)
 
         // Empty state: two coffee beans in faded print above "Nothing brewing".
         r.emptyImage.imageScaling = .scaleProportionallyUpOrDown
@@ -91,14 +89,12 @@ extension AgentsPanel {
         r.emptyStack.isHidden = true
 
         for v in [r.tabsHost, r.bottomBar, r.emptyStack] as [NSView] { leftPane.addSubview(v) }
-        r.tabs.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             r.tabsHost.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), r.tabsHost.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
             r.tabsHost.topAnchor.constraint(equalTo: headerBox.bottomAnchor), r.tabsHeight,
-            filterBar.leadingAnchor.constraint(equalTo: r.tabsHost.leadingAnchor), filterBar.trailingAnchor.constraint(equalTo: r.tabsHost.trailingAnchor),
-            filterBar.topAnchor.constraint(equalTo: r.tabsHost.topAnchor), filterBar.bottomAnchor.constraint(equalTo: r.tabsHost.bottomAnchor),
-            r.tabs.leadingAnchor.constraint(equalTo: r.tabsHost.leadingAnchor, constant: 12), r.tabs.trailingAnchor.constraint(equalTo: r.tabsHost.trailingAnchor, constant: -12),
-            r.tabs.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor), r.tabs.heightAnchor.constraint(equalToConstant: QuietSegmentedControl.height),
+            searchField.leadingAnchor.constraint(equalTo: r.tabsHost.leadingAnchor, constant: 12), searchField.trailingAnchor.constraint(equalTo: focusButton.leadingAnchor, constant: -6),
+            searchField.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor),
+            focusButton.trailingAnchor.constraint(equalTo: r.tabsHost.trailingAnchor, constant: -10), focusButton.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor),
             r.bottomBar.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), r.bottomBar.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
             r.bottomBar.bottomAnchor.constraint(equalTo: leftPane.bottomAnchor), r.bottomHeight,
             newButton.leadingAnchor.constraint(equalTo: r.bottomBar.leadingAnchor, constant: 12), newButton.trailingAnchor.constraint(equalTo: r.bottomBar.trailingAnchor, constant: -12),
@@ -111,8 +107,7 @@ extension AgentsPanel {
 
     // MARK: Style
 
-    /// Shows the roast chrome under a Roast theme and today's chrome otherwise. The selected tab is `filter`, which both
-    /// controls mirror.
+    /// Shows the roast chrome under a Roast theme and today's chrome otherwise.
     func applyRoastChrome() {
         let isRoast = IconCatalog.isRoast(for: table)
         let r = roast
@@ -124,15 +119,11 @@ extension AgentsPanel {
         r.countsRoastTrailing.isActive = isRoast
         r.headerHeight.constant = isRoast ? AgentsRoastChrome.roastHeaderHeight : AgentsRoastChrome.plainHeaderHeight
         r.tabsHeight.constant = isRoast ? AgentsRoastChrome.roastTabsHeight : UI.Control.header
-        filterBar.isHidden = isRoast
-        r.tabs.isHidden = !isRoast
-        filterBar.select(filter.rawValue, notify: false)
-        r.tabs.select(filter.rawValue, notify: false)
         r.bottomBar.isHidden = !isRoast
         r.bottomHeight.constant = isRoast ? AgentsRoastChrome.roastBottomHeight : 0
         r.plus?.isHidden = isRoast   // new session moves to the bottom bar
-        flowsButton.isHidden = isRoast
-        applyRoastFlowToggle()
+        sourcesButton.isHidden = isRoast
+        applyRoastSourcesTitle()
         refreshRoastEmptyImage()
         updateEmptyState(isEmpty: listIsEmpty)
         needsLayout = true
@@ -150,13 +141,9 @@ extension AgentsPanel {
         }
     }
 
-    func applyRoastFlowToggle() {
-        let isRoast = IconCatalog.isRoast(for: table)
-        let tip = showsFlowSessions ? "Hide sessions started by flows" : "Show sessions started by flows"
-        roast.flowsQuiet?.isHidden = !(isRoast && showsFlowSessions)
-        roast.flowsPlain?.isHidden = !(isRoast && !showsFlowSessions)
-        roast.flowsQuiet?.toolTip = tip
-        roast.flowsPlain?.toolTip = tip
+    func applyRoastSourcesTitle() {
+        roast.sources?.title = Self.sourcesTitle(sources)
+        roast.sources?.isHidden = !IconCatalog.isRoast(for: table)
     }
 
     func updateEmptyState(isEmpty: Bool) {
@@ -172,23 +159,14 @@ extension AgentsPanel {
         return s
     }
 
-    /// The project row's new-session button under a roast: the bean-with-a-plus icon button.
-    func roastProjectPlus() -> NSButton {
-        let b = RoastButton(kind: .icon(.newSession, fallbackSymbol: "plus.circle"), title: "", target: self, action: #selector(newSession))
-        b.toolTip = "New Agent Session"
-        b.translatesAutoresizingMaskIntoConstraints = false
-        return b
-    }
-
     // MARK: Test accessors
 
-    var quietTabsForTesting: QuietSegmentedControl { roast.tabs }
-    var flatTabsForTesting: FlatTabBar { filterBar }
+    var searchFieldForTesting: NSSearchField { searchField }
     var bottomBarForTesting: NSView { roast.bottomBar }
     var newSessionButtonForTesting: RoastButton? { roast.newButton }
     var titleFontForTesting: NSFont { titleLabel.font ?? UI.Font.ui(13) }
     var headerPlusForTesting: NSView { roast.plus ?? NSView() }
-    var visibleFlowsButtonForTesting: NSView? { [flowsButton, roast.flowsQuiet, roast.flowsPlain].compactMap { $0 }.first { !$0.isHidden } }
+    var visibleSourcesButtonForTesting: NSView? { [sourcesButton, roast.sources].compactMap { $0 }.first { !$0.isHidden } }
     var emptyTitleForTesting: String { roast.emptyTitle.stringValue }
     var roastEmptyHiddenForTesting: Bool { roast.emptyStack.isHidden }
     var plainEmptyHiddenForTesting: Bool { emptyLabel.isHidden }

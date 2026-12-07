@@ -82,13 +82,14 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
     }
 
     public func startSession(title: String, prompt: String, agent: ResolvedAgent, worktree: String, readOnly: Bool,
-                             taskOrigin: TaskOrigin?) async throws -> UUID {
+                             taskOrigin: TaskOrigin?, contextPaths: [String] = []) async throws -> UUID {
         guard let profile = manager.profile(agent.profileID) else { throw SessionManagerError.unknownProfile(agent.profileID) }
         let xal = profile.runner == .xalHeadless
         let model = Self.nonEmpty(agent.model)
         let id = try await manager.start(title: title, prompt: prompt, attachments: [], profileID: profile.id,
                                          isolate: false, inPlaceRoot: worktree, taskOrigin: taskOrigin, origin: .workflow,
-                                         model: xal ? model : nil, readOnly: readOnly, acpModel: xal ? nil : model)
+                                         model: xal ? model : nil, readOnly: readOnly, acpModel: xal ? nil : model,
+                                         contextPaths: contextPaths)
         if let model { models[id] = model; saveModels() }
         // `start` returns once the prompt is queued (status starting); anything else means the session was stopped or
         // the manager shut down meanwhile, and no turn will run.
@@ -96,6 +97,10 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
             throw SessionManagerError.failed("The session stopped before its first prompt was sent.")
         }
         return id
+    }
+
+    public func instructions(_ id: UUID) -> InjectedInstructions? {
+        manager.instructions(id) ?? manager.instructions(resolve(id))
     }
 
     public func findSession(title: String, startedAfter: Date) -> UUID? {
@@ -133,6 +138,10 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
 
     public func cost(_ id: UUID) -> Double? {
         manager.sessions.first { $0.id == id }?.costUSD
+    }
+
+    public func tokens(_ id: UUID) -> TokenUsage? {
+        manager.sessions.first { $0.id == id }?.tokenUsage
     }
 
     public func wasInterrupted(_ id: UUID) -> Bool {

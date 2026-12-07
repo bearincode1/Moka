@@ -472,7 +472,7 @@ import IDEmReview
             st.setHuggingPriority(.defaultLow, for: .vertical); st.setClippingResistancePriority(.defaultLow, for: .vertical)
         }
 
-        // The list and the detail are rounded surfaces of their own with a gap between them, like the Flows tool.
+        // The list and the detail are rounded surfaces of their own with a gap between them, like the Workflows tool.
         let leftSurface = Self.surface(left, fill: { $0.panel })
         let rightSurface = Self.surface(right, fill: { $0.editor })
         detailSurface = rightSurface

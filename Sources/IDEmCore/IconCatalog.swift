@@ -3,7 +3,7 @@ import AppKit
 /// The tool icons of the enamel icon set used by the Roast themes. Stage 2 added review, structure, tests and find;
 /// the Workflows plugin added workflows. `newSession` (a coffee bean with a plus) and `beans` replaced the portafilter.
 public enum ToolIcon: String, CaseIterable, Sendable {
-    case agents, project, tasks, git, flows, terminal, problems, database, details, run, debug, stop, search, settings, compose, filter,
+    case agents, project, tasks, git, terminal, problems, database, details, run, debug, stop, search, settings, compose, filter,
     review, structure, tests, find, workflows, newSession, beans
 }
 

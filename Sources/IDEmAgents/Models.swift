@@ -73,6 +73,9 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     var copiedBlobs: [String]?
     /// Copied files whose content could not be hashed (e.g. a required filter is missing): checked by path name and secret values only.
     var copiedUnhashable: [String]?
+    /// True until the session's first prompt is sent: that prompt gets the project-instructions block.
+    /// nil on records from before this existed: never inject into them.
+    public var instructionsPending: Bool?
 
     public init(id: UUID = UUID(), title: String, profileID: String, worktreePath: String, branch: String,
                 baseBranch: String, createdAt: Date = Date(),

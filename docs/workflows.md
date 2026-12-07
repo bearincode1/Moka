@@ -5,8 +5,10 @@ them in the background in one git worktree per run, and each agent step gets its
 outline, and the run view shows the same outline with live state. That lets you go from a task to an approved spec to
 reviewed code without holding the agent's hand at every step, and stop only where you asked to.
 
-Workflows is a plugin (Settings › Plugins › Workflows, which needs the Agents plugin). It runs next to **Flows**,
-which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code → Review written as a recipe.
+Workflows is a plugin (Settings › Plugins › Workflows, which needs the Agents plugin). It replaced **Flows**: the
+built-in `quick-fix` recipe is Flows' Plan → Code → Review written as a recipe, and a project's Flows agent choices
+(plan, code, review) became the default agents of the planner, coder and reviewer roles unless those were already
+set. Old flow runs and the sessions they started are no longer shown.
 
 ## At a glance
 
@@ -29,14 +31,22 @@ which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code →
 
 1. Open the **Workflows** tool on the left stripe. The top half lists **Runs** and the bottom half lists **Recipes**
    (Project, User, Built-in). The tool's badge counts runs that need you.
-2. Press **▶** on a recipe, or **Run…** in the recipe editor. You can also use **Start Workflow…** on a Task Manager
-   task, which fills in the task and links the run to it.
+2. Press **▶** on a recipe, or **Run…** in the recipe editor. Or use **Start Workflow…** (Code menu, or on a Task
+   Manager task, which fills in the task and links the run to it): it opens the launch sheet at once with the recipe
+   you last started in the project, else `quick-fix`. The **Run** menu at the top of the sheet switches recipe and
+   keeps the title and task you typed.
 3. The launch sheet asks for the recipe's inputs and shows:
    - the base commit, with a warning if your checkout has uncommitted changes, which the run won't see;
    - each role the recipe uses, with its access and the agent and model that will run it (you can change them for this
-     run only);
+     run only). When a role that reviews (a review block, a step whose verdict a repeat waits for, or a read-only role
+     that ends with a verdict) runs on the same agent and model as a role that writes, a line under it says so and,
+     when it can, offers **Use ‹another agent or model›**: an agent you've seen work on this Mac, else another model of
+     the same agent. Turn it off in Settings › Workflows ("Suggest a different model for reviewers");
    - any validation problems. **Start** stays disabled until there are none.
 4. IDEm creates a worktree and branch (`agent/<title>`) from the base commit and starts the first step.
+5. Each step's session gets the project's instructions before its prompt, like any Agents session (see "Project
+   instructions" in the README). File-specific rules in `.idem/steering/` are included when the run's changed files or
+   the step's artifacts match them. The step's Prompt tab shows "+ project instructions (N files)" to see the block.
 
 ### The run view
 
@@ -47,6 +57,10 @@ which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code →
 - **Cost**: the sum of what the run's agent sessions report (step sessions, follow-ups and the run's main session),
   updated as steps finish. It reads `≥ $…` while some step session reports no cost yet, and agents that report none
   (or review steps, which run outside sessions) aren't counted.
+- **Tokens**: the header shows the run's total next to the cost, and a line below lists each step's tokens (step
+  sessions with their follow-ups, and review steps, which report their reviewer's usage). A step whose agent reports no
+  tokens reads `Unavailable`; while some do and some don't, the total reads `≥ …` and is marked `(partial)`. A run
+  whose agents report nothing shows no tokens at all.
 - **Steps** tab: the recipe tree with a status mark on each node (○ pending, ◐ running, ▲ needs you, ✓ done,
   ✗ failed, ■ stopped). It also shows each step's role and agent, `loop ×N` with the current pass, `parallel` with its
   join policy, verdict badges (Approved, Passed, Changes requested), and durations. On a loop you can pick an earlier
@@ -65,7 +79,7 @@ which remains as is. The built-in `quick-fix` recipe is Flows' Plan → Code →
 
 | Situation | What you can do |
 | --- | --- |
-| **Approval gate** | Read the listed documents (one tab each, with **Open in editor**), then **Approve** or write feedback and **Request changes**. The feedback goes to the step that writes those documents. It revises them in the same session, and the gate asks again. Each revision is kept. |
+| **Approval gate** | Read the listed documents (one tab each, with **Open in editor**), then **Approve** or write feedback and **Request changes**. To comment on a passage, select it in the current file and press **Comment** (or right-click › Comment on Selection…): it is highlighted and listed under the document, where you can edit or delete it. Comments are kept until you send them, even if you close the app. **Request changes** sends every comment, grouped per document with its quoted passage, plus the general feedback if you wrote any. A comment whose passage is no longer in the file is marked "passage changed" and still sent. Approving with unsent comments asks first and discards them. The feedback goes to the step that writes those documents. It revises them in the same session, and the gate asks again. Each revision is kept. |
 | **Clarifying questions** (steps with `allowQuestions`) | Answer each question, or press **Use your best guesses**. The answers go back to the same session. |
 | **Loop hit its pass limit** | **Run one more pass**, **Continue anyway**, or **Stop**. |
 | **Nothing to review** (a review node found no changes) | **Ask the coder** (opens the last writing step's session), **Review Again**, or **Skip**. |

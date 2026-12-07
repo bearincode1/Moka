@@ -1,4 +1,5 @@
 import Foundation
+import IDEmAgents
 import IDEmCodeReview
 
 /// Container, gate, command and review nodes: everything beyond `sequence` and `step`.
@@ -390,10 +391,11 @@ extension WorkflowRunner {
             (sid, begun) = (existing, false)
         } else {
             let prompt = (store.prompt(run: id, key: stepKey) ?? "") + "\n\n" + text
+            let paths = await contextPaths(self.run(id) ?? run, step: step)
             do {
                 sid = try await sessions.startSession(
                     title: "\(run.title) · \(step.title ?? step.id)", prompt: prompt, agent: agent, worktree: worktree,
-                    readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin)
+                    readOnly: role.access == .readOnly, taskOrigin: run.taskOrigin, contextPaths: paths)
             } catch {
                 guard launches[ref] == token else { throw CancellationError() }
                 throw fail(error.localizedDescription)
@@ -547,11 +549,18 @@ extension WorkflowRunner {
             Self.begin(&r, key: key, nodeID: node.id, at: now())
             r.executions[key]?.reviewKey = reviewKey
         }
+        // A review run again ("Review again") adds to what the earlier reviews of this execution reported.
+        let earlier = self.run(id)?.executions[key]?.tokens
+        let onUsage: @MainActor (TokenUsage) -> Void = { [weak self] tokens in
+            guard let self, self.launches[ref] == token else { return }
+            self.updateExecution(id, key: key, nodeID: node.id) { $0.tokens = earlier.map { $0 + tokens } ?? tokens }
+        }
         let review: StoredReview
         do {
             review = try await reviewer.review(key: reviewKey, title: "\(run.title) · \(node.title ?? node.id)",
                                                base: run.baseCommit, worktree: worktree, agent: agent,
-                                               excludedPaths: [Self.runDir(run.slug) + "/"], onProgress: { _ in })
+                                               excludedPaths: [Self.runDir(run.slug) + "/"], onUsage: onUsage,
+                                               onProgress: { _ in })
         } catch {
             guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
             if case ReviewEngineError.noReviewableFiles = error {

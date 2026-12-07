@@ -1,6 +1,7 @@
 import Foundation
 import IDEmAgents
 import IDEmCodeReview
+import IDEmCore
 import IDEmTasks
 
 /// The run's worktree and branch, and the session that anchors them in Agents.
@@ -18,8 +19,9 @@ public struct WorkflowWorkspaceInfo: Codable, Equatable, Sendable {
 @MainActor
 public protocol WorkflowSessionHost: AnyObject {
     func createWorkspace(title: String, baseCommit: String, taskOrigin: TaskOrigin?) async throws -> WorkflowWorkspaceInfo
+    /// `contextPaths`: worktree-relative paths that pick which file-specific steering rules the first prompt inlines.
     func startSession(title: String, prompt: String, agent: ResolvedAgent, worktree: String, readOnly: Bool,
-                      taskOrigin: TaskOrigin?) async throws -> UUID
+                      taskOrigin: TaskOrigin?, contextPaths: [String]) async throws -> UUID
     func findSession(title: String, startedAfter: Date) -> UUID?
     func send(_ id: UUID, prompt: String) async
     /// nil when the session no longer exists.
@@ -48,6 +50,10 @@ public protocol WorkflowSessionHost: AnyObject {
     func forget(_ ids: [UUID])
     /// What this very session's agent reported spending so far, in USD (not its follow-ups'); nil when it reports none.
     func cost(_ id: UUID) -> Double?
+    /// The project-instructions block the session's first prompt carried; nil when it carried none.
+    func instructions(_ id: UUID) -> InjectedInstructions?
+    /// The tokens the session's agent reported in all, follow-ups not included; nil when it reported none.
+    func tokens(_ id: UUID) -> TokenUsage?
 }
 
 extension WorkflowSessionHost {
@@ -57,9 +63,41 @@ extension WorkflowSessionHost {
     public func followUps(of id: UUID) -> [UUID] { [] }
     public func forget(_ ids: [UUID]) {}
     public func cost(_ id: UUID) -> Double? { nil }
+    public func instructions(_ id: UUID) -> InjectedInstructions? { nil }
+    public func tokens(_ id: UUID) -> TokenUsage? { nil }
 }
 
 /// A run's spend, as its sessions' agents report it.
+/// Tokens reported by some piece of a run's work (sessions, reviews): what they add up to, and how many reported counts
+/// and how many did not.
+public struct WorkflowUsage: Equatable, Sendable {
+    public var tokens = TokenUsage()
+    public var reported = 0
+    public var unreported = 0
+    public init() {}
+    public var isEmpty: Bool { reported == 0 && unreported == 0 }
+    /// Work ran but none of it reported counts.
+    public var isUnavailable: Bool { reported == 0 && unreported > 0 }
+    /// Some of the work reported no counts, so the tokens are a lower bound.
+    public var isPartial: Bool { reported > 0 && unreported > 0 }
+    mutating func add(_ t: TokenUsage?) {
+        if let t { tokens = tokens + t; reported += 1 } else { unreported += 1 }
+    }
+    mutating func add(_ u: WorkflowUsage) { tokens = tokens + u.tokens; reported += u.reported; unreported += u.unreported }
+}
+
+public struct WorkflowStepUsage: Equatable, Sendable {
+    public var nodeID: String
+    public var title: String
+    public var usage: WorkflowUsage
+}
+
+/// A run's tokens: per step (agent steps and reviews that ran, in recipe order) and in all.
+public struct WorkflowRunUsage: Equatable, Sendable {
+    public var steps: [WorkflowStepUsage]
+    public var total: WorkflowUsage
+}
+
 public struct WorkflowRunCost: Equatable, Sendable {
     public var usd: Double
     /// False when some of the run's sessions report no cost: `usd` is then a lower bound.
@@ -88,7 +126,9 @@ public protocol WorkflowGit: AnyObject {
 
 @MainActor
 public protocol WorkflowReviewer: AnyObject {
+    /// `onUsage`: the review agent's tokens so far (cumulative), whenever it reports them.
     func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent, excludedPaths: [String],
+                onUsage: @escaping @MainActor (TokenUsage) -> Void,
                 onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview
     /// The review stored under `key`, as `review` saved it.
     func storedReview(key: String) -> StoredReview?
