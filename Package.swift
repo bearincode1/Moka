@@ -26,12 +26,11 @@ let package = Package(
         .target(name: "IDEmAgents", dependencies: ["IDEmCore", "IDEmSyntax", "IDEmEditor", "IDEmGit", "IDEmGitUI", "IDEmReview", "IDEmTasks"]),
         .target(name: "IDEmCodeReview", dependencies: ["IDEmCore", "IDEmSyntax", "IDEmEditor", "IDEmGit", "IDEmGitUI", "IDEmReview", "IDEmAgents"]),
         .target(name: "IDEmTasks", dependencies: ["IDEmCore"]),
-        .target(name: "IDEmFlows", dependencies: ["IDEmCore", "IDEmGit", "IDEmGitUI", "IDEmAgents", "IDEmCodeReview", "IDEmTasks"]),
         .target(name: "IDEmWorkflows", dependencies: ["IDEmCore", "IDEmGit", "IDEmGitUI", "IDEmAgents", "IDEmCodeReview", "IDEmTasks"], resources: [.copy("Resources")]),
         .target(name: "IDEmTerminal", dependencies: ["IDEmCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
         .executableTarget(
             name: "IDEmApp",
-            dependencies: ["IDEmCore", "IDEmSyntax", "IDEmEditor", "IDEmLSP", "IDEmIndex", "IDEmGit", "IDEmTerminal", "IDEmDatabase", "IDEmGitUI", "IDEmDebug", "IDEmReview", "IDEmAgents", "IDEmCodeReview", "IDEmTasks", "IDEmFlows", "IDEmWorkflows"]
+            dependencies: ["IDEmCore", "IDEmSyntax", "IDEmEditor", "IDEmLSP", "IDEmIndex", "IDEmGit", "IDEmTerminal", "IDEmDatabase", "IDEmGitUI", "IDEmDebug", "IDEmReview", "IDEmAgents", "IDEmCodeReview", "IDEmTasks", "IDEmWorkflows"]
         ),
         .testTarget(name: "IDEmCoreTests", dependencies: ["IDEmCore", "IDEmSyntax", "IDEmEditor"], resources: [.copy("Fixtures")]),
         .testTarget(name: "IDEmSyntaxTests", dependencies: ["IDEmSyntax", "IDEmEditor", "IDEmCore"]),
@@ -44,7 +43,6 @@ let package = Package(
         .testTarget(name: "IDEmGitUITests", dependencies: ["IDEmGitUI"]),
         .testTarget(name: "IDEmAgentsTests", dependencies: ["IDEmAgents", "IDEmCore", "IDEmGitUI"], resources: [.copy("Fixtures")]),
         .testTarget(name: "IDEmCodeReviewTests", dependencies: ["IDEmCodeReview", "IDEmCore", "IDEmReview"], resources: [.copy("Fixtures")]),
-        .testTarget(name: "IDEmFlowsTests", dependencies: ["IDEmFlows", "IDEmCore", "IDEmTasks", "IDEmCodeReview", "IDEmAgents"], resources: [.copy("Fixtures")]),
         .testTarget(name: "IDEmWorkflowsTests", dependencies: ["IDEmWorkflows", "IDEmCore", "IDEmTasks", "IDEmCodeReview", "IDEmAgents"], resources: [.copy("Fixtures")]),
         .testTarget(name: "IDEmDatabaseTests", dependencies: ["IDEmDatabase"]),
     ]

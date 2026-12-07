@@ -1,4 +1,5 @@
 import AppKit
+import IDEmAgents
 import IDEmCodeReview
 import IDEmCore
 import IDEmTasks
@@ -29,6 +30,8 @@ import IDEmTasks
     private let titleLabel = lineLabel(font: RV.sans(UI.Font.title, .semibold), color: RV.text)
     private let pill = TagView("", color: RV.dim)
     private let detailLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    /// Tokens per step and in all, as Flows showed them per stage; hidden until some of the run's work reports counts.
+    private let usageLabel = WrapLabel("", font: RV.mono(11), color: RV.secondary)
     private let buttons: [Control: FlatButton]
     private let deleteButton = ToolbarIconButton(symbol: "trash", tip: "Delete Run…", target: nil, action: nil)
     private let specStrip = NSStackView()
@@ -86,6 +89,8 @@ import IDEmTasks
     var headerTitle: String { titleLabel.stringValue }
     var headerDetail: String { detailLabel.stringValue }
     var statusPill: String { pill.text }
+    /// The tokens line under the header (tests).
+    var usageText: String { usageLabel.isHidden ? "" : usageLabel.stringValue }
     var headerButtonTitles: [String] { Control.allCases.filter { buttons[$0]?.isHidden == false }.map(\.rawValue) }
     var canDelete: Bool { !deleteButton.isHidden && deleteButton.isEnabled }
     var specStripHidden: Bool { specStrip.isHidden }
@@ -117,10 +122,13 @@ import IDEmTasks
         // The task the run started from, as Flows show it.
         let task = run.taskOrigin.map { "\($0.source == .jira ? "Jira" : "Task") \($0.key)" }
         let cost = runner.cost(runID)
+        let usage = runner.usage(runID)
         detailLabel.stringValue = ["\(steps) \(steps == 1 ? "step" : "steps")", "base \(run.baseCommit.prefix(7))", run.branch,
-                                   task, cost.map(Self.costText)]
+                                   task, cost.map(Self.costText), usage.map { Self.tokensText($0.total) }]
             .compactMap { $0 }.joined(separator: " · ")
-        detailLabel.toolTip = cost.map(Self.costTip)
+        detailLabel.toolTip = [cost.map(Self.costTip), usage.map { Self.tokensTip($0.total) }].compactMap { $0 }.joined(separator: "\n")
+        usageLabel.stringValue = usage.map(Self.usageLine) ?? ""
+        usageLabel.isHidden = usage == nil
         let shown = Self.controls(for: run.status)
         for (control, button) in buttons { button.isHidden = !shown.contains(control) }
         refreshSpecStrip(run)
@@ -148,6 +156,25 @@ import IDEmTasks
     static func costText(_ cost: WorkflowRunCost) -> String {
         let usd = cost.usd > 0 && cost.usd < 0.01 ? String(format: "$%.3f", cost.usd) : String(format: "$%.2f", cost.usd)
         return cost.complete ? usd : "≥ \(usd)"
+    }
+
+    /// `7,350 tokens`, or `≥ 7,350 tokens` when some of the work reported none.
+    static func tokensText(_ u: WorkflowUsage) -> String {
+        (u.isPartial ? "≥ " : "") + "\(SessionFormat.grouped(u.tokens.total)) tokens"
+    }
+
+    static func tokensTip(_ u: WorkflowUsage) -> String {
+        "Tokens the agents reported: input \(SessionFormat.grouped(u.tokens.input)) · output \(SessionFormat.grouped(u.tokens.output))"
+            + (u.tokens.cachedInput > 0 ? " · of the input cached \(SessionFormat.grouped(u.tokens.cachedInput))" : "")
+            + (u.isPartial ? "\n\(u.unreported) of \(u.reported + u.unreported) sessions or reviews reported no counts, so the total is partial." : "")
+    }
+
+    /// `plan 1,350  ·  review Unavailable  ·  Total 7,350 (partial)`.
+    static func usageLine(_ usage: WorkflowRunUsage) -> String {
+        func value(_ u: WorkflowUsage) -> String {
+            (u.isUnavailable ? "Unavailable" : SessionFormat.grouped(u.tokens.total)) + (u.isPartial ? " (partial)" : "")
+        }
+        return (usage.steps.map { "\($0.title) \(value($0.usage))" } + ["Total \(value(usage.total))"]).joined(separator: "  ·  ")
     }
 
     static func costTip(_ cost: WorkflowRunCost) -> String {
@@ -426,12 +453,12 @@ import IDEmTasks
         specStrip.orientation = .horizontal
         specStrip.alignment = .centerY
         specStrip.spacing = 12
-        let header = NSStackView(views: [titleRow, detailRow, specStrip])
+        let header = NSStackView(views: [titleRow, detailRow, usageLabel, specStrip])
         header.orientation = .vertical
         header.alignment = .leading
         header.spacing = 6
         header.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 10, right: 12)
-        for v in [titleRow, detailRow, specStrip] as [NSView] {
+        for v in [titleRow, detailRow, usageLabel, specStrip] as [NSView] {
             v.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -28).isActive = true
         }
         detailRow.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -28).isActive = true

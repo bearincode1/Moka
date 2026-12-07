@@ -355,7 +355,6 @@ final class AgentUIPolishTests: XCTestCase {
         try await waitFor("both done") { m.sessions.allSatisfy { $0.status == .doneUnreviewed } }
         try await Task.sleep(nanoseconds: 200_000_000)
         settle(panel.listPane)
-        XCTAssertEqual(panel.projectRowTitles, ["java-backend"], "sessions hang under their project")
 
         panel.select(a); panel.select(b)
         settle(panel.listPane); settle(rightHost)
@@ -397,7 +396,7 @@ final class AgentUIPolishTests: XCTestCase {
         let panel = AgentsPanel(manager: m, settings: AppSettings(), hosted: true, externalScanner: ExternalSessionScanner(baseDirectory: URL(fileURLWithPath: claudeHome)))
         _ = host(panel.listPane, 380, 700)
         await panel.refreshExternal()
-        panel.externalExpandedState = true
+        panel.sources = [.mine, .outside]
         XCTAssertEqual(panel.externalRowTitles, ["Hello there"])
         let ext = try XCTUnwrap(panel.externalSessionsForTesting.first)
         let maybe = await panel.continueExternalSession(ext)
@@ -498,7 +497,7 @@ final class AgentUIPolishTests: XCTestCase {
         let m = makeManager(seed: sessions, transcripts: [big.id: events, sessions[6].id: [.user(text: "Add pagination", attachments: []), permission]],
                             profiles: [try fakeProfile("claude", "silent"), try fakeProfile("codex", "silent")])
         let panel = AgentsPanel(manager: m, settings: AppSettings(), hosted: true, externalScanner: nil)
-        panel.filter = .all
+        panel.doneExpanded = true
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 2000, height: 1050))
         let left = panel.listPane, right = panel.detailPane
         for v in [left, right] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }

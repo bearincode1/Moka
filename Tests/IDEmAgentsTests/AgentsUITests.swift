@@ -260,18 +260,13 @@ final class AgentsUITests: XCTestCase {
         let m = try makeManager(seed: recs)
         let panel = AgentsPanel(manager: m, settings: AppSettings())
         _ = host(panel, 400, 800)
-        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle", "Failed"], "default filter is Active")
+        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle", "Done · 1"], "failed sessions are idle; Done collapsed")
         XCTAssertEqual(panel.rowTitles.first, recs[0].title)
-        panel.filter = .all
+        XCTAssertEqual(panel.rowTitles.suffix(2), ["Crashed run", "Refactor invoice export"], "idle group newest first")
+        panel.doneExpanded = true
         settle(panel)
-        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle", "Failed", "Done"])
-        panel.filter = .done
-        settle(panel)
-        XCTAssertEqual(panel.sectionTitles, ["Done"])
-        panel.filter = .running
-        settle(panel)
-        XCTAssertEqual(panel.sectionTitles, [], "nothing in the seed set is running")
-        panel.filter = .active
+        XCTAssertEqual(panel.sectionTitles, ["Ready for review", "Idle", "Done"])
+        panel.doneExpanded = false
         settle(panel)
 
         let p1 = try await m.start(title: "perm one", prompt: "go", attachments: [], profileID: "perm")
@@ -281,12 +276,13 @@ final class AgentsUITests: XCTestCase {
         try await Task.sleep(nanoseconds: 150_000_000)
         settle(panel)
         XCTAssertEqual(panel.headerText, "1 working · 2 need you")
-        XCTAssertEqual(panel.sectionTitles, ["Needs you", "Working", "Ready for review", "Idle", "Failed"])
+        XCTAssertEqual(panel.sectionTitles, ["Needs you", "Working", "Ready for review", "Idle", "Done · 1"])
         XCTAssertNotNil(button(panel, titled: "Allow"))
         _ = (p1, p2)
     }
 
-    func testFlowSessionsStayHiddenUntilTheToggleShowsThem() throws {
+    /// Flows were removed: the sessions they started stay out of the list, whatever the filter.
+    func testFlowSessionsAreNotListed() throws {
         var flow = record("Flow coder", .idle, profile: "silent", ago: 60)
         flow.startedFrom = .flow
         let direct = record("Started here", .idle, profile: "silent", ago: 30)
@@ -294,27 +290,15 @@ final class AgentsUITests: XCTestCase {
         let m = try makeManager(seed: [direct, legacy, flow])
         let panel = AgentsPanel(manager: m, settings: AppSettings(), externalScanner: nil)
         _ = host(panel, 400, 800)
-        XCTAssertEqual(panel.originTitles, ["Direct sessions"], "flow sessions stay out of the list")
-        XCTAssertEqual(panel.rowTitles, ["Started here", "Stored before origins"], "the rest newest first")
+        XCTAssertEqual(panel.rowTitles, ["Started here", "Stored before origins"], "flow sessions stay out of the list")
 
-        let toggle = try XCTUnwrap(button(panel, titled: "Flows"))
-        toggle.performClick(nil)
+        panel.sources = SessionSources(rawValue: ~0)
         settle(panel)
-        XCTAssertEqual(panel.originTitles, ["Direct sessions", "Flow sessions"])
-        XCTAssertEqual(panel.rowTitles, ["Started here", "Stored before origins", "Flow coder"], "direct sessions first")
-        XCTAssertEqual(panel.sectionTitles, ["Idle", "Idle"], "each origin keeps its own status groups")
-
-        // A record stored before origins existed is placed by the flow's session ids when the host supplies them.
-        panel.flowSessionIDs = { [legacy.id] }
-        XCTAssertEqual(panel.rowTitles, ["Started here", "Flow coder", "Stored before origins"])
-
-        toggle.performClick(nil)
-        settle(panel)
-        XCTAssertEqual(panel.rowTitles, ["Started here"], "hidden again")
+        XCTAssertEqual(panel.rowTitles, ["Started here", "Stored before origins"])
+        XCTAssertEqual(panel.sectionTitles, ["Idle"])
         panel.select(flow.id)
         settle(panel)
-        XCTAssertTrue(panel.showsFlowSessions, "selecting a flow session lists it")
-        XCTAssertEqual(panel.rowTitles, ["Started here", "Flow coder", "Stored before origins"])
+        XCTAssertEqual(panel.rowTitles, ["Started here", "Stored before origins"], "selecting one does not list it")
     }
 
     func testRowKeepsTheBranchUnderTheTitle() throws {
@@ -325,7 +309,8 @@ final class AgentsUITests: XCTestCase {
         _ = host(panel, 400, 800)
         let row = try XCTUnwrap(allViews(panel.listPane).compactMap { $0 as? SessionRowView }.first)
         XCTAssertEqual(row.titleText, "Fix login redirect", "the branch is not on the title line")
-        XCTAssertEqual(row.branchText, "fix-login-redirect")
+        XCTAssertEqual(row.branchText, "wt", "where it works; the branch is in the tooltip")
+        XCTAssertEqual(row.branchToolTipForTesting, "agent/fix-login-redirect")
         XCTAssertTrue(row.branchIsUnderTitle)
         XCTAssertTrue(row.contentFitsHeight)
     }

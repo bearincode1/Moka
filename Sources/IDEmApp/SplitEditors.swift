@@ -5,7 +5,7 @@ import IDEmEditor
 /// Two editor panes side by side (PhpStorm "Split and Move Right").
 extension ProjectWindowController {
     func wireEditorArea(_ area: EditorArea, pane: Int?) {
-        func documents() -> [Document] { pane.map { current.documents(inPane: $0) } ?? flowDocuments }
+        func documents() -> [Document] { pane.map { current.documents(inPane: $0) } ?? sideDocuments }
         func global(_ i: Int) -> Int? {
             let docs = documents()
             guard docs.indices.contains(i) else { return nil }

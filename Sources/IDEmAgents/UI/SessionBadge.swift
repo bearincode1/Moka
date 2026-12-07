@@ -16,7 +16,7 @@ enum BadgeColours {
     }
 }
 
-/// An agent's badge as an image, for menus and pop-up fields outside this module (e.g. the Flows sheet).
+/// An agent's badge as an image, for menus and pop-up fields outside this module (e.g. Settings › Workflows).
 public enum AgentBadgeImage {
     /// `muted` dims it, for an agent that is not installed.
     @MainActor public static func image(for profile: AgentProfile, diameter: CGFloat = 20, muted: Bool = false) -> NSImage {

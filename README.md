@@ -29,7 +29,7 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
   Search, Settings), tool window stripes on both edges, and docked tool windows with PhpStorm's layout:
   - Left: Project ⌘1, Commit ⌘0, Pull Requests. Structure ⌘7 expands or collapses below the Project file list.
   - Bottom: Terminal ⌥F12, Run ⌘4, Debug ⌘5, Problems ⌘6, Find ⌘3.
-  - Right: Database ⌘8.
+  - Right: Agents ⌘9, Database ⌘8.
   - ⇧⌘F12 hides all tool windows.
 - **Status bar:** breadcrumbs on the left; position, line separator, encoding, indentation and language on the right.
 - **Colours:** New UI Dark and Light themes for both the chrome and the editor, plus more built-in themes (see Themes below).
@@ -121,7 +121,12 @@ Git & Worktrees, AI Agent Sessions and Code Review. The Database and Git tool wi
 - **HTTP Client:** put the cursor inside a request in a `.http` file and press ⌥⇧⌘↩. Variables come from `http-client.env.json`.
 - **Code › Reformat Code (⌥⌘L)** uses the project's own Pint, PHP-CS-Fixer, Prettier, Ruff or Black.
 - **Code › Rename (⇧F6)** uses the language server.
-- **Code › Start Claude Code / Codex in Worktree (⌃⌘C)**, and **Send Selection to AI Agent (⌃⌘K)**, which sends an `@file#L10-20` reference.
+- **Code › New Agent Session (⇧⌃⌘N)**, **Start Claude Code (⌃⌘C)** and **Start Codex** open a new-session draft in the Agents panel.
+- **Code › Ask Agent… (⌃⌘K)** and **Fix with Agent…** (also in the editor's context menu): a small popover at the selection with an
+  instruction and a target (a new session, or one of your sessions). Return sends; ⌥Return only adds the code to that session's
+  composer. With nothing selected, the whole file goes.
+- **Code › Add to Agent Context (⌥⌘K)**: the selection, or the file, as a chip in the selected session's composer (or a new draft).
+  The project tree has the same item, and you can drag files onto a composer.
 
 ## Agent Sessions
 
@@ -144,21 +149,30 @@ Settings › Agents has a **Check** button per profile that tells you whether th
 your own (any ACP agent: command, arguments, environment).
 
 ACP agents that advertise model and effort settings expose them in the session composer. Xal support is experimental: each message runs
-one headless `xal run`, and IDEm replays the recent conversation into it so follow-ups continue the work. Xal can be chosen for every
-Flow stage; Plan and Review run it in Xal's read-only plan mode. Provider and model are optional overrides, while thinking effort
+one headless `xal run`, and IDEm replays the recent conversation into it so follow-ups continue the work. Xal can be chosen for any
+workflow role; read-only roles run it in Xal's read-only plan mode. Provider and model are optional overrides, while thinking effort
 comes from Xal's own settings. A live response needs network access to the selected provider.
 
 **Workflow.**
-1. **New Session** (⇧⌃⌘N, or + in the Agents tool window, ⌘9 on the left): pick the agent, write the prompt, optionally attach files or
-   a selection. IDEm creates a worktree and branch `agent/<title>` next to the project and starts the agent in it.
-   "Current worktree" (explicit opt-in, with a warning) lets the agent edit your working copy directly: your own edits then also show in its
-   review list, Merge locally is unavailable, and Discard only removes the session record, never your folder or branch.
-2. **Follow and approve.** The session list shows Working, Needs approval, Ready for review, Failed. When the agent wants to run a
-   command or edit a file you get a permission card (Allow once, Always allow, Reject). You can send follow-up messages while it works.
-3. **Review Changes.** Expand a session to see files from its last turn and files still awaiting review from earlier turns. Select a file to compare it with its last kept version (or its original version if never kept). **Edit** opens the worktree file without clearing it. **Keep** accepts just that file version; it does not stage or commit it. A later change to the same file brings it back for review.
+1. **New Session** (⇧⌃⌘N, or + in the Agents panel, ⌘9 on the right): a draft opens at the top of the list with the agent, the model,
+   **Where** and any attached code as chips. Write the first message and press Return (or Start). The editor stays visible on the left.
+   **Where** defaults to **Current checkout**: the agent edits your working copy, its row says `here`, your own edits also show in its
+   review list, Merge locally is unavailable, and Discard only removes the session record, never your folder or branch. If another
+   session is already working in this checkout, the default flips to **New worktree** ("Fix rounding is already editing this checkout."),
+   which creates a worktree and branch `agent/<title>` next to the project (`wt` on the row). Sessions started from a task default to a
+   new worktree.
+2. **Follow and approve.** The list groups sessions into Needs you, Working, Ready for review, Idle and Done (collapsed). It shows the
+   sessions you started here; **Mine ▾** also shows Workflow sessions and Claude Code sessions run outside IDEm, and the
+   search field filters by title. **Focus mode** (the ⤢ button, or View › Agents Focus Mode) hides the list and shows your sessions as
+   tabs above the conversation. The header shows the agent, model, where it works, cost and files changed; click it for the full
+   details. When the agent wants to run a command or edit a file you get a permission card (Allow once, Always allow, Reject). You can
+   send follow-up messages while it works.
+   If an agent writes a file you have unsaved edits in, the editor shows **Changed on disk by *session*** with **Reload**,
+   **Keep mine** and **Compare**; your edits are never overwritten silently.
+3. **Review Changes.** Changes open in place of the editor, with the conversation still on the right. Expand a session to see files from its last turn and files still awaiting review from earlier turns. Select a file to compare it with its last kept version (or its original version if never kept). **Edit** opens the worktree file without clearing it. **Keep** accepts just that file version; it does not stage or commit it. A later change to the same file brings it back for review.
 4. **Finish...** opens a merge or pull request (GitHub or GitLab), merges locally (merge or squash), or discards the work.
    Uncommitted changes are committed first. The worktree is removed afterwards.
-5. **History.** Finished sessions stay in the Done tab with their transcript.
+5. **History.** Finished sessions stay in the Done group with their transcript.
 
 **Project instructions.** Agents read different files on their own (Claude Code reads `CLAUDE.md`, Codex reads `AGENTS.md`,
 Gemini reads `GEMINI.md`, and so on). IDEm gives every agent it starts the project's other instruction files before its first
@@ -198,14 +212,17 @@ that is also the live run view. Steps run as roles (spec-writer, coder, reviewer
 Spec documents are written to `.idem/specs/<run>/` and approved at gates, and loops repeat until a review approves or
 a check passes. Runs survive quitting and resume where they stopped. There are 9 built-in recipes: feature-pipeline,
 explore-plan-build, tdd, openspec-change, openspec-cli, bugfix, quick-fix, goal and investigate.
+**Start Workflow…** (Code menu, or a Task Manager task) opens the launch sheet at once with the recipe you last started,
+or quick-fix (plan → approve → implement ⇄ review). The run view shows tokens per step and for the whole run.
+Workflows replaced Flows: your Flows agent choices became the planner, coder and reviewer roles' defaults.
 Enable it in Settings › Plugins. See **[docs/workflows.md](docs/workflows.md)** for the full guide.
 
 ## Task Manager and Jira
 
 Open **Task Manager** from the left tool stripe. The Local board stores tasks under
 `~/Library/Application Support/IDEm/projects/` and supports create, edit, delete, status changes across To Do, In Progress,
-Review and Done, and links to agent sessions started from a task. Start Agent Session opens the existing session sheet with
-the task title, description and source prefilled; IDEm still creates the session's default isolated worktree.
+Review and Done, and links to agent sessions started from a task. Start Agent Session opens a new-session draft in the Agents
+panel with the task title, description and source prefilled; Where defaults to a new isolated worktree.
 
 To use Jira, enable **Jira Integration** in Settings › Plugins, then open Settings › Tasks & Jira. Enter your Jira Cloud
 site, account email and project key, add an API token and save it to macOS Keychain, then load and select a Scrum board

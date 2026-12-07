@@ -1,4 +1,5 @@
 import Foundation
+import IDEmAgents
 import IDEmTasks
 
 public enum NodeState: String, Codable, Sendable { case pending, running, needsUser, done, failed, skipped, interrupted, cancelled }
@@ -91,6 +92,8 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     public var replyBaseline: String?
     /// Approval gates: passage comments the user has written but not sent yet; nil when there are none.
     public var draftComments: [GateComment]?
+    /// A review's tokens, as its agent last reported them (a review runs in the review engine, not a session).
+    public var tokens: TokenUsage?
 
     public init(key: String, nodeID: String, state: NodeState = .pending, needs: NeedsUserReason? = nil,
                 sessionID: UUID? = nil, launchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
@@ -132,6 +135,7 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         asked = try c.decodeIfPresent(Bool.self, forKey: .asked) ?? false
         pendingFeedback = try c.decodeIfPresent(String.self, forKey: .pendingFeedback)
         replyBaseline = try c.decodeIfPresent(String.self, forKey: .replyBaseline)
+        tokens = try c.decodeIfPresent(TokenUsage.self, forKey: .tokens)
         draftComments = try c.decodeIfPresent([GateComment].self, forKey: .draftComments)
     }
 }

@@ -10,7 +10,7 @@ final class StatusBar: ThemedView {
     enum Tool: String, CaseIterable {
         case project = "Project", git = "Commit", review = "Review"
         case terminal = "Terminal", find = "Find", problems = "Problems", tests = "Run", debug = "Debug"
-        case database = "Database", agents = "Agents", taskManager = "Task Manager", flows = "Flows"
+        case database = "Database", agents = "Agents", taskManager = "Task Manager"
         case workflows = "Workflows"
     }
 
