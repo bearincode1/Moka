@@ -174,6 +174,12 @@ extension ProjectWindowController {
     /// editor itself when the review view is off or the active file is not a review file. The view sits inside the
     /// editor area, so the tab strip stays usable.
     func syncReviewCompare() {
+        // A Git diff the user opened from the Git tool wins until it is closed.
+        if let gitDiffPreview {
+            editorArea.setOverlay(gitDiffPreview)
+            editorArea2.setOverlay(nil)
+            return
+        }
         let inReview = codeReviewEnabled && isReviewWorktree(current?.path ?? "")
         guard inReview, reviewViewMode != .editor, let doc = current?.activeDocument, doc.reviewBaseSHA != nil,
               let panel = reviewPanel, panel.diffFile(for: relativePath(of: doc)) != nil else {

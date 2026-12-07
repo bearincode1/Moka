@@ -104,6 +104,40 @@ public struct ChangedPRFile: Sendable, Hashable {
     }
 }
 
+/// What Moka watches on an open PR/MR: its state, review, checks and conflicts.
+public struct PullRequestStatus: Codable, Hashable, Sendable {
+    public enum State: String, Codable, Sendable { case open, merged, closed }
+    public var state: State
+    public var title: String
+    public var isDraft: Bool
+    /// "approved", "changes_requested", "review_required" or nil.
+    public var reviewDecision: String?
+    /// "success", "failure", "pending" or nil.
+    public var checksStatus: String?
+    public var hasConflicts: Bool
+    public var headSHA: String
+    /// Unresolved review threads; nil when the forge could not be asked.
+    public var unresolvedThreads: Int?
+
+    public init(state: State, title: String, isDraft: Bool, reviewDecision: String?, checksStatus: String?,
+                hasConflicts: Bool, headSHA: String, unresolvedThreads: Int?) {
+        self.state = state; self.title = title; self.isDraft = isDraft; self.reviewDecision = reviewDecision
+        self.checksStatus = checksStatus; self.hasConflicts = hasConflicts; self.headSHA = headSHA
+        self.unresolvedThreads = unresolvedThreads
+    }
+}
+
+public enum PullRequestRef {
+    /// The PR/MR number in a GitHub `…/pull/<n>` or GitLab `…/merge_requests/<n>` URL (with or without `/-/`); nil otherwise.
+    public static func number(fromURL url: String) -> Int? {
+        let parts = url.split(separator: "/").map(String.init)
+        for (i, p) in parts.enumerated() where (p == "pull" || p == "merge_requests") && i + 1 < parts.count {
+            if let n = Int(parts[i + 1]), n > 0 { return n }
+        }
+        return nil
+    }
+}
+
 public typealias PullRequestDetails = (summary: PullRequestSummary, body: String, comments: [ReviewComment], files: [ChangedPRFile])
 
 public enum ReviewError: Error, LocalizedError, Equatable {
@@ -179,6 +213,10 @@ public protocol ReviewBackend: Sendable {
     func createRequest(title: String, body: String, source: String, target: String) async throws -> String
     /// The request's CI checks, with the log tails of failed ones; empty when the forge reports none.
     func checks(number: Int) async throws -> [ReviewCheck]
+    /// State, review decision, checks, conflicts, head and unresolved threads of one request.
+    func status(number: Int) async throws -> PullRequestStatus
+    /// Closes the request without merging it.
+    func close(number: Int) async throws
 }
 
 public extension ReviewBackend {

@@ -15,6 +15,20 @@ public enum SessionFormat {
         }
     }
 
+    /// Where the session's pull/merge request stands ("In review", "Merged", "Closed"); nil without one, or while the
+    /// agent is working again (its own status says more then).
+    static func phaseText(_ r: AgentSessionRecord) -> String? {
+        guard !r.status.isActive, let phase = r.reviewPhase else { return nil }
+        switch phase {
+        case .inReview: return "In review"
+        case .merged: return "Merged"
+        case .closed: return "Closed"
+        }
+    }
+
+    /// The status a row or tab shows: the review phase when there is one, else the session's own status.
+    static func displayStatus(_ r: AgentSessionRecord) -> String { phaseText(r) ?? statusText(r.status) }
+
     static func relative(_ d: Date, now: Date = Date()) -> String {
         let s = max(0, Int(now.timeIntervalSince(d)))
         if s < 60 { return "now" }
@@ -40,7 +54,7 @@ public enum SessionFormat {
     }
 
     static func subtitle(_ r: AgentSessionRecord, agent: String) -> String {
-        var s = "\(agent) · \(statusText(r.status)) · \(relative(r.lastActivity))"
+        var s = "\(agent) · \(displayStatus(r)) · \(relative(r.lastActivity))"
         if let origin = r.taskOrigin { s += " · \(origin.key)" }
         if let d = r.diffStat, d.added + d.removed > 0 { s += " · " + diffText(d) }
         return s
@@ -395,7 +409,7 @@ final class BadgeView: NSView {
         agentLine.font = UI.Font.ui(12); agentLine.textColor = chrome.secondaryText
         agentLine.stringValue = ([agentName, whereText ?? flowStep ?? "direct"] + (whereText != nil ? [flowStep].compactMap { $0 } : []))
             .joined(separator: " · ")
-        let label = RoastWording.label(for: r.status, roast: true, today: SessionFormat.statusText(r.status))
+        let label = SessionFormat.phaseText(r) ?? RoastWording.label(for: r.status, roast: true, today: SessionFormat.statusText(r.status))
         activityLine.font = UI.Font.ui(12)
         if permission != nil {
             activityLine.stringValue = SessionFormat.rowSubtitle(r, agent: agentName, permissionTitle: permission?.title)
@@ -409,7 +423,7 @@ final class BadgeView: NSView {
         }
         // Only a working session animates: one that is still starting shows the bean.
         if r.status == .starting { spinner.stopAnimation(nil); spinner.isHidden = true }
-        stateIcon.image = SessionStateIcon.image(for: r.status)
+        stateIcon.image = SessionStateIcon.image(for: r)
         stateIcon.isHidden = stateIcon.image == nil
         stateIcon.contentTintColor = chrome.secondaryText
         cost.font = UI.Font.monoUI(11); cost.textColor = chrome.secondaryText

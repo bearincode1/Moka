@@ -73,6 +73,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var agentManager: SessionManager?
     var sessionInspector: SessionInspectorView?
     var agentReview: ReviewChangesView?
+    /// A Git diff shown over the editor (see GitDiffInEditor.swift); nil when the editor shows.
+    var gitDiffPreview: GitDiffPreview?
     /// The side docks a maximized review hid, shown again when it is restored.
     var reviewHiddenDocks: [ToolDock] = []
     /// Called with the new session's id when the open draft is sent (a task links itself to the session).
@@ -98,6 +100,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var jiraTaskProvider: (any TaskProvider)?
     var agentObserver: SessionManager.ObserverToken?
     var agentStatuses: [UUID: SessionStatus] = [:]
+    /// How each session was last seen finished, so only a new finish moves its task.
+    /// Each session's task milestone as last seen: the task moves only when it changes.
+    var agentMilestones: [UUID: TaskMilestone?] = [:]
     lazy var agentChangeThrottle = SessionChangeThrottle { [weak self] id in self?.refreshAgentActivity(id) }
     var debugSession: DebugSession?
     var debugPanel: DebugPanel?
@@ -132,6 +137,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var testResultsPanel: TestResultsPanel?
     var reviewPanel: CodeReviewPanel?
     var agentCenter = AgentCenter.shared
+    /// Polls the project's open pull/merge requests (created with the session manager).
+    var prWatcher: PRWatcher?
+    /// Tests: the forge the watcher asks instead of detecting one from the project's remote.
+    var prBackendOverride: ReviewBackend?
+    /// Answers alerts the app would show for the workflow tool (tests).
+    var alertResponder: ((NSAlert) -> NSApplication.ModalResponse)?
+    var prObservers: [NSObjectProtocol] = []
     var notifiedAgentPermissions: [UUID: Set<UUID>] = [:]
     /// Each run's status when last seen, to notify on a change only (seeded when the window starts observing the runner,
     /// so runs restored by a relaunch or a reload do not notify again).
@@ -179,6 +191,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         updateAgentsStripe()
         codeReviewSettingsChanged()
         workflowsSettingsChanged()
+        startFollowingPullRequests()
         if let frame = state.windowFrame { window.setFrame(NSRectFromString(frame), display: false) } else { window.center() }
         window.setFrameAutosaveName("")
         installMonitors()
@@ -652,6 +665,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             for d in cur.documents { cur.cursorOffsets[d.path] = d.editor.selectedRange.location }
             state.worktrees[cur.path] = cur.snapshotState(terminalCount: terminalPanel.sessionCount(for: cur.path))
             cur.becameInactive()
+            closeGitDiff()
         }
         let ctx = context(for: path)
         ctx.title = title(forWorktree: path)
@@ -742,6 +756,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Opens (or focuses) a file in the current worktree, optionally jumping to a position.
     func openFile(_ rawPath: String, line: Int? = nil, column: Int = 0, length: Int = 0, recordHistory: Bool = true) {
         if sideEditor == nil { closeAgentReview() }
+        closeGitDiff()
         let path = canonicalPath(rawPath)
         // A file from another worktree of this repo → switch worktree first.
         if !path.hasPrefix(current.path + "/"), let wt = worktrees.first(where: { path.hasPrefix($0.path + "/") }), wt.path != current.path {
@@ -936,6 +951,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 let g = GitToolWindow(worktreePath: current.path, settings: settings)
                 g.onOpenFile = { [weak self] p, l in self?.openFile(p, line: l) }
                 g.onRepositoryChanged = { [weak self] in self?.repositoryChanged() }
+                g.onShowDiff = { [weak self] r in self?.showGitDiff(r) }
                 gitPanel = g
             }
             return gitPanel ?? NSView()
@@ -1490,7 +1506,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func windowDidResize(_ notification: Notification) { scheduleStateSave() }
-    func windowDidBecomeKey(_ notification: Notification) { refreshGitStatus(debounce: 0.3) }
+    func windowDidBecomeKey(_ notification: Notification) { refreshGitStatus(debounce: 0.3); pullRequestsNeedRefresh() }
     func windowDidResignKey(_ notification: Notification) { autoSaveAll() }
     func windowDidMove(_ notification: Notification) { scheduleStateSave() }
 

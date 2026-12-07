@@ -105,8 +105,27 @@ run is active, because it shares the worktree.
 
 **Finish…** opens the same sheet as agent sessions: push and open a pull or merge request, merge locally (merge or
 squash), or discard. The spec documents are committed together with the code, so the branch carries its own
-requirements and design. **Delete Run…** offers **Delete Run and Worktree** or **Delete Run Only**. Both delete the
+requirements and design.
+
+The sheet writes the request's **title and description** for you. A read-only agent (the `pr-writer` role) gets the
+run's request, its documents (proposal, design, tasks…), what the first review asked for, every review verdict and
+command result, and the changed files, and writes a short description from them: Summary, Why, What changed, How it
+was checked, Notes for reviewers, Left out / follow-ups. When the repository has its own template
+(`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `docs/pull_request_template.md` or
+`.gitlab/merge_request_templates/Default.md`, the first found) the agent fills that instead. The description ends with
+"Created with Moka agent session (*agent*)". Both fields stay editable while it writes, and what you type is never
+replaced; **Regenerate** asks again and replaces both. If no agent is set up, it fails, or it takes longer than 60
+seconds, Moka fills the outline itself from the same material and says why under the description ("Written without an
+agent: …"). Nothing is written while the request is already open.
+
+**Delete Run…** offers **Delete Run and Worktree** or **Delete Run Only**. Both delete the
 run's step sessions.
+
+After a pull or merge request is opened the run is **In review**, not finished: Moka follows the request, and the
+header offers **Open PR**. The run becomes **Finished · Merged** or **Finished · Closed** when the request is merged or
+closed; the session's details then offer **Clean Up…** to remove the worktree and branches. Deleting the run and its
+worktree while the request is open asks whether to **Close the PR too** or **Leave it open**. A run never merges on its
+own, and never pushes unless you opted in for that run.
 
 ## Built-in recipes
 
@@ -178,6 +197,7 @@ agent profile and model.
 | researcher | read-only | Investigates a question and reports findings |
 | change-proposer | read-only | Writes an OpenSpec-style change |
 | change-writer | write | Writes an OpenSpec change's files in `openspec/changes/<id>/` |
+| pr-writer | read-only | Writes a pull or merge request's title and description at Finish |
 
 **Roles…** at the bottom of the Workflows tool manages them. Built-in roles are read-only; **Customize for project**
 makes a project copy that takes precedence, and **Revert to built-in** removes it. You can also create your own roles.

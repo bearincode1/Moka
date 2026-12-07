@@ -184,6 +184,40 @@ final class RunViewTests: XCTestCase {
         XCTAssertEqual(view.statusPill, "✓ Finished")
     }
 
+    func testRunStatusInReviewCoding() throws {
+        let url = "https://github.com/o/r/pull/3"
+        let data = try JSONEncoder().encode(RunStatus.inReview(url))
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#""kind":"inReview""#))
+        XCTAssertEqual(try JSONDecoder().decode(RunStatus.self, from: data), .inReview(url))
+        // A store written before in-review existed still decodes.
+        XCTAssertEqual(try JSONDecoder().decode(RunStatus.self, from: Data(#"{"kind":"finished","value":"Merged"}"#.utf8)), .finished("Merged"))
+    }
+
+    func testRunViewInReview() async throws {
+        let url = "https://github.com/o/r/pull/3"
+        let run = designRun()
+        let runner = try runner([run])
+        let view = RunView(runner: runner, runID: run.id, git: FakeGit())
+        var opened: [URL] = []
+        view.onOpenURL = { opened.append($0) }
+        runner.markInReview(run.id, url: url)
+        XCTAssertEqual(runner.run(run.id)?.status, .inReview(url))
+        XCTAssertEqual(view.statusPill, "\(WorkflowStyle.glyph(for: .inReview(url))) In review")
+        XCTAssertNotEqual(WorkflowStyle.glyph(for: .inReview(url)), WorkflowStyle.glyph(for: .completed))
+        XCTAssertEqual(view.headerButtonTitles, ["Open PR"])
+        view.tapHeaderButton("Open PR")
+        XCTAssertEqual(opened, [URL(string: url)!])
+        XCTAssertTrue(view.activityText.contains("In review · \(url)"), view.activityText)
+        XCTAssertEqual(WorkflowStyle.statusText(runner.run(run.id)!), "In review · \(url)")
+        // A second push changes nothing; the merge finishes it.
+        runner.markInReview(run.id, url: url)
+        XCTAssertEqual(runner.run(run.id)?.events.filter { $0.text.contains("In review") }.count, 1)
+        runner.markFinished(run.id, outcome: "Merged")
+        XCTAssertEqual(runner.run(run.id)?.status, .finished("Merged"))
+        runner.markInReview(run.id, url: url)
+        XCTAssertEqual(runner.run(run.id)?.status, .finished("Merged"), "ignored once finished")
+    }
+
     func testSpecStripMarksApprovedAndChangedArtifacts() throws {
         // Paths come from the recipe's declarations, rendered with the run's values; a loop's uses its latest pass.
         let loop = WorkflowNode.loop(RepeatNode(

@@ -174,7 +174,10 @@ comes from Xal's own settings. A live response needs network access to the selec
    **Keep mine** and **Compare**; your edits are never overwritten silently.
 3. **Review Changes.** Changes open in place of the editor, with the conversation still on the right. Expand a session to see files from its last turn and files still awaiting review from earlier turns. Select a file to compare it with its last kept version (or its original version if never kept). **Edit** opens the worktree file without clearing it. **Keep** accepts just that file version; it does not stage or commit it. A later change to the same file brings it back for review.
 4. **Finish...** opens a merge or pull request (GitHub or GitLab), merges locally (merge or squash), or discards the work.
-   Uncommitted changes are committed first. The worktree is removed afterwards.
+   Uncommitted changes are committed first. For a request, an agent drafts the title and description from the session's
+   messages and changed files (or fills the repository's pull request template); edit them freely, or **Regenerate**.
+   A local merge or discard can remove the worktree right away. After a request the session stays **In review** until
+   the request is merged or closed; **Clean Up…** then removes the worktree and branches.
 5. **History.** Finished sessions stay in the Done group with their transcript.
 
 **Project instructions.** Agents read different files on their own (Claude Code reads `CLAUDE.md`, Codex reads `AGENTS.md`,
@@ -223,9 +226,13 @@ Enable it in Settings › Plugins. See **[docs/workflows.md](docs/workflows.md)*
 ## Task Manager and Jira
 
 Open **Task Manager** from the left tool stripe. The Local board stores tasks under
-`~/Library/Application Support/Moka/projects/` and supports create, edit, delete, status changes across To Do, In Progress,
-Review and Done, and links to agent sessions started from a task. Start Agent Session opens a new-session draft in the Agents
+`~/Library/Application Support/Moka/projects/` and supports create, edit, delete, status changes across Beans, Brewing,
+Tasting and Served, and links to agent sessions started from a task. Start Agent Session opens a new-session draft in the Agents
 panel with the task title, description and source prefilled; Where defaults to a new isolated worktree.
+
+Local tasks follow their agent work: starting a session or workflow moves the task to Brewing, a completed workflow or an
+opened merge request to Tasting, and a merge through Finish to Served. A finished agent turn, discarded work or a failed
+run leaves it where it is, and you can still drag cards by hand. Jira issues are never moved automatically.
 
 To use Jira, enable **Jira Integration** in Settings › Plugins, then open Settings › Tasks & Jira. Enter your Jira Cloud
 site, account email and project key, add an API token and save it to macOS Keychain, then load and select a Scrum board

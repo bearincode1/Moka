@@ -2,12 +2,16 @@ import Foundation
 @_exported import MokaCore
 import MokaGit
 import MokaTasks
+import MokaReview
 
 public enum SessionStatus: String, Codable, Sendable {
     case starting, working, needsApproval, needsInput, idle, doneUnreviewed, done, failed
 
+    /// `needsInput`: the turn ended on a question for the user (see `replyAsksUser`), so it waits for a reply.
     public var needsUser: Bool { self == .needsApproval || self == .needsInput }
-    public var isActive: Bool { self == .starting || self == .working || needsUser }
+    /// A turn is running (or about to): it can be stopped and new messages queue behind it. A session that
+    /// asked a question has no turn running, so `needsInput` is not active.
+    public var isActive: Bool { self == .starting || self == .working || self == .needsApproval }
 }
 
 /// Which part of Moka started a session: the Agents tool itself, or a stage of a flow, or a step of a workflow.
@@ -20,6 +24,26 @@ public enum SessionOrigin: String, Codable, Hashable, Sendable, CaseIterable {
 public enum FinishState: Codable, Hashable, Sendable {
     case none, mrOpened(String), merged, discarded
 }
+
+/// A PR/MR Moka opened for a session and watches until it is merged or closed.
+public struct SessionPullRequest: Codable, Hashable, Sendable {
+    public var url: String
+    public var number: Int
+    /// What the watcher last saw; nil until the first poll.
+    public var status: PullRequestStatus?
+    public var lastPolled: Date?
+    public var lastError: String?
+    /// False once the PR is merged or closed, or the user stopped watching it.
+    public var watching: Bool
+
+    public init(url: String, number: Int, status: PullRequestStatus? = nil, lastPolled: Date? = nil,
+                lastError: String? = nil, watching: Bool = true) {
+        self.url = url; self.number = number; self.status = status; self.lastPolled = lastPolled
+        self.lastError = lastError; self.watching = watching
+    }
+}
+
+public enum ReviewPhase: Equatable, Sendable { case inReview, merged, closed }
 
 public struct DiffStat: Codable, Hashable, Sendable {
     public var added: Int
@@ -76,6 +100,24 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     /// True until the session's first prompt is sent: that prompt gets the project-instructions block.
     /// nil on records from before this existed: never inject into them.
     public var instructionsPending: Bool?
+    /// The PR/MR Finish opened for this session, while Moka follows it to its merge. nil: none, or finished before this existed.
+    public var pr: SessionPullRequest?
+    /// The commit the session's branch started from (isolated sessions). nil on older records.
+    public var baseCommit: String?
+    /// The last commit Moka pushed or saved for the session's branch.
+    public var tipCommit: String?
+    /// The files changed from `baseCommit` to `tipCommit`, cached once read (the worktree may be gone).
+    public var historyFiles: [HistoryFile]?
+
+    /// Where the session's PR stands; nil without a tracked PR.
+    public var reviewPhase: ReviewPhase? {
+        guard let pr else { return nil }
+        switch pr.status?.state {
+        case .merged: return .merged
+        case .closed: return .closed
+        case .open, nil: return .inReview
+        }
+    }
 
     public init(id: UUID = UUID(), title: String, profileID: String, worktreePath: String, branch: String,
                 baseBranch: String, createdAt: Date = Date(),

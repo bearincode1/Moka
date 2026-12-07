@@ -42,7 +42,7 @@ import MokaGit
 }
 
 /// Outline view that reports Space (open diff).
-final class CommitOutlineView: NSOutlineView {
+final class CommitOutlineView: OverflowOutlineView {
     var onSpace: (() -> Void)?
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 49, event.modifierFlags.intersection([.command, .option, .control]).isEmpty { onSpace?() } else { super.keyDown(with: event) }
@@ -52,34 +52,44 @@ final class CommitOutlineView: NSOutlineView {
 final class ChangeCell: NSTableCellView {
     let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let icon = NSImageView()
-    let name = NSTextField(wrappingLabelWithString: "")
+    let name = NSTextField(labelWithString: "")
     let secondary = ThemedLabel("", size: 11, role: .secondary)
+    static let spacing: CGFloat = 4
+    static let iconWidth: CGFloat = 16
+    /// Width of the small checkbox every row starts with.
+    static let checkWidth: CGFloat = {
+        let b = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+        b.controlSize = .small
+        return ceil(b.fittingSize.width)
+    }()
     override init(frame: NSRect) {
         super.init(frame: frame)
         identifier = NSUserInterfaceItemIdentifier("ChangeCell")
         check.controlSize = .small
         check.allowsMixedState = true
         icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        name.setContentCompressionResistancePriority(.required, for: .vertical)
-        secondary.lineBreakMode = .byTruncatingHead
-        secondary.maximumNumberOfLines = 1
-        secondary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        icon.widthAnchor.constraint(equalToConstant: Self.iconWidth).isActive = true
+        // One line each; the outline widens to the longest row and scrolls sideways instead of wrapping.
+        name.lineBreakMode = .byClipping
+        secondary.lineBreakMode = .byClipping
         let st = NSStackView(views: [check, icon, name, secondary])
         st.alignment = .centerY
-        st.spacing = 4
+        st.spacing = Self.spacing
         st.translatesAutoresizingMaskIntoConstraints = false
         addSubview(st)
-        // Prefer the standard row height whenever the wrapped name fits.
-        let compactHeight = heightAnchor.constraint(equalToConstant: UI.Control.row)
-        compactHeight.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
-            compactHeight,
             st.leadingAnchor.constraint(equalTo: leadingAnchor),
             st.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
-            st.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            st.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            st.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+    }
+
+    /// Width the cell needs to show a row's content in full.
+    static func width(showsIcon: Bool, name: NSAttributedString, secondary: NSAttributedString) -> CGFloat {
+        var w = checkWidth + spacing + OverflowOutlineView.labelWidth(name)
+        if showsIcon { w += iconWidth + spacing }
+        if secondary.length > 0 { w += spacing + OverflowOutlineView.labelWidth(secondary) }
+        return w
     }
     required init?(coder: NSCoder) { fatalError() }
 }
@@ -107,6 +117,10 @@ final class ChangeCell: NSTableCellView {
     private var groups: [CommitNode] = []
     private var draftBeforeAmend = ""
     private var reloadToken = 0
+    /// The latest diff asked for; an older one still loading is dropped (arrowing through the list).
+    private var diffToken = 0
+    /// True while a reload puts the selection back, which must not show the diff again.
+    private var restoringSelection = false
     private var groupByDirectory = true
     private var monospaced = UserDefaults.standard.bool(forKey: CommitPanel.monoKey)
 
@@ -175,12 +189,18 @@ final class ChangeCell: NSTableCellView {
         outline.dataSource = self
         outline.delegate = self
         GitKit.themeTable(outline)
-        outline.usesAutomaticRowHeights = true
         outline.indentationPerLevel = 14
         outline.allowsMultipleSelection = true
         outline.target = self
         outline.doubleAction = #selector(doubleClicked)
         outline.onSpace = { [weak self] in self?.menuDiff() }
+        let secondaryFont = UI.Font.ui(11)
+        outline.rowContentWidth = { [weak self] row in
+            guard let self, let n = outline.item(atRow: row) as? CommitNode else { return 0 }
+            let c = content(for: n, in: outline)
+            let secondary = NSAttributedString(string: c.secondary, attributes: [.font: secondaryFont])
+            return ChangeCell.width(showsIcon: c.icon != nil, name: c.name, secondary: secondary)
+        }
         let menu = NSMenu()
         menu.delegate = self
         outline.menu = menu
@@ -388,7 +408,9 @@ final class ChangeCell: NSTableCellView {
             for r in 0..<outline.numberOfRows {
                 if let p = (outline.item(atRow: r) as? CommitNode)?.entry?.path, selectedPaths.contains(p) { rows.insert(r) }
             }
+            restoringSelection = true
             outline.selectRowIndexes(rows, byExtendingSelection: false)
+            restoringSelection = false
         }
         emptyView.isHidden = !groups.isEmpty
         updateCommitEnabled()
@@ -436,30 +458,36 @@ final class ChangeCell: NSTableCellView {
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? CommitNode else { return nil }
         let cell = (o.makeView(withIdentifier: NSUserInterfaceItemIdentifier("ChangeCell"), owner: self) as? ChangeCell) ?? ChangeCell()
-        let t = ChromeTheme.current(for: o)
         cell.check.target = self
         cell.check.action = #selector(checkToggled(_:))
         cell.check.state = n.state
+        let c = content(for: n, in: o)
+        cell.icon.isHidden = c.icon == nil
+        cell.icon.image = c.icon
+        cell.name.attributedStringValue = c.name
+        cell.secondary.stringValue = c.secondary
+        return cell
+    }
+
+    /// What a row shows after its checkbox: icon (none on group rows), name and the grey detail text.
+    private func content(for n: CommitNode, in o: NSOutlineView) -> (icon: NSImage?, name: NSAttributedString, secondary: String) {
+        let t = ChromeTheme.current(for: o)
         switch n.nodeKind {
         case .file:
             let e = n.entry!
-            cell.icon.isHidden = false
-            cell.icon.image = FileIcon.image(for: e.path, dark: GitStyle.isDark(o))
-            cell.name.attributedStringValue = GitStyle.fileString(path: e.path, code: n.code, in: o, showDir: false)
-            let d = (e.path as NSString).deletingLastPathComponent
-            cell.secondary.stringValue = groupByDirectory ? "" : d
+            return (FileIcon.image(for: e.path, dark: GitStyle.isDark(o)),
+                    GitStyle.fileString(path: e.path, code: n.code, in: o, showDir: false),
+                    groupByDirectory ? "" : (e.path as NSString).deletingLastPathComponent)
         case .dir:
-            cell.icon.isHidden = false
-            cell.icon.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)?
+            let folder = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 12, weight: .regular).applying(.init(paletteColors: [t.secondaryText])))
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(UI.Font.base), .foregroundColor: t.text])
-            cell.secondary.stringValue = Self.count(n)
+            return (folder ?? NSImage(),
+                    NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(UI.Font.base), .foregroundColor: t.text]),
+                    Self.count(n))
         case .group:
-            cell.icon.isHidden = true
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(UI.Font.base, .medium), .foregroundColor: t.text])
-            cell.secondary.stringValue = Self.count(n)
+            return (nil, NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(UI.Font.base, .medium), .foregroundColor: t.text]),
+                    Self.count(n))
         }
-        return cell
     }
 
     private static func count(_ n: CommitNode) -> String {
@@ -489,6 +517,13 @@ final class ChangeCell: NSTableCellView {
         return rows.compactMap { outline.item(atRow: $0) as? CommitNode }.flatMap(\.files).filter { seen.insert($0.entry?.path ?? "").inserted }
     }
 
+    /// With a host that shows diffs in place, selecting one file shows its diff there (PhpStorm's diff preview).
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard ctx.onShowDiff != nil, !restoringSelection, outline.selectedRowIndexes.count == 1,
+              let n = outline.item(atRow: outline.selectedRow) as? CommitNode, n.isFile else { return }
+        showDiff(n)
+    }
+
     @objc private func doubleClicked() {
         guard outline.clickedRow >= 0, let n = outline.item(atRow: outline.clickedRow) as? CommitNode, n.isFile else { return }
         showDiff(n)
@@ -499,15 +534,19 @@ final class ChangeCell: NSTableCellView {
         let ops = ctx.ops
         let abs = ctx.root + "/" + e.path
         let c = ctx
+        diffToken += 1
+        let token = diffToken
         Task {
             if e.isUntracked {
                 c.showDiff(path: abs, leftTitle: "(none)", left: "", rightTitle: "Working Copy", right: GitContext.readFile(abs))
             } else if e.isStaged && !e.hasWorktreeChanges {
                 let l = await ops.fileAt(ref: "HEAD", path: e.oldPath ?? e.path) ?? ""
                 let r = await ops.fileAt(ref: "", path: e.path) ?? ""
+                guard token == diffToken else { return }
                 c.showDiff(path: abs, leftTitle: "HEAD", left: l, rightTitle: "Staged", right: r)
             } else {
                 let l = await ops.fileAt(ref: "HEAD", path: e.oldPath ?? e.path) ?? ""
+                guard token == diffToken else { return }
                 c.showDiff(path: abs, leftTitle: "HEAD", left: l, rightTitle: "Working Copy", right: GitContext.readFile(abs))
             }
         }

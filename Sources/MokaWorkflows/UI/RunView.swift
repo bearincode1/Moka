@@ -14,6 +14,8 @@ import MokaTasks
     var onOpenFile: ((String, Int) -> Void)?
     /// Finish the run: receives its anchor session, once the run's worktree is writable again.
     var onFinish: ((UUID) -> Void)?
+    /// Opens the run's pull/merge request (Open PR while in review).
+    var onOpenURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var makeSessionView: ((UUID) -> NSView?)?
     /// After the run is deleted: its sessions to delete, and whether to remove its worktree and branch.
     var onDeleted: ((WorkflowRunDeletion) -> Void)?
@@ -62,7 +64,7 @@ import MokaTasks
     private var shownStatus: RunStatus?
 
     private enum Control: String, CaseIterable {
-        case pause = "Pause", resume = "Resume", stop = "Stop", retry = "Retry", finish = "Finish…"
+        case pause = "Pause", resume = "Resume", stop = "Stop", retry = "Retry", finish = "Finish…", openPR = "Open PR"
 
         var symbol: String {
             switch self {
@@ -71,6 +73,7 @@ import MokaTasks
             case .stop: return "stop.fill"
             case .retry: return "arrow.clockwise"
             case .finish: return "checkmark.circle.fill"
+            case .openPR: return "arrow.up.right.square"
             }
         }
     }
@@ -249,6 +252,7 @@ import MokaTasks
         case .needsUser: return "Needs you"
         case .paused: return "Paused"
         case .completed: return "Completed"
+        case .inReview: return "In review"
         case .failed: return "Failed"
         case .stopped: return "Stopped"
         case .finished: return "Finished"
@@ -262,6 +266,7 @@ import MokaTasks
         case .stopped: return [.resume]
         case .failed: return [.retry]
         case .completed: return [.finish]
+        case .inReview: return [.openPR]
         case .finished: return []
         }
     }
@@ -444,6 +449,8 @@ import MokaTasks
                 self?.finishing = false
                 self?.onFinish?(anchor)
             }
+        case .openPR:
+            if case .inReview(let url) = run.status, let u = URL(string: url) { onOpenURL(u) }
         }
     }
 

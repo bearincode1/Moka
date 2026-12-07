@@ -12,6 +12,20 @@ public final class FinishSessionSheet: NSObject {
     private static var presented: [FinishSessionSheet] = []
     static var presentedSheets: [FinishSessionSheet] { presented }
     public var onFinished: ((FinishState) -> Void)?
+    /// What the PR/MR description is written from, and the agent that writes it (a fresh one per call). Set by the host
+    /// before presenting; the writer starts then. nil keeps the plain default body.
+    public var describe: ((UUID) async -> (context: PRContext, agent: PRWriterAgent?))? {
+        didSet { if describe != nil { startWriter(force: false) } }
+    }
+    private var writerTask: Task<Void, Never>?
+    private var writerAgent: PRWriterAgent?
+    /// What the sheet last put in the fields: a field that no longer holds it was edited by the user.
+    private var placedTitle = ""
+    private var placedBody = ""
+    private let writerSpinner = NSProgressIndicator()
+    private let writerStatus = NSTextField(labelWithString: "Writing description…")
+    private let regenerateButton = NSButton(title: "Regenerate", target: nil, action: nil)
+    private let writerNoteLabel = NSTextField(wrappingLabelWithString: "")
 
     private let manager: SessionManager
     private let sessionID: UUID
@@ -84,6 +98,24 @@ public final class FinishSessionSheet: NSObject {
     var requestOptionEnabled: Bool { requestRadio.isEnabled }
     var finishEnabled: Bool { finishTwin.isEnabled }
     var finishKeyEquivalent: String { finishTwin.visibleKeyEquivalent }
+    var removeOptionVisible: Bool { !removeCheck.isHidden }
+    var mergeOptionVisible: Bool { !mergeRadio.isHidden }
+    var requestOptionTitle: String { requestRadio.title }
+    var requestFieldsVisible: Bool { !requestFields.isHidden }
+    var bodyText: String { bodyView.string }
+    var titleText: String { titleField.stringValue }
+    var writing: Bool { writerTask != nil }
+    var writerNote: String { writerNoteLabel.isHidden ? "" : writerNoteLabel.stringValue }
+    func regenerateForTesting() { startWriter(force: true) }
+    func typeBodyForTesting(_ s: String) { bodyView.string = s }
+    func typeTitleForTesting(_ s: String) { titleField.stringValue = s }
+    func cancelForTesting() { cancelTapped() }
+    func finishForTesting() { finishTapped() }
+    func chooseForTesting(_ o: Option) {
+        optionChanged(o == .request ? requestRadio : o == .merge ? mergeRadio : discardRadio)
+    }
+    /// The session already has an open pull/merge request: Finish pushes to it, and merging locally is not offered.
+    private var inReview: Bool { record?.reviewPhase == .inReview }
 
     // MARK: Pure helpers
 
@@ -116,6 +148,7 @@ public final class FinishSessionSheet: NSObject {
             let all = MergeStrategy.allCases
             return .mergeLocally(strategy: all.indices.contains(strategyPopup.indexOfSelectedItem) ? all[strategyPopup.indexOfSelectedItem] : .merge)
         }
+        if inReview { return .pushToOpenRequest }
         let t = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : .pushAndOpenRequest(title: t, body: bodyView.string)
     }
@@ -155,7 +188,17 @@ public final class FinishSessionSheet: NSObject {
         let buttons = NSStackView(views: [NSView()] + cancelTwin.views + finishTwin.views); buttons.orientation = .horizontal; buttons.spacing = 8
         let titleLabel = fieldLabel("Request title")
         let descriptionLabel = fieldLabel("Request description")
-        for view in [titleLabel, titleBox, descriptionLabel, bodyScroll] as [NSView] {
+        writerSpinner.style = .spinning; writerSpinner.controlSize = .small; writerSpinner.isDisplayedWhenStopped = false
+        writerStatus.font = UI.Font.ui(UI.Font.caption); writerStatus.textColor = .secondaryLabelColor; writerStatus.isHidden = true
+        regenerateButton.isBordered = false
+        regenerateButton.attributedTitle = NSAttributedString(string: "Regenerate", attributes: [.font: UI.Font.ui(12, .medium),
+                                                                                                    .foregroundColor: NSColor.controlAccentColor])
+        regenerateButton.target = self; regenerateButton.action = #selector(regenerateTapped)
+        regenerateButton.isHidden = true
+        writerNoteLabel.font = UI.Font.ui(UI.Font.caption); writerNoteLabel.textColor = .secondaryLabelColor; writerNoteLabel.isHidden = true
+        let descriptionRow = NSStackView(views: [descriptionLabel, NSView(), writerSpinner, writerStatus, regenerateButton])
+        descriptionRow.orientation = .horizontal; descriptionRow.spacing = 6
+        for view in [titleLabel, titleBox, descriptionRow, bodyScroll, writerNoteLabel] as [NSView] {
             requestFields.addArrangedSubview(view)
         }
         requestFields.orientation = .vertical
@@ -217,6 +260,8 @@ public final class FinishSessionSheet: NSObject {
             stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
             titleBox.widthAnchor.constraint(equalTo: requestFields.widthAnchor),
             bodyScroll.widthAnchor.constraint(equalTo: requestFields.widthAnchor),
+            descriptionRow.widthAnchor.constraint(equalTo: requestFields.widthAnchor),
+            writerNoteLabel.widthAnchor.constraint(equalTo: requestFields.widthAnchor),
         ])
         for view in [sessionLabel, scroll, separator, buttons] {
             view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
@@ -244,8 +289,13 @@ public final class FinishSessionSheet: NSObject {
         var last: String?
         for item in manager.transcript(sessionID).items.reversed() { if case .agent(_, let t) = item { last = t; break } }
         bodyView.string = Self.defaultBody(lastAgentMessage: last, agentName: agent)
+        placedTitle = titleField.stringValue; placedBody = bodyView.string
         commitField.stringValue = rec.title
-        select(inPlace ? nil : Self.defaultOption(setting: defaultAction, requestAvailable: true))
+        select(inPlace ? nil : inReview ? .request : Self.defaultOption(setting: defaultAction, requestAvailable: true))
+        if inReview, let pr = rec.pr {
+            requestRadio.title = "Push changes to #\(pr.number)"
+            mergeRadio.isHidden = true; mergeRadio.isEnabled = false
+        }
         commitLabel.isHidden = true; commitBox.isHidden = true
         if inPlace {
             mergeRadio.isEnabled = false; strategyPopup.isEnabled = false
@@ -267,7 +317,7 @@ public final class FinishSessionSheet: NSObject {
                 if requestRadio.state == .on, !inPlace { select(.merge) }
             } else {
                 note.stringValue = "Target: \(rec.baseBranch)"
-                if !userChose, !inPlace { select(Self.defaultOption(setting: defaultAction, requestAvailable: true)) }
+                if !userChose, !inPlace { select(inReview ? .request : Self.defaultOption(setting: defaultAction, requestAvailable: true)) }
             }
             if inPlace {
                 requestRadio.isEnabled = false
@@ -297,8 +347,10 @@ public final class FinishSessionSheet: NSObject {
 
     private func applyOption(resetRemove: Bool) {
         let req = requestRadio.state == .on
-        requestFields.isHidden = !req
+        requestFields.isHidden = !req || inReview
         strategyFields.isHidden = mergeRadio.state != .on
+        // A push keeps the worktree: the request's review fixes happen there. Clean up comes after the merge.
+        removeCheck.isHidden = req
         titleField.isEnabled = req; bodyView.isEditable = req
         strategyPopup.isEnabled = mergeRadio.state == .on
         if discardRadio.state == .on { removeCheck.state = .on }
@@ -306,22 +358,70 @@ public final class FinishSessionSheet: NSObject {
         removeCheck.isEnabled = discardRadio.state != .on && !inPlace
         if inPlace { removeCheck.state = .off }
         finishTwin.isEnabled = !(inPlace && discardRadio.state != .on)
-        finishTwin.title = discardRadio.state == .on ? "Discard" : (req ? "Push & Open" : "Merge")
+        finishTwin.title = discardRadio.state == .on ? "Discard" : (req ? (inReview ? "Push" : "Push & Open") : "Merge")
     }
 
     // MARK: Actions
 
-    @objc private func cancelTapped() { close() }
+    @objc private func cancelTapped() { stopWriter(); close() }
+
+    @objc private func regenerateTapped() { startWriter(force: true) }
+
+    /// Runs the description writer: not for a session in review (it pushes to its open request) or one working in the
+    /// project folder. `force` (Regenerate) replaces both fields; otherwise a field the user edited is kept.
+    private func startWriter(force: Bool) {
+        guard let describe, let rec = record, !inReview, !inPlace, writerTask == nil else { return }
+        regenerateButton.isHidden = false
+        regenerateButton.isEnabled = false
+        writerSpinner.startAnimation(nil); writerStatus.isHidden = false
+        let id = sessionID, fallbackTitle = rec.title, worktree = rec.worktreePath
+        writerTask = Task { [weak self] in
+            let (context, agent) = await describe(id)
+            guard let self, !Task.isCancelled else { agent?.stop(); return }
+            self.writerAgent = agent
+            let draft = await PRDescriptionWriter.write(context, worktree: worktree, fallbackTitle: fallbackTitle, agent: agent)
+            self.writerAgent = nil
+            guard !Task.isCancelled else { return }
+            if force || self.titleField.stringValue == self.placedTitle { self.titleField.stringValue = draft.title; self.placedTitle = draft.title }
+            if force || self.bodyView.string == self.placedBody { self.bodyView.string = draft.body; self.placedBody = draft.body }
+            self.writerNoteLabel.stringValue = draft.note ?? ""
+            self.writerNoteLabel.isHidden = draft.note == nil
+            self.writerFinished()
+            self.applyOption(resetRemove: false)
+        }
+    }
+
+    private func writerFinished() {
+        writerTask = nil
+        writerSpinner.stopAnimation(nil); writerStatus.isHidden = true
+        regenerateButton.isEnabled = true
+    }
+
+    private func stopWriter() {
+        writerTask?.cancel()
+        writerAgent?.stop()
+        writerAgent = nil
+        if writerTask != nil { writerFinished() }
+    }
 
     @objc private func finishTapped() {
         guard finishTwin.isEnabled, let action = selectedAction, let rec = record else { return }
         errorLabel.stringValue = ""
         if case .discard = action {
-            let a = NSAlert()
-            a.messageText = "Discard \"\(rec.title)\"?"
-            a.informativeText = inPlace
+            let consequence = inPlace
                 ? "Only the session record is removed. The project folder, its files and the branch \(rec.branch) are kept as they are."
                 : "The worktree, the branch \(rec.branch) and all of the session's changes will be deleted."
+            if let ask = PullRequestAlerts.openRequest(rec, verb: "Discarding") {
+                ask.informativeText = consequence + "\n\n" + ask.informativeText
+                ask.beginSheetModal(for: panel) { [weak self] r in
+                    guard let self, r != .alertThirdButtonReturn else { return }
+                    self.letGoThenExecute(action, close: r == .alertFirstButtonReturn)
+                }
+                return
+            }
+            let a = NSAlert()
+            a.messageText = "Discard \"\(rec.title)\"?"
+            a.informativeText = consequence
             a.alertStyle = .critical
             a.addButton(withTitle: "Discard"); a.addButton(withTitle: "Cancel")
             a.beginSheetModal(for: panel) { [weak self] r in
@@ -332,7 +432,21 @@ public final class FinishSessionSheet: NSObject {
         execute(action)
     }
 
+    /// Discarding with the request still open: close it (or not) and stop following it, then discard.
+    private func letGoThenExecute(_ action: FinishAction, close: Bool) {
+        let id = sessionID
+        Task {
+            do {
+                try await finisher.letGoOfOpenRequest(id, close: close)
+                execute(action)
+            } catch {
+                errorLabel.stringValue = error.localizedDescription
+            }
+        }
+    }
+
     private func execute(_ action: FinishAction) {
+        stopWriter()   // the action takes the fields as they are now; a draft arriving later would land in a closed sheet
         let remove = removeCheck.state == .on
         let commit = hasUncommitted && !commitBox.isHidden
         let msg = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -119,7 +119,7 @@ enum GitStyle {
         let t = ChromeTheme.current(for: view)
         let name = (path as NSString).lastPathComponent, dir = (path as NSString).deletingLastPathComponent
         var attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.base),
-                                                    .foregroundColor: code == "" ? t.text : UIStyle.statusColor(code, dark: isDark(view))]
+                                                    .foregroundColor: UIStyle.statusColor(code, in: t)]
         if code == "D" { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         let s = NSMutableAttributedString(string: name, attributes: attrs)
         if showDir, !dir.isEmpty {

@@ -710,6 +710,27 @@ final class SessionManagerTests: XCTestCase {
 
     private func turnEnded(_ m: SessionManager, _ id: UUID) -> Bool { !(status(m, id)?.isActive ?? true) }
 
+    func testTurnEndingOnAQuestionNeedsInput() async throws {
+        let m = try manager("echo")
+        let id = try await m.start(title: nil, prompt: "Option A or B? Pick one and I will build it.", attachments: [],
+                                   profileID: "fake")
+        try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
+        XCTAssertEqual(status(m, id), .needsInput)
+        XCTAssertEqual(m.counts.needsUser, 1)
+        XCTAssertTrue(m.sessions.first { $0.id == id }?.unread ?? false)
+        await m.send(id, prompt: "All done.", attachments: [])
+        try await waitFor("second") { self.turnEnded(m, id) && self.agentTexts(m, id).count == 2 }
+        XCTAssertEqual(status(m, id), .idle, "a reply that asks nothing clears it")
+    }
+
+    func testWorkflowSessionEndingOnAQuestionDoesNotWait() async throws {
+        let m = try manager("echo")
+        let id = try await m.start(title: nil, prompt: "Shall I continue?", attachments: [], profileID: "fake",
+                                   origin: .workflow)
+        try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
+        XCTAssertEqual(status(m, id), .idle, "a workflow step's turn ends as before; the run decides what comes next")
+    }
+
     func testAcpUsageIsNormalizedPerTurnAndKeptAcrossRelaunch() async throws {
         let state = tempRoot + "/usage-state"
         let m = try usageManager(state: state)

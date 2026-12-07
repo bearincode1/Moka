@@ -427,6 +427,38 @@ final class AgentsUITests: XCTestCase {
         XCTAssertNotNil(s.attribute(.mokaBlock, at: codeAt, effectiveRange: nil), "code blocks sit on a rounded panel")
     }
 
+    func testMarkdownTableIsATextTableWithInlineMarkdown() throws {
+        let f = NSFont.systemFont(ofSize: 13), c = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let md = "Before\n\n| Option | Moves to Tasting |\n|---|:---|\n| **A. Milestones** | Workflow `done` |\n| B | Never |\n\nAfter?"
+        let s = MarkdownRenderer.render(md, font: f, codeFont: c)
+        let ns = s.string as NSString
+        XCTAssertFalse(s.string.contains("**"), "cell markdown is rendered, not shown raw")
+        XCTAssertFalse(s.string.contains("|"))
+        XCTAssertFalse(s.string.contains("---"))
+        func block(_ text: String) throws -> NSTextTableBlock {
+            let at = ns.range(of: text).location
+            XCTAssertNotEqual(at, NSNotFound, text)
+            let style = try XCTUnwrap(s.attribute(.paragraphStyle, at: at, effectiveRange: nil) as? NSParagraphStyle)
+            return try XCTUnwrap(style.textBlocks.first as? NSTextTableBlock, "\(text) sits in a table cell")
+        }
+        let a = try block("A. Milestones"), never = try block("Never"), header = try block("Moves to Tasting")
+        XCTAssertTrue(a.table === never.table && a.table === header.table, "one table")
+        XCTAssertEqual(a.table.numberOfColumns, 2)
+        XCTAssertEqual([header.startingRow, header.startingColumn], [0, 1])
+        XCTAssertEqual([a.startingRow, a.startingColumn], [1, 0])
+        XCTAssertEqual([never.startingRow, never.startingColumn], [2, 1])
+        let boldAt = ns.range(of: "A. Milestones").location
+        XCTAssertTrue((s.attribute(.font, at: boldAt, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) ?? false)
+        let headerAt = ns.range(of: "Option").location
+        XCTAssertTrue((s.attribute(.font, at: headerAt, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) ?? false,
+                      "the header row is bold")
+        XCTAssertNotNil(s.attribute(.mokaPill, at: ns.range(of: "done").location, effectiveRange: nil), "inline code in a cell")
+        let afterAt = ns.range(of: "After?").location
+        let after = s.attribute(.paragraphStyle, at: afterAt, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertTrue(after?.textBlocks.isEmpty ?? true, "the paragraph after the table is not in it")
+        XCTAssertTrue(s.string.hasPrefix("Before\n"))
+    }
+
     func testSelectKeepsReadyForReviewUntilMarkedReviewed() throws {
         let (recs, _) = seedSet()
         let m = try makeManager(seed: recs)

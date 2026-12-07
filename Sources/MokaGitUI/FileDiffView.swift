@@ -56,11 +56,11 @@ import MokaCore
     private var filledKey: [Int] = []
 
     public init(title: String, leftTitle: String, left: String, rightTitle: String, right: String,
-                language: Language, settings: AppSettings, showsToolbar: Bool = true) {
+                language: Language, settings: AppSettings, showsToolbar: Bool = true, trailingItems: [NSView] = []) {
         self.settings = settings
         self.mode = Self.preferredMode
         super.init(frame: NSRect(x: 0, y: 0, width: 1100, height: 700))
-        build(showsToolbar: showsToolbar)
+        build(showsToolbar: showsToolbar, trailingItems: trailingItems)
         show(title: title, leftTitle: leftTitle, left: left, rightTitle: rightTitle, right: right, language: language)
     }
     public required init?(coder: NSCoder) { fatalError() }
@@ -124,7 +124,8 @@ import MokaCore
         ])
     }
 
-    private func build(showsToolbar: Bool) {
+    /// `trailingItems` follow the mode button in the toolbar (a host's own actions, such as Close).
+    private func build(showsToolbar: Bool, trailingItems: [NSView]) {
         configure(leftView, scroll: leftScroll)
         configure(rightView, scroll: rightScroll)
         pane(leftPane, header: leftHeader, gutter: leftGutter, scroll: leftScroll)
@@ -157,7 +158,7 @@ import MokaCore
             modeButton.image = Self.modeImage(mode)
             self.modeButton = modeButton
             fileTitle.lineBreakMode = .byTruncatingMiddle
-            let bar = ToolbarRow(left: [prev, next, countLabel], right: [fileTitle, modeButton], border: true)
+            let bar = ToolbarRow(left: [prev, next, countLabel], right: [fileTitle, modeButton] + trailingItems, border: true)
             bar.translatesAutoresizingMaskIntoConstraints = false
             addSubview(bar)
             NSLayoutConstraint.activate([bar.topAnchor.constraint(equalTo: topAnchor), bar.leadingAnchor.constraint(equalTo: leadingAnchor),

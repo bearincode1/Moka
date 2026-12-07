@@ -36,6 +36,10 @@ import MokaCore
     var onAnswer: (UUID, String?) -> Void
     /// "All Changes" on a turn card.
     var onReview: () -> Void = {}
+    /// The session's worktree is gone: its files open from the kept history instead (when there is one).
+    var worktreeRemoved = false
+    /// Opens a changed file (path relative to the worktree) from the session's history; nil when none was kept.
+    var onOpenHistoryFile: ((String) -> Void)? = nil
     /// The look in effect for the transcript's appearance; `TranscriptView` fills it in before configuring items.
     var style = TranscriptStyle.resolve(for: nil)
 }

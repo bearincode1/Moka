@@ -45,7 +45,7 @@ struct TaskActivity: Equatable, Identifiable {
     }
 
     /// A run's state on the board and whether it needs the user; nil for runs the board does not list (completed,
-    /// finished, stopped, failed).
+    /// finished, stopped, failed). A run in review stays listed until its pull/merge request is merged or closed.
     static func runState(_ status: RunStatus) -> (String, Bool)? {
         switch status {
         case .running: return ("Running", false)
@@ -53,6 +53,7 @@ struct TaskActivity: Equatable, Identifiable {
         case .needsUser(.approval): return ("Needs approval", true)
         case .needsUser(.questions): return ("Needs answers", true)
         case .needsUser: return ("Needs attention", true)
+        case .inReview: return ("In review", false)
         case .completed, .finished, .stopped, .failed: return nil
         }
     }
@@ -168,6 +169,14 @@ final class TaskManagerController {
         guard let index = tasks.firstIndex(where: { $0.source == origin.source && $0.key == origin.key }) else { return }
         tasks[index].linkedSessionID = sessionID
         render()
+    }
+
+    /// Moves a local task along the board. Jira issues are never written to.
+    func advance(_ origin: TaskOrigin, _ milestone: TaskMilestone) {
+        guard origin.source == .local else { return }
+        do {
+            if try localStore.advance(key: origin.key, milestone) { Task { await refreshLocalBoard() } }
+        } catch { showError(error) }
     }
 
     func updateActivity() {
@@ -298,6 +307,36 @@ final class TaskManagerController {
 }
 
 extension ProjectWindowController {
+    /// Moves the local task a session or run came from. Does nothing while the Task Manager plugin is off.
+    func advanceTask(_ origin: TaskOrigin?, _ milestone: TaskMilestone?) {
+        guard let origin, origin.source == .local, let milestone else { return }
+        ensureTaskManagerController()?.advance(origin, milestone)
+    }
+
+    /// Where a session's task goes: ready for review while its request is open, done once it is merged (locally, or
+    /// on the server); a closed request or a discard leaves the task where it is.
+    static func taskMilestone(_ rec: AgentSessionRecord) -> TaskMilestone? {
+        switch rec.finish {
+        case .merged: .merged
+        case .mrOpened:
+            switch rec.reviewPhase {
+            case .merged: .merged
+            case .closed: nil
+            case .inReview, nil: .readyForReview
+            }
+        case .none, .discarded: nil
+        }
+    }
+
+    static func taskMilestone(_ status: RunStatus) -> TaskMilestone? {
+        switch status {
+        case .completed, .inReview: .readyForReview
+        case .finished("Merged"): .merged
+        case .finished("Merge request opened"): .readyForReview   // a request Moka could not follow
+        default: nil
+        }
+    }
+
     @objc func showTaskManagerTool(_ sender: Any?) {
         guard taskManagerEnabled else { return }
         toggleTool(.taskManager)

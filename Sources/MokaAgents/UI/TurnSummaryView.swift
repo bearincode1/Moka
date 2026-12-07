@@ -98,7 +98,14 @@ struct TurnFile: Equatable {
             let row = TurnFileRow()
             row.translatesAutoresizingMaskIntoConstraints = false
             let abs = f.path.hasPrefix("/") ? f.path : context.worktree + "/" + f.path
-            row.onClick = { [weak self] in self?.ctx?.onOpenFile(abs, 1) }
+            if context.worktreeRemoved {
+                // The file is gone from disk: open it from the kept history, or not at all.
+                let prefix = context.worktree.hasSuffix("/") ? context.worktree : context.worktree + "/"
+                let rel = abs.hasPrefix(prefix) ? String(abs.dropFirst(prefix.count)) : f.path
+                row.onClick = context.onOpenHistoryFile.map { open in { open(rel) } }
+            } else {
+                row.onClick = { [weak self] in self?.ctx?.onOpenFile(abs, 1) }
+            }
             row.toolTip = f.path
             let icon = NSImageView(image: FileIcons.icon(for: f.path))
             icon.translatesAutoresizingMaskIntoConstraints = false
@@ -124,6 +131,7 @@ struct TurnFile: Equatable {
             list.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         }
+        allChanges.isHidden = context.worktreeRemoved && context.onOpenHistoryFile == nil
         let needsMore = files.count > Self.collapsedCount
         more.isHidden = !needsMore
         moreHidden.isActive = !needsMore
