@@ -291,20 +291,80 @@ final class FinishingTests: XCTestCase {
         XCTAssertEqual(rec(m, id)?.status, .done)
     }
 
-    func testPushWithRemoveWorktreeKeepsBranchAndRecord() async throws {
+    func testPushNeverRemovesWorktree() async throws {
         let bare = tempRoot + "/origin.git"
         _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
         _ = try await git(["remote", "add", "origin", bare])
         let m = try manager(); let id = try await session(m)
         let wt = try XCTUnwrap(rec(m, id)).worktreePath
-        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        let mock = MockBackend(); mock.createdURL = "https://github.com/o/r/pull/1"
+        let f = Finisher(manager: m, mainWorktree: repo, backend: mock)
         try await f.commitPending(id, message: "x")
         _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: true)
-        let branches = try await git(["branch", "--list", "agent/add-a-file"])
-        XCTAssertTrue(branches.contains("agent/add-a-file"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: wt))
-        XCTAssertEqual(rec(m, id)?.finish, .mrOpened("https://example.com/pr/1"))
-        XCTAssertEqual(rec(m, id)?.worktreeRemoved, true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wt))
+        XCTAssertEqual(rec(m, id)?.worktreeRemoved, false)
+        XCTAssertEqual(rec(m, id)?.reviewPhase, .inReview)
+        let tip = try await git(["rev-parse", "agent/add-a-file"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(rec(m, id)?.tipCommit, tip)
+    }
+
+    func testPushToOpenRequestPushesWithoutCreating() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        let m = try manager(); let id = try await session(m)
+        let wt = try XCTUnwrap(rec(m, id)).worktreePath
+        let opener = MockBackend(); opener.createdURL = "https://github.com/o/r/pull/1"
+        try await Finisher(manager: m, mainWorktree: repo, backend: opener).commitPending(id, message: "x")
+        _ = try await Finisher(manager: m, mainWorktree: repo, backend: opener).run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false)
+        try "more\n".write(toFile: wt + "/more.txt", atomically: true, encoding: .utf8)
+        let mock = MockBackend()
+        let f = Finisher(manager: m, mainWorktree: repo, backend: mock)
+        try await f.commitPending(id, message: "more")
+        let state = try await f.run(id, .pushToOpenRequest, removeWorktree: true)
+        XCTAssertEqual(state, .mrOpened("https://github.com/o/r/pull/1"))
+        XCTAssertTrue(mock.calls.isEmpty)
+        let local = try await git(["rev-parse", "agent/add-a-file"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let remote = try await git(["rev-parse", "agent/add-a-file"], cwd: bare).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(local, remote)
+        XCTAssertEqual(rec(m, id)?.tipCommit, local)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wt))
+        XCTAssertEqual(rec(m, id)?.reviewPhase, .inReview)
+    }
+
+    func testPushToOpenRequestWithoutPRFails() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        let m = try manager(); let id = try await session(m)
+        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        try await f.commitPending(id, message: "x")
+        do { _ = try await f.run(id, .pushToOpenRequest, removeWorktree: false); XCTFail("must refuse without a PR") } catch {}
+        let branches = try await git(["branch", "--list", "agent/add-a-file"], cwd: bare)
+        XCTAssertFalse(branches.contains("agent/add-a-file"))
+    }
+
+    func testSheetHidesRemoveWorktreeForPush() async throws {
+        let m = try manager(); let id = try await session(m)
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: MockBackend(), defaultAction: "mr")
+        try await waitFor("request option") { sheet.selectedOption == .request }
+        XCTAssertFalse(sheet.removeOptionVisible)
+        sheet.chooseForTesting(.merge)
+        XCTAssertTrue(sheet.removeOptionVisible)
+        sheet.chooseForTesting(.request)
+        XCTAssertFalse(sheet.removeOptionVisible)
+    }
+
+    func testSheetOffersOnlyPushAndDiscardWhileInReview() async throws {
+        let m = try manager(); let id = try await session(m)
+        m.markFinished(id, .mrOpened("https://github.com/o/r/pull/7"))
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: MockBackend(), defaultAction: "merge")
+        try await waitFor("request option") { sheet.selectedOption == .request }
+        XCTAssertFalse(sheet.mergeOptionVisible)
+        XCTAssertEqual(sheet.requestOptionTitle, "Push changes to #7")
+        XCTAssertFalse(sheet.requestFieldsVisible)
+        XCTAssertFalse(sheet.removeOptionVisible)
+        XCTAssertEqual(sheet.selectedAction.map { "\($0)" }, "pushToOpenRequest")
     }
 
     func testMergeRefusesDetachedProjectRoot() async throws {
@@ -384,6 +444,8 @@ final class FinishingTests: XCTestCase {
         let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
         try await f.commitPending(id, message: "x")
         _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: true)
+        // Pushing keeps the worktree now; remove it as cleanup would (branch kept), for the removed-worktree cases.
+        _ = try await m.removeWorktree(id, branch: .keep)
         return f
     }
 

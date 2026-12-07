@@ -84,6 +84,15 @@ public final class FinishSessionSheet: NSObject {
     var requestOptionEnabled: Bool { requestRadio.isEnabled }
     var finishEnabled: Bool { finishTwin.isEnabled }
     var finishKeyEquivalent: String { finishTwin.visibleKeyEquivalent }
+    var removeOptionVisible: Bool { !removeCheck.isHidden }
+    var mergeOptionVisible: Bool { !mergeRadio.isHidden }
+    var requestOptionTitle: String { requestRadio.title }
+    var requestFieldsVisible: Bool { !requestFields.isHidden }
+    func chooseForTesting(_ o: Option) {
+        optionChanged(o == .request ? requestRadio : o == .merge ? mergeRadio : discardRadio)
+    }
+    /// The session already has an open pull/merge request: Finish pushes to it, and merging locally is not offered.
+    private var inReview: Bool { record?.reviewPhase == .inReview }
 
     // MARK: Pure helpers
 
@@ -116,6 +125,7 @@ public final class FinishSessionSheet: NSObject {
             let all = MergeStrategy.allCases
             return .mergeLocally(strategy: all.indices.contains(strategyPopup.indexOfSelectedItem) ? all[strategyPopup.indexOfSelectedItem] : .merge)
         }
+        if inReview { return .pushToOpenRequest }
         let t = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : .pushAndOpenRequest(title: t, body: bodyView.string)
     }
@@ -245,7 +255,11 @@ public final class FinishSessionSheet: NSObject {
         for item in manager.transcript(sessionID).items.reversed() { if case .agent(_, let t) = item { last = t; break } }
         bodyView.string = Self.defaultBody(lastAgentMessage: last, agentName: agent)
         commitField.stringValue = rec.title
-        select(inPlace ? nil : Self.defaultOption(setting: defaultAction, requestAvailable: true))
+        select(inPlace ? nil : inReview ? .request : Self.defaultOption(setting: defaultAction, requestAvailable: true))
+        if inReview, let pr = rec.pr {
+            requestRadio.title = "Push changes to #\(pr.number)"
+            mergeRadio.isHidden = true; mergeRadio.isEnabled = false
+        }
         commitLabel.isHidden = true; commitBox.isHidden = true
         if inPlace {
             mergeRadio.isEnabled = false; strategyPopup.isEnabled = false
@@ -267,7 +281,7 @@ public final class FinishSessionSheet: NSObject {
                 if requestRadio.state == .on, !inPlace { select(.merge) }
             } else {
                 note.stringValue = "Target: \(rec.baseBranch)"
-                if !userChose, !inPlace { select(Self.defaultOption(setting: defaultAction, requestAvailable: true)) }
+                if !userChose, !inPlace { select(inReview ? .request : Self.defaultOption(setting: defaultAction, requestAvailable: true)) }
             }
             if inPlace {
                 requestRadio.isEnabled = false
@@ -297,8 +311,10 @@ public final class FinishSessionSheet: NSObject {
 
     private func applyOption(resetRemove: Bool) {
         let req = requestRadio.state == .on
-        requestFields.isHidden = !req
+        requestFields.isHidden = !req || inReview
         strategyFields.isHidden = mergeRadio.state != .on
+        // A push keeps the worktree: the request's review fixes happen there. Clean up comes after the merge.
+        removeCheck.isHidden = req
         titleField.isEnabled = req; bodyView.isEditable = req
         strategyPopup.isEnabled = mergeRadio.state == .on
         if discardRadio.state == .on { removeCheck.state = .on }
@@ -306,7 +322,7 @@ public final class FinishSessionSheet: NSObject {
         removeCheck.isEnabled = discardRadio.state != .on && !inPlace
         if inPlace { removeCheck.state = .off }
         finishTwin.isEnabled = !(inPlace && discardRadio.state != .on)
-        finishTwin.title = discardRadio.state == .on ? "Discard" : (req ? "Push & Open" : "Merge")
+        finishTwin.title = discardRadio.state == .on ? "Discard" : (req ? (inReview ? "Push" : "Push & Open") : "Merge")
     }
 
     // MARK: Actions

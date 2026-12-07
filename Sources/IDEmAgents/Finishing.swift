@@ -18,6 +18,8 @@ public enum MergeStrategy: String, CaseIterable, Sendable {
 
 public enum FinishAction: Sendable {
     case pushAndOpenRequest(title: String, body: String)
+    /// Push the session branch to the pull/merge request it already has (no new request).
+    case pushToOpenRequest
     case mergeLocally(strategy: MergeStrategy)
     case discard
 }
@@ -340,10 +342,20 @@ public struct Finisher {
         if case .discard = action {} else { rec = try await stopIfRunning(id) }
         switch action {
         case .pushAndOpenRequest(let title, let body):
-            let url = try await pushAndOpen(rec, title: title, body: body, confirmed: confirmed)
+            // The worktree is kept whatever `removeWorktree` says: review comments, failing checks and conflicts on
+            // the request are fixed there. Clean up comes once the request is merged or closed.
+            let tip = try await push(rec, confirmed: confirmed)
+            let url = try await openRequest(rec, title: title, body: body)
             manager.markFinished(id, .mrOpened(url))
-            if removeWorktree { warnings = try await manager.removeWorktree(id, branch: .keep) }   // the branch is pushed and the MR needs it
+            manager.recordTip(id, tip)
             return (.mrOpened(url), warnings)
+        case .pushToOpenRequest:
+            guard let pr = rec.pr, rec.reviewPhase == .inReview else {
+                throw fail("This session has no open pull/merge request to push to. Nothing was pushed.")
+            }
+            let tip = try await push(rec, confirmed: confirmed)
+            manager.recordTip(id, tip)
+            return (.mrOpened(pr.url), warnings)
         case .mergeLocally(let strategy):
             try await merge(rec, strategy, confirmed: confirmed)
             manager.markFinished(id, .merged)
@@ -379,7 +391,8 @@ public struct Finisher {
 
     // MARK: Push + request
 
-    private func pushAndOpen(_ rec: AgentSessionRecord, title: String, body: String, confirmed: Set<SecretValueFinding>) async throws -> String {
+    /// Checks, scans and pushes the session branch; returns the pushed tip.
+    private func push(_ rec: AgentSessionRecord, confirmed: Set<SecretValueFinding>) async throws -> String {
         if rec.branch == rec.baseBranch || manager.isInPlace(rec) {
             throw fail("This session works on '\(rec.branch)' itself, so a pull/merge request from it to itself is impossible. Nothing was pushed.")
         }
@@ -391,6 +404,10 @@ public struct Finisher {
         let tip = try await branchTip(rec)
         try await assertPublishable(rec, scope: .push, tip: tip, confirmed: confirmed)
         try await wt.run(["push", "-u", "origin", "\(tip):refs/heads/\(rec.branch)"])
+        return tip
+    }
+
+    private func openRequest(_ rec: AgentSessionRecord, title: String, body: String) async throws -> String {
         var target = rec.baseBranch
         if target.hasPrefix("origin/") { target.removeFirst("origin/".count) }
         let b: ReviewBackend

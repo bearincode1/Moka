@@ -1130,6 +1130,11 @@ public final class SessionManager {
         if let status, status.state != .open, before.status?.state != status.state { markDone(id) }
     }
 
+    /// The commit IDEm last pushed (or saved) for the session's branch.
+    public func recordTip(_ id: UUID, _ sha: String) {
+        mutate(id, save: true, touch: false) { $0.tipCommit = sha }
+    }
+
     /// Stops polling a session's PR (the user let go of it); the PR record stays.
     public func stopWatching(_ id: UUID) {
         mutate(id, save: true, touch: false) { $0.pr?.watching = false }
