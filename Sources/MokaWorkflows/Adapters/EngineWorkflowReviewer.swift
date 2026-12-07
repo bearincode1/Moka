@@ -28,7 +28,7 @@ public final class EngineWorkflowReviewer: WorkflowReviewer {
 
     public func removeReviews(runID: UUID) {
         do { try store.remove(keysWithPrefix: "workflow|\(runID.uuidString)|") } catch {
-            Logger(subsystem: "IDEm", category: "EngineWorkflowReviewer").error("Could not remove reviews: \(error.localizedDescription)")
+            Logger(subsystem: "Moka", category: "EngineWorkflowReviewer").error("Could not remove reviews: \(error.localizedDescription)")
         }
     }
 

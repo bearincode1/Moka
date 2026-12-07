@@ -10,7 +10,7 @@ final class ClickHouseIntegrationTests: XCTestCase {
     override class func setUp() {
         super.setUp()
         guard FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/clickhouse") else { return }
-        let dir = NSTemporaryDirectory() + "idem-ch-\(UUID().uuidString)"
+        let dir = NSTemporaryDirectory() + "moka-ch-\(UUID().uuidString)"
         for sub in ["data", "tmp", "uf"] { try? FileManager.default.createDirectory(atPath: dir + "/" + sub, withIntermediateDirectories: true) }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/clickhouse")
@@ -157,13 +157,13 @@ final class MySQLIntegrationTests: XCTestCase {
     override class func setUp() {
         super.setUp()
         guard FileManager.default.isExecutableFile(atPath: "/usr/local/bin/docker"), docker(["info", "--format", "{{.ServerVersion}}"]).0 == 0 else { return }
-        _ = docker(["rm", "-f", "idem-mysql-test"])
-        let (code, _) = docker(["run", "-d", "--rm", "--name", "idem-mysql-test", "-e", "MYSQL_ROOT_PASSWORD=test", "-p", "\(port):3306", "mysql:8.4"])
+        _ = docker(["rm", "-f", "moka-mysql-test"])
+        let (code, _) = docker(["run", "-d", "--rm", "--name", "moka-mysql-test", "-e", "MYSQL_ROOT_PASSWORD=test", "-p", "\(port):3306", "mysql:8.4"])
         started = code == 0
     }
 
     override class func tearDown() {
-        if started { _ = docker(["stop", "idem-mysql-test"]) }
+        if started { _ = docker(["stop", "moka-mysql-test"]) }
         super.tearDown()
     }
 

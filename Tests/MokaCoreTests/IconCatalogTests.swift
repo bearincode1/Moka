@@ -60,9 +60,9 @@ final class IconCatalogTests: XCTestCase {
     }
 
     /// Contact sheet of every enamel icon in both sets, at 20 pt and 2x, on the panel colours.
-    /// Writes `$IDEM_SNAPSHOT_DIR/icon-sheet.png`; does nothing when the variable is unset.
+    /// Writes `$MOKA_SNAPSHOT_DIR/icon-sheet.png`; does nothing when the variable is unset.
     @MainActor func testIconContactSheet() throws {
-        guard let dir = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"], !dir.isEmpty else { return }
+        guard let dir = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"], !dir.isEmpty else { return }
         _ = NSApplication.shared
         let sheet = IconSheetView(sets: [
             (BuiltInThemes.darkRoast, NSColor(srgbRed: 0x2B / 255.0, green: 0x26 / 255.0, blue: 0x21 / 255.0, alpha: 1),

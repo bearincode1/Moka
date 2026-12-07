@@ -16,9 +16,9 @@ public enum ViewSnapshot {
         return rep.representation(using: .png, properties: [:]) ?? Data()
     }
 
-    /// Saves `<IDEM_SNAPSHOT_DIR>/<name>.png`; does nothing when the variable is unset. Failures go to stderr.
+    /// Saves `<MOKA_SNAPSHOT_DIR>/<name>.png`; does nothing when the variable is unset. Failures go to stderr.
     @MainActor public static func write(_ view: NSView, size: NSSize, dark: Bool, name: String) {
-        guard let dir = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"], !dir.isEmpty else { return }
+        guard let dir = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"], !dir.isEmpty else { return }
         let url = URL(fileURLWithPath: dir, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

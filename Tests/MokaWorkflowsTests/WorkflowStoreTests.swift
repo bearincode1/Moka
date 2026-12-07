@@ -39,7 +39,7 @@ final class WorkflowStoreTests: XCTestCase {
             baseCommit: "abc123", branch: "idem/coupon", worktree: "/tmp/wt", anchorSession: UUID(),
             taskOrigin: TaskOrigin(source: .jira, key: "ABC-1", url: URL(string: "https://x.test/ABC-1"), title: "T"),
             createdAt: createdAt, updatedAt: createdAt.addingTimeInterval(60), status: status,
-            executions: executions, latest: ["a": "a"], artifacts: ["requirements": ".idem/specs/s/requirements.md"],
+            executions: executions, latest: ["a": "a"], artifacts: ["requirements": ".moka/specs/s/requirements.md"],
             approvals: [ApprovalRecord(artifact: "requirements", sha256: "ff", revision: 1, approvedAt: t0)],
             stepSessions: ["a": session], revisions: ["requirements": 2],
             events: [RunEvent(at: t0, text: "started", level: "info"), RunEvent(at: t0, text: "bad", level: "error")])

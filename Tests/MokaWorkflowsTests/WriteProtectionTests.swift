@@ -19,16 +19,16 @@ final class WriteProtectionTests: XCTestCase {
             step("spec", role: "spec-writer", artifacts: ["spec": "{{run.dir}}/spec.md"]))))
         let wt = try worktree(runner, id)
         var isDir: ObjCBool = false
-        XCTAssertTrue(FileManager.default.fileExists(atPath: wt + "/.idem/specs/my-run", isDirectory: &isDir) && isDir.boolValue,
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wt + "/.moka/specs/my-run", isDirectory: &isDir) && isDir.boolValue,
                       "the run's folder is created at launch, while the worktree is writable")
         await settle()
         XCTAssertEqual(host.starts.count, 1)
         XCTAssertEqual(calls(git, worktree: wt), ["wt false"], "the worktree is unwritable before the session starts")
 
         host.complete(host.starts[0].id, "# Spec"); await settle()
-        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt/.idem/specs/my-run true", "wt/.idem/specs/my-run false",
+        XCTAssertEqual(calls(git, worktree: wt), ["wt false", "wt/.moka/specs/my-run true", "wt/.moka/specs/my-run false",
                                                   "wt true"], "the completed run gives write access back")
-        XCTAssertEqual(try String(contentsOfFile: wt + "/.idem/specs/my-run/spec.md", encoding: .utf8), "# Spec")
+        XCTAssertEqual(try String(contentsOfFile: wt + "/.moka/specs/my-run/spec.md", encoding: .utf8), "# Spec")
         XCTAssertEqual(runner.run(id)?.status, .completed)
     }
 
@@ -183,7 +183,7 @@ final class WriteProtectionTests: XCTestCase {
             step("b", role: "researcher", artifacts: ["b": "{{run.dir}}/b.md"]),
         ])))))
         let wt = try worktree(runner, id)
-        let dir = "wt/.idem/specs/my-run"
+        let dir = "wt/.moka/specs/my-run"
         await settle()
         XCTAssertEqual(calls(git, worktree: wt), ["wt false"])
         XCTAssertTrue(host.starts.isEmpty, "both branches wait for the worktree to be unwritable")
@@ -206,8 +206,8 @@ final class WriteProtectionTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.status, .completed)
         git.releaseSetWritable(); await settle()
         XCTAssertEqual(git.writable[wt], true)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: wt + "/.idem/specs/my-run/a.md"))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: wt + "/.idem/specs/my-run/b.md"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wt + "/.moka/specs/my-run/a.md"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wt + "/.moka/specs/my-run/b.md"))
     }
 
     func testSetWritableFailureFailsTheStep() async throws {

@@ -20,7 +20,7 @@ final class QuestionsTests: XCTestCase {
     }
 
     private func artifact(_ runner: WorkflowRunner, _ id: UUID) throws -> String {
-        try XCTUnwrap(runner.run(id)?.worktree) + "/.idem/specs/my-run/requirements.md"
+        try XCTUnwrap(runner.run(id)?.worktree) + "/.moka/specs/my-run/requirements.md"
     }
 
     private func answersText(_ first: String, _ second: String) -> String {

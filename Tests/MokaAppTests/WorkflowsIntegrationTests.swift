@@ -67,7 +67,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
     private var managers: [SessionManager] = []
 
     override func setUp() async throws {
-        root = NSTemporaryDirectory() + "idem-workflows-" + UUID().uuidString
+        root = NSTemporaryDirectory() + "moka-workflows-" + UUID().uuidString
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         storeDir = URL(fileURLWithPath: root + "-store", isDirectory: true)
         record = ProjectRecord(name: "workflows", rootPath: root)
@@ -481,7 +481,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
     }
 
     func testStartWorkflowFromTaskOpensTheQuickFixSheet() async throws {
-        let recipes = URL(fileURLWithPath: root).appendingPathComponent(".idem/workflows")
+        let recipes = URL(fileURLWithPath: root).appendingPathComponent(".moka/workflows")
         try FileManager.default.createDirectory(at: recipes, withIntermediateDirectories: true)
         try "{".write(to: recipes.appendingPathComponent("broken.workflow.json"), atomically: true, encoding: .utf8)
         let c = controller()

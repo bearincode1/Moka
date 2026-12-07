@@ -4,7 +4,7 @@ import XCTest
 final class ConsoleFileTests: XCTestCase {
     private var dir: URL!
     override func setUp() {
-        dir = FileManager.default.temporaryDirectory.appendingPathComponent("idem-consoles-\(UUID().uuidString)")
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("moka-consoles-\(UUID().uuidString)")
     }
     override func tearDown() { try? FileManager.default.removeItem(at: dir) }
 

@@ -6,7 +6,7 @@ public final class SessionStore {
     private let directory: URL
     private let fm = FileManager.default
     private let lock = NSLock()
-    private let log = Logger(subsystem: "IDEm", category: "SessionStore")
+    private let log = Logger(subsystem: "Moka", category: "SessionStore")
 
     public init(directory: URL) { self.directory = directory }
 

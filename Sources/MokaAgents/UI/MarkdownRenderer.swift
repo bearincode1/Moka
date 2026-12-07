@@ -4,10 +4,10 @@ import MokaSyntax
 
 /// Converts the Markdown agents emit to an attributed string: headings, **bold**, *italic*, ~~strike~~, `inline code` (rounded
 /// pill), fenced code blocks (highlighted with MokaSyntax by fence language), bullet / numbered lists with hanging indents and
-/// nesting, block quotes, links, and file paths / `file:line` as links (scheme `idem-file`, see `fileTarget`).
+/// nesting, block quotes, links, and file paths / `file:line` as links (scheme `moka-file`, see `fileTarget`).
 /// All colours are dynamic theme colours; blocks are separated by "\n" with paragraph spacing before.
 public enum MarkdownRenderer {
-    public static let fileScheme = "idem-file"
+    public static let fileScheme = "moka-file"
 
     /// The (path, 1-based line) a link produced by the renderer points to, nil for any other URL.
     public static func fileTarget(from url: URL) -> (path: String, line: Int)? {
@@ -31,7 +31,7 @@ public enum MarkdownRenderer {
     /// the glyph before it (see `RichLayoutManager`, which draws the pill inside that gap).
     static func spacePills(_ s: NSMutableAttributedString) {
         var ranges: [NSRange] = []
-        s.enumerateAttribute(.idemPill, in: NSRange(location: 0, length: s.length), options: []) { v, r, _ in if v != nil { ranges.append(r) } }
+        s.enumerateAttribute(.mokaPill, in: NSRange(location: 0, length: s.length), options: []) { v, r, _ in if v != nil { ranges.append(r) } }
         let ns = s.string as NSString
         let noLeading = CharacterSet(charactersIn: "([{\u{201C}\"")
         let noTrailing = CharacterSet(charactersIn: ",.;:)]}!?\u{201D}\"")
@@ -41,7 +41,7 @@ public enum MarkdownRenderer {
             if next.flatMap({ Unicode.Scalar($0) }).map({ noTrailing.contains($0) }) != true {
                 s.addAttribute(.kern, value: pillGap, range: NSRange(location: NSMaxRange(r) - 1, length: 1))
             }
-            if r.location > 0, s.attribute(.idemPill, at: r.location - 1, effectiveRange: nil) == nil {
+            if r.location > 0, s.attribute(.mokaPill, at: r.location - 1, effectiveRange: nil) == nil {
                 let prev = Unicode.Scalar(ns.character(at: r.location - 1))
                 if prev.map({ noLeading.contains($0) }) != true {
                     s.addAttribute(.kern, value: pillGap, range: NSRange(location: r.location - 1, length: 1))
@@ -212,7 +212,7 @@ public enum MarkdownRenderer {
         func quote(_ text: String) -> NSMutableAttributedString {
             var st = Style(); st.color = TX.secondary
             let s = inline(text, base: st)
-            s.addAttribute(.idemQuote, value: true, range: NSRange(location: 0, length: s.length))
+            s.addAttribute(.mokaQuote, value: true, range: NSRange(location: 0, length: s.length))
             s.addAttribute(.paragraphStyle, value: style { $0.firstLineHeadIndent = UI.Space.l; $0.headIndent = UI.Space.l }, range: NSRange(location: 0, length: s.length))
             return s
         }
@@ -235,7 +235,7 @@ public enum MarkdownRenderer {
         func codeBlock(_ code: String, tag: String) -> NSMutableAttributedString {
             let s = SyntaxPalette.highlight(code.isEmpty ? " " : code, language: SyntaxPalette.language(forFence: tag), font: codeFont)
             let all = NSRange(location: 0, length: s.length)
-            s.addAttribute(.idemBlock, value: true, range: all)
+            s.addAttribute(.mokaBlock, value: true, range: all)
             s.addAttribute(.paragraphStyle, value: style { p in
                 p.lineSpacing = 2.5; p.firstLineHeadIndent = 14; p.headIndent = 14; p.tailIndent = -14
                 p.lineBreakMode = .byCharWrapping
@@ -348,7 +348,7 @@ public enum MarkdownRenderer {
         }
 
         func codeSpan(_ code: String, base: Style) -> NSAttributedString {
-            var a: [NSAttributedString.Key: Any] = [.font: codeFont, .foregroundColor: base.color, .idemPill: true]
+            var a: [NSAttributedString.Key: Any] = [.font: codeFont, .foregroundColor: base.color, .mokaPill: true]
             if let (path, line) = FilePath.detect(code, strict: false) {
                 a[.link] = MarkdownRenderer.fileURL(path: path, line: line)
                 a[.foregroundColor] = TX.accent

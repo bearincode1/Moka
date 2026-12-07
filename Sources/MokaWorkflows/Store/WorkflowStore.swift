@@ -6,7 +6,7 @@ import os
 public final class WorkflowStore {
     private let directory: URL
     private let fm = FileManager.default
-    private let log = Logger(subsystem: "IDEm", category: "WorkflowStore")
+    private let log = Logger(subsystem: "Moka", category: "WorkflowStore")
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]

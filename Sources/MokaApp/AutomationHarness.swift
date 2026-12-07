@@ -1,7 +1,7 @@
 import AppKit
 import MokaCore
 
-/// Development harness, active only when `IDEM_AUTOMATION_DIR` is set.
+/// Development harness, active only when `MOKA_AUTOMATION_DIR` is set.
 /// Reads commands from `<dir>/commands` (one per line, file is consumed) and writes window snapshots
 /// to `<dir>/<name>.png`. Commands:
 ///   snapshot <name>            render every visible window
@@ -10,7 +10,7 @@ import MokaCore
 ///   type <text>                insert text in the focused text view
 ///   key <chars> [cmd,shift,…]  synthesize a key press in the key window
 ///   eval-state <name>          dump a JSON-ish state summary to <name>.txt
-///   agents open | new-fake <scenario> | snapshot   Agents tool (new-fake needs env IDEM_FAKE_AGENT)
+///   agents open | new-fake <scenario> | snapshot   Agents tool (new-fake needs env MOKA_FAKE_AGENT)
 ///   review open | run | dump                      Review tool (run needs a selected request)
 @MainActor
 final class AutomationHarness {
@@ -19,7 +19,7 @@ final class AutomationHarness {
     private var timer: Timer?
 
     static func startIfRequested() {
-        guard let path = ProcessInfo.processInfo.environment["IDEM_AUTOMATION_DIR"] else { return }
+        guard let path = ProcessInfo.processInfo.environment["MOKA_AUTOMATION_DIR"] else { return }
         shared = AutomationHarness(dir: URL(fileURLWithPath: path))
     }
 

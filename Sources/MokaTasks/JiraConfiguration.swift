@@ -44,7 +44,7 @@ public struct JiraConfiguration: Sendable {
 }
 
 public enum JiraCredentialStore {
-    private static let service = "IDEm.jira"
+    private static let service = "Moka.jira"
 
     public static func save(_ token: String, site: String, account: String) throws {
         let query = baseQuery(site: site, account: account)

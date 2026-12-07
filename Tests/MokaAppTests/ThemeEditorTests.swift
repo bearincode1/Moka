@@ -117,7 +117,7 @@ final class ThemeEditorTests: XCTestCase {
         XCTAssertEqual(ThemeColor.hex(preview.snippet.attribute(.foregroundColor, at: r.location, effectiveRange: nil) as! NSColor), "#123456")
     }
 
-    /// Renders the editor for duplicates of Catppuccin Mocha and Latte; writes PNGs to `IDEM_SNAPSHOT_DIR` when set.
+    /// Renders the editor for duplicates of Catppuccin Mocha and Latte; writes PNGs to `MOKA_SNAPSHOT_DIR` when set.
     func testThemeEditorSnapshot() throws {
         for id in ["catppuccin-mocha", "catppuccin-latte"] {
             let copy = try store.duplicate(XCTUnwrap(registry.theme(id: id)), name: "\(id) copy")
@@ -135,7 +135,7 @@ final class ThemeEditorTests: XCTestCase {
             host.cacheDisplay(in: host.bounds, to: rep)
             let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
             XCTAssertGreaterThan(png.count, 1000)
-            if let out = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"] {
+            if let out = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] {
                 try png.write(to: URL(fileURLWithPath: out).appendingPathComponent("theme-editor-\(id).png"))
             }
             w.close()

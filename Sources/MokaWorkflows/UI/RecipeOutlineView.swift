@@ -59,7 +59,7 @@ struct OutlineRowContent: Equatable {
     enum EditCommand { case moveUp, moveDown, nest, unnest, delete, duplicate }
 
     /// The pasteboard type of a dragged row: the node's id.
-    static let nodeType = NSPasteboard.PasteboardType("com.idem.workflows.node-id")
+    static let nodeType = NSPasteboard.PasteboardType("com.moka.workflows.node-id")
 
     /// The user selected a node (its id), or nothing; also called again when the user picks another pass, as the
     /// selected node then shows another execution.

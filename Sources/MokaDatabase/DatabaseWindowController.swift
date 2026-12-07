@@ -10,7 +10,7 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
 
     private let key: String
     let panel: DatabasePanel
-    private static let newDataSourceItem = NSToolbarItem.Identifier("idem.db.newDataSource")
+    private static let newDataSourceItem = NSToolbarItem.Identifier("moka.db.newDataSource")
 
     /// Opens (or focuses) a standalone database window for this store. `title` e.g. "Database — Global" or "Database — articular-replace".
     public static func show(store: ConnectionStore, projectRoot: String?, settings: AppSettings, title: String) {
@@ -60,11 +60,11 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
         w.minSize = NSSize(width: 720, height: 420)
         w.contentView = panel
         w.center()
-        let name = "IDEmDatabaseWindow-" + String(UInt(bitPattern: key.hashValue), radix: 16)
+        let name = "MokaDatabaseWindow-" + String(UInt(bitPattern: key.hashValue), radix: 16)
         super.init(window: w)
         w.delegate = self
         w.toolbarStyle = .unified
-        let tb = NSToolbar(identifier: "IDEmDatabaseWindowToolbar")
+        let tb = NSToolbar(identifier: "MokaDatabaseWindowToolbar")
         tb.delegate = self
         tb.displayMode = .iconOnly
         w.toolbar = tb

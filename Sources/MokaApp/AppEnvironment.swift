@@ -2,7 +2,7 @@ import AppKit
 import MokaCore
 
 extension Notification.Name {
-    static let idemSettingsChanged = Notification.Name("IDEmSettingsChanged")
+    static let mokaSettingsChanged = Notification.Name("MokaSettingsChanged")
 }
 
 /// Global app state: settings and the project store.
@@ -27,7 +27,7 @@ final class AppEnvironment {
         settings = s
         ThemeRegistry.shared.apply(settings: s)
         store.saveSettings(s)
-        NotificationCenter.default.post(name: .idemSettingsChanged, object: nil)
+        NotificationCenter.default.post(name: .mokaSettingsChanged, object: nil)
     }
 
     var editorFont: NSFont {
@@ -47,7 +47,7 @@ final class AppEnvironment {
             h = (h ^ UInt64(c.value)) &* 1099511628211
         }
         let name = (identity as NSString).deletingLastPathComponent.split(separator: "/").last.map(String.init) ?? "repo"
-        let url = caches.appendingPathComponent("IDEm/index/\(name)-\(String(safe, radix: 16))", isDirectory: true)
+        let url = caches.appendingPathComponent("Moka/index/\(name)-\(String(safe, radix: 16))", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

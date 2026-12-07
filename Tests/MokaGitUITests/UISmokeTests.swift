@@ -50,7 +50,7 @@ import MokaCore
     }
 
     func testToolWindowLoadsStatus() async throws {
-        let base = (NSTemporaryDirectory() + "idem-gitui-ui-\(UUID().uuidString)" as NSString).resolvingSymlinksInPath
+        let base = (NSTemporaryDirectory() + "moka-gitui-ui-\(UUID().uuidString)" as NSString).resolvingSymlinksInPath
         try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: base) }
         let ops = GitOperations(root: base)

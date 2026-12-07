@@ -2,7 +2,7 @@ import XCTest
 @testable import MokaDebug
 
 /// Real Xdebug 3 session against PHP running in Docker (image `idem-php-xdebug`).
-/// Enabled with IDEM_LIVE_XDEBUG=1 (needs Docker; see scripts/xdebug-docker/Dockerfile).
+/// Enabled with MOKA_LIVE_XDEBUG=1 (needs Docker; see scripts/xdebug-docker/Dockerfile).
 @MainActor
 final class LiveXdebugTests: XCTestCase {
     func waitFor(_ timeout: TimeInterval, _ cond: @escaping () -> Bool) async -> Bool {
@@ -12,8 +12,8 @@ final class LiveXdebugTests: XCTestCase {
     }
 
     func testRealXdebugSession() async throws {
-        guard ProcessInfo.processInfo.environment["IDEM_LIVE_XDEBUG"] == "1" else { throw XCTSkip("set IDEM_LIVE_XDEBUG=1") }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("idem-xdebug-\(UUID().uuidString)")
+        guard ProcessInfo.processInfo.environment["MOKA_LIVE_XDEBUG"] == "1" else { throw XCTSkip("set MOKA_LIVE_XDEBUG=1") }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("moka-xdebug-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let script = """
         <?php
@@ -42,7 +42,7 @@ final class LiveXdebugTests: XCTestCase {
 
         let docker = Process()
         docker.executableURL = URL(fileURLWithPath: "/usr/local/bin/docker")
-        docker.arguments = ["run", "--rm", "-v", "\(local):/app", "--add-host=host.docker.internal:host-gateway", "idem-php-xdebug",
+        docker.arguments = ["run", "--rm", "-v", "\(local):/app", "--add-host=host.docker.internal:host-gateway", "moka-php-xdebug",
                             "php", "-dxdebug.mode=debug", "-dxdebug.start_with_request=yes",
                             "-dxdebug.client_host=host.docker.internal", "-dxdebug.client_port=9003", "/app/app.php"]
         let out = Pipe(); docker.standardOutput = out; docker.standardError = out

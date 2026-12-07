@@ -3,14 +3,14 @@ import MokaCore
 import SwiftUI
 
 /// Settings › Agents › Project instructions: the project's switch (`ProjectSettings.projectInstructions`) and what
-/// IDEm found to give agents — bridged root files and `.idem/steering/` rules — plus the files it could not use.
+/// IDEm found to give agents — bridged root files and `.moka/steering/` rules — plus the files it could not use.
 @MainActor
 final class ProjectInstructionsSettingsModel: ObservableObject {
     /// What a saver throws when its project window has closed: the edit has nowhere to go.
     struct ProjectClosed: Error {}
 
     let projectName: String
-    /// `<project>/.idem/project.json`, named in a save error.
+    /// `<project>/.moka/project.json`, named in a save error.
     let settingsFile: String
     /// Each file found, with how it is used: "bridged", "always" or "fileMatch: <patterns>".
     let found: [(path: String, mode: String)]
@@ -23,7 +23,7 @@ final class ProjectInstructionsSettingsModel: ObservableObject {
 
     init(projectName: String, root: String, enabled: Bool, save: @escaping (Bool) throws -> Void) {
         self.projectName = projectName
-        self.settingsFile = (root as NSString).appendingPathComponent(".idem/project.json")
+        self.settingsFile = (root as NSString).appendingPathComponent(".moka/project.json")
         self.enabled = enabled
         self.save = save
         let scan = ProjectInstructions.scan(root: root)
@@ -77,7 +77,7 @@ private struct ProjectInstructionsRows: View {
             Toggle("Give agents this project's instructions",
                    isOn: Binding(get: { model.enabled }, set: { model.setEnabled($0) }))
             Text("Agents that do not read a file by themselves get it before their first prompt: AGENTS.md, CLAUDE.md, "
-                 + "GEMINI.md, .github/copilot-instructions.md and the rules in .idem/steering/.")
+                 + "GEMINI.md, .github/copilot-instructions.md and the rules in .moka/steering/.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if model.found.isEmpty {
                 Text("No instruction files found.").font(.caption).foregroundStyle(.secondary)

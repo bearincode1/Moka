@@ -45,7 +45,7 @@ public enum SteeringFileError: Error, Equatable, LocalizedError {
     public var errorDescription: String? { if case .invalid(let m) = self { return m }; return nil }
 }
 
-/// One `.idem/steering/*.md` file: optional YAML-like front matter (`inclusion`, `fileMatchPattern`, `description`),
+/// One `.moka/steering/*.md` file: optional YAML-like front matter (`inclusion`, `fileMatchPattern`, `description`),
 /// then the rule's Markdown body.
 public struct SteeringFile: Equatable, Sendable {
     public var path: String
@@ -198,7 +198,7 @@ public enum ProjectInstructions {
     /// Root instruction files IDEm passes to agents that do not read them natively, in injection order.
     public static let bridgedFiles = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md",
                                       ".github/copilot-instructions.md"]
-    public static let steeringDirectory = ".idem/steering"
+    public static let steeringDirectory = ".moka/steering"
     /// The whole block's limit in UTF-8 bytes.
     public static let cap = 32 * 1024
 

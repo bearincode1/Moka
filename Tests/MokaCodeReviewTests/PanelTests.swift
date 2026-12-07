@@ -337,7 +337,7 @@ final class PanelTests: XCTestCase {
 
     func testModelPickerOffersTheAgentDefaultAndTheAdvertisedModels() {
         let id = "review-panel-\(UUID().uuidString)"
-        defer { UserDefaults.standard.removeObject(forKey: "IDEm.advertisedModels.\(id)") }
+        defer { UserDefaults.standard.removeObject(forKey: "Moka.advertisedModels.\(id)") }
         XCTAssertEqual(CodeReviewPanel.modelChoices(profileID: id), ["Agent default"])
         AgentModelCatalog.cache(profileID: id, options: [
             AgentConfigOption(id: "model", category: "model", name: "Model", currentValue: "model-b",

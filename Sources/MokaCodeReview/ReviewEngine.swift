@@ -96,7 +96,7 @@ public struct ReviewEngine: Sendable {
 
     public static var defaultWorktreeRoot: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("IDEm", isDirectory: true)
+            .appendingPathComponent("Moka", isDirectory: true)
             .appendingPathComponent("review-worktrees", isDirectory: true)
     }
 
@@ -404,7 +404,7 @@ public struct ReviewEngine: Sendable {
     /// repository (a review, the Changes tab, the user's terminal), so reading it could return another fetch's revision.
     /// The refspec starts with "+", so a branch name can never be read as a git option.
     static func fetchPrivately(_ ref: String, root: String) async throws -> Result<String, FetchFailure> {
-        let local = "refs/idem/review-fetch/\(UUID().uuidString)"
+        let local = "refs/moka/review-fetch/\(UUID().uuidString)"
         let result = try await Shell.run("git", ["fetch", "--no-tags", "--quiet", "origin", "+\(ref):\(local)"], cwd: root)
         guard result.succeeded else {
             return .failure(FetchFailure(detail: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)))

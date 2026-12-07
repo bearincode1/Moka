@@ -4,8 +4,8 @@ import MokaDebug
 
 /// Xdebug integration: breakpoints in the gutter, the Debug tool window, path mappings (Docker) and stepping keys.
 extension ProjectWindowController {
-    private var breakpointsKey: String { "IDEmBreakpoints:\(project.id.uuidString)" }
-    private var mappingsKey: String { "IDEmPathMappings:\(project.id.uuidString)" }
+    private var breakpointsKey: String { "MokaBreakpoints:\(project.id.uuidString)" }
+    private var mappingsKey: String { "MokaPathMappings:\(project.id.uuidString)" }
 
     /// path -> zero-based lines
     var breakpoints: [String: Set<Int>] {

@@ -8,7 +8,7 @@ final class RolesSheetTests: XCTestCase {
     private var base: URL!
     private var library: WorkflowLibrary!
     private var projectRoot: URL { base.appendingPathComponent("project") }
-    private var projectDir: URL { projectRoot.appendingPathComponent(".idem/workflows") }
+    private var projectDir: URL { projectRoot.appendingPathComponent(".moka/workflows") }
     private var rolesDir: URL { projectDir.appendingPathComponent("roles") }
     private var userDir: URL { base.appendingPathComponent("user") }
 

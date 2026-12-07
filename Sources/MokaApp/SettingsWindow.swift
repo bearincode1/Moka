@@ -53,7 +53,7 @@ final class SettingsModel: ObservableObject {
 
     /// A scratch directory for a throwaway agent session: the agent must not get the user's home as its working directory.
     nonisolated static func makeScratchDirectory() -> String {
-        let path = NSTemporaryDirectory() + "idem-agent-check-\(UUID().uuidString)"
+        let path = NSTemporaryDirectory() + "moka-agent-check-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
         return path
     }
@@ -499,7 +499,7 @@ final class WorkflowRoleSettingsModel: ObservableObject {
     struct ProjectClosed: Error {}
 
     let projectName: String
-    /// `<project>/.idem/project.json`, named in a save error.
+    /// `<project>/.moka/project.json`, named in a save error.
     let settingsFile: String
     let roles: [WorkflowRole]
     private let profiles: [AgentProfile]
@@ -635,7 +635,7 @@ private struct WorkflowRoleRows: View {
             if let error = roles.saveError {
                 Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
-            Text("Saved in this project's .idem/project.json. A step's own profile or model wins over this table; Default uses the role file's agent, else the default agent. A profile this machine does not have is skipped at launch.")
+            Text("Saved in this project's .moka/project.json. A step's own profile or model wins over this table; Default uses the role file's agent, else the default agent. A profile this machine does not have is skipped at launch.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

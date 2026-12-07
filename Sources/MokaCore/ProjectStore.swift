@@ -58,7 +58,7 @@ public final class ProjectStore: @unchecked Sendable {
             self.baseURL = baseURL
         } else {
             let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            self.baseURL = support.appendingPathComponent("IDEm", isDirectory: true)
+            self.baseURL = support.appendingPathComponent("Moka", isDirectory: true)
         }
         try? FileManager.default.createDirectory(at: self.baseURL.appendingPathComponent("projects"), withIntermediateDirectories: true)
     }
@@ -133,16 +133,16 @@ public final class ProjectStore: @unchecked Sendable {
         try? encoder.encode(s).write(to: settingsURL, options: .atomic)
     }
 
-    /// Reads `<root>/.idem/project.json` if present.
+    /// Reads `<root>/.moka/project.json` if present.
     public func loadProjectSettings(root: String) -> ProjectSettings {
-        let url = URL(fileURLWithPath: root).appendingPathComponent(".idem/project.json")
+        let url = URL(fileURLWithPath: root).appendingPathComponent(".moka/project.json")
         guard let data = try? Data(contentsOf: url),
               let s = try? decoder.decode(ProjectSettings.self, from: data) else { return ProjectSettings() }
         return s
     }
 
     public func saveProjectSettings(_ s: ProjectSettings, root: String) throws {
-        let dir = URL(fileURLWithPath: root).appendingPathComponent(".idem", isDirectory: true)
+        let dir = URL(fileURLWithPath: root).appendingPathComponent(".moka", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try encoder.encode(s).write(to: dir.appendingPathComponent("project.json"), options: .atomic)
     }

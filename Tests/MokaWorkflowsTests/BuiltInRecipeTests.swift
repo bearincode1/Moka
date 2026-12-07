@@ -161,7 +161,7 @@ final class BuiltInRecipeTests: XCTestCase {
 
         let implement = try start(host, "implement")
         XCTAssertFalse(implement.readOnly)
-        XCTAssertTrue(implement.prompt.contains(".idem/specs/my-run/spec.md"))
+        XCTAssertTrue(implement.prompt.contains(".moka/specs/my-run/spec.md"))
         try await finish(host, "implement", "trimmed")
 
         let run = try XCTUnwrap(runner.run(id))
@@ -256,10 +256,10 @@ final class BuiltInRecipeTests: XCTestCase {
         // Pass 1: the check fails; the builder's session continues with the evidence.
         let build = try start(host, "build")
         XCTAssertFalse(build.readOnly)
-        XCTAssertTrue(build.prompt.contains(".idem/specs/my-run/plan.md"))
+        XCTAssertTrue(build.prompt.contains(".moka/specs/my-run/plan.md"))
         try await finish(host, "build", "cached the index")
         let check = try start(host, "check")
-        XCTAssertTrue(check.prompt.contains(".idem/specs/my-run/plan.md"))
+        XCTAssertTrue(check.prompt.contains(".moka/specs/my-run/plan.md"))
         XCTAssertTrue(check.prompt.contains("swift test --filter Search"))
         XCTAssertTrue(check.prompt.contains("Do not change any file."), check.prompt)
         try await finish(host, "check", "$ swift test --filter Search\n1 failure\nVERDICT: FAILED")
@@ -395,7 +395,7 @@ final class BuiltInRecipeTests: XCTestCase {
         // Pass 1: the review asks for changes; the coder's session continues with them.
         let apply = try start(host, "apply")
         XCTAssertFalse(apply.readOnly)
-        XCTAssertTrue(apply.prompt.contains(".idem/specs/my-run/change.md"))
+        XCTAssertTrue(apply.prompt.contains(".moka/specs/my-run/change.md"))
         try await finish(host, "apply", "Completed tasks: 1.1")
         XCTAssertEqual(runner.run(id)?.executions["apply-loop[1]/review"]?.verdict, .changesRequested)
         XCTAssertEqual(host.sends.map(\.id), [apply.id], "the coder's session continues")
@@ -404,7 +404,7 @@ final class BuiltInRecipeTests: XCTestCase {
 
         let archive = try start(host, "archive")
         XCTAssertFalse(archive.readOnly)
-        for text in [".idem/specs/my-run/change.md", "openspec/changes/archive/<YYYY-MM-DD>-<id>/",
+        for text in [".moka/specs/my-run/change.md", "openspec/changes/archive/<YYYY-MM-DD>-<id>/",
                      "openspec/specs/<capability>/spec.md", "<<<output of apply\nCompleted tasks: 1.1 (scenario tested)",
                      "the rest left - [ ]", "the task items left open"] {
             XCTAssertTrue(archive.prompt.contains(text), text)
@@ -543,7 +543,7 @@ final class BuiltInRecipeTests: XCTestCase {
     }
 
     private func path(_ runner: WorkflowRunner, _ id: UUID, _ file: String) throws -> String {
-        try XCTUnwrap(runner.run(id)?.worktree) + "/.idem/specs/my-run/" + file
+        try XCTUnwrap(runner.run(id)?.worktree) + "/.moka/specs/my-run/" + file
     }
 
     private func writeArtifact(_ runner: WorkflowRunner, _ id: UUID, _ file: String, _ text: String) throws {

@@ -17,7 +17,7 @@ final class WorkflowRoleSettingsTests: XCTestCase {
         let profiles = [AgentProfile(id: "claude", name: "Claude Code", icon: "sparkles", command: "claude"),
                         AgentProfile(id: "codex", name: "Codex", icon: "terminal", command: "codex")]
         return WorkflowRoleSettingsModel(
-            projectName: "Shop", settingsFile: "/work/shop/.idem/project.json", roles: try BuiltInResources.roles(),
+            projectName: "Shop", settingsFile: "/work/shop/.moka/project.json", roles: try BuiltInResources.roles(),
             profiles: profiles, choices: choices, advertisedModels: { $0 == "claude" ? ["opus", "sonnet"] : [] },
             save: { [unowned self] in
                 if let failure = self.failure { throw failure }
@@ -88,7 +88,7 @@ final class WorkflowRoleSettingsTests: XCTestCase {
         model.setProfile("codex", for: "coder")
         XCTAssertEqual(model.choices, ["coder": FlowStageChoice(profileID: "claude")])
         XCTAssertEqual(model.profileID("coder"), "claude")
-        XCTAssertEqual(model.saveError, "Couldn't save to /work/shop/.idem/project.json: The disk is full.")
+        XCTAssertEqual(model.saveError, "Couldn't save to /work/shop/.moka/project.json: The disk is full.")
         XCTAssertTrue(saved.isEmpty)
 
         failure = nil

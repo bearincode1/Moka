@@ -212,7 +212,7 @@ final class CommandReviewTests: XCTestCase {
         await settle()
         let run = try XCTUnwrap(runner.run(id))
         XCTAssertEqual(reviewer.calls.count, 1)
-        XCTAssertEqual(reviewer.calls[0].excludedPaths, [".idem/specs/my-run/"])
+        XCTAssertEqual(reviewer.calls[0].excludedPaths, [".moka/specs/my-run/"])
         XCTAssertEqual(reviewer.calls[0].key, "workflow|\(id.uuidString)|rev")
         XCTAssertEqual(reviewer.calls[0].base, "base123")
         XCTAssertEqual(reviewer.calls[0].worktree, run.worktree)

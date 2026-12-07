@@ -186,7 +186,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     private func buildLayout() {
         guard let window else { return }
-        let toolbar = NSToolbar(identifier: "IDEmMainToolbar")
+        let toolbar = NSToolbar(identifier: "MokaMainToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
@@ -324,7 +324,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             self?.openFile(sym.location.path, line: sym.location.range.start.line, column: sym.location.range.start.character)
         }
 
-        settingsObserver = NotificationCenter.default.addObserver(forName: .idemSettingsChanged, object: nil, queue: .main) { [weak self] _ in
+        settingsObserver = NotificationCenter.default.addObserver(forName: .mokaSettingsChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
         }
         appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
@@ -389,10 +389,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         settings.isEnabled(.taskManager) && !projectSettings.disabledPlugins.contains(.taskManager)
     }
 
-    var leftToolKey: String { "IDEmWorkspaceLeftTool:\(project.id.uuidString)" }
+    var leftToolKey: String { "MokaWorkspaceLeftTool:\(project.id.uuidString)" }
     /// The right dock's tool while it is open ("" when closed), so it comes back on the next open.
-    var rightToolKey: String { "IDEmWorkspaceRightTool:\(project.id.uuidString)" }
-    var rightDockWidthKey: String { "IDEmWorkspaceRightWidth:\(project.id.uuidString)" }
+    var rightToolKey: String { "MokaWorkspaceRightTool:\(project.id.uuidString)" }
+    var rightDockWidthKey: String { "MokaWorkspaceRightWidth:\(project.id.uuidString)" }
 
     // MARK: Main toolbar (PhpStorm New UI: project · VCS · … · run configuration ▶ 🐞 ■ · search · settings)
 

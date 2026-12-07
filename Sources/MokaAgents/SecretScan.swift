@@ -186,7 +186,7 @@ enum BlobScanner {
 
     private static func scanBlocking(_ shas: [String], needles: [[UInt8]], root: String) throws -> [String: [Int]] {
         guard let git = Shell.which("git") else { throw ShellError.launchFailed("git not found on PATH") }
-        let list = NSTemporaryDirectory() + "idem-scan-\(UUID().uuidString)"
+        let list = NSTemporaryDirectory() + "moka-scan-\(UUID().uuidString)"
         try (shas.joined(separator: "\n") + "\n").write(toFile: list, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(atPath: list) }
         let p = Process()

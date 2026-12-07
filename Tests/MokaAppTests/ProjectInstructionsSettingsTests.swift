@@ -12,7 +12,7 @@ final class ProjectInstructionsSettingsTests: XCTestCase {
 
     override func setUpWithError() throws {
         root = NSTemporaryDirectory() + "pis-\(UUID().uuidString)"
-        try FileManager.default.createDirectory(atPath: root + "/.idem/steering", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: root + "/.moka/steering", withIntermediateDirectories: true)
         saved = []
         failure = nil
     }
@@ -29,10 +29,10 @@ final class ProjectInstructionsSettingsTests: XCTestCase {
     func testModelListsFoundFilesWithModesAndSavesSwitch() throws {
         try "Use Pest.".write(toFile: root + "/AGENTS.md", atomically: true, encoding: .utf8)
         try "---\ninclusion: fileMatch\nfileMatchPattern: \"app/**\"\n---\nModels"
-            .write(toFile: root + "/.idem/steering/m.md", atomically: true, encoding: .utf8)
-        try "---\ninclusion: manual\n---\nB".write(toFile: root + "/.idem/steering/bad.md", atomically: true, encoding: .utf8)
+            .write(toFile: root + "/.moka/steering/m.md", atomically: true, encoding: .utf8)
+        try "---\ninclusion: manual\n---\nB".write(toFile: root + "/.moka/steering/bad.md", atomically: true, encoding: .utf8)
         let m = make()
-        XCTAssertEqual(m.found.map(\.path), ["AGENTS.md", ".idem/steering/m.md"])
+        XCTAssertEqual(m.found.map(\.path), ["AGENTS.md", ".moka/steering/m.md"])
         XCTAssertEqual(m.found.map(\.mode), ["bridged", "fileMatch: app/**"])
         XCTAssertEqual(m.warnings.count, 1)
         XCTAssertTrue(m.enabled)
@@ -50,7 +50,7 @@ final class ProjectInstructionsSettingsTests: XCTestCase {
     }
 
     func testAlwaysSteeringFileShowsAlways() throws {
-        try "Plain rule".write(toFile: root + "/.idem/steering/a.md", atomically: true, encoding: .utf8)
+        try "Plain rule".write(toFile: root + "/.moka/steering/a.md", atomically: true, encoding: .utf8)
         XCTAssertEqual(make().found.map(\.mode), ["always"])
     }
 }

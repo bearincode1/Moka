@@ -8,7 +8,7 @@ import MokaReview
 @MainActor
 final class CodeReviewIntegrationTests: XCTestCase {
     func testReviewWorkspacePreservesEditorsAndDocksAcrossToolTransitions() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("idem-review-\(UUID())")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("moka-review-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let project = ProjectRecord(name: "Review workspace", rootPath: root.path)
         let controller = ProjectWindowController(project: project)
@@ -110,7 +110,7 @@ final class CodeReviewIntegrationTests: XCTestCase {
     }
 
     func testOpeningAStoredFindingKeepsTheSelectedReview() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("idem-review-finding-\(UUID())")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("moka-review-finding-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let project = ProjectRecord(name: "Review finding", rootPath: root.path)
         defer { try? FileManager.default.removeItem(at: root) }

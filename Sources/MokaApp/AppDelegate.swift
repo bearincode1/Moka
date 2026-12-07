@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var projectWindows: [ProjectWindowController] = []
     private var welcome: WelcomeWindowController?
     private var settingsWindow: SettingsWindowController?
-    private var openLastKey = "IDEmOpenProjects"
+    private var openLastKey = "MokaOpenProjects"
     private var themeStore: ThemeStore?
     private var themeWatcher: FileWatcher?
 
@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         BundledFonts.register()
         startThemes()
         ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme)
-        NotificationCenter.default.addObserver(forName: .idemSettingsChanged, object: nil, queue: .main) { _ in
+        NotificationCenter.default.addObserver(forName: .mokaSettingsChanged, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme) }
         }
         NSApp.mainMenu = MainMenu.build()
@@ -51,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store.reload()
             MainActor.assumeIsolated { if ThemeRegistry.shared.generation != before { ThemeApplier.reapplyAll() } }
         }
-        NotificationCenter.default.addObserver(forName: .idemSettingsChanged, object: nil, queue: .main) { _ in
+        NotificationCenter.default.addObserver(forName: .mokaSettingsChanged, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 let reg = ThemeRegistry.shared, before = reg.generation
                 reg.apply(settings: AppEnvironment.shared.settings)

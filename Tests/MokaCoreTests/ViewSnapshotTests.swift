@@ -18,14 +18,14 @@ final class ViewSnapshotTests: XCTestCase {
     }
 
     private func withSnapshotDir(_ value: String?, _ body: () throws -> Void) rethrows {
-        let old = getenv("IDEM_SNAPSHOT_DIR").map { String(cString: $0) }
-        if let value { setenv("IDEM_SNAPSHOT_DIR", value, 1) } else { unsetenv("IDEM_SNAPSHOT_DIR") }
-        defer { if let old { setenv("IDEM_SNAPSHOT_DIR", old, 1) } else { unsetenv("IDEM_SNAPSHOT_DIR") } }
+        let old = getenv("MOKA_SNAPSHOT_DIR").map { String(cString: $0) }
+        if let value { setenv("MOKA_SNAPSHOT_DIR", value, 1) } else { unsetenv("MOKA_SNAPSHOT_DIR") }
+        defer { if let old { setenv("MOKA_SNAPSHOT_DIR", old, 1) } else { unsetenv("MOKA_SNAPSHOT_DIR") } }
         try body()
     }
 
     private func tempDir() -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("idem-snap-\(UUID().uuidString)")
+        FileManager.default.temporaryDirectory.appendingPathComponent("moka-snap-\(UUID().uuidString)")
     }
 
     @MainActor func testWriteIsNoOpWithoutEnv() throws {

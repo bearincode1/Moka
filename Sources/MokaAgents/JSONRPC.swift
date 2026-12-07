@@ -23,7 +23,7 @@ public final class JSONRPCConnection: @unchecked Sendable {
     private var exitStatus: Int32 = 0
     private let reaped = DispatchGroup()
     private var stderrTail = Data()
-    private let writeQueue = DispatchQueue(label: "idem.jsonrpc.write")
+    private let writeQueue = DispatchQueue(label: "moka.jsonrpc.write")
 
     public init(executable: String, args: [String], cwd: String, env: [String: String]) throws {
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()

@@ -269,9 +269,9 @@ final class FakeServerIntegrationTests: XCTestCase {
 
 final class LiveIntelephenseTests: XCTestCase {
     func testLive() async throws {
-        let explicit = ProcessInfo.processInfo.environment["IDEM_INTELEPHENSE"]
+        let explicit = ProcessInfo.processInfo.environment["MOKA_INTELEPHENSE"]
         guard let exe = explicit ?? Shell.which("intelephense") else { throw XCTSkip("intelephense not available") }
-        let dir = NSTemporaryDirectory() + "idem-live-\(UUID().uuidString)"
+        let dir = NSTemporaryDirectory() + "moka-live-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let file = dir + "/a.php"

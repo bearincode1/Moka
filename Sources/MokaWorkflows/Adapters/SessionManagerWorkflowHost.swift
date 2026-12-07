@@ -11,11 +11,11 @@ import MokaTasks
 @MainActor
 public final class SessionManagerWorkflowHost: WorkflowSessionHost {
     /// Logical session id → the session currently answering for it. Persisted so runs survive a relaunch.
-    public static let aliasesKey = "IDEm.workflowSessionAliases"
+    public static let aliasesKey = "Moka.workflowSessionAliases"
     /// Logical session id → the step's chosen model, to re-apply on follow-ups.
-    public static let modelsKey = "IDEm.workflowSessionModels"
+    public static let modelsKey = "Moka.workflowSessionModels"
     /// Every follow-up session → its logical session id, superseded follow-ups included (the Agents tab lists them all).
-    public static let followUpsKey = "IDEm.workflowSessionFollowUps"
+    public static let followUpsKey = "Moka.workflowSessionFollowUps"
 
     /// The defaults key of one of the maps above for a project: each project keeps its own, so opening one project
     /// never prunes another's.

@@ -15,9 +15,9 @@ import MokaWorkflows
 @MainActor
 final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = AgentCenter()
-    static let approvalCategory = "idem.agent.approval"
-    static let allowAction = "idem.agent.allow"
-    static let denyAction = "idem.agent.deny"
+    static let approvalCategory = "moka.agent.approval"
+    static let allowAction = "moka.agent.allow"
+    static let denyAction = "moka.agent.deny"
 
     private var needs: [UUID: Int] = [:]
     private var controllers: [UUID: WeakController] = [:]
@@ -197,7 +197,7 @@ extension ProjectWindowController {
 
     var agentsEnabled: Bool { Self.agentsEnabled(settings: settings, projectSettings: projectSettings) }
 
-    /// `<AppSupport>/IDEm/projects/<project-id>-agents/`
+    /// `<AppSupport>/Moka/projects/<project-id>-agents/`
     var agentStoreDirectory: URL {
         AppEnvironment.shared.store.baseURL.appendingPathComponent("projects/\(project.id.uuidString)-agents", isDirectory: true)
     }
@@ -241,9 +241,9 @@ extension ProjectWindowController {
     }
 
     /// Per-project memory of the panel: its sources filter, focus mode and list height.
-    var agentsSourcesKey: String { "IDEmAgents.sources:\(project.id.uuidString)" }
-    var agentsFocusKey: String { "IDEmAgents.focus:\(project.id.uuidString)" }
-    var agentsListHeightKey: String { "IDEmAgents.listHeight:\(project.id.uuidString)" }
+    var agentsSourcesKey: String { "MokaAgents.sources:\(project.id.uuidString)" }
+    var agentsFocusKey: String { "MokaAgents.focus:\(project.id.uuidString)" }
+    var agentsListHeightKey: String { "MokaAgents.listHeight:\(project.id.uuidString)" }
 
     /// Hides the side docks while a review is maximized, remembering which were open.
     private func setDocksHiddenForReview(_ on: Bool) {
@@ -756,7 +756,7 @@ extension ProjectWindowController {
         case "open":
             if rightTool != .agents { showTool(.agents) }
         case "new-fake":
-            guard let fixture = ProcessInfo.processInfo.environment["IDEM_FAKE_AGENT"], let m = ensureAgentManager() else { return }
+            guard let fixture = ProcessInfo.processInfo.environment["MOKA_FAKE_AGENT"], let m = ensureAgentManager() else { return }
             let scenario = parts.count > 1 ? parts[1] : "basic"
             let id = "fake-\(scenario)"
             m.addProfile(AgentProfile(id: id, name: "Fake (\(scenario))", icon: "sparkles", command: "python3", args: [fixture, scenario]))

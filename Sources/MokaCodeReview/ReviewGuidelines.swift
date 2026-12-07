@@ -4,7 +4,7 @@ import Foundation
 public enum ReviewGuidelines {
     public static var fileURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("IDEm", isDirectory: true)
+            .appendingPathComponent("Moka", isDirectory: true)
             .appendingPathComponent("review-guidelines.md")
     }
 

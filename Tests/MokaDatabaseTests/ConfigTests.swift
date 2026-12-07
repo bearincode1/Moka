@@ -57,7 +57,7 @@ final class ConfigTests: XCTestCase {
     }
 
     func testImportFromDirectory() throws {
-        let dir = NSTemporaryDirectory() + "idem-env-\(UUID().uuidString)"
+        let dir = NSTemporaryDirectory() + "moka-env-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }
         try "DB_CONNECTION=mysql\nDB_DATABASE=a\nDB_USERNAME=u\nDB_PASSWORD=x\n".write(toFile: dir + "/.env", atomically: true, encoding: .utf8)
@@ -69,7 +69,7 @@ final class ConfigTests: XCTestCase {
     }
 
     func testStorePersistence() throws {
-        let dir = NSTemporaryDirectory() + "idem-store-\(UUID().uuidString)"
+        let dir = NSTemporaryDirectory() + "moka-store-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let url = URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json")
         let s = ConnectionStore(fileURL: url)

@@ -4,14 +4,14 @@ import MokaReview
 @testable import MokaCodeReview
 
 /// Runs a real agent profile through the engine against a temporary repository with a deliberate defect.
-/// Opt in with `IDEM_LIVE_REVIEW=1` (and optionally `IDEM_LIVE_REVIEW_PROFILE=codex`): it spends agent quota and
+/// Opt in with `MOKA_LIVE_REVIEW=1` (and optionally `MOKA_LIVE_REVIEW_PROFILE=codex`): it spends agent quota and
 /// needs the agent to be installed and logged in. Nothing is posted anywhere.
 final class LiveReviewTests: XCTestCase {
     func testRealAgentProducesAnAnchoredReview() async throws {
-        guard ProcessInfo.processInfo.environment["IDEM_LIVE_REVIEW"] == "1" else {
-            throw XCTSkip("Set IDEM_LIVE_REVIEW=1 to run a review with a real agent.")
+        guard ProcessInfo.processInfo.environment["MOKA_LIVE_REVIEW"] == "1" else {
+            throw XCTSkip("Set MOKA_LIVE_REVIEW=1 to run a review with a real agent.")
         }
-        let profileID = ProcessInfo.processInfo.environment["IDEM_LIVE_REVIEW_PROFILE"] ?? "claude"
+        let profileID = ProcessInfo.processInfo.environment["MOKA_LIVE_REVIEW_PROFILE"] ?? "claude"
         guard let profile = AgentProfile.builtIns.first(where: { $0.id == profileID }) else {
             return XCTFail("unknown agent profile \(profileID)")
         }

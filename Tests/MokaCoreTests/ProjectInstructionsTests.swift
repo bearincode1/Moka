@@ -36,14 +36,14 @@ final class ProjectInstructionsTests: XCTestCase {
     // MARK: Steering files
 
     func testSteeringWithoutFrontMatterIsAlways() throws {
-        let f = try SteeringFile.parse(path: ".idem/steering/a.md", text: "Use Pest.")
+        let f = try SteeringFile.parse(path: ".moka/steering/a.md", text: "Use Pest.")
         XCTAssertEqual(f.inclusion, .always)
         XCTAssertEqual(f.body, "Use Pest.")
     }
 
     func testSteeringFileMatchWithListAndDescription() throws {
         let text = "---\ninclusion: fileMatch\nfileMatchPattern: [\"app/Models/**\", \"database/**\"]\ndescription: Models\n---\nBody"
-        let f = try SteeringFile.parse(path: ".idem/steering/m.md", text: text)
+        let f = try SteeringFile.parse(path: ".moka/steering/m.md", text: text)
         XCTAssertEqual(f.inclusion, .fileMatch(["app/Models/**", "database/**"]))
         XCTAssertEqual(f.description, "Models")
         XCTAssertEqual(f.body, "Body")
@@ -123,25 +123,25 @@ final class ProjectInstructionsTests: XCTestCase {
 
     func testOrderAlwaysThenMatchedThenPointers() throws {
         write("AGENTS.md", "root")
-        write(".idem/steering/b-always.md", "always")
-        write(".idem/steering/a-models.md", "---\ninclusion: fileMatch\nfileMatchPattern: \"app/Models/**\"\ndescription: Models\n---\nmodels")
-        write(".idem/steering/c-api.md", "---\ninclusion: fileMatch\nfileMatchPattern: \"routes/**\"\n---\napi")
+        write(".moka/steering/b-always.md", "always")
+        write(".moka/steering/a-models.md", "---\ninclusion: fileMatch\nfileMatchPattern: \"app/Models/**\"\ndescription: Models\n---\nmodels")
+        write(".moka/steering/c-api.md", "---\ninclusion: fileMatch\nfileMatchPattern: \"routes/**\"\n---\napi")
         let b = try XCTUnwrap(block("xal", context: ["app/Models/User.php"]))
-        XCTAssertEqual(b.files, ["AGENTS.md", ".idem/steering/b-always.md", ".idem/steering/a-models.md"])
-        XCTAssertTrue(b.text.contains("Rules for specific files (read the file before working on matching files):\n- `routes/**` → .idem/steering/c-api.md"))
+        XCTAssertEqual(b.files, ["AGENTS.md", ".moka/steering/b-always.md", ".moka/steering/a-models.md"])
+        XCTAssertTrue(b.text.contains("Rules for specific files (read the file before working on matching files):\n- `routes/**` → .moka/steering/c-api.md"))
         XCTAssertFalse(b.text.contains("\napi"))
     }
 
     func testOversizedFileBecomesPointerAndBlockStaysUnderCap() throws {
-        write("AGENTS.md", String(repeating: "x", count: 40_000)); write(".idem/steering/s.md", "small")
+        write("AGENTS.md", String(repeating: "x", count: 40_000)); write(".moka/steering/s.md", "small")
         let b = try XCTUnwrap(block("xal"))
         XCTAssertLessThanOrEqual(b.text.utf8.count, ProjectInstructions.cap)
-        XCTAssertEqual(b.files, [".idem/steering/s.md"])
+        XCTAssertEqual(b.files, [".moka/steering/s.md"])
         XCTAssertTrue(b.text.contains("AGENTS.md — not included: too long, read it if relevant"))
     }
 
     func testInvalidSteeringFileIsAWarningNotAnError() throws {
-        write(".idem/steering/bad.md", "---\ninclusion: manual\n---\nB")
+        write(".moka/steering/bad.md", "---\ninclusion: manual\n---\nB")
         let scan = ProjectInstructions.scan(root: root)
         XCTAssertTrue(scan.steering.isEmpty)
         XCTAssertEqual(scan.warnings.count, 1); XCTAssertTrue(scan.warnings[0].contains("bad.md"))

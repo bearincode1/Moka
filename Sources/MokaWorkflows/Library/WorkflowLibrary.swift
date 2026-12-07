@@ -45,7 +45,7 @@ public enum WorkflowLibraryError: Error, LocalizedError {
 public final class WorkflowLibrary {
     private static let recipeSuffix = ".workflow.json"
     private static let roleSuffix = ".role.json"
-    private static let log = Logger(subsystem: "IDEm", category: "WorkflowLibrary")
+    private static let log = Logger(subsystem: "Moka", category: "WorkflowLibrary")
 
     private let userDirectory: URL
     public let projectRecipesDirectory: URL
@@ -65,7 +65,7 @@ public final class WorkflowLibrary {
     public init(projectRoot: String, userDirectory: URL) {
         self.userDirectory = userDirectory
         self.projectRecipesDirectory = URL(fileURLWithPath: projectRoot, isDirectory: true)
-            .appendingPathComponent(".idem/workflows", isDirectory: true)
+            .appendingPathComponent(".moka/workflows", isDirectory: true)
         reload()
     }
 
@@ -287,7 +287,7 @@ public final class WorkflowLibrary {
     }
 
     /// Watches the recipe and role folders. A folder that does not exist yet is watched through its nearest existing
-    /// ancestor (`.idem`, then the project root), so its creation reloads the library, and the reload watches it.
+    /// ancestor (`.moka`, then the project root), so its creation reloads the library, and the reload watches it.
     /// A folder already watched keeps its source (an event it has not delivered yet is not lost); a folder that was
     /// replaced (another inode at its path) gets a new one.
     private func armSources() {

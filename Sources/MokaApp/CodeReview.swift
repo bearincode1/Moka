@@ -16,7 +16,7 @@ extension ProjectWindowController {
 
     var codeReviewEnabled: Bool { Self.codeReviewEnabled(settings: settings, projectSettings: projectSettings) }
 
-    /// `<AppSupport>/IDEm/projects/<project-id>-reviews/`
+    /// `<AppSupport>/Moka/projects/<project-id>-reviews/`
     var reviewStoreDirectory: URL {
         AppEnvironment.shared.store.baseURL
             .appendingPathComponent("projects/\(project.id.uuidString)-reviews", isDirectory: true)

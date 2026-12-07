@@ -19,7 +19,7 @@ final class ApprovalTests: XCTestCase {
     }
 
     private func file(_ runner: WorkflowRunner, _ id: UUID) throws -> String {
-        try XCTUnwrap(runner.run(id)?.worktree) + "/.idem/specs/my-run/requirements.md"
+        try XCTUnwrap(runner.run(id)?.worktree) + "/.moka/specs/my-run/requirements.md"
     }
 
     private func hash(_ text: String) -> String {
@@ -155,7 +155,7 @@ final class ApprovalTests: XCTestCase {
             step("design", role: "designer", artifacts: ["design": "{{run.dir}}/design.md"]),
             approval(artifacts: ["design"], reviseStep: "design"))))
         let wt = try XCTUnwrap(runner.run(id)?.worktree)
-        let path = wt + "/.idem/specs/my-run/design.md"
+        let path = wt + "/.moka/specs/my-run/design.md"
         await settle()
         try "# Design".write(toFile: path, atomically: true, encoding: .utf8)
         host.complete(host.starts[0].id, "wrote design.md"); await settle()

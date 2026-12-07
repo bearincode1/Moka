@@ -19,13 +19,13 @@ extension ProjectWindowController {
         Self.workflowsEnabled(settings: settings, projectSettings: projectSettings, isRepository: repository != nil)
     }
 
-    /// `<AppSupport>/IDEm/projects/<project-id>-workflows/`: the runs and `reviews.json` for the runs' review nodes.
+    /// `<AppSupport>/Moka/projects/<project-id>-workflows/`: the runs and `reviews.json` for the runs' review nodes.
     var workflowStoreDirectory: URL {
         reviewStoreDirectory.deletingLastPathComponent()
             .appendingPathComponent("\(project.id.uuidString)-workflows", isDirectory: true)
     }
 
-    /// `<AppSupport>/IDEm/workflows/`: the user's own recipes (and `roles/`).
+    /// `<AppSupport>/Moka/workflows/`: the user's own recipes (and `roles/`).
     static var workflowUserDirectory: URL {
         AppEnvironment.shared.store.baseURL.appendingPathComponent("workflows", isDirectory: true)
     }
@@ -36,7 +36,7 @@ extension ProjectWindowController {
     }
 
     /// The recipe the quick start opens with: the one last started in this project.
-    var workflowLastRecipeKey: String { "IDEmWorkflows.lastRecipe:\(project.id.uuidString)" }
+    var workflowLastRecipeKey: String { "MokaWorkflows.lastRecipe:\(project.id.uuidString)" }
 
     /// Code › Start Workflow…: the quick start without a task.
     @objc func quickStartWorkflow(_ sender: Any?) { quickStart(task: nil) }
@@ -103,7 +103,7 @@ extension ProjectWindowController {
     /// included) while the plugin runs here, else the built-in roles.
     func workflowRoleSettings() -> WorkflowRoleSettingsModel {
         let roles = workflowLibrary?.roles ?? ((try? BuiltInResources.roles()) ?? [])
-        let file = (project.rootPath as NSString).appendingPathComponent(".idem/project.json")
+        let file = (project.rootPath as NSString).appendingPathComponent(".moka/project.json")
         return WorkflowRoleSettingsModel(
             projectName: project.name, settingsFile: file, roles: roles, profiles: settings.effectiveAgentProfiles,
             choices: projectSettings.workflowRoleAgents,
@@ -128,7 +128,7 @@ extension ProjectWindowController {
         })
     }
 
-    /// Writes `.idem/project.json`; the in-memory settings change only once the file is written.
+    /// Writes `.moka/project.json`; the in-memory settings change only once the file is written.
     private func saveWorkflowRoleAgents(_ choices: [String: FlowStageChoice]) throws {
         guard projectSettings.workflowRoleAgents != choices else { return }
         var next = projectSettings

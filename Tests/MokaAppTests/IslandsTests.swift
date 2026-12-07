@@ -190,7 +190,7 @@ final class IslandsTests: XCTestCase {
                 k.settle()
                 let png = try k.png()
                 XCTAssertGreaterThan(png.count, 1000)
-                if let out = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"] {
+                if let out = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] {
                     try png.write(to: URL(fileURLWithPath: out).appendingPathComponent("islands-\(dark ? "dark" : "light")-\(on ? "on" : "off").png"))
                 }
             }

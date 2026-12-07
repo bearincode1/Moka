@@ -327,7 +327,7 @@ struct NewWorktreeView: View {
                 }
                 TextField("Copy untracked files", text: $model.copyFiles, prompt: Text(".env, .env.local, auth.json"))
                 TextField("Setup command", text: $model.setup, prompt: Text("composer install && npm ci"))
-                Toggle("Remember copy files & setup command for this project (.idem/project.json)", isOn: $model.saveDefaults)
+                Toggle("Remember copy files & setup command for this project (.moka/project.json)", isOn: $model.saveDefaults)
             }
             .formStyle(.grouped)
 

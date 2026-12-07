@@ -17,7 +17,7 @@ final class FileWatcherStormTests: XCTestCase {
     }
 
     func testDeepEventDoesNotLoadUnexpandedFolders() throws {
-        let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("idem-storm-\(UUID().uuidString)")
+        let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("moka-storm-\(UUID().uuidString)")
         let deep = (dir as NSString).appendingPathComponent("a/b/c/d")
         try FileManager.default.createDirectory(atPath: deep, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }

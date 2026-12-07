@@ -146,7 +146,7 @@ final class AgentsUITests: XCTestCase {
     }
 
     private func snapshot(_ v: NSView, _ name: String, dark: Bool) {
-        guard let dir = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"] else { return }
+        guard let dir = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] else { return }
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         v.window?.appearance = appearance
         v.appearance = appearance
@@ -373,7 +373,7 @@ final class AgentsUITests: XCTestCase {
         XCTAssertTrue((s.attribute(.font, at: boldAt, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) ?? false)
         let codeAt = (s.string as NSString).range(of: "let").location
         XCTAssertEqual((s.attribute(.font, at: codeAt, effectiveRange: nil) as? NSFont)?.isFixedPitch, true)
-        XCTAssertNotNil(s.attribute(.idemBlock, at: codeAt, effectiveRange: nil), "code blocks sit on a rounded panel")
+        XCTAssertNotNil(s.attribute(.mokaBlock, at: codeAt, effectiveRange: nil), "code blocks sit on a rounded panel")
     }
 
     func testSelectKeepsReadyForReviewUntilMarkedReviewed() throws {

@@ -6,7 +6,7 @@ final class GitOperationsTests: XCTestCase {
     var ops: GitOperations!
 
     override func setUp() async throws {
-        let base = NSTemporaryDirectory() + "idem-gitui-\(UUID().uuidString)"
+        let base = NSTemporaryDirectory() + "moka-gitui-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
         dir = (base as NSString).resolvingSymlinksInPath
         ops = GitOperations(root: dir)

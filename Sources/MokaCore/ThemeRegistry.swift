@@ -5,7 +5,7 @@ public final class ThemeRegistry: @unchecked Sendable {
     public static let shared = ThemeRegistry()
     /// Posted by `invalidate()` on the calling thread, which is the main thread in the app. Views that draw their own
     /// colours are redrawn by `ThemeApplier.reapplyAll` (the window sweep), not by a bare `invalidate()`.
-    public static let didChange = Notification.Name("IDEmThemesDidChange")
+    public static let didChange = Notification.Name("MokaThemesDidChange")
 
     private let lock = NSLock()
     private var _builtIns = BuiltInThemes.all

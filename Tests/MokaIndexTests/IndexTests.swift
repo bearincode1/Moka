@@ -3,7 +3,7 @@ import XCTest
 import MokaCore
 
 func makeTempDir(_ name: String) -> URL {
-    let u = FileManager.default.temporaryDirectory.appendingPathComponent("idem-\(name)-\(UUID().uuidString)")
+    let u = FileManager.default.temporaryDirectory.appendingPathComponent("moka-\(name)-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
     return u
 }

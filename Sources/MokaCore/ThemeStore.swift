@@ -5,7 +5,7 @@ import OSLog
 public final class ThemeStore: @unchecked Sendable {
     public let directory: URL
     private let registry: ThemeRegistry
-    private let log = Logger(subsystem: "IDEm", category: "themes")
+    private let log = Logger(subsystem: "Moka", category: "themes")
     private let lock = NSLock()
 
     public init(directory: URL, registry: ThemeRegistry) {
@@ -13,10 +13,10 @@ public final class ThemeStore: @unchecked Sendable {
         self.registry = registry
     }
 
-    /// `~/Library/Application Support/IDEm/themes`.
+    /// `~/Library/Application Support/Moka/themes`.
     public static var defaultDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("IDEm", isDirectory: true).appendingPathComponent("themes", isDirectory: true)
+            .appendingPathComponent("Moka", isDirectory: true).appendingPathComponent("themes", isDirectory: true)
     }
 
     /// Re-reads every `*.json` in the directory. Unreadable files are logged and skipped; the registry is invalidated afterwards.

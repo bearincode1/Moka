@@ -280,7 +280,7 @@ public final class GitRepository: @unchecked Sendable {
 }
 
 /// Runs a project setup command through the login shell. The command comes from the project's own
-/// `.idem/project.json`; this is the one place a shell is intentionally used.
+/// `.moka/project.json`; this is the one place a shell is intentionally used.
 public func runSetupCommand(_ command: String, in worktree: String) async throws -> ShellResult {
     try await Shell.run("/bin/zsh", ["-lc", command], cwd: worktree)
 }

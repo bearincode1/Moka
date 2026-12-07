@@ -6,7 +6,7 @@ public final class ReviewStore: @unchecked Sendable {
     private let directory: URL
     private let fm = FileManager.default
     private let lock = NSLock()
-    private let log = Logger(subsystem: "IDEm", category: "ReviewStore")
+    private let log = Logger(subsystem: "Moka", category: "ReviewStore")
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]

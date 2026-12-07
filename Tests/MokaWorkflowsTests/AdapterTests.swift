@@ -474,12 +474,12 @@ final class AdapterTests: XCTestCase {
     // MARK: CopiedFileSet
 
     func testCopiedFileSetAddingPaths() {
-        let s = CopiedFileSet(paths: [".env"], patterns: []).adding(paths: [".idem/specs/run/", "notes.md"])
+        let s = CopiedFileSet(paths: [".env"], patterns: []).adding(paths: [".moka/specs/run/", "notes.md"])
         XCTAssertTrue(s.contains(".env"))
         XCTAssertTrue(s.contains("notes.md"))
-        XCTAssertTrue(s.contains(".idem/specs/run/design.md"))
-        XCTAssertTrue(s.contains("./.idem/specs/run/sub/x.md"))
-        XCTAssertFalse(s.contains(".idem/specs/other/design.md"))
+        XCTAssertTrue(s.contains(".moka/specs/run/design.md"))
+        XCTAssertTrue(s.contains("./.moka/specs/run/sub/x.md"))
+        XCTAssertFalse(s.contains(".moka/specs/other/design.md"))
         XCTAssertFalse(s.contains("src/a.swift"))
         // Patterns still apply when the set has no stored paths.
         let legacy = CopiedFileSet(paths: nil, patterns: [".env"]).adding(paths: ["a/"])

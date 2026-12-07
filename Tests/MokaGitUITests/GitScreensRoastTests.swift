@@ -8,7 +8,7 @@ import MokaCore
 @MainActor final class GitScreensRoastTests: XCTestCase {
 
     private func repo() throws -> String {
-        let base = (NSTemporaryDirectory() + "idem-git-roast-\(UUID().uuidString)" as NSString).resolvingSymlinksInPath
+        let base = (NSTemporaryDirectory() + "moka-git-roast-\(UUID().uuidString)" as NSString).resolvingSymlinksInPath
         try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
         return base
     }

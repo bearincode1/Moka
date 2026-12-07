@@ -6,7 +6,7 @@ import AppKit
 final class RecipeEditorTests: XCTestCase {
     private var base: URL!
     private var library: WorkflowLibrary!
-    private var projectDir: URL { base.appendingPathComponent("project/.idem/workflows") }
+    private var projectDir: URL { base.appendingPathComponent("project/.moka/workflows") }
     private var userDir: URL { base.appendingPathComponent("user") }
 
     override func setUp() async throws {

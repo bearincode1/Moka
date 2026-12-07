@@ -10,8 +10,8 @@ import MokaCore
 
     /// The viewer last chosen anywhere; new viewers open in it.
     public static var preferredMode: Mode {
-        get { Mode(rawValue: UserDefaults.standard.integer(forKey: "IDEm.diffViewerMode")) ?? .sideBySide }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "IDEm.diffViewerMode") }
+        get { Mode(rawValue: UserDefaults.standard.integer(forKey: "Moka.diffViewerMode")) ?? .sideBySide }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "Moka.diffViewerMode") }
     }
 
     public var mode: Mode {

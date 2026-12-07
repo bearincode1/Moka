@@ -67,7 +67,7 @@ final class AgentIntegrationTests: XCTestCase {
     }
 
     func testCanonicalPathMatching() {
-        let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("idem-\(UUID().uuidString)")
+        let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("moka-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let file = dir + "/a.php"
@@ -126,6 +126,6 @@ final class FinalReviewAppTests: XCTestCase {
         let cwd = (try? String(contentsOfFile: out, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         XCTAssertFalse(cwd.isEmpty)
         XCTAssertNotEqual(cwd, NSHomeDirectory())
-        XCTAssertTrue(cwd.contains("idem-agent-check"), cwd)
+        XCTAssertTrue(cwd.contains("moka-agent-check"), cwd)
     }
 }

@@ -22,9 +22,9 @@ final class StepTextTests: XCTestCase {
 
     func testComposeForReadOnlyArtifact() {
         let role = WorkflowRole(id: "spec-writer", name: "", description: "", access: .readOnly, instructions: "ROLE", profile: nil, model: nil)
-        let p = StepText.compose(role: role, prompt: "PROMPT", artifacts: [("requirements", ".idem/specs/s/requirements.md")], allowQuestions: false)
+        let p = StepText.compose(role: role, prompt: "PROMPT", artifacts: [("requirements", ".moka/specs/s/requirements.md")], allowQuestions: false)
         XCTAssertTrue(p.hasPrefix("ROLE\n\nPROMPT"))
-        XCTAssertTrue(p.contains("Your final reply is saved as requirements (.idem/specs/s/requirements.md)"))
+        XCTAssertTrue(p.contains("Your final reply is saved as requirements (.moka/specs/s/requirements.md)"))
         XCTAssertFalse(p.contains("## Questions"))
     }
 

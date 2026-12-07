@@ -6,7 +6,7 @@ final class ModelTests: XCTestCase {
     var root: URL!
 
     override func setUp() {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("idem-model-\(UUID().uuidString)")
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("moka-model-\(UUID().uuidString)")
         func w(_ rel: String, _ s: String) {
             let u = root.appendingPathComponent(rel)
             try! FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)

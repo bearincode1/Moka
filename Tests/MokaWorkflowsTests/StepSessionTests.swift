@@ -184,7 +184,7 @@ final class StepSessionTests: XCTestCase {
         let id = try await runner.launch(request(recipe(step("design", role: "designer",
                                                              artifacts: ["design": "{{run.dir}}/design.md"]))))
         await settle()
-        XCTAssertEqual(host.starts.first?.contextPaths, ["app/Models/User.php", ".idem/specs/my-run/design.md"])
+        XCTAssertEqual(host.starts.first?.contextPaths, ["app/Models/User.php", ".moka/specs/my-run/design.md"])
         runner.stop(id)
     }
 }

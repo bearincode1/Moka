@@ -53,7 +53,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .codeReview: return "Review GitHub pull requests and GitLab merge requests in a tool window, with an AI review that scores the change and drafts inline comments."
         case .taskManager: return "Track local tasks and start agent sessions directly from a task."
         case .jiraIntegration: return "Connect a Jira Cloud project as a task board and start agent sessions from issues."
-        case .workflows: return "Run recipes of agent steps, loops, parallel reviews and approval gates, edited as an outline and stored in .idem/workflows. Read-only steps are enforced by the session policy and a write-protected worktree. Requires the Agents plugin."
+        case .workflows: return "Run recipes of agent steps, loops, parallel reviews and approval gates, edited as an outline and stored in .moka/workflows. Read-only steps are enforced by the session policy and a write-protected worktree. Requires the Agents plugin."
         }
     }
 
@@ -107,7 +107,7 @@ public struct LanguageServerCommand: Codable, Hashable, Sendable {
     public static let sourcekit = LanguageServerCommand(executable: "sourcekit-lsp", arguments: [])
 }
 
-/// Global, per-user settings. Stored in ~/Library/Application Support/IDEm/settings.json.
+/// Global, per-user settings. Stored in ~/Library/Application Support/Moka/settings.json.
 public struct AppSettings: Codable, Equatable, Sendable {
     public var fontName: String = "JetBrainsMono-Regular"
     public var fontSize: Double = 13
@@ -137,7 +137,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var jiraProjectKey: String = ""
     public var jiraBoardID: Int? = nil
     public var jiraStatusMapping: [String: String] = [:]
-    public var excludedFolders: [String] = [".git", "node_modules", ".idea", ".idem", "var/cache", "storage/framework", ".DS_Store", ".build", ".swiftpm", "DerivedData"]
+    public var excludedFolders: [String] = [".git", "node_modules", ".idea", ".moka", "var/cache", "storage/framework", ".DS_Store", ".build", ".swiftpm", "DerivedData"]
     /// PhpStorm-style auto-save: save files when switching tabs/windows or the app loses focus.
     public var autoSave: Bool = true
     /// Show git blame for the caret line in the status bar.
@@ -260,7 +260,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
 }
 
-/// Per-project settings that teams can commit: `<repo>/.idem/project.json`.
+/// Per-project settings that teams can commit: `<repo>/.moka/project.json`.
 public struct ProjectSettings: Codable, Equatable, Sendable {
     /// Command run in a fresh worktree after creation (e.g. "composer install").
     public var worktreeSetupCommand: String? = nil
@@ -274,7 +274,7 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     public var disabledPlugins: Set<PluginID> = []
     /// Agent profile/model per workflow role id (Settings › Workflows); a step's own profile or model overrides it.
     public var workflowRoleAgents: [String: FlowStageChoice] = [:]
-    /// Give every agent IDEm starts this project's instruction files and `.idem/steering/` rules.
+    /// Give every agent IDEm starts this project's instruction files and `.moka/steering/` rules.
     public var projectInstructions: Bool = true
 
     public init() {}

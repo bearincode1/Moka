@@ -8,7 +8,7 @@ import MokaCodeReview
 final class NodeInspectorTests: XCTestCase {
     private var base: URL!
     private var library: WorkflowLibrary!
-    private var projectDir: URL { base.appendingPathComponent("project/.idem/workflows") }
+    private var projectDir: URL { base.appendingPathComponent("project/.moka/workflows") }
     private var userDir: URL { base.appendingPathComponent("user") }
 
     private let claude = AgentProfile(id: "claude", name: "Claude Code", icon: "", command: "x")

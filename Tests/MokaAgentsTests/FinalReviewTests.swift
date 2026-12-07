@@ -96,9 +96,9 @@ final class FinalReviewTests: XCTestCase {
     }
 
 
-    /// Renders a sheet's content in light and dark into IDEM_SNAPSHOT_DIR (no-op otherwise).
+    /// Renders a sheet's content in light and dark into MOKA_SNAPSHOT_DIR (no-op otherwise).
     func snapshotSheet(_ v: NSView, _ name: String) {
-        guard let dir = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"] else { return }
+        guard let dir = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] else { return }
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         for dark in [false, true] {
             let ap = NSAppearance(named: dark ? .darkAqua : .aqua)

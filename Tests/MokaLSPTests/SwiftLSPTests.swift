@@ -5,7 +5,7 @@ import MokaCore
 final class SwiftRootTests: XCTestCase {
     func testPackageRootDetection() throws {
         let fm = FileManager.default
-        let base = (NSTemporaryDirectory() as NSString).appendingPathComponent("idem-swroot-\(UUID().uuidString)")
+        let base = (NSTemporaryDirectory() as NSString).appendingPathComponent("moka-swroot-\(UUID().uuidString)")
         defer { try? fm.removeItem(atPath: base) }
         try fm.createDirectory(atPath: base + "/mono/Tools/Pkg/Sources", withIntermediateDirectories: true)
         try "// pkg".write(toFile: base + "/mono/Tools/Pkg/Package.swift", atomically: true, encoding: .utf8)
@@ -40,7 +40,7 @@ final class SwiftRootTests: XCTestCase {
 final class LiveSourceKitTests: XCTestCase {
     func testLive() async throws {
         guard let exe = Shell.resolveServer("sourcekit-lsp") else { throw XCTSkip("sourcekit-lsp not available") }
-        let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("idem-sk-\(UUID().uuidString)")
+        let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("moka-sk-\(UUID().uuidString)")
         try FileManager.default.createDirectory(atPath: dir + "/Sources/Demo", withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let manifest = """

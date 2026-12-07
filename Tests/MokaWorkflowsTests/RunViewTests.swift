@@ -162,7 +162,7 @@ final class RunViewTests: XCTestCase {
             "design-loop[1]/design": NodeExecution(key: "design-loop[1]/design", nodeID: "design", state: .done),
             "design-loop[2]/design": NodeExecution(key: "design-loop[2]/design", nodeID: "design", state: .done),
         ]
-        let dir = worktree.appendingPathComponent(".idem/specs/coupon-codes")
+        let dir = worktree.appendingPathComponent(".moka/specs/coupon-codes")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         func write(_ name: String, _ text: String) throws {
             try text.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
@@ -211,7 +211,7 @@ final class RunViewTests: XCTestCase {
         runner.approve(id, key: "approve-spec"); await settle()
         let view = RunView(runner: runner, runID: id, git: FakeGit())
         XCTAssertEqual(view.specStripTexts, ["requirements ✓"])
-        let file = try XCTUnwrap(runner.run(id)?.worktree) + "/.idem/specs/my-run/requirements.md"
+        let file = try XCTUnwrap(runner.run(id)?.worktree) + "/.moka/specs/my-run/requirements.md"
         try FileManager.default.removeItem(atPath: file)
         XCTAssertTrue(runner.artifactChangedSinceApproval(id, artifact: "requirements"))
         runner.update(id) { $0.events.append(RunEvent(at: Date(), text: "x", level: "info")) }
@@ -257,7 +257,7 @@ final class RunViewTests: XCTestCase {
         await settle()
         host.complete(host.starts[0].id, "# Req v1"); await settle()
         host.complete(host.starts[1].id, "# Notes"); await settle()
-        let dir = try XCTUnwrap(runner.run(id)?.worktree) + "/.idem/specs/my-run"
+        let dir = try XCTUnwrap(runner.run(id)?.worktree) + "/.moka/specs/my-run"
         let view = RunView(runner: runner, runID: id, git: FakeGit())
         var opened: [String] = []
         view.onOpenFile = { path, line in opened.append("\(path):\(line)") }

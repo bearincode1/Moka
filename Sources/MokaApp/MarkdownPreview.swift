@@ -109,12 +109,12 @@ final class MarkdownDocumentView: NSView, NSSplitViewDelegate {
     private let split = ThemedSplitView()
     private let modeControl = NSSegmentedControl()
     private let path: String
-    var mode: Mode { didSet { applyMode(); UserDefaults.standard.set(mode.rawValue, forKey: "IDEmMarkdownMode") } }
+    var mode: Mode { didSet { applyMode(); UserDefaults.standard.set(mode.rawValue, forKey: "MokaMarkdownMode") } }
 
     init(editor: CodeEditorView, path: String) {
         self.editor = editor
         self.path = path
-        self.mode = Mode(rawValue: UserDefaults.standard.object(forKey: "IDEmMarkdownMode") as? Int ?? 1) ?? .split
+        self.mode = Mode(rawValue: UserDefaults.standard.object(forKey: "MokaMarkdownMode") as? Int ?? 1) ?? .split
         super.init(frame: .zero)
         split.isVertical = true
         split.dividerStyle = .thin

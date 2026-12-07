@@ -303,7 +303,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         rememberOpenConsoles()
     }
 
-    private var openConsolesKey: String { "IDEmOpenConsoles:" + store.fileURL.path }
+    private var openConsolesKey: String { "MokaOpenConsoles:" + store.fileURL.path }
 
     private func rememberOpenConsoles() {
         let list = consoles.compactMap { c in c.consoleFile.map { "\($0.connectionID.uuidString)|\($0.name)" } }

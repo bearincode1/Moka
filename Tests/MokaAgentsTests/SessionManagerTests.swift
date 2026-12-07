@@ -87,7 +87,7 @@ final class SessionManagerTests: XCTestCase {
         config.id = UUID().uuidString
         var basic = try profile("basic")
         basic.id = UUID().uuidString
-        let key = "IDEm.advertisedModels.\(config.id)"
+        let key = "Moka.advertisedModels.\(config.id)"
         defer { UserDefaults.standard.removeObject(forKey: key) }
         let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
                                settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [config, basic])
@@ -154,13 +154,13 @@ final class SessionManagerTests: XCTestCase {
     }
 
     func testAdvertisedModelsAreCachedPerProfile() async throws {
-        UserDefaults.standard.removeObject(forKey: "IDEm.advertisedModels.fake")
+        UserDefaults.standard.removeObject(forKey: "Moka.advertisedModels.fake")
         let m = try manager("config")
         XCTAssertTrue(m.advertisedModels(profileID: "fake").isEmpty)
         let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("done") { self.status(m, id) == .doneUnreviewed }
         XCTAssertEqual(m.advertisedModels(profileID: "fake").map(\.value), ["model-a", "model-b"])
-        UserDefaults.standard.removeObject(forKey: "IDEm.advertisedModels.fake")
+        UserDefaults.standard.removeObject(forKey: "Moka.advertisedModels.fake")
     }
 
     func testStartupDraftWaitsForFirstSendAndUsesEditedTitle() async throws {
@@ -798,15 +798,15 @@ final class SessionManagerTests: XCTestCase {
     }
 
     func testFileMatchRuleInlinedForContextPath() async throws {
-        try FileManager.default.createDirectory(atPath: repo + "/.idem/steering", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: repo + "/.moka/steering", withIntermediateDirectories: true)
         try "---\ninclusion: fileMatch\nfileMatchPattern: \"app/**\"\n---\nModels rule"
-            .write(toFile: repo + "/.idem/steering/m.md", atomically: true, encoding: .utf8)
+            .write(toFile: repo + "/.moka/steering/m.md", atomically: true, encoding: .utf8)
         try await commitAll()
         let m = try manager("echo")
         let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake",
                                    contextPaths: ["app/User.php"])
         try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
-        XCTAssertEqual(m.instructions(id)?.files, [".idem/steering/m.md"])
+        XCTAssertEqual(m.instructions(id)?.files, [".moka/steering/m.md"])
     }
 
     func testOldRecordWithoutFlagNeverInjects() throws {

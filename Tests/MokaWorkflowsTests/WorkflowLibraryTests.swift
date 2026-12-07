@@ -7,7 +7,7 @@ final class WorkflowLibraryTests: XCTestCase {
     private func makeLibrary() throws -> (WorkflowLibrary, URL, URL) {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("wf-lib-\(UUID().uuidString)")
         let root = base.appendingPathComponent("project")
-        let project = root.appendingPathComponent(".idem/workflows")
+        let project = root.appendingPathComponent(".moka/workflows")
         let user = base.appendingPathComponent("user")
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
@@ -112,9 +112,9 @@ final class WorkflowLibraryTests: XCTestCase {
             waiting = nil
         }
 
-        // Neither .idem nor the user folder exists yet.
-        let project = root.appendingPathComponent(".idem/workflows")
-        try expectChange(".idem/workflows created") {
+        // Neither .moka nor the user folder exists yet.
+        let project = root.appendingPathComponent(".moka/workflows")
+        try expectChange(".moka/workflows created") {
             try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
         }
         try expectChange("roles folder created") {

@@ -4,7 +4,7 @@ import MokaCore
 /// The models an ACP profile's agent advertises. The list last seen for a profile is remembered in UserDefaults, so a
 /// model can be chosen before any session of that agent has connected; `discover` asks the agent itself.
 public enum AgentModelCatalog {
-    private static func key(_ profileID: String) -> String { "IDEm.advertisedModels.\(profileID)" }
+    private static func key(_ profileID: String) -> String { "Moka.advertisedModels.\(profileID)" }
 
     /// Models the profile's agent advertised the last time a session of it connected; empty when never seen.
     public static func advertised(profileID: String) -> [AgentConfigChoice] {

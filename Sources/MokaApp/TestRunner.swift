@@ -130,7 +130,7 @@ struct TestCommand {
 enum TestCommandBuilder {
     /// Builds the command for PHPUnit / Pest / pytest. `filter` narrows to a test name; `file` to a file.
     static func build(root: String, file: String?, filter: String?, python: Bool) -> TestCommand? {
-        let junit = NSTemporaryDirectory() + "idem-junit-\(UUID().uuidString).xml"
+        let junit = NSTemporaryDirectory() + "moka-junit-\(UUID().uuidString).xml"
         let fm = FileManager.default
         if python {
             guard let exe = Shell.which("pytest") else { return nil }

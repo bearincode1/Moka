@@ -6,7 +6,7 @@ import MokaCore
 @MainActor
 final class DataSourceTests: XCTestCase {
     private func tempStoreURL() -> URL {
-        URL(fileURLWithPath: NSTemporaryDirectory() + "idem-ds-\(UUID().uuidString)").appendingPathComponent("p-databases.json")
+        URL(fileURLWithPath: NSTemporaryDirectory() + "moka-ds-\(UUID().uuidString)").appendingPathComponent("p-databases.json")
     }
 
     func testTechnologyFiltering() {

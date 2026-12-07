@@ -110,7 +110,7 @@ final class FinishingTests: XCTestCase {
         let table = try XCTUnwrap(descendants(view).compactMap { $0 as? NSTableView }.first)
         XCTAssertEqual(table.numberOfRows, 2 + Set(view.files.map(\.isLastTurn)).count, "a heading per group and two files")
         XCTAssertEqual(m.pendingFiles(id).count, 2)
-        if let path = ProcessInfo.processInfo.environment["IDEM_REVIEW_SNAPSHOT"], let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+        if let path = ProcessInfo.processInfo.environment["MOKA_REVIEW_SNAPSHOT"], let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
             view.cacheDisplay(in: view.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         }

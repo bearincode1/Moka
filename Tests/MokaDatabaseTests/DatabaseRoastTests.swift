@@ -7,7 +7,7 @@ import MokaCore
 @MainActor
 final class DatabaseRoastTests: XCTestCase {
     private func makeStore() -> (ConnectionStore, ConnectionConfig) {
-        let dir = NSTemporaryDirectory() + "idem-roast-\(UUID().uuidString)"
+        let dir = NSTemporaryDirectory() + "moka-roast-\(UUID().uuidString)"
         addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
         let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
         let cfg = ConnectionConfig(name: "local", kind: .mysql, color: "red")

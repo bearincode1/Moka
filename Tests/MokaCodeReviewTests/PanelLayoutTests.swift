@@ -8,7 +8,7 @@ final class PanelLayoutTests: XCTestCase {
     /// Docked narrow (left/right tool window): list and details must stack, not overlap.
     func testNarrowDockStacksListAboveDetails() async throws {
         for (w, h, name) in [(500.0, 900.0, "narrow"), (1300.0, 420.0, "wide")] {
-            let dir = NSTemporaryDirectory() + "idem-review-\(UUID().uuidString)"
+            let dir = NSTemporaryDirectory() + "moka-review-\(UUID().uuidString)"
             try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(atPath: dir) }
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
@@ -22,7 +22,7 @@ final class PanelLayoutTests: XCTestCase {
             XCTAssertFalse(a.intersects(b), "\(name): list \(a) overlaps details \(b)")
             XCTAssertEqual(split.isVertical, w >= 760, name)
             XCTAssertLessThanOrEqual(max(a.maxX, b.maxX), w + 0.5, name)
-            if let out = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"],
+            if let out = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"],
                let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try rep.representation(using: .png, properties: [:])?

@@ -155,7 +155,7 @@ final class AppearanceSettingsTests: XCTestCase {
         XCTAssertEqual(reapplies, 6)
     }
 
-    /// Renders the tab in light and dark; writes PNGs to `IDEM_SNAPSHOT_DIR` when set.
+    /// Renders the tab in light and dark; writes PNGs to `MOKA_SNAPSHOT_DIR` when set.
     func testAppearanceSnapshot() throws {
         let (model, store) = make()
         try store.save(Theme(id: "my-dark", name: "My Dark", isDark: true, source: ThemeStore.duplicatePrefix + "dracula"))
@@ -175,7 +175,7 @@ final class AppearanceSettingsTests: XCTestCase {
             host.cacheDisplay(in: host.bounds, to: rep)
             let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
             XCTAssertGreaterThan(png.count, 1000)
-            if let out = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"] {
+            if let out = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] {
                 try png.write(to: URL(fileURLWithPath: out).appendingPathComponent("appearance-\(name).png"))
             }
             w.close()

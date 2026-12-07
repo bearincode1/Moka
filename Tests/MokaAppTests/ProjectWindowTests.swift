@@ -9,7 +9,7 @@ final class ProjectWindowTests: XCTestCase {
     /// Opening a project must survive the window setup. The review banner and the inline review cards both run there,
     /// and both used to read the active worktree before it existed.
     func testOpeningAProjectBuildsTheWindow() {
-        let root = NSTemporaryDirectory() + "idem-window-" + UUID().uuidString
+        let root = NSTemporaryDirectory() + "moka-window-" + UUID().uuidString
         try? FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         let record = ProjectRecord(name: "scratch", rootPath: root)
         defer {
@@ -74,7 +74,7 @@ final class ProjectWindowTests: XCTestCase {
     /// The conversation pane, the session review and the task board are created on demand and the review banner is
     /// shown on demand, so they must take the island radius like the fixed islands and the details sidebar do.
     func testOnDemandPanelsGetTheIslandRadius() throws {
-        let root = NSTemporaryDirectory() + "idem-window-" + UUID().uuidString
+        let root = NSTemporaryDirectory() + "moka-window-" + UUID().uuidString
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         let record = ProjectRecord(name: "scratch", rootPath: root)
         let registry = ThemeRegistry.shared

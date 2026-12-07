@@ -85,7 +85,7 @@ final class ChangeCell: NSTableCellView {
 }
 
 @MainActor final class CommitPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, NSTextViewDelegate {
-    private static let monoKey = "IDEmGit.monospacedCommitMessage"
+    private static let monoKey = "MokaGit.monospacedCommitMessage"
     private let ctx: GitContext
     private let outline = CommitOutlineView()
     private let message = PlaceholderTextView()

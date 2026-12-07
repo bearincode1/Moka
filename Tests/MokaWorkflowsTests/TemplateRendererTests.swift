@@ -9,10 +9,10 @@ final class TemplateRendererTests: XCTestCase {
 
     func testOutputsAreWrappedAndArtifactsBare() throws {
         var ctx = TemplateContext(inputs: ["task": "T"], outputs: ["rev": "fix x"], verdicts: ["rev": .changesRequested],
-                                  artifacts: ["req": ".idem/specs/s/requirements.md"], run: ["dir": ".idem/specs/s"],
+                                  artifacts: ["req": ".moka/specs/s/requirements.md"], run: ["dir": ".moka/specs/s"],
                                   loop: (2, 3), previousID: "rev")
         XCTAssertEqual(try TemplateRenderer.render("{{task}}|{{artifacts.req}}|{{rev.verdict}}|{{loop.iteration}}/{{loop.max}}", ctx),
-                       "T|.idem/specs/s/requirements.md|changesRequested|2/3")
+                       "T|.moka/specs/s/requirements.md|changesRequested|2/3")
         XCTAssertEqual(try TemplateRenderer.render("{{previous.output}}", ctx), "<<<output of rev\nfix x\n>>>")
         ctx.outputs = [:]
         XCTAssertEqual(try TemplateRenderer.render("[{{rev.output}}]", ctx), "[]")

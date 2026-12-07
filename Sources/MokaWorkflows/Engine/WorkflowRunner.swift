@@ -79,7 +79,7 @@ public final class WorkflowRunner {
     let commands: WorkflowCommandRunner
     let roles: (String) -> WorkflowRole?
     let now: () -> Date
-    let log = Logger(subsystem: "IDEm", category: "WorkflowRunner")
+    let log = Logger(subsystem: "Moka", category: "WorkflowRunner")
 
     private var observers: [ObjectIdentifier: (UUID) -> Void] = [:]
     /// The walker of each run that is executing (or waiting at a pause).
@@ -710,7 +710,7 @@ public final class WorkflowRunner {
     // MARK: - Write protection
 
     /// The run's folder, `{{run.dir}}`, relative to its worktree.
-    static func runDir(_ slug: String) -> String { ".idem/specs/\(slug)" }
+    static func runDir(_ slug: String) -> String { ".moka/specs/\(slug)" }
 
     /// Makes the run's worktree writable or unwritable for the node about to run, calling the host only when that
     /// changes the state (or the state is unknown). A step calls it with its role's access; a `review` node calls it

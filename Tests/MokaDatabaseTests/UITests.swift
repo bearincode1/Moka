@@ -7,7 +7,7 @@ import MokaCore
 final class UITests: XCTestCase {
     func testPanelConstructsAndLaysOut() async throws {
         _ = NSApplication.shared
-        let dir = NSTemporaryDirectory() + "idem-ui-\(UUID().uuidString)"
+        let dir = NSTemporaryDirectory() + "moka-ui-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
         store.upsert(ConnectionConfig(name: "local", kind: .mysql, color: "red"))
@@ -27,7 +27,7 @@ final class UITests: XCTestCase {
     }
 
     func testConsoleCreates() {
-        let dir = NSTemporaryDirectory() + "idem-ui2-\(UUID().uuidString)"
+        let dir = NSTemporaryDirectory() + "moka-ui2-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
         let cfg = ConnectionConfig(name: "ch", kind: .clickhouse)
@@ -40,7 +40,7 @@ final class UITests: XCTestCase {
 
     func testPersistentConsolesAutosaveAndShowInTree() async throws {
         _ = NSApplication.shared
-        let dir = NSTemporaryDirectory() + "idem-ui3-\(UUID().uuidString)"
+        let dir = NSTemporaryDirectory() + "moka-ui3-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
         // Unreachable server: consoles must still be listed (they're local files).
@@ -64,7 +64,7 @@ final class UITests: XCTestCase {
         panel.expandConnections()
         for _ in 0..<40 { try await Task.sleep(nanoseconds: 100_000_000) }
         panel.layoutSubtreeIfNeeded(); panel.display()
-        if let out = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT"], let rep = panel.bitmapImageRepForCachingDisplay(in: panel.bounds) {
+        if let out = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT"], let rep = panel.bitmapImageRepForCachingDisplay(in: panel.bounds) {
             panel.cacheDisplay(in: panel.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
         }

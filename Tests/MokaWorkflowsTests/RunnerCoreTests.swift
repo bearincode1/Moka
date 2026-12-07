@@ -59,15 +59,15 @@ final class RunnerCoreTests: XCTestCase {
         XCTAssertTrue(host.starts[0].readOnly)
         host.complete(host.starts[0].id, "# Requirements\nAC-1"); await settle()
         let run = runner.run(id)!
-        XCTAssertEqual(run.artifacts["requirements"], ".idem/specs/my-run/requirements.md")
-        XCTAssertEqual(try String(contentsOfFile: run.worktree! + "/.idem/specs/my-run/requirements.md"), "# Requirements\nAC-1")
+        XCTAssertEqual(run.artifacts["requirements"], ".moka/specs/my-run/requirements.md")
+        XCTAssertEqual(try String(contentsOfFile: run.worktree! + "/.moka/specs/my-run/requirements.md"), "# Requirements\nAC-1")
     }
 
     func testArtifactPathFromAnInputMayNotLeaveTheRunFolderOrWorktree() async throws {
         // A read-only step's artifact must stay in the run's folder, a write step's in the worktree.
         let cases: [(role: String, template: String, name: String, message: String)] = [
             ("spec-writer", "{{run.dir}}/{{name}}.md", "../../escape",
-             "Artifact \"x\" (.idem/specs/my-run/../../escape.md) is outside the run's folder"),
+             "Artifact \"x\" (.moka/specs/my-run/../../escape.md) is outside the run's folder"),
             ("coder", "{{name}}", "../../../escape.md", "Artifact \"x\" (../../../escape.md) is outside the worktree"),
             ("coder", "{{name}}", "/tmp/escape.md", "Artifact \"x\" (/tmp/escape.md) is outside the worktree"),
         ]
@@ -93,7 +93,7 @@ final class RunnerCoreTests: XCTestCase {
         await settle()
         host.complete(host.starts[0].id, "# Final"); await settle()
         XCTAssertEqual(runner.run(id)?.status, .completed)
-        XCTAssertEqual(try String(contentsOfFile: runner.run(id)!.worktree! + "/.idem/specs/my-run/final.md", encoding: .utf8),
+        XCTAssertEqual(try String(contentsOfFile: runner.run(id)!.worktree! + "/.moka/specs/my-run/final.md", encoding: .utf8),
                        "# Final")
     }
 
@@ -110,8 +110,8 @@ final class RunnerCoreTests: XCTestCase {
         let id = try await runner.launch(request(recipe(step("d", role: "designer", artifacts: ["design": "{{run.dir}}/design.md"]))))
         await settle()
         XCTAssertFalse(host.starts[0].readOnly)
-        XCTAssertTrue(host.starts[0].prompt.contains("Write design to .idem/specs/my-run/design.md."))
-        let dir = host.workspaces[0].worktree + "/.idem/specs/my-run"
+        XCTAssertTrue(host.starts[0].prompt.contains("Write design to .moka/specs/my-run/design.md."))
+        let dir = host.workspaces[0].worktree + "/.moka/specs/my-run"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         try "D".write(toFile: dir + "/design.md", atomically: true, encoding: .utf8)
         host.complete(host.starts[0].id, "done"); await settle()

@@ -136,7 +136,7 @@ public final class LanguageServerManager {
         var initOptions: JSONValue?
         var wsSettings: JSONValue?
         if (cmd.executable as NSString).lastPathComponent == "intelephense" {
-            let cache = NSHomeDirectory() + "/Library/Caches/IDEm/intelephense"
+            let cache = NSHomeDirectory() + "/Library/Caches/Moka/intelephense"
             try? FileManager.default.createDirectory(atPath: cache, withIntermediateDirectories: true)
             var o: [String: JSONValue] = ["storagePath": .string(cache), "clearCache": false]
             if let k = settings.intelephenseLicenceKey, !k.isEmpty { o["licenceKey"] = .string(k) }

@@ -1,9 +1,9 @@
 import Foundation
 import Security
 
-/// Keychain generic passwords, service "IDEm.database", account = connection UUID.
+/// Keychain generic passwords, service "Moka.database", account = connection UUID.
 public enum PasswordStore {
-    static let service = "IDEm.database"
+    static let service = "Moka.database"
 
     public static func save(_ password: String, for id: UUID) {
         let base: [String: Any] = [

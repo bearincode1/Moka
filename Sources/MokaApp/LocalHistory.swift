@@ -44,7 +44,7 @@ enum LocalHistory {
 extension AppEnvironment {
     /// Non-isolated access to the support folder for background helpers.
     nonisolated static var sharedBase: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("IDEm", isDirectory: true)
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Moka", isDirectory: true)
     }
 }
 

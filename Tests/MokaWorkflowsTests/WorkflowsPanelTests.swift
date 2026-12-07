@@ -103,7 +103,7 @@ final class WorkflowsPanelTests: XCTestCase {
     }
 
     func testInvalidRecipeRowShowsError() throws {
-        let dir = projectRoot.appendingPathComponent(".idem/workflows")
+        let dir = projectRoot.appendingPathComponent(".moka/workflows")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try "{ not json".write(to: dir.appendingPathComponent("broken.workflow.json"), atomically: true, encoding: .utf8)
         let lib = library()

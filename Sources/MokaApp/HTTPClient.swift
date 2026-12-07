@@ -112,7 +112,7 @@ extension ProjectWindowController {
     @objc func runHTTPRequest(_ sender: Any?) {
         guard let doc = current.activeDocument else { return }
         let envs = HTTPFile.environments(near: doc.path, root: current.path)
-        let envName = UserDefaults.standard.string(forKey: "IDEmHTTPEnv:\(project.id)") ?? envs.keys.sorted().first
+        let envName = UserDefaults.standard.string(forKey: "MokaHTTPEnv:\(project.id)") ?? envs.keys.sorted().first
         if envs.count > 1, sender is NSMenuItem || envName == nil {
             // let the user pick the environment once; remembered per project
         }
@@ -161,7 +161,7 @@ extension ProjectWindowController {
         palette.showList(over: window, title: "HTTP Client environment", items: envs.keys.sorted().map { name in
             PaletteItem(title: name, subtitle: envs[name]!.keys.sorted().joined(separator: ", "), icon: "globe") { [weak self] in
                 guard let self else { return }
-                UserDefaults.standard.set(name, forKey: "IDEmHTTPEnv:\(self.project.id)")
+                UserDefaults.standard.set(name, forKey: "MokaHTTPEnv:\(self.project.id)")
                 self.statusBar.progress.stringValue = "HTTP env: \(name)"
             }
         })

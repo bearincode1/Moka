@@ -958,7 +958,7 @@ import MokaReview
             out.append(NSAttributedString(string: "\n"))
             if let p = c.path {
                 let abs = (worktree as NSString).appendingPathComponent(p)
-                var comps = URLComponents(); comps.scheme = "idem-open"; comps.host = "file"
+                var comps = URLComponents(); comps.scheme = "moka-open"; comps.host = "file"
                 comps.queryItems = [URLQueryItem(name: "path", value: abs), URLQueryItem(name: "line", value: String(max(1, c.line ?? 1)))]
                 var attrs: [NSAttributedString.Key: Any] = [.font: RV.mono(11), .foregroundColor: RV.secondary]
                 if let u = comps.url { attrs[.link] = u }
@@ -974,7 +974,7 @@ import MokaReview
     }
 
     public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-        guard let url = link as? URL, url.scheme == "idem-open",
+        guard let url = link as? URL, url.scheme == "moka-open",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
               let path = items.first(where: { $0.name == "path" })?.value else { return false }
         let line = Int(items.first(where: { $0.name == "line" })?.value ?? "1") ?? 1

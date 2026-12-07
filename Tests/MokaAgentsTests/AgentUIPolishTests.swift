@@ -165,14 +165,14 @@ final class AgentUIPolishTests: XCTestCase {
         // inline code: monospace pill; a code span that is a path is a link
         XCTAssertNotNil(attrs("redirect to ")[.font])
         let pill = attrs("/login")
-        XCTAssertNotNil(pill[.idemPill])
+        XCTAssertNotNil(pill[.mokaPill])
         XCTAssertTrue((pill[.font] as! NSFont).isFixedPitch)
         // file:line link in the accent colour
         let link = attrs("Sources/Auth/AuthMiddleware.swift:42")
         let url = try XCTUnwrap(link[.link] as? URL)
         let target = try XCTUnwrap(MarkdownRenderer.fileTarget(from: url))
         XCTAssertEqual(target.path, "Sources/Auth/AuthMiddleware.swift"); XCTAssertEqual(target.line, 42)
-        XCTAssertNotNil(link[.idemPill])
+        XCTAssertNotNil(link[.mokaPill])
         // plain-prose path and external URL
         let prose = try XCTUnwrap(attrs("Sources/Auth/Login.swift")[.link] as? URL)
         XCTAssertEqual(MarkdownRenderer.fileTarget(from: prose)?.path, "Sources/Auth/Login.swift")
@@ -187,10 +187,10 @@ final class AgentUIPolishTests: XCTestCase {
         XCTAssertTrue(a.string.contains("1.\tadd a test") && a.string.contains("2.\trun the suite"))
         XCTAssertTrue(a.string.contains("•\tclear the cookie") && a.string.contains("◦\tnested"))
         // quote
-        XCTAssertNotNil(attrs("Quoted remark")[.idemQuote])
+        XCTAssertNotNil(attrs("Quoted remark")[.mokaQuote])
         // fenced block: panel + syntax colours from the fence language
         let kw = attrs("let"), plain = attrs("answer")
-        XCTAssertNotNil(kw[.idemBlock])
+        XCTAssertNotNil(kw[.mokaBlock])
         XCTAssertTrue((kw[.font] as! NSFont).isFixedPitch)
         XCTAssertNotEqual(rgb(kw[.foregroundColor] as! NSColor), rgb(plain[.foregroundColor] as! NSColor), "keyword and identifier are coloured differently")
         XCTAssertNotEqual(rgb(attrs("// done")[.foregroundColor] as! NSColor), rgb(plain[.foregroundColor] as! NSColor), "comments too")
@@ -419,7 +419,7 @@ final class AgentUIPolishTests: XCTestCase {
         XCTAssertTrue(panel.externalRowTitles.isEmpty)
     }
 
-    // MARK: Snapshots (IDEM_SNAPSHOT_DIR) with a realistic fixture
+    // MARK: Snapshots (MOKA_SNAPSHOT_DIR) with a realistic fixture
 
     private static let summary = """
     I reviewed the whole service and applied the best-practice updates. Highlights:
@@ -446,7 +446,7 @@ final class AgentUIPolishTests: XCTestCase {
     """
 
     func testRenderSnapshots() async throws {
-        guard let out = ProcessInfo.processInfo.environment["IDEM_SNAPSHOT_DIR"] else { return }
+        guard let out = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] else { return }
         try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
         let wt = repo
         func rec(_ title: String, _ status: SessionStatus, profile: String = "claude", ago: TimeInterval, stat: DiffStat? = nil, cost: Double? = nil, unread: Bool = false) -> AgentSessionRecord {

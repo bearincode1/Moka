@@ -381,7 +381,7 @@ import MokaCore
         return loc.parent
     }
 
-    /// Copies the built-in recipe to `.idem/workflows/<name>.workflow.json`, or `<name>-copy`, `<name>-copy-2`… when
+    /// Copies the built-in recipe to `.moka/workflows/<name>.workflow.json`, or `<name>-copy`, `<name>-copy-2`… when
     /// the name is taken.
     private func duplicateToProject() {
         var attempt = 0

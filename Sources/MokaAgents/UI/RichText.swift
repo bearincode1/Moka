@@ -5,11 +5,11 @@ import MokaSyntax
 
 extension NSAttributedString.Key {
     /// Inline `code`: drawn as a rounded pill behind the glyphs.
-    static let idemPill = NSAttributedString.Key("idem.pill")
+    static let mokaPill = NSAttributedString.Key("moka.pill")
     /// Fenced code block: one rounded panel behind all of its lines.
-    static let idemBlock = NSAttributedString.Key("idem.block")
+    static let mokaBlock = NSAttributedString.Key("moka.block")
     /// Block quote: a vertical bar in the left margin.
-    static let idemQuote = NSAttributedString.Key("idem.quote")
+    static let mokaQuote = NSAttributedString.Key("moka.quote")
 }
 
 /// Token colours of the active editor theme as dynamic colours, so highlighted code follows theme and appearance.
@@ -65,7 +65,7 @@ final class RichLayoutManager: NSLayoutManager {
         guard let storage = textStorage, let tc = textContainers.first else { return }
         let chars = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
 
-        storage.enumerateAttribute(.idemBlock, in: chars, options: []) { v, r, _ in
+        storage.enumerateAttribute(.mokaBlock, in: chars, options: []) { v, r, _ in
             guard v != nil else { return }
             var union = NSRect.null
             enumerateLineFragments(forGlyphRange: glyphRange(forCharacterRange: r, actualCharacterRange: nil)) { _, used, _, _, _ in
@@ -78,7 +78,7 @@ final class RichLayoutManager: NSLayoutManager {
             TX.border.setStroke(); path.lineWidth = 1; path.stroke()
         }
 
-        storage.enumerateAttribute(.idemQuote, in: chars, options: []) { v, r, _ in
+        storage.enumerateAttribute(.mokaQuote, in: chars, options: []) { v, r, _ in
             guard v != nil else { return }
             var union = NSRect.null
             enumerateLineFragments(forGlyphRange: glyphRange(forCharacterRange: r, actualCharacterRange: nil)) { _, used, _, _, _ in
@@ -89,7 +89,7 @@ final class RichLayoutManager: NSLayoutManager {
             NSBezierPath(roundedRect: NSRect(x: origin.x, y: origin.y + union.minY, width: 4, height: union.height), xRadius: 2, yRadius: 2).fill()
         }
 
-        storage.enumerateAttribute(.idemPill, in: chars, options: []) { v, r, _ in
+        storage.enumerateAttribute(.mokaPill, in: chars, options: []) { v, r, _ in
             guard v != nil else { return }
             let font = (storage.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular) // font-sweep: allow code block fallback font
             let g = glyphRange(forCharacterRange: r, actualCharacterRange: nil)
