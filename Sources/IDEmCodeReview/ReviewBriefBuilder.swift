@@ -46,19 +46,10 @@ public enum ReviewBriefBuilder {
         brief.goal = body.isEmpty ? summary.title : summary.title + "\n\n" + body
 
         if let tickets {
-            for key in ticketKeys(branch: summary.sourceBranch, title: summary.title, body: body).prefix(maxTicketKeys) {
-                do {
-                    let text = try await withThrowingTimeout(ticketTimeout) { try await tickets.ticket(key: key) }
-                    if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                        brief.ticket = "\(key): \(text)"
-                        break
-                    }
-                } catch {
-                    // The source is down or slow: further keys would fare no better.
-                    brief.limitations.append("The ticket \(key) could not be fetched: \(error.localizedDescription)")
-                    break
-                }
-            }
+            let found = await ticket(keys: ticketKeys(branch: summary.sourceBranch, title: summary.title, body: body),
+                                     from: tickets)
+            brief.ticket = found.ticket
+            brief.limitations += found.limitations
         }
 
         brief.discussion = (details?.comments ?? []).compactMap { comment in
@@ -78,8 +69,24 @@ public enum ReviewBriefBuilder {
         return brief
     }
 
+    /// The first of `keys` the source knows, as `KEY: text`. A lookup that fails or times out stops the search (the
+    /// source is down or slow: further keys would fare no better) and is reported as a limitation.
+    public static func ticket(keys: [String], from tickets: any ReviewTicketSource) async -> (ticket: String?, limitations: [String]) {
+        for key in keys.prefix(maxTicketKeys) {
+            do {
+                let text = try await withThrowingTimeout(ticketTimeout) { try await tickets.ticket(key: key) }
+                if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                    return ("\(key): \(text)", [])
+                }
+            } catch {
+                return (nil, ["The ticket \(key) could not be fetched: \(error.localizedDescription)"])
+            }
+        }
+        return (nil, [])
+    }
+
     /// The project's instructions, steering and review guidelines as of `base`, as one block.
-    static func projectRules(base: String, root: String, changedFiles: [String],
+    public static func projectRules(base: String, root: String, changedFiles: [String],
                              projectInstructions: Bool) async -> (text: String?, warnings: [String]) {
         let wanted = (projectInstructions ? ProjectInstructions.bridgedFiles + [ProjectInstructions.steeringDirectory] : [])
             + [reviewGuidelinesPath]

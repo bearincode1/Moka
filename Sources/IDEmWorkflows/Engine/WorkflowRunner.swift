@@ -80,6 +80,8 @@ public final class WorkflowRunner {
     let roles: (String) -> WorkflowRole?
     let now: () -> Date
     let log = Logger(subsystem: "IDEm", category: "WorkflowRunner")
+    /// The project's review level, for review nodes that set none (Settings › Code Review).
+    public var reviewLevel: () -> ReviewLevel = { .balanced }
 
     private var observers: [ObjectIdentifier: (UUID) -> Void] = [:]
     /// The walker of each run that is executing (or waiting at a pause).

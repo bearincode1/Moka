@@ -1,6 +1,7 @@
 import Foundation
 import IDEmAgents
 import IDEmCodeReview
+import IDEmCore
 
 /// Container, gate, command and review nodes: everything beyond `sequence` and `step`.
 extension WorkflowRunner {
@@ -559,7 +560,9 @@ extension WorkflowRunner {
         do {
             review = try await reviewer.review(key: reviewKey, title: "\(run.title) · \(node.title ?? node.id)",
                                                base: run.baseCommit, worktree: worktree, agent: agent,
-                                               excludedPaths: [Self.runDir(run.slug) + "/"], onUsage: onUsage,
+                                               excludedPaths: [Self.runDir(run.slug) + "/"],
+                                               brief: reviewBrief(node, run: self.run(id) ?? run, worktree: worktree),
+                                               level: node.level ?? reviewLevel(), onUsage: onUsage,
                                                onProgress: { _ in })
         } catch {
             guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
@@ -574,11 +577,45 @@ extension WorkflowRunner {
         let hasOutput = save(Self.reviewOutput(review.findings), run: id, key: key)
         let blocking = review.findings.filter { Self.isBlocking($0, node) }.count
         let verdict: Verdict = blocking == 0 ? .approved : .changesRequested
-        let event = blocking == 0 ? "no blocking findings → approved" : "\(blocking) blocking → changes requested"
+        let event = (blocking == 0 ? "no blocking findings → approved" : "\(blocking) blocking → changes requested")
+            + (review.isDiffOnly ? " (diff only)" : "")
         launches[ref] = nil
         update(id, event: ("└ \(node.id): \(event)", blocking == 0 ? "ok" : "warn")) { r in
             Self.finish(&r, key: key, nodeID: node.id, verdict: verdict, hasOutput: hasOutput, at: now())
         }
+    }
+
+    /// What a review node's reviewer should know: the run's title and inputs as the goal, its task, the specs approved
+    /// so far, and the latest result of each node the review names in `checks`.
+    func reviewBrief(_ node: ReviewNode, run: WorkflowRun, worktree: String) -> ReviewBrief {
+        var brief = ReviewBrief()
+        let inputs = run.inputs.keys.sorted().compactMap { name -> String? in
+            let value = run.inputs[name]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return value.isEmpty ? nil : "\(name): \(value)"
+        }
+        brief.goal = inputs.isEmpty ? run.title : run.title + "\n\n" + inputs.joined(separator: "\n")
+        if let origin = run.taskOrigin {
+            brief.ticket = "\(origin.key): \(origin.title)"
+            brief.ticketKey = origin.source == .jira ? origin.key : nil
+        }
+        // The latest approved revision of each artifact, as it is in the worktree now.
+        var approved: [String: Int] = [:]
+        for record in run.approvals { approved[record.artifact] = max(approved[record.artifact] ?? 0, record.revision) }
+        for name in approved.keys.sorted() {
+            guard let path = run.artifacts[name] else { continue }
+            let full = path.hasPrefix("/") ? path : (worktree as NSString).appendingPathComponent(path)
+            guard let text = try? String(contentsOfFile: full, encoding: .utf8) else { continue }
+            brief.specs.append(ReviewBrief.Document(name: "\(name) (\(path))", text: text))
+        }
+        brief.checks = node.checks.map { nodeID in
+            guard let key = run.latest[nodeID], let execution = run.executions[key] else {
+                return ReviewBrief.Check(name: nodeID, state: "not run yet")
+            }
+            let state = execution.verdict?.rawValue
+                ?? execution.exitCode.map { $0 == 0 ? "passed" : "failed (exit \($0))" } ?? "done"
+            return ReviewBrief.Check(name: nodeID, state: state, detail: store.output(run: run.id, key: key))
+        }
+        return brief
     }
 
     /// Leaves the review waiting for the user's choice (in a parallel branch the parallel waits once its other

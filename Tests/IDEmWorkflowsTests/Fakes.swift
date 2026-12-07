@@ -189,6 +189,11 @@ final class FakeReviewer: WorkflowReviewer {
     }
 
     var calls: [Call] = []
+    /// The brief and level each review was given.
+    var briefs: [ReviewBrief] = []
+    var levels: [ReviewLevel] = []
+    /// Reviews report that their reviewer read nothing beyond the diff.
+    var diffOnly = false
     var results: [Result<[ReviewFinding], Error>] = []
     var fallback: [ReviewFinding] = []
     /// Progress lines each review reports before it finishes.
@@ -210,9 +215,12 @@ final class FakeReviewer: WorkflowReviewer {
     func storedReview(key: String) -> StoredReview? { stored[key] }
 
     func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent,
-                excludedPaths: [String], onUsage: @escaping @MainActor (TokenUsage) -> Void,
+                excludedPaths: [String], brief: ReviewBrief, level: ReviewLevel,
+                onUsage: @escaping @MainActor (TokenUsage) -> Void,
                 onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
         calls.append(Call(key: key, title: title, base: base, worktree: worktree, agent: agent, excludedPaths: excludedPaths))
+        briefs.append(brief)
+        levels.append(level)
         for line in progress { onProgress(line) }
         for u in usage.isEmpty ? [] : usage.removeFirst() { onUsage(u) }
         if holdReviews { await withCheckedContinuation { pendingReviews.append($0) } }
@@ -222,7 +230,8 @@ final class FakeReviewer: WorkflowReviewer {
             riskRationale: "", findings: findings, coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
             stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
             run: ReviewRunMetadata(runID: "r", profileID: agent.profileID, profileName: "R", startedAt: Date(),
-                                   completedAt: Date(), batchCount: 1, contextMode: "x", inputCharacters: 1),
+                                   completedAt: Date(), batchCount: 1, contextMode: "x", inputCharacters: 1,
+                                   repositoryAccess: !diffOnly),
             ciStatus: nil)
         stored[key] = review
         return review

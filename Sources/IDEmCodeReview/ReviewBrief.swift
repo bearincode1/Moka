@@ -26,6 +26,8 @@ public struct ReviewBrief: Sendable, Equatable {
     public var goal: String?
     /// The linked ticket: key, summary, description.
     public var ticket: String?
+    /// The ticket's key when a task manager can look it up (not rendered).
+    public var ticketKey: String?
     public var specs: [Document]
     /// PR comments and review threads so far.
     public var discussion: [String]

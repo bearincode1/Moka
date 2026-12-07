@@ -61,6 +61,25 @@ final class RecipeValidatorTests: XCTestCase {
 
     func testBuiltInRolesLoad() { XCTAssertFalse(roles.isEmpty) }
 
+    private func review(_ id: String, checks: [String]) -> WorkflowNode {
+        .review(ReviewNode(id: id, role: "reviewer", checks: checks))
+    }
+
+    func testReviewChecksMustNameEarlierRunnableNodes() {
+        XCTAssertTrue(errors(recipe(command("tests"), review("rev", checks: ["tests"]))).isEmpty)
+        XCTAssertEqual(errors(recipe(review("rev", checks: ["nope"]))).map(\.message),
+                       ["Review \"rev\" checks unknown node \"nope\"."])
+        XCTAssertEqual(errors(recipe(review("rev", checks: ["tests"]), command("tests"))).map(\.message),
+                       ["Review \"rev\" checks \"tests\", which does not run before it."])
+        XCTAssertEqual(errors(recipe(loop("l", max: 2, step("a")), review("rev", checks: ["l"]))).map(\.message),
+                       ["Review \"rev\" checks \"l\", which produces no output."])
+    }
+
+    func testCheckCandidatesAreEarlierRunnableNodes() {
+        let r = recipe(step("plan"), command("tests"), review("rev", checks: []), step("after"))
+        XCTAssertEqual(RecipeValidator.checkCandidates(for: "rev", in: r), ["plan", "tests"])
+    }
+
     func testValidRecipeHasNoIssues() {
         XCTAssertEqual(RecipeValidator.validate(featureLike(), role: builtInRole), [])
     }
