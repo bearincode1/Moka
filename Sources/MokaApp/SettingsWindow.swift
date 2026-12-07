@@ -95,6 +95,41 @@ final class SettingsModel: ObservableObject {
     }
 }
 
+/// Colours of a Settings category row.
+enum SettingsSidebarStyle {
+    static func fill(selected: Bool, hovering: Bool, _ t: ChromeTheme) -> NSColor? { selected ? t.selected : hovering ? t.hover : nil }
+    static func text(selected: Bool, _ t: ChromeTheme) -> NSColor { selected ? t.text : t.secondaryText }
+}
+
+/// One category in the Settings sidebar: a rounded row in the chrome's own selection colours.
+private struct SettingsSidebarRow: View {
+    let item: SettingsDestination
+    let selected: Bool
+    let chrome: ChromeTheme
+    let select: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: select) {
+            HStack(spacing: UI.Space.s) {
+                Image(systemName: item.symbol).frame(width: 20)
+                Text(item.rawValue)
+                Spacer(minLength: 0)
+            }
+            .font(Font(UI.Font.base(selected ? .semibold : .regular)))
+            .foregroundStyle(Color(nsColor: SettingsSidebarStyle.text(selected: selected, chrome)))
+            .padding(.horizontal, UI.Space.s)
+            .frame(height: UI.Control.header)
+            .background(RoundedRectangle(cornerRadius: UI.Radius.medium)
+                .fill(SettingsSidebarStyle.fill(selected: selected, hovering: hovering, chrome).map { Color(nsColor: $0) } ?? .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
 enum SettingsDestination: String, CaseIterable {
     case appearance = "Appearance"
     case editor = "Editor"
@@ -138,21 +173,18 @@ struct SettingsView: View {
     var body: some View {
         let chrome = ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark)
         HStack(spacing: 0) {
-            List(SettingsDestination.visible(model.settings), id: \.self, selection: Binding<SettingsDestination?>(
-                get: { destination },
-                set: { if let item = $0 { destination = item } }
-            )) { item in
-                Label(item.rawValue, systemImage: item.symbol)
-                    .font(.system(size: UI.Font.base, weight: destination == item ? .semibold : .regular))
-                    .padding(.vertical, UI.Space.xs)
-                    .tag(item)
+            ScrollView {
+                VStack(alignment: .leading, spacing: UI.Space.xs) {
+                    ForEach(SettingsDestination.visible(model.settings), id: \.self) { item in
+                        SettingsSidebarRow(item: item, selected: destination == item, chrome: chrome) { destination = item }
+                    }
+                }
+                .padding(UI.Space.s)
             }
-            .listStyle(.sidebar)
             .accessibilityLabel("Settings categories")
             .frame(width: 188)
-            .scrollContentBackground(.hidden)
             .background(Color(nsColor: chrome.panel))
-            Divider()
+            Rectangle().fill(Color(nsColor: chrome.border)).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
                 Text(destination.rawValue)
                     .font(.title2.weight(.semibold))
