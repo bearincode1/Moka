@@ -110,3 +110,23 @@ public struct FieldLabel: View {
         Text(title).font(Font(UI.Font.ui(12, .medium))).foregroundStyle(.secondary)
     }
 }
+
+/// The chrome's quiet segmented control for SwiftUI sheets.
+public struct FieldSegments: NSViewRepresentable {
+    let titles: [String]
+    let selection: Int
+    let onSelect: (Int) -> Void
+
+    public init(titles: [String], selection: Int, onSelect: @escaping (Int) -> Void) {
+        self.titles = titles; self.selection = selection; self.onSelect = onSelect
+    }
+    public func makeNSView(context: Context) -> QuietSegmentedControl {
+        let c = QuietSegmentedControl(titles: titles)
+        c.select(selection, notify: false)
+        return c
+    }
+    public func updateNSView(_ c: QuietSegmentedControl, context: Context) {
+        if c.selectedSegment != selection { c.select(selection, notify: false) }
+        c.onSelect = onSelect
+    }
+}

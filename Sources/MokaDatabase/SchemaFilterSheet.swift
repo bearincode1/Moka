@@ -13,7 +13,7 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
     private let table = NSTableView()
     private let searchBox = FieldTextBox(placeholder: "Filter schemas", leadingSymbol: "magnifyingglass")
     private var search: NSTextField { searchBox.field }
-    private let heading = NSTextField(labelWithString: "")
+    private let heading = SheetTitleLabel("")
     private(set) var buttons: DialogButtonRow!
     var rootForTesting: NSView { panel.contentView! }
     var headingFontForTesting: NSFont { heading.font! }
@@ -50,17 +50,11 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // MARK: UI
 
     private func build(title: String) {
-        let root = RoastSheetRoot()
+        let root = ThemedView()
         root.fill = { $0.panel }
         panel.contentView = root
-        let observer = RoastAppearanceObserver { [weak self, weak root] in
-            guard let self, let root else { return }
-            self.heading.font = UI.Font.sheetTitle(for: root)
-        }
-        root.roastObserver = observer
 
         heading.stringValue = title
-        heading.font = UI.Font.sheetTitle(for: root)
         let hint = NSTextField(wrappingLabelWithString: "Only the checked schemas are shown in the database tree. With “All schemas”, new schemas appear automatically.")
         hint.font = UI.Font.ui(UI.Font.body)
         hint.textColor = .secondaryLabelColor

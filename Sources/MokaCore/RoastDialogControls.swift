@@ -74,13 +74,17 @@ open class RoastSheetRoot: ThemedView {
     private var observer: NSObjectProtocol?
 
     /// - Parameter shortcut: the hint drawn after the confirm title (it must equal the real binding, Return).
+    ///   `modifiers`: the modifiers of the confirm binding (⌘ where Return types a new line); `cancelKey`: empty when
+    ///   something else already handles Escape.
     public init(confirm title: String, cancel cancelTitle: String? = "Cancel", shortcut: String? = nil,
+                modifiers: NSEvent.ModifierFlags = [], cancelKey: String = "\u{1b}",
                 target: AnyObject?, confirmAction: Selector, cancelAction: Selector? = nil) {
         confirm = RoastButtonTwin(native: FlatButton(title: title, style: .primary, target: nil, action: nil),
-                                  kind: .primary(shortcut: shortcut), title: title, key: "\r", target: target, action: confirmAction)
+                                  kind: .primary(shortcut: shortcut), title: title, key: "\r", modifiers: modifiers,
+                                  target: target, action: confirmAction)
         cancel = cancelTitle.map {
             RoastButtonTwin(native: FlatButton(title: $0, style: .secondary, target: nil, action: nil),
-                            kind: .text(quiet: false), title: $0, key: "\u{1b}", target: target, action: cancelAction)
+                            kind: .text(quiet: false), title: $0, key: cancelKey, target: target, action: cancelAction)
         }
         super.init(frame: .zero)
         orientation = .horizontal
@@ -111,4 +115,28 @@ public extension UI.Font {
     @MainActor static func sheetTitle(for view: NSView) -> NSFont {
         IconCatalog.isRoast(for: view) ? heading(20) : ui(16, .semibold)
     }
+}
+
+/// The title of a sheet or a form: keeps `UI.Font.sheetTitle` as the theme and the appearance change.
+@MainActor public final class SheetTitleLabel: NSTextField {
+    private var observer: NSObjectProtocol?
+
+    public init(_ title: String) {
+        super.init(frame: .zero)
+        stringValue = title
+        isEditable = false; isSelectable = false; isBezeled = false; drawsBackground = false
+        lineBreakMode = .byTruncatingTail
+        observer = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        refresh()
+    }
+    @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+    private func refresh() {
+        font = UI.Font.sheetTitle(for: self)
+        textColor = ChromeTheme.current(for: self).text
+    }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
 }

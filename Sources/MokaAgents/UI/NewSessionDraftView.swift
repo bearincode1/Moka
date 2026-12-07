@@ -58,8 +58,10 @@ public final class NewSessionDraftView: ThemedView {
     private let chips = ContextChipsView()
     private let composer = ComposerTextView()
     private let composerFrame = ComposerFrame()
-    private let sendButton = FlatButton(title: "Start", style: .primary, target: nil, action: nil)
-    private let cancelButton = FlatButton(title: "Cancel", style: .secondary, target: nil, action: nil)
+    private(set) lazy var dialogButtons = DialogButtonRow(confirm: "Start", shortcut: "⌘↩", modifiers: [.command], cancelKey: "",
+                                                          target: self, confirmAction: #selector(sendTapped),
+                                                          cancelAction: #selector(cancelTapped))
+    let heading = SheetTitleLabel(NewSessionDraftView.title)
 
     public init(profiles: [AgentProfile], defaultProfileID: String, isolationDefault: (isolate: Bool, busyTitle: String?),
                 prefill: DraftPrefill) {
@@ -120,8 +122,6 @@ public final class NewSessionDraftView: ThemedView {
     // MARK: UI
 
     private func build() {
-        let heading = NSTextField(labelWithString: Self.title)
-        heading.font = UI.Font.ui(15, .semibold)
 
         agentPopUp.target = self; agentPopUp.action = #selector(agentChanged)
         agentPopUp.setAccessibilityLabel("Agent")
@@ -177,10 +177,7 @@ public final class NewSessionDraftView: ThemedView {
             composerFrame.heightAnchor.constraint(greaterThanOrEqualToConstant: 96),
         ])
 
-        sendButton.target = self; sendButton.action = #selector(sendTapped)
-        sendButton.keyEquivalent = "\r"; sendButton.keyEquivalentModifierMask = [.command]
-        cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
-        let buttons = NSStackView(views: [NSView(), cancelButton, sendButton])
+        let buttons = NSStackView(views: [NSView(), dialogButtons])
         buttons.spacing = 8
 
         let stack = NSStackView(views: [heading, pickers, warning, whereColumn, busyLabel, chips, composerFrame, buttons])
@@ -235,7 +232,7 @@ public final class NewSessionDraftView: ThemedView {
             warning.stringValue = ""
         }
         warning.isHidden = warning.stringValue.isEmpty
-        sendButton.isEnabled = selectedProfile.map(isInstalled) ?? false
+        dialogButtons.confirm.isEnabled = selectedProfile.map(isInstalled) ?? false
     }
 
     /// The agent's default, then the models it advertises; when none are known yet, "Loading models…" while it is asked.
@@ -287,7 +284,7 @@ public final class NewSessionDraftView: ThemedView {
 
     @objc private func agentChanged() { refreshAgent() }
     @objc private func sendTapped() {
-        guard !composer.hasMarkedText(), sendButton.isEnabled, let r = request else { return }
+        guard !composer.hasMarkedText(), dialogButtons.confirm.isEnabled, let r = request else { return }
         onStart?(r)
     }
     @objc private func cancelTapped() { onCancel?() }
@@ -311,7 +308,7 @@ public final class NewSessionDraftView: ThemedView {
     var agentNames: [String] { profiles.map(\.name) }
     var selectedAgentName: String? { selectedProfile?.name }
     var installedStates: [Bool] { profiles.map(isInstalled) }
-    var isSendEnabled: Bool { sendButton.isEnabled }
+    var isSendEnabled: Bool { dialogButtons.confirm.isEnabled }
     var warningText: String { warning.stringValue }
     var attachmentLabels: [String] { attachments.map(\.label) }
     var agentPopUpForTesting: FieldPopUpButton { agentPopUp }
