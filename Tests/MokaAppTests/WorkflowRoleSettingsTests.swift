@@ -28,7 +28,7 @@ final class WorkflowRoleSettingsTests: XCTestCase {
     func testRowsShowEveryRoleWithItsAccess() throws {
         let model = try make()
         XCTAssertEqual(model.roles.map(\.id), ["aggregator", "change-proposer", "change-writer", "coder", "design-reviewer", "designer", "planner",
-                                               "researcher", "reviewer", "spec-writer", "test-reviewer", "validator"])
+                                               "pr-writer", "researcher", "reviewer", "spec-writer", "test-reviewer", "validator"])
         let coder = try XCTUnwrap(model.roles.first { $0.id == "coder" })
         let planner = try XCTUnwrap(model.roles.first { $0.id == "planner" })
         XCTAssertEqual(model.label(coder), "Coder · write")
