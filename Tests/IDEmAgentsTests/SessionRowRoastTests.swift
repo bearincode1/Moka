@@ -41,6 +41,28 @@ final class SessionRowRoastTests: XCTestCase {
         }
     }
 
+    func testWorkingCardPutsTheLoadingIndicatorBeforeTheActivityText() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            let v = row(record("Fix login", .working))
+            XCTAssertEqual(v.spinnerFrame.minX, v.titleAlignmentFrame.minX, accuracy: 0.5, "the indicator starts the third line")
+            XCTAssertEqual(v.activityFrame.minX, v.spinnerFrame.maxX + 5, accuracy: 0.5, "the text follows it")
+            XCTAssertEqual(v.spinnerFrame.midY, v.activityFrame.midY, accuracy: 1)
+            XCTAssertTrue(v.contentFitsHeight)
+            // Not working: no indicator, and the text sits flush with the title.
+            let idle = row(record("Old idea", .idle))
+            XCTAssertEqual(idle.activityFrame.minX, idle.titleAlignmentFrame.minX, accuracy: 0.5)
+            // Reused for a session that started working, then back: the text moves each time.
+            idle.configure(record("Old idea", .working), agentName: "Claude", iconName: "sparkles", permission: nil, expandable: false,
+                           expanded: false, showsCost: false, flowStep: nil, activity: nil, idleIndex: nil)
+            idle.layoutSubtreeIfNeeded()
+            XCTAssertEqual(idle.activityFrame.minX, idle.spinnerFrame.maxX + 5, accuracy: 0.5)
+        }
+        RoastTestTheme.with(dark: true, roast: false) {
+            let v = row(record("Fix login", .working))
+            XCTAssertGreaterThan(v.spinnerFrame.minX, v.titleAlignmentFrame.minX + 20, "outside the roasts the indicator stays at the trailing edge")
+        }
+    }
+
     func testIdleCardShowsLabelInSecondaryText() {
         RoastTestTheme.with(dark: false, roast: true) {
             let chrome = ChromeTheme.current(for: nil)
