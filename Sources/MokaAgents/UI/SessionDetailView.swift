@@ -173,6 +173,9 @@ import MokaTasks
     private let attachButton = ToolbarIconButton(symbol: "plus", tip: "Attach files", target: nil, action: nil)
     private let attachmentChips = ContextChipsView()
     private var attachments: [(name: String, block: ContentBlock)] = []
+    /// The editor's selection and open file, offered as dashed chips; one goes with the message once clicked.
+    public var suggestions: [Attachment] = [] { didSet { if suggestions != oldValue { refreshChips() } } }
+    private var shownSuggestions: [Attachment] = []
     private let chips = NSStackView()
     private let modelChip = FlatChipButton()
     private let modeButton = FlatChipButton(title: "Mode")
@@ -342,6 +345,10 @@ import MokaTasks
         modelChip.toolTip = "Model reported by the agent"
         attachmentChips.isHidden = true
         attachmentChips.onRemove = { [weak self] i in self?.removeAttachment(at: i) }
+        attachmentChips.onAddSuggestion = { [weak self] i in
+            guard let self, self.shownSuggestions.indices.contains(i) else { return }
+            self.addContext([self.shownSuggestions[i]])
+        }
         let barSpacer = NSView(); barSpacer.translatesAutoresizingMaskIntoConstraints = false
         barSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let bar = NSStackView(views: [attachButton, attachmentChips, barSpacer, cancelButton, sendButton, roastSendButton])
@@ -417,7 +424,7 @@ import MokaTasks
         let d = sessionID.flatMap { manager.draft($0) }
         composer.string = d?.text ?? ""
         attachments = d?.attachments ?? []
-        attachmentChips.show(attachments.map(\.name))
+        refreshChips()
         composer.needsDisplay = true
         if let lm = composer.layoutManager, let tc = composer.textContainer {
             lm.ensureLayout(for: tc)
@@ -441,22 +448,28 @@ import MokaTasks
     /// Adds files to the next message (sent as resource links).
     func attach(_ urls: [URL]) {
         for u in urls { attachments.append((u.lastPathComponent, .resourceLink(uri: u.absoluteString, name: u.lastPathComponent))) }
-        attachmentChips.show(attachments.map(\.name))
+        refreshChips()
         saveDraft()
     }
 
     /// Adds code or files to the next message as chips; ones already attached are skipped.
     public func addContext(_ items: [Attachment]) {
         for a in items where !attachments.contains(where: { $0.block == a.block }) { attachments.append((a.chipName, a.block)) }
-        attachmentChips.show(attachments.map(\.name))
+        refreshChips()
         saveDraft()
     }
 
     private func removeAttachment(at i: Int) {
         guard attachments.indices.contains(i) else { return }
         attachments.remove(at: i)
-        attachmentChips.show(attachments.map(\.name))
+        refreshChips()
         saveDraft()
+    }
+    /// The attachments, then the suggestions not attached yet (none while the composer takes no messages).
+    private func refreshChips() {
+        shownSuggestions = record != nil && composer.isEditable
+            ? suggestions.filter { s in !attachments.contains { $0.block == s.block } } : []
+        attachmentChips.show(attachments.map(\.name), suggested: shownSuggestions.map(\.chipName))
     }
     var chipsForTesting: ContextChipsView { attachmentChips }
     var pendingAttachmentNames: [String] { attachments.map(\.name) }
@@ -612,6 +625,7 @@ import MokaTasks
             composer.placeholder = lock ?? Self.composerPlaceholder
         }
         attachButton.isEnabled = composer.isEditable
+        refreshChips()
         composer.needsDisplay = true
         sendButton.needsDisplay = true
     }
@@ -866,7 +880,7 @@ import MokaTasks
         composerHeight.constant = Self.composerMinHeight
         let blocks = attachments.map(\.block), names = attachments.map(\.name)
         attachments = []
-        attachmentChips.show([])
+        refreshChips()
         manager.setDraft(id, nil)
         onSendForTesting?(text)
         Task { await manager.send(id, prompt: text, attachments: blocks, names: names) }

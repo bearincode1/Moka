@@ -83,6 +83,70 @@ final class AskAgentTests: XCTestCase {
         XCTAssertTrue(chips.isHidden)
     }
 
+    func testDraftSuggestionsAddOnClickAndHideOnceAttached() {
+        let user = Attachment.file(path: "/p/User.php", root: "/p")
+        let draft = NewSessionDraftView(profiles: [AgentProfile(id: "claude", name: "Claude", icon: "sparkles", command: "npx")],
+                                        defaultProfileID: "claude", isolationDefault: (false, nil), prefill: DraftPrefill())
+        draft.suggestions = [cart, user]
+        XCTAssertEqual(draft.chipsForTesting.suggestionTitles, ["Cart.php:40–58", "User.php"])
+        XCTAssertEqual(draft.attachmentLabels, [], "a suggestion is not context until clicked")
+        XCTAssertEqual(draft.request?.attachments, [])
+        draft.chipsForTesting.clickSuggestionForTesting(0)
+        XCTAssertEqual(draft.attachmentLabels, [cart.label])
+        XCTAssertEqual(draft.chipsForTesting.chipTitles, ["Cart.php:40–58"])
+        XCTAssertEqual(draft.chipsForTesting.suggestionTitles, ["User.php"], "an attached suggestion is not offered again")
+        // The editor moves on: the attached snapshot stays, the new selection is offered.
+        let other = Attachment.selection(path: "/p/app/Cart.php", root: "/p", text: "x", startLine: 112, endLine: 130)
+        draft.suggestions = [other, user]
+        XCTAssertEqual(draft.chipsForTesting.chipTitles, ["Cart.php:40–58"])
+        XCTAssertEqual(draft.chipsForTesting.suggestionTitles, ["Cart.php:112–130", "User.php"])
+    }
+
+    func testSessionComposerSuggestions() {
+        let user = Attachment.file(path: "/p/User.php", root: "/p")
+        let r = record("Busy")
+        let m = manager([r])
+        let d = SessionDetailView(manager: m, settings: AppSettings())
+        hosted(d)
+        d.show(r.id)
+        d.suggestions = [cart, user]
+        XCTAssertEqual(d.chipsForTesting.suggestionTitles, ["Cart.php:40–58", "User.php"])
+        XCTAssertEqual(d.pendingAttachmentNames, [])
+        d.chipsForTesting.clickSuggestionForTesting(1)
+        XCTAssertEqual(d.pendingAttachmentNames, ["User.php"])
+        XCTAssertEqual(d.chipsForTesting.suggestionTitles, ["Cart.php:40–58"])
+        // Removing the chip offers it again.
+        d.chipsForTesting.clickRemoveForTesting(0)
+        XCTAssertEqual(d.chipsForTesting.suggestionTitles, ["Cart.php:40–58", "User.php"])
+
+        // A composer you cannot type in offers nothing.
+        var gone = record("Gone")
+        gone.worktreeGone = true
+        let m2 = manager([gone])
+        let d2 = SessionDetailView(manager: m2, settings: AppSettings())
+        hosted(d2)
+        d2.show(gone.id)
+        d2.suggestions = [cart]
+        XCTAssertEqual(d2.chipsForTesting.suggestionTitles, [])
+    }
+
+    func testPanelForwardsSuggestionsToSessionAndDraft() {
+        let a = record("Fix rounding")
+        let m = manager([a])
+        let p = AgentsPanel(manager: m, settings: AppSettings(), hosted: true, externalScanner: nil)
+        hosted(p)
+        p.select(a.id)
+        p.setEditorSuggestions([cart])
+        XCTAssertEqual(p.detailView.chipsForTesting.suggestionTitles, ["Cart.php:40–58"])
+        let draft = NewSessionDraftView(profiles: [AgentProfile(id: "claude", name: "Claude", icon: "sparkles", command: "npx")],
+                                        defaultProfileID: "claude", isolationDefault: (false, nil), prefill: DraftPrefill())
+        p.showDraft(draft)
+        XCTAssertEqual(draft.chipsForTesting.suggestionTitles, ["Cart.php:40–58"], "a draft shown later gets the current suggestions")
+        p.setEditorSuggestions([])
+        XCTAssertEqual(draft.chipsForTesting.suggestionTitles, [])
+        XCTAssertEqual(p.detailView.chipsForTesting.suggestionTitles, [])
+    }
+
     func testChipsRemoveAttachment() {
         let chips = ContextChipsView()
         var removed: [Int] = []
