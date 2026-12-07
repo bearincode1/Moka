@@ -66,6 +66,21 @@ final class PullRequestLifecycleTests: SessionGitTestCase {
         XCTAssertEqual(rec(m, id)?.status, .done)
     }
 
+    /// Closing and reopening a PR (to rerun CI, say) must not end the review for good: a closed PR stays followed until
+    /// it is cleaned up, and reopening it puts the session back in review.
+    func testClosedThenReopenedReturnsToReview() async throws {
+        let m = try manager(); let id = try await session(m)
+        m.markFinished(id, .mrOpened("https://github.com/o/r/pull/3"))
+        m.updatePullRequest(id, status: .mock(.closed), error: nil, at: Date())
+        XCTAssertEqual(rec(m, id)?.pr?.watching, true, "still followed while closed")
+        m.updatePullRequest(id, status: .mock(.open), error: nil, at: Date())
+        XCTAssertEqual(rec(m, id)?.reviewPhase, .inReview)
+        XCTAssertNotEqual(rec(m, id)?.status, .done)
+        m.updatePullRequest(id, status: .mock(.merged), error: nil, at: Date())
+        XCTAssertEqual(rec(m, id)?.status, .done)
+        XCTAssertEqual(rec(m, id)?.pr?.watching, false)
+    }
+
     func testOpenStatusStaysInReview() async throws {
         let m = try manager(); let id = try await session(m)
         m.markFinished(id, .mrOpened("https://github.com/o/r/pull/3"))
@@ -145,6 +160,7 @@ final class PullRequestLifecycleTests: SessionGitTestCase {
         _ = try await Finisher(manager: m, mainWorktree: repo, backend: mock).cleanUp(id, deleteRemoteBranch: false)
         let remote = try await branchExists("agent/add-a-file", in: bare)
         XCTAssertTrue(remote)
+        XCTAssertEqual(rec(m, id)?.pr?.watching, false, "cleaned up: no longer followed")
     }
 
     func testCleanUpRefusesOpenPR() async throws {

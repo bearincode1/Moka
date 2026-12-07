@@ -79,6 +79,8 @@ final class PullRequestStatusTests: XCTestCase {
         XCTAssertEqual(s.state, .merged)
         XCTAssertTrue(s.hasConflicts)
         XCTAssertNil(s.unresolvedThreads)
+        // `locked` is GitLab's transient state while an MR is being merged: still open.
+        XCTAssertEqual(try GitLabBackend.parseStatus(#"{"iid":5,"state":"locked","sha":"x"}"#, notesJSON: nil).state, .open)
     }
 
     func testCloseArguments() async throws {

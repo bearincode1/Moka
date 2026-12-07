@@ -143,3 +143,13 @@ extension ProjectWindowController {
         }
     }
 }
+
+extension ProjectWindowController {
+    /// At window setup: a project with a pull/merge request to follow starts its session manager (and so the watcher)
+    /// now, so the first poll and its notifications don't wait for the Agents tool to be opened.
+    func startFollowingPullRequests() {
+        guard agentsEnabled, agentManager == nil,
+              SessionStore(directory: agentStoreDirectory).load().contains(where: { $0.pr?.watching == true }) else { return }
+        _ = ensureAgentManager()
+    }
+}

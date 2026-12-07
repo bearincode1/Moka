@@ -1116,7 +1116,8 @@ public final class SessionManager {
     public var watchedPullRequests: [AgentSessionRecord] { sessions.filter { $0.pr?.watching == true } }
 
     /// Records one poll of a session's PR. `status` nil (the poll failed) keeps the last status; `error` replaces the
-    /// last error. A PR that is now merged or closed stops being watched and the session becomes done.
+    /// last error. A merged or closed PR makes the session done. A merged one stops being watched; a closed one is
+    /// still followed until it is cleaned up, since it may be reopened, which puts the session back in review.
     public func updatePullRequest(_ id: UUID, status: PullRequestStatus?, error: String?, at date: Date) {
         guard let before = sessions.first(where: { $0.id == id })?.pr else { return }
         mutate(id, save: true, touch: false) { r in
@@ -1124,10 +1125,12 @@ public final class SessionManager {
             r.pr?.lastError = error
             if let status {
                 r.pr?.status = status
-                if status.state != .open { r.pr?.watching = false }
+                if status.state == .merged { r.pr?.watching = false }
             }
         }
-        if let status, status.state != .open, before.status?.state != status.state { markDone(id) }
+        guard let status, before.status?.state != status.state else { return }
+        if status.state != .open { markDone(id) }
+        else if before.status?.state == .closed, sessions.first(where: { $0.id == id })?.status == .done { setStatus(id, .idle) }
     }
 
     /// The commit IDEm last pushed (or saved) for the session's branch.

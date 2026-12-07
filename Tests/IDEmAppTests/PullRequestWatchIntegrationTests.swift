@@ -82,6 +82,23 @@ final class PullRequestWatchIntegrationTests: XCTestCase {
         }
     }
 
+    /// A project opened with a PR to follow starts following it at once, without the Agents tool being shown.
+    func testWatcherStartsWithTheWindowWhenAPRIsFollowed() throws {
+        let environment = AppEnvironment(store: ProjectStore(baseURL: storeDir.appendingPathComponent("app-data")))
+        let project = ProjectRecord(name: "prwatch", rootPath: root)
+        var rec = AgentSessionRecord(title: "Add a file", profileID: "fake", worktreePath: root + "/wt", branch: "agent/x",
+                                     baseBranch: "main", status: .idle, finish: .mrOpened("https://github.com/o/r/pull/4"))
+        rec.pr = SessionPullRequest(url: "https://github.com/o/r/pull/4", number: 4)
+        let dir = environment.store.baseURL.appendingPathComponent("projects/\(project.id.uuidString)-agents", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        SessionStore(directory: dir).save([rec])
+        let c = ProjectWindowController(project: project, environment: environment)
+        controllers.append(c)
+        try XCTSkipUnless(c.agentsEnabled, "the agents plugin is switched off in Settings")
+        XCTAssertNotNil(c.agentManager)
+        XCTAssertNotNil(c.prWatcher)
+    }
+
     func testMergedEventNotifiesAndMarksDone() async throws {
         let backend = StatusBackend(PullRequestStatus(state: .merged, title: "T", isDraft: false, reviewDecision: nil,
                                                       checksStatus: nil, hasConflicts: false, headSHA: "h", unresolvedThreads: 0))

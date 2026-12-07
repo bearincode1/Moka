@@ -186,6 +186,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         updateAgentsStripe()
         codeReviewSettingsChanged()
         workflowsSettingsChanged()
+        startFollowingPullRequests()
         if let frame = state.windowFrame { window.setFrame(NSRectFromString(frame), display: false) } else { window.center() }
         window.setFrameAutosaveName("")
         installMonitors()

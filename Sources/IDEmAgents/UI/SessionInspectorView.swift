@@ -27,6 +27,9 @@ import IDEmGitUI
     private var shownFiles: [PendingReviewFile] = []
     private var shownHistory: [HistoryFile] = []
     private var loadingHistory: Set<UUID> = []
+    /// Sessions whose recorded commits could not be read: shown as having no history, not retried.
+    private var unreadableHistory: Set<UUID> = []
+    var isLoadingHistoryForTesting: Bool { !loadingHistory.isEmpty }
     static let maxFiles = 12
     public static let preferredWidth: CGFloat = 280
 
@@ -101,13 +104,15 @@ import IDEmGitUI
         }
         // Once the worktree is gone its pending files cannot be opened: list what the session's history kept instead.
         let files = r.worktreeRemoved ? [] : manager.pendingFiles(id)
-        let hasHistory = r.worktreeRemoved && manager.hasHistory(id)
+        let hasHistory = r.worktreeRemoved && manager.hasHistory(id) && !unreadableHistory.contains(id)
         if hasHistory, r.historyFiles == nil, !loadingHistory.contains(id) {
             loadingHistory.insert(id)
             Task { [weak self, manager] in
-                _ = await manager.historyFiles(id)
-                self?.loadingHistory.remove(id)
-                self?.update()
+                let files = await manager.historyFiles(id)
+                guard let self else { return }
+                self.loadingHistory.remove(id)
+                if files == nil { self.unreadableHistory.insert(id) }
+                self.update()
             }
         }
         let plan = latestPlan(id)
@@ -211,9 +216,9 @@ import IDEmGitUI
         }
         guard let all = r.historyFiles else { add(caption("Loading…", style)); return }
         if all.isEmpty { add(caption("No changes.", style)); return }
-        shownHistory = Array(all.prefix(Self.maxFiles))
+        // Every file: with the worktree gone there is no review to open the rest from (the list scrolls).
+        shownHistory = all
         for (i, f) in shownHistory.enumerated() { add(historyRow(f, tag: i, style)) }
-        if all.count > shownHistory.count { add(caption("and \(all.count - shownHistory.count) more…", style)) }
     }
 
     static func requestURL(_ r: AgentSessionRecord) -> URL? {

@@ -202,7 +202,7 @@ public struct GitLabBackend: ReviewBackend {
     /// `notesJSON` nil: the notes could not be read, so the unresolved count is unknown.
     static func parseStatus(_ viewJSON: String, notesJSON: String?) throws -> PullRequestStatus {
         guard let o = try jsonObject(viewJSON) as? [String: Any], let s = parseSummary(o) else { throw ReviewError.parse("mr view") }
-        let state: PullRequestStatus.State = s.state == "merged" ? .merged : (s.state == "closed" || s.state == "locked") ? .closed : .open
+        let state: PullRequestStatus.State = s.state == "merged" ? .merged : s.state == "closed" ? .closed : .open   // "locked": being merged, still open
         let unresolved = notesJSON.map { parseNotes($0).filter { $0.isResolved == false }.count }
         return PullRequestStatus(state: state, title: s.title, isDraft: s.isDraft, reviewDecision: s.reviewDecision,
                                  checksStatus: s.checksStatus, hasConflicts: (o["has_conflicts"] as? Bool) ?? false,

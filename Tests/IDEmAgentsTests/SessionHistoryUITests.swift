@@ -57,6 +57,31 @@ final class SessionHistoryUITests: SessionGitTestCase {
         XCTAssertFalse(texts(i).contains { $0.hasPrefix("Review ") || $0 == "Open Review" })
     }
 
+    func testInspectorListsEveryHistoryFile() async throws {
+        let m = try manager()
+        let id = try await session(m)
+        let wt = try XCTUnwrap(rec(m, id)).worktreePath
+        for n in 0..<20 { try "\(n)\n".write(toFile: wt + "/f\(n).txt", atomically: true, encoding: .utf8) }
+        try await git(["add", "-A"], cwd: wt)
+        try await git(["commit", "-m", "many"], cwd: wt)
+        _ = try await m.removeWorktree(id, branch: .force)
+        let i = SessionInspectorView(manager: m)
+        host(i)
+        i.show(id)
+        try await waitFor("all history files") { i.fileNames.count == 21 }   // a.php + 20
+    }
+
+    func testInspectorWithUnreadableHistory() async throws {
+        let m = try manager()
+        let id = try await cleanedUpSession(m)
+        m.setHistoryForTesting(id, base: "1111111111111111111111111111111111111111", tip: "2222222222222222222222222222222222222222")
+        let i = SessionInspectorView(manager: m)
+        host(i)
+        i.show(id)
+        try await waitFor("no-record caption") { self.texts(i).contains("No record of this session's changes was kept.") }
+        XCTAssertFalse(i.isLoadingHistoryForTesting, "it does not keep retrying")
+    }
+
     func testInspectorWithoutHistory() async throws {
         let m = try manager()
         let id = try await cleanedUpSession(m)

@@ -16,6 +16,7 @@ extension Finisher {
             throw SessionManagerError.failed("The pull/merge request is still open. Clean up is offered once it is merged or closed.")
         }
         var warnings = try await manager.removeWorktree(id, branch: .force)
+        manager.stopWatching(id)
         if deleteRemoteBranch, !manager.isInPlace(rec) {
             let r = try? await Shell.run("git", ["push", "origin", "--delete", rec.branch], cwd: mainWorktree)
             if let r, !r.succeeded, !r.stderr.contains("remote ref does not exist") {
