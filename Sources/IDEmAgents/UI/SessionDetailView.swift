@@ -657,6 +657,7 @@ import IDEmTasks
         var parts = [agent]
         if let model, !model.isEmpty { parts.append(model) }
         parts.append(inPlace ? "Current checkout" : r.branch)
+        if let phase = SessionFormat.phaseText(r), let pr = r.pr { parts.append("\(phase) #\(pr.number)") }
         if let cost { parts.append(SessionFormat.cost(cost)) }
         if changedFiles > 0 { parts.append("\(changedFiles) file\(changedFiles == 1 ? "" : "s")") }
         return parts.joined(separator: " · ")

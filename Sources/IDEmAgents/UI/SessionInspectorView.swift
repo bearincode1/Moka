@@ -9,6 +9,10 @@ import IDEmCore
     public var onReviewFile: ((UUID, PendingReviewFile) -> Void)?
     public var onOpenWorktree: ((String) -> Void)?
     public var onHide: (() -> Void)?
+    /// Refresh in the Pull request block: poll the open requests now.
+    public var onRefreshPullRequests: (() -> Void)?
+    /// Clean Up in the Pull request block (merged or closed): the host asks, then cleans up.
+    public var onCleanUp: ((UUID) -> Void)?
     public private(set) var sessionID: UUID?
 
     private let manager: SessionManager
@@ -97,7 +101,8 @@ import IDEmCore
         let mode = manager.modes(id).first { $0.id == modeID }?.name ?? modeID
         let sig = [r.title, r.status.rawValue, r.branch, r.worktreePath, "\(r.worktreeRemoved)", "\(r.diffStat.map { "\($0.added)/\($0.removed)" } ?? "")",
                    "\(r.costUSD ?? -1)", style.renderKey, r.startedFrom?.rawValue ?? "", SessionFormat.relative(r.lastActivity), model ?? "", mode ?? "",
-                   files.map { "\($0.path)\($0.change.kind)" }.joined(separator: ","), plan.map { $0.content + $0.status }.joined(separator: ",")]
+                   files.map { "\($0.path)\($0.change.kind)" }.joined(separator: ","), plan.map { $0.content + $0.status }.joined(separator: ","),
+                   r.pr.map { "\($0)" } ?? "", r.pr?.lastPolled.map { SessionFormat.relative($0) } ?? ""]
             .joined(separator: "|")
         guard sig != signature else { return }
         signature = sig
@@ -114,6 +119,16 @@ import IDEmCore
         }
         add(caption(times, style))
         if let c = r.costUSD { add(roast ? roastCostLine(c, style) : caption("Cost \(SessionFormat.cost(c))", style)) }
+
+        // Pull request
+        if r.pr != nil {
+            add(SectionHeading("Pull request", trailing: SessionFormat.phaseText(r) ?? "", style: style))
+            let section = PullRequestSection(record: r, style: style)
+            section.onRefresh = { [weak self] in self?.onRefreshPullRequests?() }
+            section.onOpen = { NSWorkspace.shared.open($0) }
+            section.onCleanUp = { [weak self] in self?.onCleanUp?(id) }
+            add(section)
+        }
 
         // Plan
         if !plan.isEmpty {

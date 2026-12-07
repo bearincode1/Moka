@@ -134,6 +134,11 @@ import IDEmGit
     private lazy var changeThrottle = SessionChangeThrottle { [weak self] id in self?.fire(id) }
     private var detachedWindows: [(window: NSWindow, view: SessionDetailView, closeToken: NSObjectProtocol)] = []
     private var presented: AnyObject?   // alert/sheet kept alive while shown
+    /// Replaces showing an alert (tests): gets the alert and answers it.
+    var presentAlert: ((NSAlert, @escaping (NSApplication.ModalResponse) -> Void) -> Void)?
+    /// Before a session whose request is still open is deleted: close the request (`close`) or leave it open, and stop
+    /// following it. Awaited; an error stops the delete.
+    public var onLetGoOfRequest: ((UUID, _ close: Bool) async throws -> Void)?
     private var ticker: Timer?
     private var observer: SessionManager.ObserverToken?
 
@@ -1027,9 +1032,25 @@ import IDEmGit
 
     @objc private func menuDelete(_ s: Any?) { if let i = id(s) { confirmDelete(i) } }
 
-    /// Asks, then deletes the session (and its worktree); refused for sessions a workflow's run owns.
+    /// Asks, then deletes the session (and its worktree); refused for sessions a workflow's run owns. A session whose
+    /// pull/merge request is still open asks whether to close it too or leave it open.
     func confirmDelete(_ id: UUID) {
         guard let r = manager.sessions.first(where: { $0.id == id }), allowsFinishAndDelete(r) else { return }
+        if let ask = PullRequestAlerts.openRequest(r, verb: "Deleting") {
+            present(ask) { [weak self] resp in
+                guard let self, resp != .alertThirdButtonReturn else { return }
+                let close = resp == .alertFirstButtonReturn
+                Task { @MainActor in
+                    do {
+                        try await self.onLetGoOfRequest?(id, close)
+                        await self.delete(r)
+                    } catch {
+                        self.present(NSAlert(error: error)) { _ in }
+                    }
+                }
+            }
+            return
+        }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Delete session “\(r.title)”?"
@@ -1038,25 +1059,27 @@ import IDEmGit
         alert.addButton(withTitle: "Cancel")
         present(alert) { [weak self] resp in
             guard resp == .alertFirstButtonReturn, let self else { return }
-            Task { @MainActor in
-                do {
-                    let warnings = try await self.manager.delete(r.id, removeWorktree: true)
-                    if !warnings.isEmpty {
-                        let w = NSAlert()
-                        w.messageText = "Session deleted with warnings"
-                        w.informativeText = warnings.joined(separator: "\n")
-                        self.present(w) { _ in }
-                    }
-                } catch {
-                    let e = NSAlert(error: error)
-                    self.present(e) { _ in }
-                }
+            Task { @MainActor in await self.delete(r) }
+        }
+    }
+
+    private func delete(_ r: AgentSessionRecord) async {
+        do {
+            let warnings = try await manager.delete(r.id, removeWorktree: true)
+            if !warnings.isEmpty {
+                let w = NSAlert()
+                w.messageText = "Session deleted with warnings"
+                w.informativeText = warnings.joined(separator: "\n")
+                present(w) { _ in }
             }
+        } catch {
+            present(NSAlert(error: error)) { _ in }
         }
     }
 
     /// Shows an alert as a sheet (or modally without a window), retaining it until it is dismissed.
     private func present(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let presentAlert { presentAlert(alert, completion); return }
         presented = alert
         if let w = window {
             alert.beginSheetModal(for: w) { [weak self] r in self?.presented = nil; completion(r) }

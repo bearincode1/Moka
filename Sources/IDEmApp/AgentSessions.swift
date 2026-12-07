@@ -281,6 +281,11 @@ extension ProjectWindowController {
         i.onReview = { [weak self] id in self?.showAgentReview(id) }
         i.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         i.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
+        i.onRefreshPullRequests = { [weak self] in
+            guard let w = self?.prWatcher else { return }
+            Task { await w.pollNow(force: true) }
+        }
+        i.onCleanUp = { [weak self] id in self?.cleanUpSession(id) }
         i.show(id)
         sessionInspector = i
         return i
@@ -319,6 +324,7 @@ extension ProjectWindowController {
         p.onReview = { [weak self] id in self?.showAgentReview(id) }
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
+        p.onLetGoOfRequest = { [weak self] id, close in try await self?.letGoOfRequest(id, close: close) }
         p.detailView.makeDetails = { [weak self] id in self?.makeSessionDetails(id) }
         p.detailView.onOpenTerminal = { [weak self] id in self?.openAgentTerminal(id) }
         // The panel's own memory, per project.

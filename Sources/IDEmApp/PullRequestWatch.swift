@@ -85,3 +85,42 @@ extension AgentCenter {
         deliver(content, identifier: UUID().uuidString)
     }
 }
+
+extension ProjectWindowController {
+    /// Clean Up on a merged or closed session: asks (remote branch too?), then removes the worktree and branches.
+    func cleanUpSession(_ id: UUID) {
+        guard let m = agentManager, let r = m.sessions.first(where: { $0.id == id }) else { return }
+        let (alert, box) = PullRequestAlerts.cleanUp(r)
+        let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+            guard resp == .alertFirstButtonReturn, let self else { return }
+            let deleteRemote = box.state == .on
+            Task { @MainActor in
+                do {
+                    let warnings = try await Finisher(manager: m, mainWorktree: self.project.rootPath)
+                        .cleanUp(id, deleteRemoteBranch: deleteRemote)
+                    if let repo = self.repository { self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
+                    if !warnings.isEmpty {
+                        let w = NSAlert()
+                        w.messageText = "Cleaned up with warnings"
+                        w.informativeText = warnings.joined(separator: "\n")
+                        self.showAlert(w)
+                    }
+                } catch {
+                    self.showAlert(NSAlert(error: error))
+                }
+            }
+        }
+        if let window { alert.beginSheetModal(for: window, completionHandler: run) } else { run(alert.runModal()) }
+    }
+
+    /// Before deleting a session whose request is open: close it (or not) and stop following it.
+    func letGoOfRequest(_ id: UUID, close: Bool) async throws {
+        guard let m = agentManager else { return }
+        let backend = close ? await pullRequestBackend() : nil
+        try await Finisher(manager: m, mainWorktree: project.rootPath, backend: backend).letGoOfOpenRequest(id, close: close)
+    }
+
+    private func showAlert(_ a: NSAlert) {
+        if let window { a.beginSheetModal(for: window) { _ in } } else { a.runModal() }
+    }
+}

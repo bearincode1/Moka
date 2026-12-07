@@ -333,11 +333,20 @@ public final class FinishSessionSheet: NSObject {
         guard finishTwin.isEnabled, let action = selectedAction, let rec = record else { return }
         errorLabel.stringValue = ""
         if case .discard = action {
-            let a = NSAlert()
-            a.messageText = "Discard \"\(rec.title)\"?"
-            a.informativeText = inPlace
+            let consequence = inPlace
                 ? "Only the session record is removed. The project folder, its files and the branch \(rec.branch) are kept as they are."
                 : "The worktree, the branch \(rec.branch) and all of the session's changes will be deleted."
+            if let ask = PullRequestAlerts.openRequest(rec, verb: "Discarding") {
+                ask.informativeText = consequence + "\n\n" + ask.informativeText
+                ask.beginSheetModal(for: panel) { [weak self] r in
+                    guard let self, r != .alertThirdButtonReturn else { return }
+                    self.letGoThenExecute(action, close: r == .alertFirstButtonReturn)
+                }
+                return
+            }
+            let a = NSAlert()
+            a.messageText = "Discard \"\(rec.title)\"?"
+            a.informativeText = consequence
             a.alertStyle = .critical
             a.addButton(withTitle: "Discard"); a.addButton(withTitle: "Cancel")
             a.beginSheetModal(for: panel) { [weak self] r in
@@ -346,6 +355,19 @@ public final class FinishSessionSheet: NSObject {
             return
         }
         execute(action)
+    }
+
+    /// Discarding with the request still open: close it (or not) and stop following it, then discard.
+    private func letGoThenExecute(_ action: FinishAction, close: Bool) {
+        let id = sessionID
+        Task {
+            do {
+                try await finisher.letGoOfOpenRequest(id, close: close)
+                execute(action)
+            } catch {
+                errorLabel.stringValue = error.localizedDescription
+            }
+        }
     }
 
     private func execute(_ action: FinishAction) {
