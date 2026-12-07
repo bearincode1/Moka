@@ -58,6 +58,14 @@ final class ReviewAgentTests: XCTestCase {
         XCTAssertTrue(try recorded(plan).filter { $0.method == "session/set_mode" }.isEmpty, "plan is not a read-only mode")
     }
 
+    func testAcpSessionCountsTheAgentsOwnReads() async throws {
+        let session = try await agent("reads").open(cwd: dir, tools: nil) { _ in }
+        defer { session.close() }
+        _ = try await session.ask("review this change")
+        let reads = await session.observedReads
+        XCTAssertEqual(reads, 2, "one read and one search, each call counted once; edits and IDEm's own tools are not")
+    }
+
     func testAdvertisesNoWritesAndReturnsTheReply() async throws {
         let session = try await agent("review").open(cwd: dir, tools: nil) { _ in }
         defer { session.close() }
@@ -81,6 +89,8 @@ final class ReviewAgentTests: XCTestCase {
         XCTAssertEqual(progress.text, "Read a.php")
         let model = await session.model
         XCTAssertEqual(model, "m1")
+        let reads = await session.observedReads
+        XCTAssertEqual(reads, 1, "Xal's own read-only tool calls count as repository reads")
     }
 
     func testAcpSessionReportsWhatTheAgentSpentOnEveryPrompt() async throws {

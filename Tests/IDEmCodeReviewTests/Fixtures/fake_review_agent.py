@@ -100,6 +100,13 @@ while True:
         usage_calls += 1
         update({"sessionUpdate": "usage_update", "used": 900 * usage_calls, "size": 200000,
                 "input_tokens": 500 * usage_calls, "output_tokens": 50 * usage_calls})
+        if scenario == "reads":
+            # Its own read tool (counted, once per call id), a search, an edit (not a read) and IDEm's tool (logged elsewhere).
+            for tid, kind, title in [("t1", "read", "Read a.swift"), ("t1", "read", "Read a.swift"),
+                                     ("t2", "search", "Grep foo"), ("t3", "edit", "Edit a.swift"),
+                                     ("t4", "read", "mcp__idem-review__read_file")]:
+                update({"sessionUpdate": "tool_call", "toolCallId": tid, "title": title, "kind": kind,
+                        "status": "completed"})
         if scenario == "write":
             resp = call_client("fs/write_text_file", {"sessionId": "s1",
                                                       "path": os.path.join(cwd, "written.txt"), "content": "x"})

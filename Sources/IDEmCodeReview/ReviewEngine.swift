@@ -75,10 +75,13 @@ public struct ReviewEngine: Sendable {
     public let batchBudget: Int
     public let readOnlyWorktree: Bool
     public let worktreeRoot: URL
+    /// The IDEm executable that serves the review tools; nil uses the running one (no tools when that isn't IDEm).
+    public let toolsExecutable: String?
 
     public init(backend: (any ReviewBackend)?, projectRoot: String, projectID: String, profile: AgentProfile,
                 model: String? = nil, runner: (any ReviewAgentRunner)? = nil, store: ReviewStore, guidelines: String? = nil,
-                batchBudget: Int = 80_000, readOnlyWorktree: Bool = true, worktreeRoot: URL? = nil) {
+                batchBudget: Int = 80_000, readOnlyWorktree: Bool = true, worktreeRoot: URL? = nil,
+                toolsExecutable: String? = nil) {
         self.backend = backend
         self.projectRoot = projectRoot
         self.projectID = projectID
@@ -92,6 +95,7 @@ public struct ReviewEngine: Sendable {
         self.batchBudget = batchBudget
         self.readOnlyWorktree = readOnlyWorktree
         self.worktreeRoot = worktreeRoot ?? Self.defaultWorktreeRoot
+        self.toolsExecutable = toolsExecutable
     }
 
     public static var defaultWorktreeRoot: URL {
@@ -197,7 +201,12 @@ public struct ReviewEngine: Sendable {
 
         onProgress(ReviewProgress(stage: .analyzing, completedBatches: 0, totalBatches: plan.batches.count,
                                   message: "Analyzing diff"))
-        let session = try await runner.open(cwd: worktree, tools: nil) { detail in
+        // IDEm's review tools log each call here (outside the worktree, which may be read-only).
+        let toolLog = FileManager.default.temporaryDirectory.appendingPathComponent("idem-review-tools-\(runID).jsonl")
+        defer { try? FileManager.default.removeItem(at: toolLog) }
+        let tools = toolsExecutable.map { ReviewTools.spec(root: worktree, logURL: toolLog, executable: $0) }
+            ?? ReviewTools.spec(root: worktree, logURL: toolLog)
+        let session = try await runner.open(cwd: worktree, tools: tools) { detail in
             onProgress(ReviewProgress(stage: .analyzing, message: detail))
         }
         defer { session.close() }
@@ -247,7 +256,15 @@ public struct ReviewEngine: Sendable {
                                   totalBatches: plan.batches.count, message: "Validating findings"))
         let findings = ReviewAnchor.dedupe(candidates.map { ReviewAnchor.anchor($0, diff: diff, worktree: worktree) })
 
+        var toolCalls = Self.toolCalls(log: toolLog)
+        let ownReads = await session.observedReads
+        if ownReads > 0 { toolCalls[ReviewRunMetadata.agentReadKey] = ownReads }
+        let repositoryAccess = !toolCalls.isEmpty
+
         var limitations = summaries.flatMap(\.limitations)
+        if !repositoryAccess {
+            limitations.insert("The reviewer did not read the repository beyond the diff; findings rest on the changed lines alone.", at: 0)
+        }
         if plan.batches.count > 1 {
             limitations.append("Cross-batch interactions were not assessed together.")
         }
@@ -283,10 +300,22 @@ public struct ReviewEngine: Sendable {
             run: ReviewRunMetadata(runID: runID, profileID: profile.id, profileName: profile.name,
                                    startedAt: startedAt, completedAt: Date(), batchCount: plan.batches.count,
                                    contextMode: "worktree_agent", inputCharacters: inputCharacters,
-                                   model: usedModel),
+                                   model: usedModel, toolCalls: toolCalls, repositoryAccess: repositoryAccess),
             ciStatus: ciStatus)
         try store.save(stored)
         return stored
+    }
+
+    /// How often each review tool was called, from the tool server's log (one JSON object per line).
+    static func toolCalls(log: URL) -> [String: Int] {
+        guard let text = try? String(contentsOf: log, encoding: .utf8) else { return [:] }
+        var counts: [String: Int] = [:]
+        for line in text.split(separator: "\n") {
+            guard let entry = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let tool = entry["tool"] as? String else { continue }
+            counts[tool, default: 0] += 1
+        }
+        return counts
     }
 
     /// Asks for a review object, retrying once in the same session when the first reply cannot be parsed.

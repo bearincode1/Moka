@@ -11,11 +11,14 @@ public protocol ReviewAgentSession: Sendable {
     /// Token counts the agent reported for the session so far (every prompt asked, retries included); nil when it
     /// reported none.
     var usage: TokenUsage? { get async }
+    /// Reads and searches the agent made with its own tools (not IDEm's review tools, which log themselves).
+    var observedReads: Int { get async }
 }
 
 public extension ReviewAgentSession {
     var model: String? { get async { nil } }
     var usage: TokenUsage? { get async { nil } }
+    var observedReads: Int { get async { 0 } }
 }
 
 public protocol ReviewAgentRunner: Sendable {
@@ -68,6 +71,9 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
     private let buffer = TextBuffer()
     private let exit = TextBuffer()
     private let reported = TokenUsageBox()
+    private let reads = ReadCounter()
+
+    var observedReads: Int { get async { reads.count } }
 
     init(client: ACPClient, timeout: TimeInterval, onProgress: @escaping @Sendable (String) -> Void) {
         self.client = client
@@ -77,10 +83,13 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
 
     func start(model: String? = nil, tools: ReviewToolsSpec? = nil) async throws {
         let buffer = self.buffer, exit = self.exit, onProgress = self.onProgress, reported = self.reported
+        let reads = self.reads
         client.onUpdate = { update in
             switch update {
             case .agentMessage(let text): buffer.append(text)
-            case .toolCall(let info) where !info.title.isEmpty: onProgress(info.title)
+            case .toolCall(let info):
+                if info.kind == .read || info.kind == .search, !ReadCounter.isIDEmTool(info.title) { reads.note(info.id) }
+                if !info.title.isEmpty { onProgress(info.title) }
             case .usage(let report): if let cumulative = report.tokens { reported.apply(cumulative: cumulative) }
             default: break
             }
@@ -165,6 +174,25 @@ final class TokenUsageBox: @unchecked Sendable {
     func apply(cumulative: TokenUsage) { lock.lock(); tracker.apply(cumulative: cumulative); lock.unlock() }
     func apply(turn: TokenUsage) { lock.lock(); tracker.apply(turn: turn); lock.unlock() }
     var total: TokenUsage { lock.lock(); defer { lock.unlock() }; return tracker.total }
+}
+
+/// The distinct read and search calls an agent made with its own tools (an update repeats a call's id).
+final class ReadCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids: Set<String> = []
+    private var anonymous = 0
+
+    func note(_ id: String) {
+        lock.lock(); defer { lock.unlock() }
+        if id.isEmpty { anonymous += 1 } else { ids.insert(id) }
+    }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return ids.count + anonymous }
+
+    /// A call to IDEm's own review tools, which the tool server already logs.
+    static func isIDEmTool(_ title: String) -> Bool {
+        let t = title.lowercased()
+        return t.contains(ReviewTools.serverName) || t.contains("idem_review")
+    }
 }
 
 final class TextBuffer: @unchecked Sendable {

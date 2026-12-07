@@ -18,6 +18,10 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
     var model: String?
     /// Token counts the session reports for every prompt it is asked (the review agent's running total).
     var usagePerPrompt: TokenUsage?
+    /// Lines the "tool server" logs when a session is opened with tools (what IDEm's review tools would write).
+    var toolLog: [String] = []
+    /// Reads the agent made with its own tools, as the session reports them.
+    var observedReads = 0
 
     init(replies: [String]) { self.replies = replies }
 
@@ -30,6 +34,9 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
               onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
         lock.lock(); _cwds.append(cwd); _tools.append(tools); lock.unlock()
         if let openError { throw openError }
+        if let tools, !toolLog.isEmpty {
+            try Data(toolLog.map { $0 + "\n" }.joined().utf8).write(to: tools.logURL)
+        }
         return StubSession(runner: self, model: model)
     }
 
@@ -56,6 +63,7 @@ final class StubSession: ReviewAgentSession, @unchecked Sendable {
         return try runner.next(for: prompt)
     }
     var model: String? { get async { reportedModel } }
+    var observedReads: Int { get async { runner.observedReads } }
     var usage: TokenUsage? {
         get async { lock.lock(); defer { lock.unlock() }; return total.isEmpty ? nil : total }
     }
@@ -110,7 +118,39 @@ final class EngineTests: XCTestCase {
                      profile: AgentProfile(id: "stub", name: "Stub agent", icon: "x", command: "true"),
                      runner: runner, store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")),
                      guidelines: "", batchBudget: budget,
-                     worktreeRoot: URL(fileURLWithPath: root + "/worktrees"))
+                     worktreeRoot: URL(fileURLWithPath: root + "/worktrees"),
+                     toolsExecutable: "/Applications/IDEm.app/Contents/MacOS/IDEm")
+    }
+
+    func testReviewWithoutReadsIsDiffOnly() async throws {
+        let runner = StubRunner(replies: [cleanReply])
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertNotNil(runner.tools.first ?? nil, "the session was offered IDEm's review tools")
+        XCTAssertEqual(stored.run.repositoryAccess, false)
+        XCTAssertEqual(stored.run.toolCalls, [:])
+        XCTAssertTrue(stored.isDiffOnly)
+        XCTAssertTrue(stored.summary.limitations.contains { $0.contains("did not read the repository") },
+                      "\(stored.summary.limitations)")
+    }
+
+    func testToolLogCountsAsRepositoryAccess() async throws {
+        let runner = StubRunner(replies: [cleanReply])
+        runner.toolLog = [#"{"tool":"read_file","path":"app.php"}"#, #"{"tool":"search"}"#]
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.run.toolCalls, ["read_file": 1, "search": 1])
+        XCTAssertEqual(stored.run.repositoryAccess, true)
+        XCTAssertFalse(stored.isDiffOnly)
+        XCTAssertFalse(stored.summary.limitations.contains { $0.contains("did not read the repository") })
+        let log = try XCTUnwrap(runner.tools.first ?? nil).logURL
+        XCTAssertFalse(FileManager.default.fileExists(atPath: log.path), "the log is removed after the run")
+    }
+
+    func testAgentOwnReadsCount() async throws {
+        let runner = StubRunner(replies: [cleanReply])
+        runner.observedReads = 3
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.run.toolCalls?["agent_read"], 3)
+        XCTAssertFalse(stored.isDiffOnly)
     }
 
     private var request: PullRequestSummary {
