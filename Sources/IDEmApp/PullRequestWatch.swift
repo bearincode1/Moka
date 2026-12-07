@@ -3,6 +3,7 @@ import UserNotifications
 import IDEmCore
 import IDEmAgents
 import IDEmReview
+import IDEmGitUI
 
 /// Follows the project's pull/merge requests while its window is open: polls on start, on a timer (faster while the
 /// app is active), on window focus and on wake; notifies when something happens on one.
@@ -120,7 +121,25 @@ extension ProjectWindowController {
         try await Finisher(manager: m, mainWorktree: project.rootPath, backend: backend).letGoOfOpenRequest(id, close: close)
     }
 
-    private func showAlert(_ a: NSAlert) {
+    func showAlert(_ a: NSAlert) {
         if let window { a.beginSheetModal(for: window) { _ in } } else { a.runModal() }
+    }
+}
+
+extension ProjectWindowController {
+    /// A changed file of a session whose worktree is gone: before and after the session, read from its kept history.
+    func openSessionHistoryFile(_ id: UUID, _ file: HistoryFile) {
+        guard let m = agentManager else { return }
+        Task { @MainActor in
+            guard let c = await m.historyContents(id, path: file.path, oldPath: file.oldPath) else {
+                let a = NSAlert()
+                a.messageText = "\((file.path as NSString).lastPathComponent) can't be shown"
+                a.informativeText = "The commits this session's history points to are no longer in the repository."
+                self.showAlert(a)
+                return
+            }
+            DiffWindow.show(title: "\(file.path): session changes", leftTitle: "\(file.oldPath ?? file.path) — before session", left: c.old,
+                            rightTitle: "after session", right: c.new, language: Language.detect(path: file.path), settings: self.settings)
+        }
     }
 }

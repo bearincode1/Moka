@@ -20,6 +20,8 @@ import IDEmGit
     public var showsTitle = true { didSet { applyTitleVisibility() } }
     public var onFinish: ((UUID) -> Void)? { didSet { detail.onFinish = onFinish } }
     public var onReview: ((UUID) -> Void)? { didSet { detail.onReview = onReview } }
+    /// A changed file of a session whose worktree is gone, opened from its kept history.
+    public var onOpenHistoryFile: ((UUID, HistoryFile) -> Void)? { didSet { detail.onOpenHistoryFile = onOpenHistoryFile } }
     /// The agent profile an outside Claude Code session continues with inside IDEm.
     public var continueProfileID = "claude"
     /// An outside session was brought into IDEm (the host may want to refresh worktrees).
@@ -1094,6 +1096,7 @@ import IDEmGit
         guard let rec = manager.sessions.first(where: { $0.id == id }) else { return }
         let view = SessionDetailView(manager: manager, settings: settings)
         view.onOpenFile = onOpenFile; view.onOpenWorktree = onOpenWorktree; view.onFinish = onFinish; view.onReview = onReview
+        view.onOpenHistoryFile = onOpenHistoryFile
         configure(view)
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)

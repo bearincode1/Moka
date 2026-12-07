@@ -1,5 +1,6 @@
 import AppKit
 import IDEmCore
+import IDEmGitUI
 
 /// The collapsible details sidebar beside a conversation: what the session is doing (status, plan progress), where it
 /// runs (agent, model, mode, branch, worktree) and what it changed (files, each opening its review), plus usage.
@@ -13,6 +14,8 @@ import IDEmCore
     public var onRefreshPullRequests: (() -> Void)?
     /// Clean Up in the Pull request block (merged or closed): the host asks, then cleans up.
     public var onCleanUp: ((UUID) -> Void)?
+    /// A changed file of a session whose worktree is gone, opened from its kept history.
+    public var onOpenHistoryFile: ((UUID, HistoryFile) -> Void)?
     public private(set) var sessionID: UUID?
 
     private let manager: SessionManager
@@ -22,6 +25,8 @@ import IDEmCore
     private var themeObserver: NSObjectProtocol?
     private var signature = ""
     private var shownFiles: [PendingReviewFile] = []
+    private var shownHistory: [HistoryFile] = []
+    private var loadingHistory: Set<UUID> = []
     static let maxFiles = 12
     public static let preferredWidth: CGFloat = 280
 
@@ -76,7 +81,7 @@ import IDEmCore
     /// Section titles currently shown (tests).
     var sectionTitles: [String] { stack.arrangedSubviews.compactMap { ($0 as? SectionHeading)?.title } }
     /// Changed file names listed (tests).
-    var fileNames: [String] { shownFiles.map { ($0.path as NSString).lastPathComponent } }
+    var fileNames: [String] { (shownFiles.map(\.path) + shownHistory.map(\.path)).map { ($0 as NSString).lastPathComponent } }
 
     public func show(_ id: UUID?) {
         if id != sessionID { signature = "" }
@@ -94,7 +99,17 @@ import IDEmCore
             if !signature.isEmpty || stack.arrangedSubviews.isEmpty == false { clear(); signature = "" }
             return
         }
-        let files = manager.pendingFiles(id)
+        // Once the worktree is gone its pending files cannot be opened: list what the session's history kept instead.
+        let files = r.worktreeRemoved ? [] : manager.pendingFiles(id)
+        let hasHistory = r.worktreeRemoved && manager.hasHistory(id)
+        if hasHistory, r.historyFiles == nil, !loadingHistory.contains(id) {
+            loadingHistory.insert(id)
+            Task { [weak self, manager] in
+                _ = await manager.historyFiles(id)
+                self?.loadingHistory.remove(id)
+                self?.update()
+            }
+        }
         let plan = latestPlan(id)
         let model = manager.currentModel(id)
         let modeID = manager.currentMode(id)
@@ -102,7 +117,8 @@ import IDEmCore
         let sig = [r.title, r.status.rawValue, r.branch, r.worktreePath, "\(r.worktreeRemoved)", "\(r.diffStat.map { "\($0.added)/\($0.removed)" } ?? "")",
                    "\(r.costUSD ?? -1)", style.renderKey, r.startedFrom?.rawValue ?? "", SessionFormat.relative(r.lastActivity), model ?? "", mode ?? "",
                    files.map { "\($0.path)\($0.change.kind)" }.joined(separator: ","), plan.map { $0.content + $0.status }.joined(separator: ","),
-                   r.pr.map { "\($0)" } ?? "", r.pr?.lastPolled.map { SessionFormat.relative($0) } ?? ""]
+                   r.pr.map { "\($0)" } ?? "", r.pr?.lastPolled.map { SessionFormat.relative($0) } ?? "",
+                   "\(hasHistory)", r.historyFiles.map { $0.map { $0.status + $0.path }.joined(separator: ",") } ?? "-"]
             .joined(separator: "|")
         guard sig != signature else { return }
         signature = sig
@@ -163,7 +179,9 @@ import IDEmCore
         add(SectionHeading("Changes", trailingAttributed: stat.map { roast ? Self.roastDiffString($0, style) : SessionRowView.diffString($0) }, style: style))
         if roast, let stat { add(SplitBar(added: stat.added, removed: stat.removed, style: style)) }
         shownFiles = Array((files.filter(\.isLastTurn) + files.filter { !$0.isLastTurn }).prefix(Self.maxFiles))
-        if files.isEmpty {
+        if r.worktreeRemoved {
+            addHistory(r, hasHistory: hasHistory, style)
+        } else if files.isEmpty {
             add(caption(stat == nil ? "No changes yet." : "Everything is reviewed.", style))
         } else {
             for (i, f) in shownFiles.enumerated() { add(fileRow(f, tag: i, style)) }
@@ -180,6 +198,52 @@ import IDEmCore
     private func clear() {
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
         shownFiles = []
+        shownHistory = []
+    }
+
+    /// The Changes list of a session whose worktree is gone: the files its history kept, each opening a read-only diff;
+    /// or, without history, why nothing can be shown and a link to the pull/merge request when there is one.
+    private func addHistory(_ r: AgentSessionRecord, hasHistory: Bool, _ style: TranscriptStyle) {
+        guard hasHistory else {
+            add(caption("No record of this session's changes was kept.", style))
+            if Self.requestURL(r) != nil { add(link("Open PR", #selector(openRequest), style)) }
+            return
+        }
+        guard let all = r.historyFiles else { add(caption("Loading…", style)); return }
+        if all.isEmpty { add(caption("No changes.", style)); return }
+        shownHistory = Array(all.prefix(Self.maxFiles))
+        for (i, f) in shownHistory.enumerated() { add(historyRow(f, tag: i, style)) }
+        if all.count > shownHistory.count { add(caption("and \(all.count - shownHistory.count) more…", style)) }
+    }
+
+    static func requestURL(_ r: AgentSessionRecord) -> URL? {
+        if let pr = r.pr { return URL(string: pr.url) }
+        if case .mrOpened(let u) = r.finish { return URL(string: u) }
+        return nil
+    }
+
+    private func historyRow(_ f: HistoryFile, tag: Int, _ style: TranscriptStyle) -> NSView {
+        let b = NSButton(title: "", target: self, action: #selector(openHistoryFile(_:)))
+        b.tag = tag
+        b.isBordered = false
+        b.alignment = .left
+        b.imagePosition = .imageLeading
+        b.imageHugsTitle = true
+        b.image = FileIcons.icon(for: f.path, size: 14)
+        let kind: ChangedFile.Kind = switch f.status.first {
+        case "A": .added
+        case "D": .deleted
+        case "R": .renamed
+        case "C": .copied
+        case "M": .modified
+        default: .other
+        }
+        b.attributedTitle = FileChangeStyle.attributed(path: " " + (f.path as NSString).lastPathComponent, oldPath: nil, kind: kind,
+                                                        font: style.roast != nil ? UI.Font.ui(13) : UI.Font.ui(UI.Font.body))
+        b.cell?.lineBreakMode = .byTruncatingMiddle
+        b.toolTip = f.oldPath.map { "\($0) → \(f.path)" } ?? f.path
+        b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return b
     }
 
     private func add(_ v: NSView, indent: CGFloat = 0, spacingBefore: CGFloat? = nil) {
@@ -286,6 +350,11 @@ import IDEmCore
     @objc private func reviewAll() { if let id = sessionID { onReview?(id) } }
     @objc private func openWorktree() { if let r = record { onOpenWorktree?(r.worktreePath) } }
     @objc private func reveal() { if let r = record { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.worktreePath)]) } }
+    @objc private func openRequest() { if let r = record, let url = Self.requestURL(r) { NSWorkspace.shared.open(url) } }
+    @objc private func openHistoryFile(_ sender: NSButton) {
+        guard let id = sessionID, shownHistory.indices.contains(sender.tag) else { return }
+        onOpenHistoryFile?(id, shownHistory[sender.tag])
+    }
     @objc private func openFile(_ sender: NSButton) {
         guard let id = sessionID, shownFiles.indices.contains(sender.tag) else { return }
         onReviewFile?(id, shownFiles[sender.tag])

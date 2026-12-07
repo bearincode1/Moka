@@ -103,6 +103,8 @@ import IDEmTasks
     var onOpenWorktree: ((String) -> Void)?
     var onFinish: ((UUID) -> Void)?
     var onReview: ((UUID) -> Void)?
+    /// A changed file of a session whose worktree is gone, opened from its kept history.
+    var onOpenHistoryFile: ((UUID, HistoryFile) -> Void)?
     var onOpenInWindow: ((UUID) -> Void)?
     var onResumeExternal: ((ExternalSession) -> Void)?
     var onContinueExternal: ((ExternalSession) -> Void)?
@@ -448,13 +450,26 @@ import IDEmTasks
                 for u in users.suffix(n) { queued.insert(u.id) }
             }
         }
-        return TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
-                                 queuedUserIDs: queued,
-                                 onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
-                                 onAnswer: { [weak self] pid, opt in
-                                     guard let self, let id = self.sessionID else { return }
-                                     self.manager.answer(id, permission: pid, optionId: opt)
-                                 })
+        let removed = rec?.worktreeRemoved ?? false
+        var c = TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: editorFont, worktree: rec?.worktreePath ?? externalSession?.cwd ?? "",
+                                  queuedUserIDs: queued,
+                                  onOpenFile: { [weak self] p, l in self?.onOpenFile?(p, l) },
+                                  onAnswer: { [weak self] pid, opt in
+                                      guard let self, let id = self.sessionID else { return }
+                                      self.manager.answer(id, permission: pid, optionId: opt)
+                                  },
+                                  // With the worktree gone there is nothing to review: reveal the kept Changes list instead.
+                                  onReview: { [weak self] in if removed { self?.showDetails() } else { self?.review() } })
+        c.worktreeRemoved = removed
+        if removed, let rec, manager.hasHistory(rec.id), onOpenHistoryFile != nil {
+            let id = rec.id
+            c.onOpenHistoryFile = { [weak self] rel in
+                guard let self else { return }
+                let known = self.record?.historyFiles?.first { $0.path == rel }
+                self.onOpenHistoryFile?(id, known ?? HistoryFile(path: rel, status: "M"))
+            }
+        }
+        return c
     }
 
     var record: AgentSessionRecord? { sessionID.flatMap { id in manager.sessions.first { $0.id == id } } }

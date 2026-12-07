@@ -286,6 +286,7 @@ extension ProjectWindowController {
             Task { await w.pollNow(force: true) }
         }
         i.onCleanUp = { [weak self] id in self?.cleanUpSession(id) }
+        i.onOpenHistoryFile = { [weak self] id, f in self?.openSessionHistoryFile(id, f) }
         i.show(id)
         sessionInspector = i
         return i
@@ -325,6 +326,7 @@ extension ProjectWindowController {
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
         p.onLetGoOfRequest = { [weak self] id, close in try await self?.letGoOfRequest(id, close: close) }
+        p.onOpenHistoryFile = { [weak self] id, f in self?.openSessionHistoryFile(id, f) }
         p.detailView.makeDetails = { [weak self] id in self?.makeSessionDetails(id) }
         p.detailView.onOpenTerminal = { [weak self] id in self?.openAgentTerminal(id) }
         // The panel's own memory, per project.
