@@ -59,9 +59,11 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     private let framesTable = NSTableView()
     private let contextControl = NSSegmentedControl(labels: ["Locals", "Superglobals", "Constants"], trackingMode: .selectOne, target: nil, action: nil)
     private let outline = NSOutlineView()
-    private let evalField = NSTextField()
+    private let evalBox = FieldTextBox(placeholder: "Evaluate… (↩)", height: UI.Control.regular)
+    private var evalField: NSTextField { evalBox.field }
     private let watchTable = NSTableView()
-    private let watchField = NSTextField()
+    private let watchBox_ = FieldTextBox(placeholder: "Add watch (↩)", height: UI.Control.regular)
+    private var watchField: NSTextField { watchBox_.field }
     private let console = NSTextView()
 
     private var frames: [StackFrame] = []
@@ -95,7 +97,9 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     private func scroll(_ v: NSView) -> NSScrollView {
         let s = NSScrollView(); s.documentView = v; s.hasVerticalScroller = true; s.hasHorizontalScroller = false
-        s.borderType = .noBorder; s.drawsBackground = true
+        s.borderType = .noBorder; s.drawsBackground = false
+        (v as? NSTableView)?.backgroundColor = .clear
+        (v as? NSTextView)?.drawsBackground = false
         return s
     }
 
@@ -120,7 +124,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         helpButton.target = self; helpButton.action = #selector(showHelp(_:))
         helpButton.toolTip = "How to configure Xdebug"
         statusLabel.lineBreakMode = .byTruncatingMiddle
-        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.textColor = UI.dynamic { $0.secondaryText }
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         roastResumeButton.toolTip = resumeButton.toolTip; roastStopButton.toolTip = stopButton.toolTip
@@ -161,20 +165,19 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         varsBox.arrangedSubviews[2].widthAnchor.constraint(equalTo: varsBox.widthAnchor).isActive = true
 
         // Evaluate + watches
-        evalField.placeholderString = "Evaluate expression (Enter)"
+        for f in [evalField, watchField] { f.font = UI.Font.body() }
         evalField.target = self; evalField.action = #selector(runEval)
-        watchField.placeholderString = "Add watch (Enter)"
         watchField.target = self; watchField.action = #selector(addWatch)
         let removeWatch = ToolbarIconButton(symbol: "minus", tip: "Remove watch", target: self, action: #selector(removeSelectedWatch))
-        let watchRow = NSStackView(views: [watchField, removeWatch]); watchRow.spacing = 4
+        let watchRow = NSStackView(views: [watchBox_, removeWatch]); watchRow.spacing = 4
         watchTable.addTableColumn(column("expr", "Watch", width: 110))
         watchTable.addTableColumn(column("result", "Value", width: 140))
         watchTable.dataSource = self; watchTable.delegate = self
         watchTable.rowSizeStyle = .small
-        let watchBox = NSStackView(views: [evalField, watchRow, scroll(watchTable)])
+        let watchBox = NSStackView(views: [evalBox, watchRow, scroll(watchTable)])
         watchBox.orientation = .vertical; watchBox.spacing = 4; watchBox.alignment = .leading
         watchBox.edgeInsets = NSEdgeInsets(top: 4, left: 4, bottom: 0, right: 4)
-        for v in [evalField, watchRow, watchBox.arrangedSubviews[2]] {
+        for v in [evalBox, watchRow, watchBox.arrangedSubviews[2]] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: watchBox.widthAnchor, constant: -8).isActive = true
         }
@@ -184,12 +187,12 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         console.textContainerInset = NSSize(width: 4, height: 4)
         console.isVerticallyResizable = true
         console.autoresizingMask = [.width]
-        console.textColor = .labelColor
+        console.textColor = UI.dynamic { $0.text }
         let consoleScroll = scroll(console)
 
-        let rightSplit = NSSplitView(); rightSplit.isVertical = false; rightSplit.dividerStyle = .thin
+        let rightSplit = ThemedSplitView(); rightSplit.isVertical = false; rightSplit.dividerStyle = .thin
         rightSplit.addArrangedSubview(watchBox); rightSplit.addArrangedSubview(consoleScroll)
-        let split = NSSplitView(); split.isVertical = true; split.dividerStyle = .thin
+        let split = ThemedSplitView(); split.isVertical = true; split.dividerStyle = .thin
         split.addArrangedSubview(framesScroll); split.addArrangedSubview(varsBox); split.addArrangedSubview(rightSplit)
         split.setHoldingPriority(.defaultLow, forSubviewAt: 1)
         split.setHoldingPriority(.defaultLow + 20, forSubviewAt: 0)
