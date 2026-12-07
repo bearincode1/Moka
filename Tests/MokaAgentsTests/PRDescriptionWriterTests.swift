@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
-import IDEmCore
-@testable import IDEmAgents
+import MokaCore
+@testable import MokaAgents
 
 /// A writer agent with a canned reply, an optional delay, or an error.
 final class FakeWriterAgent: PRWriterAgent, @unchecked Sendable {

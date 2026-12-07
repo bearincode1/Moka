@@ -1,11 +1,11 @@
 import AppKit
-import IDEmCore
-import IDEmAgents
-import IDEmWorkflows
+import MokaCore
+import MokaAgents
+import MokaWorkflows
 
 /// The material the Finish sheet's PR writer works from, and the agent that writes it.
 extension ProjectWindowController {
-    /// What IDEm knows about `session`'s change: its run's request, artifacts and checks when it is a run's anchor,
+    /// What Moka knows about `session`'s change: its run's request, artifacts and checks when it is a run's anchor,
     /// else the session's own messages; then the files changed since the session's base.
     func pullRequestContext(for session: UUID) async -> PRContext {
         guard let m = agentManager, let rec = m.sessions.first(where: { $0.id == session }) else {

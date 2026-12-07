@@ -1,6 +1,6 @@
 import Foundation
-import IDEmCore
-import IDEmTasks
+import MokaCore
+import MokaTasks
 
 /// One document a run produced (proposal, design, tasks…), as text.
 public struct PRArtifact: Sendable, Equatable {
@@ -9,7 +9,7 @@ public struct PRArtifact: Sendable, Equatable {
     public init(name: String, text: String) { self.name = name; self.text = text }
 }
 
-/// What IDEm knows about a session or run when its pull/merge request is opened: the material its description is
+/// What Moka knows about a session or run when its pull/merge request is opened: the material its description is
 /// written from. Every part is optional; plain sessions have messages, runs have artifacts and checks.
 public struct PRContext: Sendable, Equatable {
     /// The original request: a run's request input, or a session's first message.
@@ -59,7 +59,7 @@ public enum PRDescription {
     static let messageLimit = 4_000
     static let fileLimit = 200
 
-    public static func signature(_ agent: String) -> String { "Created with IDEm agent session (\(agent))" }
+    public static func signature(_ agent: String) -> String { "Created with Moka agent session (\(agent))" }
 
     /// `text` cut to `limit` characters, marked when cut.
     static func cap(_ text: String, _ limit: Int) -> String {
@@ -166,7 +166,7 @@ public enum PRDescription {
         return start.map { String(reply[$0...]) } ?? reply
     }
 
-    /// The description IDEm assembles itself when no agent writes one: the template (as is) when the repository has
+    /// The description Moka assembles itself when no agent writes one: the template (as is) when the repository has
     /// one, then the outline sections it has material for, then the signature.
     public static func fallback(_ c: PRContext, template: String?, title: String) -> String {
         var parts: [String] = []

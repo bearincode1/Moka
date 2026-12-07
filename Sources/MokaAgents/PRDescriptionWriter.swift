@@ -1,5 +1,5 @@
 import Foundation
-import IDEmCore
+import MokaCore
 
 /// An agent that answers one prompt in a worktree without changing it.
 public protocol PRWriterAgent: Sendable {

@@ -1,16 +1,16 @@
 import XCTest
-@testable import IDEmApp
-import IDEmCore
-@testable import IDEmAgents
-import IDEmTasks
-@testable import IDEmWorkflows
+@testable import MokaApp
+import MokaCore
+@testable import MokaAgents
+import MokaTasks
+@testable import MokaWorkflows
 
 @MainActor
 final class PullRequestDescriptionTests: XCTestCase {
     private var root = ""
 
     override func setUp() async throws {
-        root = NSTemporaryDirectory() + "idem-prdesc-" + UUID().uuidString
+        root = NSTemporaryDirectory() + "moka-prdesc-" + UUID().uuidString
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
     }
 
@@ -72,7 +72,7 @@ final class PullRequestDescriptionTests: XCTestCase {
     func testRunContext() throws {
         try write("openspec/changes/add-coupons/proposal.md", "## Why\nCustomers asked.")
         try write("openspec/changes/add-coupons/design.md", "Use a table.")
-        let outside = NSTemporaryDirectory() + "idem-outside-" + UUID().uuidString + ".md"
+        let outside = NSTemporaryDirectory() + "moka-outside-" + UUID().uuidString + ".md"
         try "secret".write(toFile: outside, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(atPath: outside) }
 

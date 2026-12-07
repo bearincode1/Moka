@@ -113,9 +113,9 @@ command result, and the changed files, and writes a short description from them:
 was checked, Notes for reviewers, Left out / follow-ups. When the repository has its own template
 (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `docs/pull_request_template.md` or
 `.gitlab/merge_request_templates/Default.md`, the first found) the agent fills that instead. The description ends with
-"Created with IDEm agent session (*agent*)". Both fields stay editable while it writes, and what you type is never
+"Created with Moka agent session (*agent*)". Both fields stay editable while it writes, and what you type is never
 replaced; **Regenerate** asks again and replaces both. If no agent is set up, it fails, or it takes longer than 60
-seconds, IDEm fills the outline itself from the same material and says why under the description ("Written without an
+seconds, Moka fills the outline itself from the same material and says why under the description ("Written without an
 agent: …"). Nothing is written while the request is already open.
 
 **Delete Run…** offers **Delete Run and Worktree** or **Delete Run Only**. Both delete the

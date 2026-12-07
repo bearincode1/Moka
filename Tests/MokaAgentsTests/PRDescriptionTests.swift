@@ -1,8 +1,8 @@
 import Foundation
 import XCTest
-import IDEmCore
-import IDEmTasks
-@testable import IDEmAgents
+import MokaCore
+import MokaTasks
+@testable import MokaAgents
 
 final class PRDescriptionTests: XCTestCase {
     private var dir = ""
@@ -100,7 +100,7 @@ final class PRDescriptionTests: XCTestCase {
         XCTAssertTrue(bare.contains("## Summary") && bare.contains("## What changed"))
         XCTAssertFalse(bare.contains("## Why"))
         XCTAssertFalse(bare.contains("## How it was checked"))
-        XCTAssertEqual(PRDescription.signature("Codex"), "Created with IDEm agent session (Codex)")
+        XCTAssertEqual(PRDescription.signature("Codex"), "Created with Moka agent session (Codex)")
     }
 
     func testFallbackWithTemplate() {
