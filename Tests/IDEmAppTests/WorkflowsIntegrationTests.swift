@@ -619,8 +619,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         board.panel.openActivity(activity)
         XCTAssertEqual(c.visibleTool(at: .left), .workflows)
         XCTAssertEqual(c.workflowsPanel?.selectedRunID, waiting.id)
-        XCTAssertEqual(c.workflowsPanel?.runView?.headerDetail.hasSuffix(" · Task \(stored.key)"), true,
-                       "the run shows the task it started from, as a flow does")
+        XCTAssertEqual(c.workflowsPanel?.runView?.provenanceText.hasPrefix("Task \(stored.key) · Fix the cart"), true,
+                       "the run shows the task it started from in its provenance row")
 
         r.update(waiting.id) { $0.status = .running }
         XCTAssertEqual(board.panel.activity(for: stored).first?.label, "Workflow · Running")
