@@ -34,11 +34,18 @@ final class MockBackend: ReviewBackend, @unchecked Sendable {
     var statusCalls: Int { lock.withLock { _statusCalls } }
     private var _closed: [Int] = []
     var closed: [Int] { lock.withLock { _closed } }
+    /// Delay inside `status`, to observe overlapping calls.
+    var statusDelay: UInt64 = 0
+    private var _inFlight = 0, _maxInFlight = 0
+    var maxInFlight: Int { lock.withLock { _maxInFlight } }
     func status(number: Int) async throws -> PullRequestStatus {
         let r: Result<PullRequestStatus, Error> = lock.withLock {
             _statusCalls += 1
+            _inFlight += 1; _maxInFlight = max(_maxInFlight, _inFlight)
             return statuses.count > 1 ? statuses.removeFirst() : statuses[0]
         }
+        if statusDelay > 0 { try? await Task.sleep(nanoseconds: statusDelay) }
+        lock.withLock { _inFlight -= 1 }
         return try r.get()
     }
     func close(number: Int) async throws { lock.withLock { _closed.append(number) } }
