@@ -30,7 +30,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     private(set) var didShutdown = false
     var contexts: [String: WorktreeContext] = [:]
     var current: WorktreeContext!
-    var settings: AppSettings { AppEnvironment.shared.settings }
+    let environment: AppEnvironment
+    var settings: AppSettings { environment.settings }
 
     // Views
     let fileTree = FileTreeView()
@@ -97,6 +98,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var jiraTaskProvider: (any TaskProvider)?
     var agentObserver: SessionManager.ObserverToken?
     var agentStatuses: [UUID: SessionStatus] = [:]
+    lazy var agentChangeThrottle = SessionChangeThrottle { [weak self] id in self?.refreshAgentActivity(id) }
     var debugSession: DebugSession?
     var debugPanel: DebugPanel?
     /// Tool shown in the bottom dock (left/right docks have their own).
@@ -113,6 +115,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     // Background machinery
     var watcher: FileWatcher?
     var gitRefreshTask: Task<Void, Never>?
+    private(set) var gitRefreshCount = 0
     var saveStateTask: Task<Void, Never>?
     var changeTasks: [String: Task<Void, Never>] = [:]
     var lintTasks: [String: Task<Void, Never>] = [:]
@@ -157,10 +160,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var idleSaveTasks: [String: Task<Void, Never>] = [:]
     var blameCache: [String: [Int: BlameLine]] = [:]
 
-    init(project: ProjectRecord) {
+    init(project: ProjectRecord, environment: AppEnvironment? = nil) {
+        let environment = environment ?? .shared
+        self.environment = environment
         self.project = project
-        self.state = AppEnvironment.shared.store.loadState(for: project)
-        self.projectSettings = AppEnvironment.shared.store.loadProjectSettings(root: project.rootPath)
+        self.state = environment.store.loadState(for: project)
+        self.projectSettings = environment.store.loadProjectSettings(root: project.rootPath)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -196,7 +201,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         window.titlebarAppearsTransparent = true
         window.backgroundColor = ChromeTheme.current().panel
 
-        terminalPanel = TerminalPanel(shell: settings.terminalShell, font: AppEnvironment.shared.terminalFont)
+        terminalPanel = TerminalPanel(shell: settings.terminalShell, font: environment.terminalFont)
         terminalPanel.onRequestHide = { [weak self] in self?.setBottomTool(nil) }
 
         let content = ThemedView()
@@ -293,6 +298,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         for (split, editor, pane) in [(workflowSplit, workflowEditor, workflowEditorPane)] {
             split.isVertical = true
             split.dividerStyle = .thin
+            split.delegate = self
             let close = NSButton(title: "Close Editor", target: self, action: #selector(closeSideEditor))
             for view in [close, editor] {
                 view.translatesAutoresizingMaskIntoConstraints = false
@@ -347,7 +353,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         guard let window, let islandLayout else { return }
         let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let registry = ThemeRegistry.shared
-        let style = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
+        let style = registry.resolvedStyle(dark: dark, settings: environment.settings)
         let theme = registry.resolvedTheme(dark: dark)
         islandLayout.apply(style, theme: theme)
         let radius = style.islands ? CGFloat(style.cornerRadius) : 0
@@ -479,7 +485,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     @objc func showProjectMenu(_ sender: Any?) {
         let menu = NSMenu()
         let delegate = NSApp.delegate as? AppDelegate
-        for r in AppEnvironment.shared.store.recentProjects().prefix(12) {
+        for r in environment.store.recentProjects().prefix(12) {
             let item = ClosureMenuItem(r.name) { delegate?.openProject(path: r.rootPath) }
             item.image = Self.projectBadge(r.name)
             item.toolTip = r.rootPath
@@ -534,7 +540,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func ensureTaskManagerController() -> TaskManagerController? {
         guard taskManagerEnabled else { return nil }
         if taskManagerController == nil {
-            let controller = TaskManagerController(projectID: project.id, baseURL: AppEnvironment.shared.store.baseURL,
+            let controller = TaskManagerController(projectID: project.id, baseURL: environment.store.baseURL,
                                                   jiraEnabled: settings.isEnabled(.jiraIntegration))
             controller.onStartSession = { [weak self] task, created in
                 let context = "Task: \(task.title)\nSource: \(task.source == .jira ? "Jira" : "Local")\(task.source == .jira ? " (\(task.key))" : "")\n\n\(task.description)"
@@ -618,7 +624,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func knowsWorktree(path: String) -> Bool { worktrees.contains { $0.path == path } }
 
     var cacheDirectory: URL {
-        AppEnvironment.shared.cacheDirectory(forRepositoryIdentity: repository?.commonDir ?? project.rootPath)
+        environment.cacheDirectory(forRepositoryIdentity: repository?.commonDir ?? project.rootPath)
     }
 
     func title(forWorktree path: String) -> String {
@@ -1229,7 +1235,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         return splitView.bounds.width - 200
     }
     func splitViewDidResizeSubviews(_ notification: Notification) {
-        guard didInitialLayout else { return }
+        guard didInitialLayout, let split = notification.object as? NSSplitView,
+              split === mainSplit || split === rightSplit else { return }
         if !leftDock.isHidden, leftDock.frame.width > 100 { state.sidebarWidth = Double(leftDock.frame.width) }
         if !rightDock.isHidden, rightDock.frame.width > 100, rightDock.frame.width != rightDockWidth {
             rightDockWidth = rightDock.frame.width
@@ -1310,7 +1317,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     // MARK: Git status
 
     func refreshGitStatus(debounce: Double = 0) {
-        guard let repo = repository else { updateStatusBar(); return }
+        guard !didShutdown else { return }
+        guard let repo = repository, let current else { updateStatusBar(); return }
+        gitRefreshCount += 1
         gitRefreshTask?.cancel()
         let path = current.path
         gitRefreshTask = Task { [weak self] in
@@ -1431,7 +1440,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             for d in ctx.documents { d.allEditors.forEach { $0.apply(settings: s) } }
             ctx.lsp.update(settings: s, disabledPlugins: projectSettings.disabledPlugins)
         }
-        terminalPanel.update(font: AppEnvironment.shared.terminalFont, shell: s.terminalShell)
+        terminalPanel.update(font: environment.terminalFont, shell: s.terminalShell)
         gitPanel?.apply(settings: s)
         databasePanel?.apply(settings: s)
         reviewPanel?.apply(settings: s)
@@ -1460,7 +1469,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         // Forget state of worktrees that no longer exist.
         state.worktrees = state.worktrees.filter { FileManager.default.fileExists(atPath: $0.key) }
         if let f = window?.frame { state.windowFrame = NSStringFromRect(f) }
-        AppEnvironment.shared.store.saveState(state, for: project)
+        environment.store.saveState(state, for: project)
     }
 
     // MARK: Window lifecycle
@@ -1481,12 +1490,14 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func windowDidResize(_ notification: Notification) { scheduleStateSave() }
+    func windowDidBecomeKey(_ notification: Notification) { refreshGitStatus(debounce: 0.3) }
     func windowDidResignKey(_ notification: Notification) { autoSaveAll() }
     func windowDidMove(_ notification: Notification) { scheduleStateSave() }
 
     func shutdown() {
         didShutdown = true
         structureTask?.cancel()
+        gitRefreshTask?.cancel()
         saveState()
         watcher?.stop()
         terminalPanel.terminateAll()
@@ -1627,8 +1638,8 @@ extension ProjectWindowController: @MainActor ProjectActions {
         }
     }
 
-    @objc func increaseFontSize(_ sender: Any?) { AppEnvironment.shared.update { $0.fontSize = min(32, $0.fontSize + 1) } }
-    @objc func decreaseFontSize(_ sender: Any?) { AppEnvironment.shared.update { $0.fontSize = max(8, $0.fontSize - 1) } }
+    @objc func increaseFontSize(_ sender: Any?) { environment.update { $0.fontSize = min(32, $0.fontSize + 1) } }
+    @objc func decreaseFontSize(_ sender: Any?) { environment.update { $0.fontSize = max(8, $0.fontSize - 1) } }
 
     @objc func reindexProject(_ sender: Any?) { startIndexing(current, force: true) }
 }

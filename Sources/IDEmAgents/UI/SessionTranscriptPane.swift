@@ -8,6 +8,7 @@ import IDEmCore
     private let manager: SessionManager
     private var transcriptView: TranscriptView!
     private var token: SessionManager.ObserverToken?
+    private lazy var changeThrottle = SessionChangeThrottle { [weak self] _ in self?.refresh() }
 
     public init(manager: SessionManager, sessionID: UUID) {
         self.manager = manager
@@ -26,6 +27,7 @@ import IDEmCore
 
     /// Transcript items shown (tests).
     var itemCount: Int { transcriptView.itemCount }
+    private(set) var updateCount = 0
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -33,17 +35,19 @@ import IDEmCore
             if token == nil {
                 token = manager.addObserver { [weak self] id in
                     guard let self, id == self.sessionID else { return }
-                    self.refresh()
+                    self.changeThrottle.submit(id)
                 }
             }
             refresh()
         } else if let token {
             manager.removeObserver(token)
             self.token = nil
+            changeThrottle.cancel(sessionID)
         }
     }
 
     public func refresh(forceBottom: Bool = false) {
+        updateCount += 1
         let active = manager.sessions.first { $0.id == sessionID }?.status.isActive ?? false
         transcriptView.update(manager.transcript(sessionID).items, forceBottom: forceBottom, running: active)
     }

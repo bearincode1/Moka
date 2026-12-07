@@ -199,7 +199,7 @@ extension ProjectWindowController {
 
     /// `<AppSupport>/IDEm/projects/<project-id>-agents/`
     var agentStoreDirectory: URL {
-        AppEnvironment.shared.store.baseURL.appendingPathComponent("projects/\(project.id.uuidString)-agents", isDirectory: true)
+        environment.store.baseURL.appendingPathComponent("projects/\(project.id.uuidString)-agents", isDirectory: true)
     }
 
     /// nil = not an agent action; otherwise whether the menu item is enabled.
@@ -385,6 +385,7 @@ extension ProjectWindowController {
     func shutdownAgents() {
         if let o = agentObserver { agentManager?.removeObserver(o) }
         agentObserver = nil
+        agentChangeThrottle.cancelAll()
         agentManager?.shutdown()
         agentCenter.forget(project: project.id)
     }
@@ -521,17 +522,21 @@ extension ProjectWindowController {
     // MARK: Status changes (badge, notifications)
 
     func agentSessionChanged(_ id: UUID) {
-        taskManagerController?.updateActivity()
         guard let m = agentManager else { return }
-        updateAgentsStripe()
         guard let rec = m.sessions.first(where: { $0.id == id }) else {
+            agentChangeThrottle.cancel(id)
             agentStatuses[id] = nil
             notifiedAgentPermissions[id] = nil
+            refreshAgentActivity(id)
             return
         }
-        if let i = sessionInspector, i.superview != nil, i.sessionID == id { i.update() }
         let previous = agentStatuses.updateValue(rec.status, forKey: id)
-        guard previous != rec.status || rec.status == .needsApproval else { return }
+        guard previous != rec.status || rec.status == .needsApproval else {
+            agentChangeThrottle.submit(id)
+            return
+        }
+        agentChangeThrottle.cancel(id)
+        refreshAgentActivity(id)
         // No banner for a step's turn ending, or failing, while its run drives the session (the run's own banner tells
         // how it goes on). A turn the user runs in the session of a run that is not working keeps its banner.
         let run = workflowRun(forSession: id)
@@ -562,6 +567,12 @@ extension ProjectWindowController {
                                    run: rec.status.needsUser ? run : nil)
             }
         }
+    }
+
+    func refreshAgentActivity(_ id: UUID) {
+        taskManagerController?.updateActivity()
+        updateAgentsStripe()
+        if let inspector = sessionInspector, inspector.superview != nil, inspector.sessionID == id { inspector.update() }
     }
 
     // MARK: New session draft

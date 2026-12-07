@@ -44,7 +44,7 @@ extension ProjectWindowController {
             guard self.projectSettings.reviewLevel != level else { return }
             var next = self.projectSettings
             next.reviewLevel = level
-            try AppEnvironment.shared.store.saveProjectSettings(next, root: self.project.rootPath)
+            try self.environment.store.saveProjectSettings(next, root: self.project.rootPath)
             self.projectSettings = next
             if let panel = self.reviewPanel { self.applyReviewProjectSettings(to: panel) }
         }
@@ -52,7 +52,7 @@ extension ProjectWindowController {
 
     /// `<AppSupport>/IDEm/projects/<project-id>-reviews/`
     var reviewStoreDirectory: URL {
-        AppEnvironment.shared.store.baseURL
+        environment.store.baseURL
             .appendingPathComponent("projects/\(project.id.uuidString)-reviews", isDirectory: true)
     }
 

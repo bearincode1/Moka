@@ -12,6 +12,57 @@ final class AgentsUITests: XCTestCase {
     private var managers: [SessionManager] = []
     private var windows: [NSWindow] = []
 
+    func testSessionChangeThrottleDeliversFirstAndLastChanges() async {
+        let id = UUID()
+        var delivered: [Int] = []
+        var latest = 0
+        let trailing = expectation(description: "last change is delivered")
+        let throttle = SessionChangeThrottle { _ in
+            delivered.append(latest)
+            if delivered.count == 2 { trailing.fulfill() }
+        }
+        for index in 0..<10 {
+            latest = index
+            throttle.submit(id)
+        }
+        XCTAssertEqual(delivered, [0])
+        await fulfillment(of: [trailing], timeout: 0.15)
+        XCTAssertEqual(delivered, [0, 9])
+    }
+
+    func testTranscriptPaneCoalescesStreamingUpdates() async throws {
+        let session = record("Streaming", .idle)
+        let manager = try makeManager(seed: [session])
+        let pane = SessionTranscriptPane(manager: manager, sessionID: session.id)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = pane
+        windows.append(window)
+        let initialUpdates = pane.updateCount
+        for index in 0..<50 {
+            manager.record(session.id, .user(text: "Message \(index)", attachments: []))
+        }
+        XCTAssertEqual(pane.updateCount - initialUpdates, 1)
+        try await waitFor("trailing transcript update") { pane.itemCount == 50 }
+        XCTAssertEqual(pane.updateCount - initialUpdates, 2)
+    }
+
+    func testReviewCoalescesStreamingUpdates() async throws {
+        let session = record("Review", .idle)
+        let manager = try makeManager(seed: [session])
+        let review = ReviewChangesView(manager: manager, sessionID: session.id, settings: AppSettings())
+        var lockReads = 0
+        review.composerLock = { _ in lockReads += 1; return nil }
+        let initialReads = lockReads
+        for _ in 0..<50 {
+            manager.record(session.id, .update(["sessionUpdate": "agent_message_chunk",
+                                               "content": ["type": "text", "text": "a"]]))
+        }
+        XCTAssertEqual(lockReads - initialReads, 1)
+        try await waitFor("trailing review update") { lockReads >= initialReads + 2 }
+        XCTAssertEqual(lockReads - initialReads, 2)
+    }
+
     override func setUp() async throws {
         tempRoot = canonicalPath(NSTemporaryDirectory() + "ui-\(UUID().uuidString)")
         repo = tempRoot + "/proj"

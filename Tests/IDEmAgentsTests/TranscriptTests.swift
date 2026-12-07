@@ -1,7 +1,74 @@
 import XCTest
+import AppKit
 @testable import IDEmAgents
 
 final class TranscriptTests: XCTestCase {
+    @MainActor
+    func testAppendingACombiningCharacterRerendersTheItem() throws {
+        let view = makeTranscriptView()
+        let id = UUID()
+        view.update([.agent(id: id, text: "e")])
+        let item = try XCTUnwrap(firstView(of: AgentItemView.self, in: view))
+        view.update([.agent(id: id, text: "e\u{301}")])
+        XCTAssertEqual(Array(item.text.stringValue.utf8), [0x65, 0xCC, 0x81])
+    }
+
+    @MainActor
+    func testUnchangedLargeDiffIsNotReconfigured() throws {
+        let view = makeTranscriptView()
+        let diff = String(repeating: "a", count: 5_000_000)
+        let tool = TranscriptItem.tool(ToolCallInfo(id: "edit", kind: .edit, status: .completed,
+                                                   diffs: [(path: "file.txt", oldText: nil, newText: diff)]))
+        view.update([tool], running: true)
+        let item = try XCTUnwrap(firstView(of: ToolItemView.self, in: view))
+        let configured = view.configuredItemCount
+        view.update([tool, .agent(id: UUID(), text: "Next chunk")], running: true)
+        XCTAssertTrue(firstView(of: ToolItemView.self, in: view) === item)
+        XCTAssertEqual(view.configuredItemCount - configured, 1)
+        XCTAssertEqual(view.diffLineCountComputations, 1)
+    }
+
+    @MainActor
+    func testReplacingToolTextWithTheSameByteCountRerendersIt() throws {
+        let view = makeTranscriptView()
+        var tool = ToolCallInfo(id: "tool", text: "é")
+        view.update([.tool(tool)], running: true)
+        tool.text = "ab"
+        view.update([.tool(tool)], running: true)
+        XCTAssertEqual(firstView(of: ToolItemView.self, in: view)?.info?.text, "ab")
+    }
+
+    @MainActor
+    func testReplacingASameSizeDiffRecountsItsLines() {
+        let view = makeTranscriptView()
+        var tool = ToolCallInfo(id: "tool", diffs: [(path: "file.txt", oldText: nil, newText: "abc")])
+        view.update([.tool(tool)])
+        tool.diffs = [(path: "file.txt", oldText: nil, newText: "a\nc")]
+        view.update([.tool(tool)])
+        XCTAssertEqual(firstView(of: ToolItemView.self, in: view)?.info?.diffs.first?.newText, "a\nc")
+        XCTAssertEqual(view.diffLineCountComputations, 2)
+    }
+
+    @MainActor
+    func testTranscriptRetainsOnlyDisplayedItemsForRedraws() {
+        let view = makeTranscriptView()
+        view.update((0..<(TranscriptView.maxItems + 10)).map { _ in .agent(id: UUID(), text: "A chunk") })
+        XCTAssertEqual(view.retainedItemCount, TranscriptView.maxItems)
+    }
+
+    @MainActor
+    private func makeTranscriptView() -> TranscriptView {
+        TranscriptView {
+            TranscriptContext(font: .systemFont(ofSize: 13), codeFont: .systemFont(ofSize: 12),
+                              worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in })
+        }
+    }
+
+    @MainActor
+    private func firstView<T: NSView>(of type: T.Type, in view: NSView) -> T? {
+        (view as? T) ?? view.subviews.lazy.compactMap { self.firstView(of: type, in: $0) }.first
+    }
+
     func testChunksCoalesce() {
         var t = Transcript()
         for _ in 0..<5000 { t.apply(.agentMessage("ab")) }

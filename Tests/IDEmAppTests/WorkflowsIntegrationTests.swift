@@ -80,14 +80,11 @@ final class WorkflowsIntegrationTests: XCTestCase {
         managers = []
         try? FileManager.default.removeItem(atPath: root)
         try? FileManager.default.removeItem(at: storeDir)
-        let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
-        for suffix in [".json", "-flows", "-workflows", "-agents", "-tasks"] {
-            try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
-        }
     }
 
     private func controller() -> ProjectWindowController {
-        let c = ProjectWindowController(project: record)
+        let environment = AppEnvironment(store: ProjectStore(baseURL: storeDir.appendingPathComponent("app-data")))
+        let c = ProjectWindowController(project: record, environment: environment)
         controllers.append(c)
         return c
     }
@@ -622,8 +619,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         board.panel.openActivity(activity)
         XCTAssertEqual(c.visibleTool(at: .left), .workflows)
         XCTAssertEqual(c.workflowsPanel?.selectedRunID, waiting.id)
-        XCTAssertEqual(c.workflowsPanel?.runView?.headerDetail.hasSuffix(" · Task \(stored.key)"), true,
-                       "the run shows the task it started from, as a flow does")
+        XCTAssertEqual(c.workflowsPanel?.runView?.provenanceText.hasPrefix("Task \(stored.key) · Fix the cart"), true,
+                       "the run shows the task it started from in its provenance row")
 
         r.update(waiting.id) { $0.status = .running }
         XCTAssertEqual(board.panel.activity(for: stored).first?.label, "Workflow · Running")
