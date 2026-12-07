@@ -182,3 +182,8 @@ struct StatusDot: Equatable {
         dot.draw(at: centre, radius: dotRadius, chrome: chrome)
     }
 }
+
+/// An agent profile's badge for the host's menus (the toolbar's New Session ▾).
+@MainActor public func agentBadgeImage(provider: String, symbol: String, diameter: CGFloat = 16, muted: Bool = false) -> NSImage {
+    SessionBadgeView.image(provider: provider, symbol: symbol, diameter: diameter, muted: muted)
+}

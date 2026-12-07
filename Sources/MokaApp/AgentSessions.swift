@@ -471,6 +471,7 @@ extension ProjectWindowController {
 
     func updateAgentsStripe() {
         leftStripe.setHidden(.agents, !agentsEnabled)
+        syncNewSessionToolbarItem()
         fileTree.onAddToAgentContext = agentsEnabled ? { [weak self] paths in self?.addFilesToAgentContext(paths) } : nil
         let n = agentManager?.counts.needsUser ?? 0
         leftStripe.setBadge(.agents, n)

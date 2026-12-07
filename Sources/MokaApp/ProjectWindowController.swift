@@ -423,11 +423,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     // MARK: Main toolbar (PhpStorm New UI: project · VCS · … · run configuration ▶ 🐞 ■ · search · settings)
 
     static let newTaskItemID = NSToolbarItem.Identifier("newTask")
+    static let newSessionItemID = NSToolbarItem.Identifier("newSession")
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         var items: [NSToolbarItem.Identifier] = [.init("project"), .init("vcs"), .flexibleSpace, .init("runConfig"), .init("run"),
                                                  .init("debug"), .init("stop"), .space, .init("search")]
+        if agentsEnabled && repository != nil { items.append(Self.newSessionItemID) }
         if taskManagerEnabled { items.append(Self.newTaskItemID) }
         return items + [.init("settings")]
     }
@@ -475,6 +477,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case "debug": item.view = toolbarButton(.debug, "ladybug.fill", "Debug (⌃D)", #selector(debugCurrentFile(_:)), tint: ChromeTheme.hex(0x5FB865))
         case "stop": item.view = toolbarButton(.stop, "stop.fill", "Stop", #selector(stopRunning(_:)), tint: ChromeTheme.hex(0xE55765))
         case "search": item.view = toolbarButton(.search, "magnifyingglass", "Search Everywhere (⇧⇧)", #selector(searchEverywhere(_:)))
+        case "newSession": item.view = newSessionToolbarControl()
         case "newTask":
             let button = toolbarButton(.compose, "square.and.pencil", "New Task", #selector(newTask(_:)))
             button.setAccessibilityLabel("New Task")
@@ -548,6 +551,51 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
     }
 
+    /// Adds or removes the toolbar's New Session ▾, shown while Agents is on in a git repository.
+    func syncNewSessionToolbarItem() {
+        guard let toolbar = window?.toolbar, !toolbar.items.isEmpty else { return }
+        let index = toolbar.items.firstIndex { $0.itemIdentifier == Self.newSessionItemID }
+        if agentsEnabled && repository != nil {
+            guard index == nil else { return }
+            let at = toolbar.items.firstIndex { $0.itemIdentifier == Self.newTaskItemID }
+                ?? toolbar.items.firstIndex { $0.itemIdentifier == .init("settings") } ?? toolbar.items.count
+            toolbar.insertItem(withItemIdentifier: Self.newSessionItemID, at: at)
+        } else if let index {
+            toolbar.removeItem(at: index)
+        }
+    }
+
+    /// New Session ▾: the button opens a draft with the default agent; the chevron picks the agent first.
+    private func newSessionToolbarControl() -> NSView {
+        let button = toolbarButton(.newSession, "plus.bubble", "New Agent Session (⌃⇧⌘N)", #selector(newAgentSession(_:)))
+        button.setAccessibilityLabel("New Agent Session")
+        let chevron = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Choose agent")!
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))!, target: self, action: #selector(showNewSessionMenu(_:)))
+        chevron.isBordered = false
+        chevron.contentTintColor = .secondaryLabelColor
+        chevron.toolTip = "New session with…"
+        chevron.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        let stack = NSStackView(views: [button, chevron])
+        stack.spacing = 0
+        return stack
+    }
+
+    @objc func showNewSessionMenu(_ sender: Any?) {
+        guard let anchor = sender as? NSView else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let wanted = settings.defaultAgentProfileID
+        for p in settings.effectiveAgentProfiles {
+            let item = ClosureMenuItem(p.name) { [weak self] in self?.presentNewSession(profileID: p.id) }
+            item.image = agentBadgeImage(provider: p.id, symbol: p.icon, muted: !p.isInstalled)
+            item.isEnabled = p.isInstalled
+            item.toolTip = p.isInstalled ? nil : "“\(p.command)” is not on your PATH"
+            item.state = p.id == wanted ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor)
+    }
+
     /// Opens the task creation sheet over the current view; the draft is saved to this project's Local board.
     @objc func newTask(_ sender: Any?) {
         guard let window, let controller = ensureTaskManagerController() else { return }
@@ -616,6 +664,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         switchToWorktree(path: target, restoring: true)
         taskManagerSettingsChanged()
         workflowsSettingsChanged()   // workflows need the repository found above
+        syncNewSessionToolbarItem()  // so does New Session
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
         if saved == "Structure" { state.structureExpanded = true }
         fileTree.setStructureExpanded(state.structureExpanded ?? false)
