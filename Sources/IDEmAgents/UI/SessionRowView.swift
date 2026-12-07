@@ -163,15 +163,15 @@ final class BadgeView: NSView {
     private let time = oneLineLabel(size: 11)
     private let agentLine = oneLineLabel(size: 12)
     private let activityLine = oneLineLabel(size: 12)
+    private let stateIcon = NSImageView()
     private let meta2 = NSStackView()
     private let meta3 = NSStackView()
     private var roastBadge: SessionBadgeView?
     private var legacyConstraints: [NSLayoutConstraint] = []
     private var roastConstraints: [NSLayoutConstraint] = []
-    /// On the card the loading indicator opens the third line, and the activity text follows it while the session works.
+    /// On the card the third line opens with a 14 pt slot: the loading indicator while the session works, a still
+    /// state icon otherwise (or nothing), and the text always follows the slot so the labels line up across cards.
     private var roastSpinnerConstraints: [NSLayoutConstraint] = []
-    private var activityLeadPlain: NSLayoutConstraint?
-    private var activityLeadAfterSpinner: NSLayoutConstraint?
     private var roastBadgeConstraints: [NSLayoutConstraint] = []
     private var badgeLeading: NSLayoutConstraint?
     private var badgeInset: CGFloat = 20
@@ -324,8 +324,9 @@ final class BadgeView: NSView {
             meta3.trailingAnchor.constraint(equalTo: time.trailingAnchor), meta3.centerYAnchor.constraint(equalTo: activityLine.centerYAnchor),
             buttons.leadingAnchor.constraint(equalTo: title.leadingAnchor), buttons.topAnchor.constraint(equalTo: activityLine.bottomAnchor, constant: 6),
         ]
-        activityLeadPlain = activityLine.leadingAnchor.constraint(equalTo: title.leadingAnchor)
-        activityLeadAfterSpinner = activityLine.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: 5)
+        stateIcon.translatesAutoresizingMaskIntoConstraints = false
+        stateIcon.imageScaling = .scaleProportionallyUpOrDown
+        stateIcon.setAccessibilityElement(false)   // the label beside it says the same
         themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.lastConfigure?() }
         }
@@ -342,17 +343,19 @@ final class BadgeView: NSView {
             NSLayoutConstraint.activate(roastConstraints)
             meta2.addArrangedSubview(diff)
             for v in [badge, cost] as [NSView] { meta3.addArrangedSubview(v) }
-            addSubview(spinner)
+            addSubview(spinner); addSubview(stateIcon)
             roastSpinnerConstraints = [
                 spinner.leadingAnchor.constraint(equalTo: title.leadingAnchor),
                 spinner.centerYAnchor.constraint(equalTo: activityLine.centerYAnchor),
+                activityLine.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: 5),
+                stateIcon.leadingAnchor.constraint(equalTo: spinner.leadingAnchor), stateIcon.centerYAnchor.constraint(equalTo: spinner.centerYAnchor),
+                stateIcon.widthAnchor.constraint(equalToConstant: SessionStateIcon.side), stateIcon.heightAnchor.constraint(equalToConstant: SessionStateIcon.side),
             ]
             NSLayoutConstraint.activate(roastSpinnerConstraints)
-            activityLeadPlain?.isActive = true
         } else {
             NSLayoutConstraint.deactivate(roastBadgeConstraints + roastConstraints + roastSpinnerConstraints)
-            activityLeadAfterSpinner?.isActive = false; activityLeadPlain?.isActive = false
             roastSpinnerConstraints = []
+            stateIcon.removeFromSuperview()
             NSLayoutConstraint.activate(legacyConstraints)
             for v in [spinner, badge, diff, cost, age] as [NSView] { trailing.addArrangedSubview(v) }
             roastBadge?.removeFromSuperview(); roastBadge = nil; roastBadgeConstraints = []
@@ -386,8 +389,11 @@ final class BadgeView: NSView {
             activityLine.stringValue = label
             activityLine.textColor = chrome.secondaryText
         }
-        activityLeadPlain?.isActive = !working
-        activityLeadAfterSpinner?.isActive = working
+        // Only a working session animates: one that is still starting shows the bean.
+        if r.status == .starting { spinner.stopAnimation(nil); spinner.isHidden = true }
+        stateIcon.image = SessionStateIcon.image(for: r.status)
+        stateIcon.isHidden = stateIcon.image == nil
+        stateIcon.contentTintColor = chrome.secondaryText
         cost.font = UI.Font.monoUI(11); cost.textColor = chrome.secondaryText
         icon.isHidden = true; branch.isHidden = true; subtitle.isHidden = true; age.isHidden = true; trailing.isHidden = true
         for v in [time, agentLine, activityLine, meta2, meta3] as [NSView] { v.isHidden = false }
@@ -440,6 +446,10 @@ final class BadgeView: NSView {
     /// The loading indicator's frame in the row's own coordinates.
     var spinnerFrame: NSRect { spinner.superview.map { convert(spinner.frame, from: $0) } ?? .zero }
     var activityTextColor: NSColor? { activityLine.textColor }
+    var stateIconShown: Bool { stateIcon.superview != nil && !stateIcon.isHidden && stateIcon.image != nil }
+    var stateIconFrame: NSRect { stateIcon.frame }
+    var stateIconTint: NSColor? { stateIcon.contentTintColor }
+    var loadingIndicatorRunning: Bool { spinner.isAnimating }
 
     /// `agent/fix-login-form` → `fix-login-form`: the agent prefix is the same on every row.
     static func shortBranch(_ b: String) -> String { b.hasPrefix("agent/") ? String(b.dropFirst(6)) : b }

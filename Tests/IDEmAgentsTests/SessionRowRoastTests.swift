@@ -48,18 +48,59 @@ final class SessionRowRoastTests: XCTestCase {
             XCTAssertEqual(v.activityFrame.minX, v.spinnerFrame.maxX + 5, accuracy: 0.5, "the text follows it")
             XCTAssertEqual(v.spinnerFrame.midY, v.activityFrame.midY, accuracy: 1)
             XCTAssertTrue(v.contentFitsHeight)
-            // Not working: no indicator, and the text sits flush with the title.
+            // Reused for a session that started working: the indicator shows, in the same place.
             let idle = row(record("Old idea", .idle))
-            XCTAssertEqual(idle.activityFrame.minX, idle.titleAlignmentFrame.minX, accuracy: 0.5)
-            // Reused for a session that started working, then back: the text moves each time.
             idle.configure(record("Old idea", .working), agentName: "Claude", iconName: "sparkles", permission: nil, expandable: false,
                            expanded: false, showsCost: false, flowStep: nil, activity: nil, idleIndex: nil)
             idle.layoutSubtreeIfNeeded()
             XCTAssertEqual(idle.activityFrame.minX, idle.spinnerFrame.maxX + 5, accuracy: 0.5)
+            XCTAssertFalse(idle.stateIconShown)
         }
         RoastTestTheme.with(dark: true, roast: false) {
             let v = row(record("Fix login", .working))
             XCTAssertGreaterThan(v.spinnerFrame.minX, v.titleAlignmentFrame.minX + 20, "outside the roasts the indicator stays at the trailing edge")
+        }
+    }
+
+    func testCardShowsAStateIconBeforeTheLabel() {
+        RoastTestTheme.with(dark: false, roast: true) {
+            let chrome = ChromeTheme.current(for: nil)
+            let textX = row(record("x", .working)).activityFrame.minX
+            for status in [SessionStatus.starting, .doneUnreviewed, .done, .idle] {
+                let v = row(record("x", status))
+                XCTAssertTrue(v.stateIconShown, "\(status)")
+                XCTAssertEqual(v.stateIconFrame.minX, v.titleAlignmentFrame.minX, accuracy: 0.5, "\(status)")
+                XCTAssertEqual(v.stateIconFrame.size, NSSize(width: 14, height: 14), "\(status)")
+                XCTAssertEqual(v.stateIconFrame.midY, v.activityFrame.midY, accuracy: 1, "\(status)")
+                XCTAssertEqual(v.activityFrame.minX, textX, accuracy: 0.5, "\(status): every label starts where Brewing… does")
+                XCTAssertEqual(v.stateIconTint?.usingColorSpace(.sRGB), chrome.secondaryText.usingColorSpace(.sRGB), "\(status)")
+                XCTAssertFalse(v.loadingIndicatorRunning, "\(status): only a working session animates")
+                XCTAssertTrue(v.contentFitsHeight)
+            }
+            // The cup is the working row's icon; failures and requests keep plain text, in line with the rest.
+            XCTAssertFalse(row(record("x", .working)).stateIconShown)
+            XCTAssertTrue(row(record("x", .working)).loadingIndicatorRunning)
+            for status in [SessionStatus.failed, .needsInput, .needsApproval] {
+                let v = row(record("x", status))
+                XCTAssertFalse(v.stateIconShown, "\(status)")
+                XCTAssertEqual(v.activityFrame.minX, textX, accuracy: 0.5, "\(status)")
+            }
+        }
+        RoastTestTheme.with(dark: false, roast: false) {
+            XCTAssertFalse(row(record("x", .idle)).stateIconShown, "no state icons outside the roasts")
+            XCTAssertTrue(row(record("x", .starting)).loadingIndicatorRunning, "a starting session still spins there")
+        }
+    }
+
+    func testStateIconsAreTemplatesForFourStates() {
+        for status in [SessionStatus.starting, .doneUnreviewed, .done, .idle] {
+            let image = SessionStateIcon.image(for: status)
+            XCTAssertNotNil(image, "\(status)")
+            XCTAssertEqual(image?.isTemplate, true, "\(status)")
+            XCTAssertEqual(image?.size, NSSize(width: 14, height: 14), "\(status)")
+        }
+        for status in [SessionStatus.working, .failed, .needsInput, .needsApproval] {
+            XCTAssertNil(SessionStateIcon.image(for: status), "\(status)")
         }
     }
 
