@@ -45,7 +45,8 @@ public enum JSONValue: Decodable, Sendable {
     public var plainText: String {
         switch self {
         case .string(let value): return value
-        case .object(let values): return values["text"]?.plainText ?? values.values.map(\.plainText).filter { !$0.isEmpty }.joined(separator: " ")
+        // An Atlassian Document Format node: its text, else its children. Its type, attrs and marks are not text.
+        case .object(let values): return values["text"]?.plainText ?? values["content"]?.plainText ?? ""
         case .array(let values): return values.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n")
         default: return ""
         }

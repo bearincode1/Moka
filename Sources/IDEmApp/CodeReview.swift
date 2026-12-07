@@ -3,6 +3,7 @@ import IDEmCore
 import IDEmEditor
 import IDEmGitUI
 import IDEmCodeReview
+import IDEmTasks
 
 /// How a review file is shown.
 enum ReviewViewMode { case unified, sideBySide, editor }
@@ -15,6 +16,39 @@ extension ProjectWindowController {
     }
 
     var codeReviewEnabled: Bool { Self.codeReviewEnabled(settings: settings, projectSettings: projectSettings) }
+
+    /// The project settings a review reads when it starts.
+    func applyReviewProjectSettings(to panel: CodeReviewPanel) {
+        panel.reviewLevel = projectSettings.reviewLevel
+        panel.projectInstructions = projectSettings.projectInstructions
+    }
+
+    /// Looks up the tickets a review's brief names in Jira, while Jira is on and signed in for this project.
+    var reviewTicketSource: any ReviewTicketSource {
+        JiraReviewTicketSource { [weak self] in self?.reviewJiraClient() }
+    }
+
+    private func reviewJiraClient() -> JiraClient? {
+        guard settings.isEnabled(.jiraIntegration), !projectSettings.disabledPlugins.contains(.jiraIntegration),
+              let configuration = try? JiraConfiguration(settings: settings),
+              let token = try? JiraCredentialStore.load(site: settings.jiraSiteURL, account: settings.jiraAccountEmail),
+              !token.isEmpty else { return nil }
+        return JiraClient(configuration: configuration, token: token)
+    }
+
+    /// Settings › Review › Pickiness for this project.
+    func reviewLevelSettings() -> ReviewLevelSettingsModel {
+        ReviewLevelSettingsModel(projectName: project.name, root: project.rootPath,
+                                 level: projectSettings.reviewLevel) { [weak self] level in
+            guard let self, !self.didShutdown else { throw ReviewLevelSettingsModel.ProjectClosed() }
+            guard self.projectSettings.reviewLevel != level else { return }
+            var next = self.projectSettings
+            next.reviewLevel = level
+            try AppEnvironment.shared.store.saveProjectSettings(next, root: self.project.rootPath)
+            self.projectSettings = next
+            if let panel = self.reviewPanel { self.applyReviewProjectSettings(to: panel) }
+        }
+    }
 
     /// `<AppSupport>/IDEm/projects/<project-id>-reviews/`
     var reviewStoreDirectory: URL {

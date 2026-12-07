@@ -15,6 +15,24 @@ import IDEmReview
     public var onContextChanged: (() -> Void)?
     /// Renders the request description; the app supplies its Markdown preview. Falls back to plain text.
     public var descriptionRenderer: ((String, String) -> NSView?)?
+    /// The project's pickiness, preselected in the run form.
+    public var reviewLevel: ReviewLevel = .balanced
+    /// Where the brief's ticket comes from (Jira when it is set up for the project).
+    public var ticketSource: (any ReviewTicketSource)?
+    /// The IDEm executable that serves the review tools; nil leaves the agent its own read tools.
+    public var toolsExecutable: String?
+    /// The project's instructions switch: off keeps its instruction files out of the brief.
+    public var projectInstructions = true
+    /// Asks before posting a Diff only review; true posts.
+    var confirmDiffOnlyPost: () -> Bool = {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Post a review that only saw the diff?"
+        alert.informativeText = "The reviewer read nothing beyond the changed lines, so these comments rest on the diff alone."
+        alert.addButton(withTitle: "Post")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
 
     private var worktree: String
     private var settings: AppSettings
@@ -1107,10 +1125,11 @@ import IDEmReview
                                               },
                                               selected: first),
                                       .suggest("Model", initial: initialModel(profiles[first]), placeholder: Self.agentDefaultModel,
-                                               suggestions: Self.modelChoices(profileID: profiles[first].id))],
+                                               suggestions: Self.modelChoices(profileID: profiles[first].id)),
+                                      levelField()],
                              confirm: "Run Review")
-        guard let agentPop = form.fieldViews.first as? FieldPopUpButton,
-              let modelBox = form.fieldViews.last as? FieldSuggestBox else { return }
+        guard let agentPop = form.fieldViews.first as? FieldPopUpButton, form.fieldViews.count > 1,
+              let modelBox = form.fieldViews[1] as? FieldSuggestBox else { return }
         agentPop.autoenablesItems = false
         for (i, p) in profiles.enumerated() where !installed[i] {
             guard let item = agentPop.item(at: i) else { continue }
@@ -1144,17 +1163,32 @@ import IDEmReview
         form.begin(for: window) { [weak self] r in
             discovery?.cancel()
             guard let r, profiles.indices.contains(r.index(0)) else { return }
-            self?.runReview(profile: profiles[r.index(0)], model: Self.resolvedModel(r[1]))
+            let levels = ReviewLevel.allCases
+            let level = levels.indices.contains(r.index(2)) ? levels[r.index(2)] : nil
+            self?.runReview(profile: profiles[r.index(0)], model: Self.resolvedModel(r[1]), level: level)
         }
+    }
+
+    /// The run form's pickiness choice, preselecting the project's level.
+    func levelField() -> FormField {
+        .choice("Pickiness", items: ReviewLevel.allCases.map(\.title),
+                selected: ReviewLevel.allCases.firstIndex(of: reviewLevel) ?? 0)
+    }
+
+    /// Whether `review` may be posted: a Diff only review asks first.
+    func mayPost(_ review: StoredReview) -> Bool {
+        !review.isDiffOnly || confirmDiffOnlyPost()
     }
 
     /// Runs the review with `profile` and `model`; a nil model leaves the choice to the agent. Ignored when the agent
     /// does not advertise it.
-    private func runReview(profile: AgentProfile, model: String?) {
+    private func runReview(profile: AgentProfile, model: String?, level: ReviewLevel? = nil) {
         guard let be = backend, let sel = selected, let key = selectedKey else { return }
         guard runningTasks[key] == nil else { return }
         let engine = ReviewEngine(backend: be, projectRoot: worktree, projectID: projectID, profile: profile,
-                                  model: model, store: store)
+                                  model: model, store: store, toolsExecutable: toolsExecutable,
+                                  level: level ?? reviewLevel, tickets: ticketSource,
+                                  projectInstructions: projectInstructions)
         runningProgress[key] = model.map { "Starting the review with \($0)…" } ?? "Starting the review…"
         runningTasks[key] = Task { [weak self] in
             guard let self else { return }
@@ -1239,7 +1273,7 @@ import IDEmReview
     private func postSelected() {
         guard let be = backend, let stored, let sel = selected else { return }
         // One post at a time per request: a second click while the first is in flight would comment twice.
-        guard !postingKeys.contains(stored.key) else { return }
+        guard !postingKeys.contains(stored.key), mayPost(stored) else { return }
         postingKeys.insert(stored.key)
         refreshReviewViews()
         let poster = ReviewPoster(backend: be)

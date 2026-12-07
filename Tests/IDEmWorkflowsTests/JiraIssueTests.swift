@@ -51,4 +51,10 @@ final class JiraIssueTests: XCTestCase {
         JiraStubProtocol.responses["/rest/api/3/issue/PROJ-1"] = (401, "{}")
         do { _ = try await client().issue(key: "PROJ-1"); XCTFail("expected an error") } catch {}
     }
+
+    func testDescriptionPlainTextKeepsOnlyTheText() throws {
+        let json = #"{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Round half up."}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Refunds too","marks":[{"type":"strong"}]}]}]}]}]}"#
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        XCTAssertEqual(value.plainText, "Round half up.\nRefunds too")
+    }
 }

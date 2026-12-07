@@ -294,13 +294,25 @@ It is off unless that variable is set. See `Sources/IDEmApp/AutomationHarness.sw
   worktree in the same window.
 
   **AI review.** *Run AI Review* checks the request's exact head revision out into a temporary read-only worktree and
-  runs your agent profile over it once (read, search and glob only) with a security-first policy and a strict JSON
-  contract. You get a deterministic 0–100 score from six monitors (risk, security, tests, CI, coverage, size) next to
+  runs your agent profile over it with a security-first policy and a strict JSON contract.
+  - **Context first.** Before the diff, the reviewer gets a brief: the request's title, description and discussion,
+    the linked Jira ticket (a key such as `PAY-12` in the branch, title or description, when Jira is set up), CI's
+    results with the tail of failed jobs' logs, and the project's rules (`AGENTS.md`, `CLAUDE.md` and the other
+    instruction files, `.idem/steering/`, and the team's `.idem/review-guidelines.md`), all read from the base
+    revision so a request can't rewrite the rules it's reviewed by. What IDEm couldn't fetch is listed, not fatal.
+  - **The same tools on every agent.** Claude Code, Codex and OpenCode read the repository through IDEm's own review
+    tools (read, search, list, git log, blame and show), with no shell. The reviewer runs no builds or tests: that's
+    CI's job. A review whose reviewer read nothing beyond the diff is marked **Diff only**, and posting it asks first.
+  - **Pickiness.** Essential, Balanced (the default) or Thorough, per project in Settings › Review and saved in
+    `.idem/project.json`; the run form can change it for one review. Findings need evidence; hedged doubts go to the
+    review's limitations instead of becoming comments. A final pass over the whole change writes the summary.
+
+  You get a deterministic 0–100 score from six monitors (risk, security, tests, CI, coverage, size) next to
   the agent's own advisory risk band. Findings that cannot be anchored to a changed line are kept but not postable.
   Accept, edit or reject, then **Post selected** sends them as inline comments; nothing is posted automatically, and a
   review goes stale when the head revision moves. Reviews live in
-  `~/Library/Application Support/IDEm/projects/<project-id>-reviews/`; the guidelines sent with every review are in
-  `~/Library/Application Support/IDEm/review-guidelines.md` (Settings › Review).
+  `~/Library/Application Support/IDEm/projects/<project-id>-reviews/`; your personal guidelines, sent after the
+  project's, are in `~/Library/Application Support/IDEm/review-guidelines.md` (Settings › Review).
 
 ## Xdebug with Docker
 
