@@ -3,21 +3,21 @@ import QuartzCore
 
 /// Which loading drawing a view shows, chosen from its shorter side.
 public enum MokaLoadingVariant: Equatable, Sendable {
-    /// Under 24 pt: one coffee drop falling into a small pool.
-    case drop
+    /// Under 24 pt: a cup filling from a thin stream of coffee.
+    case cup
     /// 24 to under 48 pt: the pot heating, lid rattling, steam rising.
     case pot
     /// 48 pt and up: the pot pouring coffee that forks and drips.
     case pour
 
     public static func forSide(_ side: CGFloat) -> MokaLoadingVariant {
-        if side < 24 { return .drop }
+        if side < 24 { return .cup }
         return side < 48 ? .pot : .pour
     }
 
     public var loopDuration: CFTimeInterval {
         switch self {
-        case .drop: return 1.2
+        case .cup: return 3.6
         case .pot: return 1.5
         case .pour: return 4
         }
@@ -95,18 +95,30 @@ public enum MokaArtwork {
     }
     public static let steamWidth: CGFloat = 4
 
-    /// The drop variant's teardrop, centred on x = 90. Drawn large: this variant is shown at 12 to 23 pt.
-    public static let fallingDrop: CGPath = {
+    /// The cup variant, drawn large and with a heavy outline: it is shown at 12 to 23 pt. `cupBody` is stroked at
+    /// `cupLineWidth` with round joins, and also masks the coffee inside it.
+    public static let cupBody: CGPath = {
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: 90, y: 14))
-        path.addCurve(to: CGPoint(x: 90, y: 116), control1: CGPoint(x: 52, y: 70), control2: CGPoint(x: 56, y: 116))
-        path.addCurve(to: CGPoint(x: 90, y: 14), control1: CGPoint(x: 124, y: 116), control2: CGPoint(x: 128, y: 70))
+        path.move(to: CGPoint(x: 38, y: 70)); path.addLine(to: CGPoint(x: 128, y: 70)); path.addLine(to: CGPoint(x: 120, y: 140))
+        path.addQuadCurve(to: CGPoint(x: 107, y: 152), control: CGPoint(x: 119, y: 152))
+        path.addLine(to: CGPoint(x: 59, y: 152))
+        path.addQuadCurve(to: CGPoint(x: 46, y: 140), control: CGPoint(x: 47, y: 152))
         path.closeSubpath()
         return path
     }()
-    /// The drop variant's pool.
-    public static let poolCentre = CGPoint(x: 90, y: 158)
-    public static let pool: CGPath = CGPath(ellipseIn: CGRect(x: 40, y: 148, width: 100, height: 20), transform: nil)
+    /// Open path, stroked at `cupLineWidth` with round caps.
+    public static let cupHandle: CGPath = {
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 128, y: 86))
+        path.addCurve(to: CGPoint(x: 123, y: 124), control1: CGPoint(x: 160, y: 84), control2: CGPoint(x: 158, y: 126))
+        return path
+    }()
+    public static let cupLineWidth: CGFloat = 13
+    /// The thin stream that falls from the top edge to the bottom of the cup.
+    public static let cupStream: CGPath = CGPath(roundedRect: CGRect(x: 77, y: 0, width: 12, height: 150), cornerWidth: 6, cornerHeight: 6, transform: nil)
+    /// The coffee of a full cup, before `cupBody` masks it; it slides down by `cupFillTravel` to empty the cup.
+    public static let cupCoffee: CGPath = CGPath(rect: CGRect(x: 30, y: 82, width: 110, height: 80), transform: nil)
+    public static let cupFillTravel: CGFloat = 72
 
     private static func polygon(_ points: [(CGFloat, CGFloat)]) -> CGPath {
         let path = CGMutablePath()

@@ -28,7 +28,7 @@ import AppKit
     }
 
     func testVariantFollowsSize() {
-        XCTAssertEqual(make(side: 14).0.variant, .drop)
+        XCTAssertEqual(make(side: 14).0.variant, .cup)
         XCTAssertEqual(make(side: 32).0.variant, .pot)
         XCTAssertEqual(make(side: 64).0.variant, .pour)
     }
@@ -37,6 +37,21 @@ import AppKit
         for side in [14, 32, 64] as [CGFloat] {
             let (view, _) = make(side: side); view.startAnimation(nil)
             XCTAssertGreaterThan(view.animatedLayerCount, 0, "side \(side)")
+        }
+    }
+
+    func testCupFillsWhileRunningAndRestsFullWithNoStream() {
+        let (still, _) = make(side: 14, reduceMotion: true)
+        still.startAnimation(nil)
+        XCTAssertEqual(still.cupStreamRestHeight, 0, "no stream in the still drawing")
+        XCTAssertEqual(still.cupCoffeeRestOffset, 0, "and the cup is full")
+        XCTAssertEqual(still.animatedLayerCount, 0)
+        let (running, _) = make(side: 14)
+        running.startAnimation(nil)
+        XCTAssertEqual(Set(running.cupAnimationKeys), ["stream.grow", "stream.retract", "coffee.rise", "coffee.fade"])
+        RoastTestTheme.with(dark: true, roast: false) {
+            let (dark, _) = make(side: 14)
+            XCTAssertEqual(dark.coffeeColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }, ChromeTheme.hex(0xC98A4B).usingColorSpace(.sRGB))
         }
     }
 
@@ -137,7 +152,7 @@ import AppKit
     }
 
     func testStillSnapshots() {
-        for (side, name) in [(14, "drop"), (32, "pot"), (64, "pour")] as [(CGFloat, String)] {
+        for (side, name) in [(14, "cup"), (32, "pot"), (64, "pour")] as [(CGFloat, String)] {
             for dark in [false, true] {
                 RoastTestTheme.with(dark: dark, roast: false) {
                     let view = MokaLoadingView(reduceMotion: { true })

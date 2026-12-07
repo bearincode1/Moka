@@ -42,8 +42,8 @@ Optional tools that turn on more intelligence (IDEm shows what's missing in **Se
 - **Built-in themes:** IDEm Dark / Light (the PhpStorm New UI colours), IDEm Islands Dark / Light, Catppuccin Mocha /
   Latte, Dracula, Monokai (classic), and Cyberpunk Neon. Built-ins are read-only: **Duplicate** or **Edit…** makes your
   own copy.
-- **Loading indicator:** in every theme, a coffee drawing replaces the macOS spinner and changes with its size: a falling
-  drop in rows and the status bar, the pot heating at medium sizes, and the pot pouring on long waits such as a diff
+- **Loading indicator:** in every theme, a coffee drawing replaces the macOS spinner and changes with its size: a cup
+  filling from a thin stream in rows and the status bar, the pot heating at medium sizes, and the pot pouring on long waits such as a diff
   loading in Code Review. It stays still when macOS **Reduce Motion** is on.
 - **Roast themes:** Light Roast and Dark Roast, a warm vintage pair with a painted rainbow-arc backdrop, enamel icons, Fraunces headings, and coffee wording on the Agents screen.
 - **Import…** takes a VS Code theme (`.json`, comments and trailing commas allowed) or an IDEm theme file. VS Code colours

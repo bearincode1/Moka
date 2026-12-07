@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 
-/// The app's indeterminate loading indicator: a coffee drawing that changes with the view's size (a falling drop, the
+/// The app's indeterminate loading indicator: a coffee drawing that changes with the view's size (a cup filling, the
 /// pot heating, or the pot pouring). It answers the same start/stop calls as `NSProgressIndicator`. The pot takes the
 /// theme's secondary text colour; the coffee is brown on light chrome and caramel on dark. With Reduce Motion on it shows the still drawing.
 /// It has no intrinsic size: give it width and height constraints.
@@ -22,7 +22,7 @@ import QuartzCore
     public private(set) var isAnimating = false
     /// False while stopped with `isDisplayedWhenStopped` off.
     public var isShowing: Bool { alphaValue > 0 }
-    public private(set) var variant: MokaLoadingVariant = .drop
+    public private(set) var variant: MokaLoadingVariant = .cup
 
     public init(reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
         self.reduceMotion = reduceMotion
@@ -68,6 +68,12 @@ import QuartzCore
     var animatedLayerCount: Int { allLayers.filter { !($0.animationKeys() ?? []).isEmpty }.count }
     var potColor: CGColor? { potLayers.first?.fillColor }
     var coffeeColor: CGColor? { coffeeLayers.first?.fillColor }
+    /// The cup's stream is hidden at rest (its mask has no height) and its coffee sits at the top (no offset).
+    var cupStreamRestHeight: CGFloat? { cupStreamMask?.bounds.height }
+    var cupCoffeeRestOffset: CGFloat? { cupCoffee.map { $0.position.y - art.bounds.midY } }
+    var cupAnimationKeys: [String] {
+        (cupStreamMask?.animationKeys() ?? []).map { "stream." + $0 } + (cupCoffee?.animationKeys() ?? []).map { "coffee." + $0 }
+    }
 
     // MARK: Layout
 
@@ -132,7 +138,7 @@ import QuartzCore
         art.sublayers?.forEach { $0.removeFromSuperlayer() }
         potLayers = []; steamLayers = []; coffeeLayers = []
         builtVariant = nil
-        lid = nil; wisps = []; pour = nil; pourMask = nil; looseDrop = nil; fallingDrop = nil; pool = nil
+        lid = nil; wisps = []; pour = nil; pourMask = nil; looseDrop = nil; cupStreamMask = nil; cupCoffee = nil
     }
 
     // MARK: Drawing
@@ -142,8 +148,8 @@ import QuartzCore
     private var pour: CALayer?
     private var pourMask: CALayer?
     private var looseDrop: CAShapeLayer?
-    private var fallingDrop: CAShapeLayer?
-    private var pool: CAShapeLayer?
+    private var cupStreamMask: CALayer?
+    private var cupCoffee: CAShapeLayer?
 
     private var allLayers: [CALayer] {
         var found: [CALayer] = []
@@ -174,12 +180,34 @@ import QuartzCore
         clear()
         builtVariant = variant
         switch variant {
-        case .drop:
-            let pool = shape(MokaArtwork.pool, anchor: MokaArtwork.poolCentre)
-            let drop = shape(MokaArtwork.fallingDrop)
-            coffeeLayers = [pool, drop]
-            self.pool = pool; fallingDrop = drop
-            art.addSublayer(pool); art.addSublayer(drop)
+        case .cup:
+            // Back to front: the stream, the coffee clipped to the cup, the outline. At rest the stream's mask has
+            // no height and the coffee is at the top, so the still drawing is a full cup.
+            let stream = shape(MokaArtwork.cupStream)
+            let streamMask = CALayer()
+            streamMask.backgroundColor = NSColor.black.cgColor
+            streamMask.anchorPoint = .zero
+            streamMask.position = .zero
+            streamMask.bounds = CGRect(x: 0, y: 0, width: MokaArtwork.unit, height: 0)
+            stream.mask = streamMask
+            let inside = CALayer()
+            inside.bounds = art.bounds
+            inside.position = CGPoint(x: art.bounds.midX, y: art.bounds.midY)
+            let clip = shape(MokaArtwork.cupBody)
+            clip.fillColor = NSColor.black.cgColor
+            inside.mask = clip
+            let coffee = shape(MokaArtwork.cupCoffee)
+            inside.addSublayer(coffee)
+            coffeeLayers = [coffee, stream]
+            cupStreamMask = streamMask; cupCoffee = coffee
+            art.addSublayer(stream); art.addSublayer(inside)
+            for path in [MokaArtwork.cupBody, MokaArtwork.cupHandle] {
+                let line = shape(path)
+                line.lineWidth = MokaArtwork.cupLineWidth
+                line.lineCap = .round; line.lineJoin = .round
+                steamLayers.append(line)   // stroked with the pot colour
+                art.addSublayer(line)
+            }
         case .pot:
             // The pot sits right of centre in the logo to leave room for the pour; here it stands alone, centred,
             // and lower to leave room for the steam.
@@ -261,10 +289,14 @@ import QuartzCore
     private func addAnimations(_ variant: MokaLoadingVariant) {
         let loop = variant.loopDuration
         switch variant {
-        case .drop:
-            fallingDrop?.add(keyframes("transform.translation.y", [-24, -24, 36], [0, 0.3, 1], duration: loop), forKey: "fall")
-            fallingDrop?.add(keyframes("opacity", [0, 1, 1], [0, 0.3, 1], duration: loop), forKey: "fade")
-            pool?.add(keyframes("transform.scale.x", [0.77, 0.77, 1.23, 0.77], [0, 0.8, 0.9, 1], duration: loop), forKey: "ripple")
+        case .cup:
+            // The stream drops in, the level rises under it, the stream runs out from the top, the full cup fades.
+            let streamLength = MokaArtwork.cupStream.boundingBoxOfPath.height
+            cupStreamMask?.add(keyframes("bounds.size.height", [0, streamLength, streamLength], [0, 0.08, 1], duration: loop), forKey: "grow")
+            cupStreamMask?.add(keyframes("position.y", [0, 0, streamLength, streamLength], [0, 0.72, 0.8, 1], duration: loop), forKey: "retract")
+            let empty = MokaArtwork.cupFillTravel
+            cupCoffee?.add(keyframes("transform.translation.y", [empty, empty, 0, 0], [0, 0.08, 0.74, 1], duration: loop), forKey: "rise")
+            cupCoffee?.add(keyframes("opacity", [1, 1, 0], [0, 0.9, 1], duration: loop), forKey: "fade")
         case .pot:
             lid?.add(keyframes("transform.rotation.z", [0, 4 * CGFloat.pi / 180, 0], duration: 0.3), forKey: "rattle")
             for (index, wisp) in wisps.enumerated() {
