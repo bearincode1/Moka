@@ -67,6 +67,22 @@ final class AskAgentTests: XCTestCase {
         XCTAssertEqual(Attachment.symbol(name: "total", path: "/p/Cart.php", line: 3).chipName, "total")
     }
 
+    func testSuggestedChipsAddOnClick() {
+        let chips = ContextChipsView()
+        var added: [Int] = []
+        chips.onAddSuggestion = { added.append($0) }
+        chips.show(["A.php"], suggested: ["Cart.php:4–9", "Cart.php"])
+        XCTAssertEqual(chips.chipTitles, ["A.php"])
+        XCTAssertEqual(chips.suggestionTitles, ["Cart.php:4–9", "Cart.php"])
+        XCTAssertFalse(chips.isHidden)
+        chips.clickSuggestionForTesting(1)
+        XCTAssertEqual(added, [1])
+        chips.show([], suggested: ["Cart.php"])
+        XCTAssertFalse(chips.isHidden, "a suggestion alone keeps the row visible")
+        chips.show([], suggested: [])
+        XCTAssertTrue(chips.isHidden)
+    }
+
     func testChipsRemoveAttachment() {
         let chips = ContextChipsView()
         var removed: [Int] = []
