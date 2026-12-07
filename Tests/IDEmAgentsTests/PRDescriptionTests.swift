@@ -72,6 +72,23 @@ final class PRDescriptionTests: XCTestCase {
         XCTAssertNil(PRDescription.parse("   \n "))
     }
 
+    func testParseSkipsNarrationAndOuterFence() {
+        let narrated = PRDescription.parse("I'll check the diff first.TITLE: Add X\n---\n## Summary\nS")
+        XCTAssertEqual(narrated?.title, "Add X")
+        XCTAssertEqual(narrated?.body, "## Summary\nS")
+        let preamble = PRDescription.parse("Here is the description:\n\nTITLE: Add Y\n---\nBody")
+        XCTAssertEqual(preamble?.title, "Add Y")
+        XCTAssertEqual(preamble?.body, "Body")
+        let fenced = PRDescription.parse("```markdown\nTITLE: Add Z\n---\nBody\n```")
+        XCTAssertEqual(fenced?.title, "Add Z")
+        XCTAssertEqual(fenced?.body, "Body")
+        let bodyMention = PRDescription.parse("TITLE: First\n---\nTITLE: is a field in the form")
+        XCTAssertEqual(bodyMention?.title, "First", "the first TITLE: wins")
+        XCTAssertEqual(bodyMention?.body, "TITLE: is a field in the form")
+        let code = PRDescription.parse("TITLE: T\n---\n## Summary\n```swift\nlet x = 1\n```")
+        XCTAssertEqual(code?.body, "## Summary\n```swift\nlet x = 1\n```", "a closed code block in the body stays")
+    }
+
     func testFallbackOutline() {
         let body = PRDescription.fallback(context(), template: nil, title: "Add coupons")
         for needle in ["## Summary", "Add coupons", "## Why", "Let users apply coupon codes", "SHOP-12", "## What changed",

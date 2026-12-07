@@ -110,6 +110,7 @@ public final class FinishSessionSheet: NSObject {
     func typeBodyForTesting(_ s: String) { bodyView.string = s }
     func typeTitleForTesting(_ s: String) { titleField.stringValue = s }
     func cancelForTesting() { cancelTapped() }
+    func finishForTesting() { finishTapped() }
     func chooseForTesting(_ o: Option) {
         optionChanged(o == .request ? requestRadio : o == .merge ? mergeRadio : discardRadio)
     }
@@ -445,6 +446,7 @@ public final class FinishSessionSheet: NSObject {
     }
 
     private func execute(_ action: FinishAction) {
+        stopWriter()   // the action takes the fields as they are now; a draft arriving later would land in a closed sheet
         let remove = removeCheck.state == .on
         let commit = hasUncommitted && !commitBox.isHidden
         let msg = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)

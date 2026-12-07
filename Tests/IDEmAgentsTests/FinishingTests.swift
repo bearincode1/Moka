@@ -441,6 +441,21 @@ final class FinishingTests: XCTestCase {
         XCTAssertEqual(rec(m, id)?.finish, FinishState.none)
     }
 
+    func testFinishStopsWriter() async throws {
+        let m = try manager(); let id = try await session(m)
+        let agent = FakeWriterAgent(reply: "TITLE: Late\n---\nLate body", delay: 2)
+        let sheet = describingSheet(m, id, agent: agent)
+        sheet.chooseForTesting(.merge)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(sheet.writing)
+        let before = sheet.titleText
+        sheet.finishForTesting()
+        try await waitFor("stopped") { agent.stopped >= 1 }
+        XCTAssertFalse(sheet.writing)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(sheet.titleText, before, "nothing is written after finishing")
+    }
+
     func testMergeRefusesDetachedProjectRoot() async throws {
         let m = try manager(); let id = try await session(m)
         let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())

@@ -122,7 +122,7 @@ public enum PRDescription {
     /// The title and body from the writer's reply; lenient about a missing `TITLE:` line, a heading marker and a
     /// Markdown fence around the body. nil for an empty reply.
     public static func parse(_ reply: String) -> (title: String, body: String)? {
-        var lines = reply.components(separatedBy: "\n")
+        var lines = fromTitle(reply).components(separatedBy: "\n")
         while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() }
         guard let first = lines.first else { return nil }
         var title = first.trimmingCharacters(in: .whitespaces)
@@ -141,8 +141,29 @@ public enum PRDescription {
             if let last = b.last, last.trimmingCharacters(in: .whitespaces) == "```" { b.removeLast() }
             body = b.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        // A fence opened before the `TITLE:` line (around the whole reply) leaves its closing line behind.
+        var bodyLines = body.components(separatedBy: "\n")
+        if bodyLines.filter({ $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }).count % 2 == 1,
+           bodyLines.last?.trimmingCharacters(in: .whitespaces) == "```" {
+            bodyLines.removeLast()
+            body = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         guard !title.isEmpty else { return nil }
         return (title, body)
+    }
+
+    /// The reply from its first `TITLE:` on, dropping what the agent said before it (narration between tool calls, a
+    /// preamble, an opening fence): the first one starting a line, else the first anywhere; the whole reply without one.
+    static func fromTitle(_ reply: String) -> String {
+        var start: String.Index?
+        var searchFrom = reply.startIndex
+        while let r = reply.range(of: "TITLE:", options: .caseInsensitive, range: searchFrom..<reply.endIndex) {
+            let lineStart = reply[..<r.lowerBound].lastIndex(of: "\n").map { reply.index(after: $0) } ?? reply.startIndex
+            if reply[lineStart..<r.lowerBound].allSatisfy({ $0 == " " || $0 == "\t" }) { start = r.lowerBound; break }
+            if start == nil { start = r.lowerBound }
+            searchFrom = r.upperBound
+        }
+        return start.map { String(reply[$0...]) } ?? reply
     }
 
     /// The description IDEm assembles itself when no agent writes one: the template (as is) when the repository has
