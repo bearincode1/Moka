@@ -79,6 +79,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Called with the new session's id when the open draft is sent (a task links itself to the session).
     var draftOnCreated: ((UUID) -> Void)?
     var agentsPanel: AgentsPanel?
+    /// The pending push of the editor's selection to the Agents composers (selection changes are debounced).
+    var agentSuggestionsWork: DispatchWorkItem?
     private var boardVisible: Bool { mainSplit.isHidden && taskManagerController?.panel.superview != nil }
     /// The Workflows tool with an editor beside it: the split, the editor and its pane.
     private let workflowSplit = ThemedSplitView()
@@ -821,6 +823,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         updateStatusBar()
         updateBlame()
         refreshStructure()
+        scheduleAgentSuggestions(immediate: true)
     }
 
     func activateTab(_ i: Int) {
