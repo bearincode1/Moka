@@ -54,7 +54,7 @@ protocol FileTreeDelegate: AnyObject {
 @MainActor
 final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     weak var delegate: FileTreeDelegate?
-    private let outline = NSOutlineView()
+    private let outline = OverflowOutlineView()
     private let scroll = NSScrollView()
     let structurePanel = StructurePanel()
     private let structureButton = NSButton(title: "Structure", target: nil, action: nil)
@@ -103,6 +103,12 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         menu.delegate = self
         outline.menu = menu
         outline.setDraggingSourceOperationMask(.copy, forLocal: false)
+        // Long names run past the panel edge and scroll sideways (cell: 2 + icon 16 + 5 + name + 2).
+        let nameFont = UI.Font.ui(UI.Font.base)
+        outline.rowContentWidth = { [unowned outline] row in
+            guard let node = outline.item(atRow: row) as? FileNode else { return 0 }
+            return 25 + OverflowOutlineView.labelWidth(NSAttributedString(string: node.name, attributes: [.font: nameFont]))
+        }
 
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
@@ -160,6 +166,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         header.textColor = roast ? ChromeTheme.current(for: self).text : .labelColor
     }
     var headerFontForTesting: NSFont { header.font ?? UI.Font.ui(UI.Font.base) }
+    var outlineForTesting: NSOutlineView { outline }
 
     @objc private func toggleStructure() { onToggleStructure?() }
 
@@ -307,7 +314,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             c.identifier = id
             let iv = NSImageView()
             let tf = NSTextField(labelWithString: "")
-            tf.lineBreakMode = .byTruncatingTail
+            tf.lineBreakMode = .byClipping
             tf.font = UI.Font.ui(UI.Font.base)
             iv.translatesAutoresizingMaskIntoConstraints = false
             tf.translatesAutoresizingMaskIntoConstraints = false

@@ -4,7 +4,7 @@ import MokaCore
 @testable import MokaGitUI
 
 @MainActor final class UISmokeTests: XCTestCase {
-    func testCommitRowsFitWrappedNamesAfterResize() async throws {
+    func testCommitRowsStayOneLineAndScrollSidewaysWhenNarrow() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let directory = root.appendingPathComponent("docs/superpowers/specs/2026-12-05-roast-assets/dark-theme")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -24,6 +24,7 @@ import MokaCore
             return view.subviews.lazy.compactMap { findOutline(in: $0) }.first
         }
         let outline = try XCTUnwrap(findOutline(in: panel))
+        let clip = try XCTUnwrap(outline.enclosingScrollView?.contentView)
         panel.reload()
         let deadline = ContinuousClock.now + .seconds(5)
         while outline.numberOfRows < 4 && ContinuousClock.now < deadline {
@@ -31,20 +32,24 @@ import MokaCore
         }
         XCTAssertEqual(outline.numberOfRows, 4)
         guard outline.numberOfRows == 4 else { return }
-        panel.layoutSubtreeIfNeeded()
-        let shortHeight = outline.rect(ofRow: 3).height
+        XCTAssertEqual(outline.enclosingScrollView?.hasHorizontalScroller, true)
         for width in [280, 720, 280] {
             window.setContentSize(NSSize(width: width, height: 600))
             panel.layoutSubtreeIfNeeded()
-            for row in [1, 2] { // Directory and long filename
+            outline.layoutSubtreeIfNeeded()
+            for row in 0..<4 {
+                XCTAssertEqual(outline.rect(ofRow: row).height, UI.Control.row, accuracy: 0.5, "row \(row) at \(width)")
                 let cell = try XCTUnwrap(outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? ChangeCell)
-                let height = outline.rect(ofRow: row).height
-                XCTAssertGreaterThanOrEqual(height, cell.name.frame.height)
-                if width == 280 {
-                    XCTAssertGreaterThan(height, shortHeight)
-                } else {
-                    XCTAssertEqual(height, shortHeight, accuracy: 1)
-                }
+                cell.layoutSubtreeIfNeeded()
+                // Shown in full on one line: never squeezed below the width the text needs.
+                XCTAssertGreaterThanOrEqual(cell.name.frame.width + 0.5, cell.name.intrinsicContentSize.width, "row \(row) at \(width)")
+                XCTAssertLessThanOrEqual(cell.name.frame.height, UI.Control.row)
+            }
+            if width == 280 {
+                ViewSnapshot.write(panel, size: panel.frame.size, dark: true, name: "commit-narrow")
+                XCTAssertGreaterThan(outline.frame.width, clip.bounds.width, "long rows scroll sideways")
+            } else {
+                XCTAssertEqual(outline.frame.width, clip.bounds.width, accuracy: 1, "no sideways scroll when everything fits")
             }
         }
     }
