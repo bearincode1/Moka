@@ -108,7 +108,7 @@ public final class SessionManager {
         var contextPaths: [String] = []
     }
 
-    private let projectRoot: String
+    let projectRoot: String
     public var projectRootPath: String { projectRoot }
     private let store: SessionStore
     private var settings: AppSettings
@@ -1141,6 +1141,11 @@ public final class SessionManager {
     }
 
     func setBaseBranchForTesting(_ id: UUID, _ base: String) { mutate(id, save: true) { $0.baseBranch = base } }
+    func setHistoryForTesting(_ id: UUID, base: String?, tip: String?) { mutate(id, save: true) { $0.baseCommit = base; $0.tipCommit = tip } }
+    func setHistory(_ id: UUID, base: String?, tip: String) {
+        mutate(id, save: true, touch: false) { $0.baseCommit = base; $0.tipCommit = tip; $0.historyFiles = nil }
+    }
+    func cacheHistoryFiles(_ id: UUID, _ files: [HistoryFile]) { mutate(id, save: true, touch: false) { $0.historyFiles = files } }
     func setStatusForTesting(_ id: UUID, _ s: SessionStatus) { setStatus(id, s) }
 
     /// Removes the worktree (and per `branch` the session branch) but keeps the record as history.
@@ -1149,6 +1154,7 @@ public final class SessionManager {
         guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
         stop(id)
         if isInPlace(rec) { return [] }   // the project checkout is never removed
+        await saveHistory(id)   // the record stays: keep its commits readable after the worktree and branch are gone
         let warnings = try await removeWorktreeAndBranch(rec, branch)
         runtimes[id]?.review = FileReview()
         runtimes[id]?.reviewRevision += 1
@@ -1192,6 +1198,7 @@ public final class SessionManager {
         stop(id)
         var warnings: [String] = []
         if removeWorktree { warnings = try await removeWorktreeAndBranch(rec, branch) }
+        await deleteHistoryRef(id)
         sessions.removeAll { $0.id == id }
         runtimes[id] = nil
         drafts[id] = nil

@@ -103,6 +103,8 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var baseCommit: String?
     /// The last commit IDEm pushed or saved for the session's branch.
     public var tipCommit: String?
+    /// The files changed from `baseCommit` to `tipCommit`, cached once read (the worktree may be gone).
+    public var historyFiles: [HistoryFile]?
 
     /// Where the session's PR stands; nil without a tracked PR.
     public var reviewPhase: ReviewPhase? {
