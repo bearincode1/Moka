@@ -1,4 +1,5 @@
 import Foundation
+import IDEmAgents
 import IDEmTasks
 
 public enum NodeState: String, Codable, Sendable { case pending, running, needsUser, done, failed, skipped, interrupted, cancelled }
@@ -89,6 +90,8 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     /// agent reply before the send ("" when it had none). Reconciling the turn after a quit takes an idle session's
     /// reply only when it differs: the same reply means the prompt never reached the session.
     public var replyBaseline: String?
+    /// A review's tokens, as its agent last reported them (a review runs in the review engine, not a session).
+    public var tokens: TokenUsage?
 
     public init(key: String, nodeID: String, state: NodeState = .pending, needs: NeedsUserReason? = nil,
                 sessionID: UUID? = nil, launchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
@@ -130,6 +133,7 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         asked = try c.decodeIfPresent(Bool.self, forKey: .asked) ?? false
         pendingFeedback = try c.decodeIfPresent(String.self, forKey: .pendingFeedback)
         replyBaseline = try c.decodeIfPresent(String.self, forKey: .replyBaseline)
+        tokens = try c.decodeIfPresent(TokenUsage.self, forKey: .tokens)
     }
 }
 

@@ -158,6 +158,9 @@ final class EditorArea: ThemedView {
     private var current: NSView?
     private var overlay: NSView?
     private var stripHeight: NSLayoutConstraint!
+    /// "Changed on disk by …" above the active editor.
+    let conflictBar = DiskConflictBar()
+    private var conflictHeight: NSLayoutConstraint!
     private var roastObserver: RoastAppearanceObserver?
 
     override init(frame: NSRect) {
@@ -191,6 +194,16 @@ final class EditorArea: ThemedView {
             emptyState.addArrangedSubview(l)
         }
         container.addSubview(emptyState)
+        conflictBar.translatesAutoresizingMaskIntoConstraints = false
+        conflictBar.isHidden = true
+        container.addSubview(conflictBar)
+        conflictHeight = conflictBar.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            conflictBar.topAnchor.constraint(equalTo: container.topAnchor),
+            conflictBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            conflictBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            conflictHeight,
+        ])
 
         stripHeight = tabScroll.heightAnchor.constraint(equalToConstant: UI.Control.regular)
         NSLayoutConstraint.activate([
@@ -266,7 +279,7 @@ final class EditorArea: ThemedView {
                 next.translatesAutoresizingMaskIntoConstraints = false
                 container.addSubview(next)
                 NSLayoutConstraint.activate([
-                    next.topAnchor.constraint(equalTo: container.topAnchor),
+                    next.topAnchor.constraint(equalTo: conflictBar.bottomAnchor),
                     next.leadingAnchor.constraint(equalTo: container.leadingAnchor),
                     next.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                     next.bottomAnchor.constraint(equalTo: container.bottomAnchor),
@@ -280,6 +293,13 @@ final class EditorArea: ThemedView {
         if tabs.indices.contains(active) {
             tabs[active].scrollToVisible(tabs[active].bounds)
         }
+    }
+
+    /// Shows the bar for the active document's conflict (nil hides it).
+    func setConflict(_ writer: String?) {
+        conflictBar.isHidden = writer == nil
+        conflictHeight.constant = writer == nil ? 0 : DiskConflictBar.height
+        if let writer { conflictBar.show(sessionTitle: writer) }
     }
 
     private func layoutTabs() {

@@ -2,7 +2,6 @@ import AppKit
 import UserNotifications
 import IDEmCore
 import IDEmAgents
-import IDEmFlows
 import IDEmGit
 import IDEmGitUI
 import IDEmIndex
@@ -113,16 +112,6 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         else { whenAuthorized { UNUserNotificationCenter.current().add(request) } }
     }
 
-    func notify(project: ProjectWindowController, flow: Flow, body: String, session: UUID?) {
-        let content = UNMutableNotificationContent()
-        content.title = flow.title
-        content.body = body
-        var info = ["project": project.project.id.uuidString, "flow": flow.id.uuidString]
-        if let session { info["session"] = session.uuidString }
-        content.userInfo = info
-        deliver(content, identifier: UUID().uuidString)
-    }
-
     /// A workflow run came to need the user, completed or failed; a click shows the run.
     func notify(project: ProjectWindowController, run: WorkflowRun, body: String) {
         let content = UNMutableNotificationContent()
@@ -134,13 +123,12 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
 
     typealias Approval = (id: UUID, allow: String?, reject: String?, title: String)
 
-    func notify(project: ProjectWindowController, session: AgentSessionRecord, approval: Approval?, flow: Flow? = nil,
+    func notify(project: ProjectWindowController, session: AgentSessionRecord, approval: Approval?,
                 run: WorkflowRun? = nil) {
         let content = UNMutableNotificationContent()
-        content.title = flow?.title ?? run?.title ?? session.title
+        content.title = run?.title ?? session.title
         content.body = Self.notificationBody(status: session.status, permissionTitle: approval?.title)
         var info = ["project": project.project.id.uuidString, "session": session.id.uuidString]
-        if let flow { info["flow"] = flow.id.uuidString }
         if let run { info["workflowRun"] = run.id.uuidString }
         if session.status == .needsApproval, let a = approval {
             content.categoryIdentifier = Self.approvalCategory
@@ -179,11 +167,6 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
             }) == true else { return }
         }
         if action == Self.allowAction || action == Self.denyAction {
-            if let rawFlow = info["flow"] {
-                guard let id = UUID(uuidString: rawFlow),
-                      let flow = c.flowOrchestrator?.flows.first(where: { $0.id == id }),
-                      let sid, c.requestingSession(in: flow) == sid else { return }
-            }
             if let rawRun = info["workflowRun"] {
                 guard let id = UUID(uuidString: rawRun), let sid, c.workflowRun(forSession: sid)?.id == id else { return }
             }
@@ -194,9 +177,7 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         guard action == UNNotificationDefaultActionIdentifier else { return }
-        if let flow = info["flow"].flatMap(UUID.init(uuidString:)) {
-            c.focusFlow(flow, session: sid)
-        } else if let run = info["workflowRun"].flatMap(UUID.init(uuidString:)) {
+        if let run = info["workflowRun"].flatMap(UUID.init(uuidString:)) {
             c.revealWorkflowRun(run)
         } else if let sid, c.agentManager?.sessions.contains(where: { $0.id == sid }) == true {
             c.focusAgentSession(sid)
@@ -225,9 +206,11 @@ extension ProjectWindowController {
     func agentMenuEnabled(_ action: Selector?) -> Bool? {
         switch action {
         case #selector(showAgentsTool(_:)): return agentsEnabled
-        case #selector(toggleSessionDetails(_:)): return agentsEnabled && agentsPanel?.detailPane.isHidden == false && agentsPanel?.selectedSessionID != nil
+        case #selector(toggleSessionDetails(_:)): return agentsEnabled && agentsPanel?.selectedSessionID != nil
+        case #selector(addToAgentContext(_:)): return agentsEnabled && current?.activeDocument != nil
+        case #selector(toggleAgentsFocusMode(_:)): return agentsEnabled
         case #selector(newAgentSession(_:)), #selector(launchClaudeCode(_:)), #selector(launchCodex(_:)): return agentsEnabled && repository != nil
-        case #selector(askAgentAboutSelection(_:)): return agentsEnabled && repository != nil && current?.activeDocument != nil
+        case #selector(askAgentAboutSelection(_:)), #selector(fixWithAgent(_:)): return agentsEnabled && repository != nil && current?.activeDocument != nil
         default: return nil
         }
     }
@@ -256,71 +239,63 @@ extension ProjectWindowController {
         return m
     }
 
-    static let sessionDetailsKey = "agents.sessionDetailsVisible"
-    /// The user's choice to show the details sidebar beside conversations (default on).
-    var sessionDetailsPreferred: Bool {
-        get { UserDefaults.standard.object(forKey: Self.sessionDetailsKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: Self.sessionDetailsKey) }
+    /// Per-project memory of the panel: its sources filter, focus mode and list height.
+    var agentsSourcesKey: String { "IDEmAgents.sources:\(project.id.uuidString)" }
+    var agentsFocusKey: String { "IDEmAgents.focus:\(project.id.uuidString)" }
+    var agentsListHeightKey: String { "IDEmAgents.listHeight:\(project.id.uuidString)" }
+
+    /// Hides the side docks while a review is maximized, remembering which were open.
+    private func setDocksHiddenForReview(_ on: Bool) {
+        if on {
+            reviewHiddenDocks = [leftDock, rightDock].filter { !$0.isHidden }
+            reviewHiddenDocks.forEach { $0.isHidden = true }
+        } else {
+            reviewHiddenDocks.forEach { $0.isHidden = false }
+            reviewHiddenDocks = []
+        }
+        mainSplit.adjustSubviews()
     }
 
-    func displayConversation(_ visible: Bool) {
-        sessionInspector?.removeFromSuperview()
-        workspace.isHidden = false
-        agentReview?.removeFromSuperview()
+    /// Closes a session review shown in place of the editor.
+    func closeAgentReview() {
+        guard let review = agentReview else { return }
+        if review.isMaximized { review.setMaximized(false) }
+        review.removeFromSuperview()
         agentReview = nil
-        editorSplit.isHidden = visible && agentsPanel?.detailPane != nil
-        guard let pane = agentsPanel?.detailPane else { return }
-        if visible && pane.superview == nil {
-            pane.translatesAutoresizingMaskIntoConstraints = false
-            workspace.addSubview(pane)
-            NSLayoutConstraint.activate([pane.leadingAnchor.constraint(equalTo: workspace.leadingAnchor), pane.trailingAnchor.constraint(equalTo: workspace.trailingAnchor), pane.topAnchor.constraint(equalTo: workspace.topAnchor), pane.bottomAnchor.constraint(equalTo: workspace.bottomAnchor)])
-        }
-        pane.isHidden = !visible
-        if visible { showSessionDetails(sessionDetailsPreferred) }
+        editorSplit.isHidden = false
     }
 
-    /// Adds or removes the details sidebar beside the conversation (not while a review is open; it has its own file list).
-    func showSessionDetails(_ show: Bool) {
-        let id = agentsPanel?.selectedSessionID
-        let canShow = show && agentReview == nil && id != nil && agentsPanel?.detailPane.isHidden == false
-        agentsPanel?.detailView.inspectorShown = canShow
-        guard canShow, let id, let inspector = makeSessionInspector() else {
-            sessionInspector?.removeFromSuperview()
-            conversationReviewSplit.adjustSubviews()
-            return
-        }
-        inspector.show(id)
-        guard inspector.superview == nil else { return }
-        let split = conversationReviewSplit
-        split.isVertical = true
-        split.addArrangedSubview(inspector)
-        // The conversation absorbs window resizes; the sidebar keeps its width.
-        split.setHoldingPriority(.init(250), forSubviewAt: 0)
-        split.setHoldingPriority(.init(270), forSubviewAt: split.arrangedSubviews.count - 1)
-        split.adjustSubviews()
-        split.layoutSubtreeIfNeeded()
-        split.setPosition(split.bounds.width - SessionInspectorView.preferredWidth - split.dividerThickness, ofDividerAt: 0)
+    /// Where the bottom terminal opens while the Agents panel shows a session: that session's worktree.
+    func agentTerminalPath() -> String? {
+        guard rightTool == .agents, let id = agentsPanel?.selectedSessionID,
+              let session = agentManager?.sessions.first(where: { $0.id == id }), !session.worktreeRemoved else { return nil }
+        return session.worktreePath
     }
 
-    private func makeSessionInspector() -> SessionInspectorView? {
-        if let i = sessionInspector { return i }
+    /// The session's details for the conversation header's popover: a fresh inspector, kept up to date while shown.
+    private func makeSessionDetails(_ id: UUID) -> SessionInspectorView? {
         guard let m = agentManager else { return nil }
         let i = SessionInspectorView(manager: m)
         i.onReview = { [weak self] id in self?.showAgentReview(id) }
         i.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
-        i.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
-        i.onHide = { [weak self] in self?.toggleSessionDetails(nil) }
+        i.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
+        i.show(id)
         sessionInspector = i
-        applyIslands()
         return i
     }
 
+    /// View › Agents Focus Mode: opens the panel if needed, then swaps the list for session tabs (or back).
+    @objc func toggleAgentsFocusMode(_ sender: Any?) {
+        guard agentsEnabled else { return }
+        if rightTool != .agents { showTool(.agents) }
+        guard let p = agentsPanel else { return }
+        p.setFocusMode(!p.focusMode)
+    }
+
+    /// ⌥⌘I: the selected session's details popover.
     @objc func toggleSessionDetails(_ sender: Any?) {
-        guard agentsPanel?.detailPane.isHidden == false, agentsPanel?.selectedSessionID != nil else { return }
-        if agentReview != nil { displayConversation(true) }   // leave the review, back to conversation + details
-        let show = sessionInspector?.superview == nil
-        sessionDetailsPreferred = show
-        showSessionDetails(show)
+        guard agentsPanel?.selectedSessionID != nil else { return }
+        agentsPanel?.detailView.showDetails()
     }
 
     func makeAgentsPanel() -> AgentsPanel? {
@@ -328,20 +303,30 @@ extension ProjectWindowController {
         guard let m = ensureAgentManager() else { return nil }
         let p = AgentsPanel(manager: m, settings: settings, hosted: true)
         p.showsTitle = false   // the tool window dock already shows "Agents"
-        p.onActivate = { [weak self] _ in
-            // Selecting a session only shows its conversation; "Open Worktree" switches worktrees.
-            self?.displayConversation(true)
-        }
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
-        p.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
+        p.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
         p.onNewSession = { [weak self] in self?.presentNewSession() }
-        p.flowSessionIDs = { [weak self] in Set((self?.flowSessionIDs ?? [:]).values.flatMap { $0 }) }
-        p.onActivateExternal = { [weak self] _ in self?.displayConversation(true) }
+        p.onRequestDraft = { [weak self] items in self?.presentNewSession(attachments: items) }
+        p.onStartDraft = { [weak self] req in
+            guard let self else { return }
+            let created = self.draftOnCreated
+            self.draftOnCreated = nil
+            self.startAgentSession(req, onCreated: created)
+        }
         p.onResumeExternal = { [weak self] session in self?.resumeInTerminal(session) }
         p.onReview = { [weak self] id in self?.showAgentReview(id) }
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
-        p.detailView.onToggleInspector = { [weak self] in self?.toggleSessionDetails(nil) }
+        p.detailView.makeDetails = { [weak self] id in self?.makeSessionDetails(id) }
+        p.detailView.onOpenTerminal = { [weak self] id in self?.openAgentTerminal(id) }
+        // The panel's own memory, per project.
+        let d = UserDefaults.standard
+        if d.object(forKey: agentsSourcesKey) != nil { p.sources = SessionSources(rawValue: d.integer(forKey: agentsSourcesKey)) }
+        p.focusMode = d.bool(forKey: agentsFocusKey)
+        if d.double(forKey: agentsListHeightKey) > 100 { p.listHeight = d.double(forKey: agentsListHeightKey) }
+        p.onSourcesChange = { [weak self] s in guard let self else { return }; d.set(s.rawValue, forKey: self.agentsSourcesKey) }
+        p.onFocusModeChange = { [weak self] on in guard let self else { return }; d.set(on, forKey: self.agentsFocusKey) }
+        p.onListHeightChange = { [weak self] h in guard let self else { return }; d.set(Double(h), forKey: self.agentsListHeightKey) }
         configureWorkflowSessions(p)
         agentsPanel = p
         applyIslands()   // the conversation pane is created with the panel, so it is styled now, not on the next theme change
@@ -352,48 +337,48 @@ extension ProjectWindowController {
     func resumeInTerminal(_ session: ExternalSession) {
         let dir = FileManager.default.fileExists(atPath: session.cwd) ? session.cwd : current.path
         let id = session.id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" } ? session.id : shellQuote(session.id)
-        displayConversation(false)
         setBottomTool(.terminal)
         terminalPanel.show(worktreePath: dir, createIfEmpty: false)
         terminalPanel.runInDedicatedTab(named: "Claude", command: "claude --resume \(id)", reuse: false)
     }
 
-    private func showAgentReview(_ id: UUID, file: PendingReviewFile? = nil) {
+    /// Opens the session's review in place of the editor; the conversation stays in the right dock.
+    func showAgentReview(_ id: UUID, file: PendingReviewFile? = nil) {
         guard let manager = agentManager else { return }
         let review: ReviewChangesView
         if let current = agentReview, current.sessionID == id {
             review = current
         } else {
+            closeAgentReview()
             if agentsPanel?.selectedSessionID != id { agentsPanel?.select(id) }
-            displayConversation(true)
-            sessionInspector?.removeFromSuperview()
-            agentsPanel?.detailView.inspectorShown = false
             review = ReviewChangesView(manager: manager, sessionID: id, settings: settings)
             review.onEdit = { [weak self] path in self?.openAgentFile(path, line: 1) }
-            review.onClose = { [weak self] in self?.displayConversation(true) }
+            review.onClose = { [weak self] in self?.closeAgentReview() }
+            // Maximize: the review takes the whole width; the side docks come back as they were on restore.
+            review.onMaximizeChange = { [weak self] on in self?.setDocksHiddenForReview(on) }
             // The feedback line messages the session like the composer: same lock, same "continued by you".
             if let panel = agentsPanel {
                 review.composerLock = panel.composerLock
                 review.onSend = panel.onSendMessage
             }
-            let split = conversationReviewSplit
-            split.isVertical = split.bounds.width >= 780
-            var previousPosition: CGFloat = 0
-            review.onMaximizeChange = { [weak self, weak split] focused in
-                guard let self, let split else { return }
-                if focused { previousPosition = split.isVertical ? self.workspace.frame.width : self.workspace.frame.height }
-                self.workspace.isHidden = focused
-                split.adjustSubviews()
-                if !focused { split.setPosition(previousPosition, ofDividerAt: 0) }
-            }
-            split.addArrangedSubview(review)
-            split.adjustSubviews()
-            split.setPosition((split.isVertical ? split.bounds.width : split.bounds.height) * (split.isVertical ? 0.40 : 0.48), ofDividerAt: 0)
+            review.translatesAutoresizingMaskIntoConstraints = false
+            workspace.addSubview(review)
+            NSLayoutConstraint.activate([
+                review.leadingAnchor.constraint(equalTo: editorSplit.leadingAnchor), review.trailingAnchor.constraint(equalTo: editorSplit.trailingAnchor),
+                review.topAnchor.constraint(equalTo: editorSplit.topAnchor), review.bottomAnchor.constraint(equalTo: editorSplit.bottomAnchor),
+            ])
+            editorSplit.isHidden = true
             agentReview = review
             applyIslands()
         }
         if let file { Task { await review.open(file) } }
+    }
 
+    /// The header's Open Terminal: the bottom terminal, in the session's worktree.
+    func openAgentTerminal(_ id: UUID) {
+        guard let s = agentManager?.sessions.first(where: { $0.id == id }), !s.worktreeRemoved else { return }
+        setBottomTool(.terminal)
+        terminalPanel.show(worktreePath: s.worktreePath, createIfEmpty: true)
     }
 
     func shutdownAgents() {
@@ -406,8 +391,8 @@ extension ProjectWindowController {
     /// Plugin toggled or profiles edited in Settings.
     func agentSettingsChanged() {
         if !agentsEnabled, agentManager != nil {
-            if leftTool == .agents { showTool(.project) }
-            agentsPanel?.detailPane.removeFromSuperview()
+            if rightTool == .agents { hideDock(.right) }
+            closeAgentReview()
             shutdownAgents()
             agentManager = nil
             taskManagerController?.updateActivity()
@@ -421,9 +406,10 @@ extension ProjectWindowController {
     }
 
     func updateAgentsStripe() {
-        leftStripe.setHidden(.agents, !agentsEnabled)
+        rightStripe.setHidden(.agents, !agentsEnabled)
+        fileTree.onAddToAgentContext = agentsEnabled ? { [weak self] paths in self?.addFilesToAgentContext(paths) } : nil
         let n = agentManager?.counts.needsUser ?? 0
-        leftStripe.setBadge(.agents, n)
+        rightStripe.setBadge(.agents, n)
         agentCenter.report(project: project.id, needsUser: n)
     }
 
@@ -441,9 +427,66 @@ extension ProjectWindowController {
     /// The agent wrote a file: refresh the open buffer unless it has unsaved edits.
     func agentWrote(_ path: String) {
         let p = canonicalPath(path)
+        var conflicted = false
         for ctx in contexts.values {
-            if let d = ctx.documents.first(where: { Self.samePath($0.path, p) }), d.reloadFromDiskIfClean() { documentReloaded(d) }
+            guard let d = ctx.documents.first(where: { Self.samePath($0.path, p) }) else { continue }
+            if d.reloadFromDiskIfClean() { documentReloaded(d) }
+            else if d.noteAgentWriteIfDirty(by: likelyWriter(of: p)) { conflicted = true }
         }
+        if conflicted { refreshEditorArea() }
+    }
+
+    /// The session most likely to have written `path`: one working in a checkout that contains it, busy ones first,
+    /// then the most recently active; "an agent" when none is known.
+    func likelyWriter(of path: String) -> String {
+        let candidates = (agentManager?.sessions ?? []).filter { !$0.worktreeRemoved && path.hasPrefix(canonicalPath($0.worktreePath) + "/") }
+        let busy: (AgentSessionRecord) -> Bool = { [.needsYou, .working].contains(SessionGroup.group(of: $0.status)) }
+        return candidates.max { a, b in busy(a) != busy(b) ? !busy(a) : a.lastActivity < b.lastActivity }?.title ?? "an agent"
+    }
+
+    /// The bar above `area`'s editor for `doc`'s conflict, wired to that document.
+    func showDiskConflict(_ doc: Document?, in area: EditorArea) {
+        area.setConflict(doc?.diskConflict)
+        guard let doc, doc.diskConflict != nil else { return }
+        area.conflictBar.onReload = { [weak self, weak doc] in
+            guard let self, let doc else { return }
+            doc.reloadFromDisk()
+            self.documentReloaded(doc)
+            self.refreshEditorArea()
+        }
+        area.conflictBar.onKeepMine = { [weak self, weak doc] in
+            doc?.keepMine()
+            self?.refreshEditorArea()
+        }
+        area.conflictBar.onCompare = { [weak self, weak doc] in
+            guard let self, let doc else { return }
+            self.compareWithDisk(doc)
+        }
+    }
+
+    /// Compare: the unsaved buffer against the agent's version, in a sheet.
+    private func compareWithDisk(_ doc: Document) {
+        guard let window, let disk = Document.read(doc.path) else { return }
+        let diff = FileDiffView(title: doc.name, leftTitle: "Your edits", left: doc.text, rightTitle: "On disk", right: disk,
+                                language: doc.language, settings: settings)
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        sheet.title = "\(doc.name): your edits and the agent's"
+        let close = FlatButton(title: "Done", style: .primary, target: self, action: #selector(endDiskCompare(_:)))
+        close.keyEquivalent = "\u{1b}"
+        let host = NSView()
+        for v in [diff, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; host.addSubview(v) }
+        NSLayoutConstraint.activate([
+            diff.topAnchor.constraint(equalTo: host.topAnchor), diff.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            diff.trailingAnchor.constraint(equalTo: host.trailingAnchor), diff.bottomAnchor.constraint(equalTo: close.topAnchor, constant: -10),
+            close.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -14), close.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -12),
+        ])
+        sheet.contentView = host
+        window.beginSheet(sheet)
+    }
+
+    @objc private func endDiskCompare(_ sender: NSButton) {
+        guard let sheet = sender.window else { return }
+        sheet.sheetParent?.endSheet(sheet)
     }
 
     /// Opens a file (1-based line) from an agent, switching to the worktree that contains it.
@@ -488,19 +531,15 @@ extension ProjectWindowController {
         if let i = sessionInspector, i.superview != nil, i.sessionID == id { i.update() }
         let previous = agentStatuses.updateValue(rec.status, forKey: id)
         guard previous != rec.status || rec.status == .needsApproval else { return }
-        let flow = flowOrchestrator?.flows.first(where: { requestingSession(in: $0) == id })
-        // A completed stage advances the Flow. Its decision or outcome has its own banner.
-        if flow != nil && rec.status == .doneUnreviewed { return }
-        // So does a step's turn ending, or failing, while its run drives the session (the run's own banner tells how it
-        // goes on). A turn the user runs in the session of a run that is not working keeps its banner.
+        // No banner for a step's turn ending, or failing, while its run drives the session (the run's own banner tells
+        // how it goes on). A turn the user runs in the session of a run that is not working keeps its banner.
         let run = workflowRun(forSession: id)
         noteWorkflowSessionWait(id, status: rec.status, run: run)
         if let run, rec.status == .doneUnreviewed || rec.status == .failed, isDrivenByWorkflow(id, run: run) { return }
-        let showingAgent = leftTool == .agents && editorSplit.isHidden && !mainSplit.isHidden
+        let showingAgent = rightTool == .agents && !mainSplit.isHidden
             && window?.isKeyWindow == true && agentsPanel?.selectedSessionID == id
-        let showingFlow = flow.map { window?.isKeyWindow == true && displayedFlowID == $0.id } ?? false
         let showingRun = run.map { window?.isKeyWindow == true && displayedWorkflowRunID == $0.id } ?? false
-        let showing = showingAgent || showingFlow || showingRun
+        let showing = showingAgent || showingRun
         let deliver = AgentCenter.shouldNotify(rec.status, appActive: NSApp.isActive, showingSession: showing,
                                                enabled: agentNotificationsEnabled)
         if rec.status == .needsApproval {
@@ -512,25 +551,26 @@ extension ProjectWindowController {
                     pid, AgentCenter.option(in: req.options, allow: true),
                     AgentCenter.option(in: req.options, allow: false), req.toolCall.title
                 )
-                agentCenter.notify(project: self, session: rec, approval: approval, flow: flow, run: run)
+                agentCenter.notify(project: self, session: rec, approval: approval, run: run)
             }
             notifiedAgentPermissions[id] = pending
         } else {
             notifiedAgentPermissions[id] = nil
             if deliver {
-                agentCenter.notify(project: self, session: rec, approval: nil, flow: rec.status.needsUser ? flow : nil,
+                agentCenter.notify(project: self, session: rec, approval: nil,
                                    run: rec.status.needsUser ? run : nil)
             }
         }
     }
 
-    // MARK: New session sheet
+    // MARK: New session draft
 
+    /// Opens a new-session draft in the Agents panel (the sheet's replacement): the agent, prefill and Where default
+    /// as the request came; Send starts the session.
     func presentNewSession(profileID: String? = nil, attachments: [Attachment] = [], prompt: String = "",
                            initialTitle: String? = nil, branchTitle: String? = nil, taskOrigin: TaskOrigin? = nil,
                            onCreated: ((UUID) -> Void)? = nil) {
-        guard let m = ensureAgentManager(), let window else { return }
-        _ = m
+        guard ensureAgentManager() != nil, let window else { return }
         guard repository != nil else {
             let a = NSAlert()
             a.messageText = "Agent sessions need a git repository"
@@ -538,16 +578,27 @@ extension ProjectWindowController {
             a.beginSheetModal(for: window) { _ in }
             return
         }
+        let prefill = DraftPrefill(prompt: prompt, attachments: attachments, initialTitle: initialTitle, branchTitle: branchTitle,
+                                   taskOrigin: taskOrigin, profileID: profileID)
+        guard let draft = makeNewSessionDraft(prefill, root: current.path) else { return }
+        if rightTool != .agents { showTool(.agents) }
+        if agentsPanel?.hasDraft != true { draftOnCreated = onCreated }
+        agentsPanel?.showDraft(draft)
+    }
+
+    /// A draft with the current agent profiles; Where defaults to the current checkout unless another session is busy
+    /// there, and to a new worktree for a task.
+    func makeNewSessionDraft(_ prefill: DraftPrefill, root: String) -> NewSessionDraftView? {
+        guard let m = ensureAgentManager() else { return nil }
         let profiles = settings.effectiveAgentProfiles
-        let wanted = profileID ?? settings.defaultAgentProfileID
-        let sheet = NewSessionSheet(profiles: profiles, defaultProfileID: profiles.contains { $0.id == wanted } ? wanted : (profiles.first?.id ?? ""),
-                                    initialAttachments: attachments, initialPrompt: prompt, initialTitle: initialTitle,
-                                    branchTitle: branchTitle, taskOrigin: taskOrigin)
-        sheet.projectRoot = current.path
-        sheet.currentBranch = worktrees.first { canonicalPath($0.path) == canonicalPath(current.path) }?.branch
-        sheet.onStart = { [weak self] req in self?.startAgentSession(req, onCreated: onCreated) }
-        sheet.loadModels = { [weak m] profile in await m?.discoverModels(profileID: profile.id) ?? [] }
-        sheet.present(in: window)
+        let wanted = prefill.profileID ?? settings.defaultAgentProfileID
+        let isolation = prefill.taskOrigin != nil ? (isolate: true, busyTitle: nil)
+            : AgentListModel.defaultIsolation(sessions: m.sessions, currentRoot: root, isInPlace: { [weak m] in m?.isInPlace($0) ?? false })
+        let draft = NewSessionDraftView(profiles: profiles, defaultProfileID: profiles.contains { $0.id == wanted } ? wanted : (profiles.first?.id ?? ""),
+                                        isolationDefault: isolation, prefill: prefill)
+        draft.projectRoot = root
+        draft.loadModels = { [weak m] profile in await m?.discoverModels(profileID: profile.id) ?? [] }
+        return draft
     }
 
     /// The current editor selection as an attachment (nil when nothing is selected).
@@ -567,12 +618,15 @@ extension ProjectWindowController {
         let isXal = settings.effectiveAgentProfiles.first { $0.id == req.profileID }?.runner == .xalHeadless
         Task { @MainActor in
             do {
-                let id = try await m.start(title: req.initialTitle, prompt: "", attachments: [],
+                // A message sends at once; without one the session opens with the attachments in its composer.
+                let sendsNow = !req.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let id = try await m.start(title: req.initialTitle, prompt: sendsNow ? req.prompt : "",
+                                           attachments: sendsNow ? req.attachments.map(\.block) : [],
                                            profileID: req.profileID, isolate: req.isolate, inPlaceRoot: req.root ?? current?.path,
                                            taskOrigin: req.taskOrigin, branchTitle: req.branchTitle,
                                            provider: req.provider, model: isXal ? req.model : nil,
                                            acpModel: isXal ? nil : req.model,
-                                           initialDraft: .init(text: req.prompt, attachments: req.attachments.map { ($0.label, $0.block) }))
+                                           initialDraft: sendsNow ? nil : .init(text: "", attachments: req.attachments.map { ($0.label, $0.block) }))
                 onCreated?(id)
                 if let repo = repository { worktrees = (await loadWorktrees(repo)) ?? worktrees }
                 showTool(.agents)
@@ -609,12 +663,87 @@ extension ProjectWindowController {
     @objc func launchClaudeCode(_ sender: Any?) { presentNewSession(profileID: "claude") }
     @objc func launchCodex(_ sender: Any?) { presentNewSession(profileID: "codex") }
 
-    /// Opens the sheet with the current selection (or the file) attached.
-    @objc func askAgentAboutSelection(_ sender: Any?) {
-        var attachments: [Attachment] = []
-        if let a = selectionAttachment() { attachments = [a] }
-        else if let doc = current?.activeDocument { attachments = [.file(path: doc.path, root: current.path)] }
-        presentNewSession(attachments: attachments)
+    /// ⌥⌘K: the selection, or the file, to the selected session's composer (or a draft), without a popover.
+    @objc func addToAgentContext(_ sender: Any?) {
+        guard agentsEnabled else { return }
+        if let a = askAttachment() { addAgentContext([a]) }
+    }
+
+    /// The project tree's "Add to Agent Context".
+    func addFilesToAgentContext(_ paths: [String]) {
+        addAgentContext(paths.map { Attachment.file(path: $0, root: current?.path) })
+    }
+
+    private func addAgentContext(_ items: [Attachment]) {
+        guard !items.isEmpty else { return }
+        if rightTool != .agents { showTool(.agents) }
+        agentsPanel?.addContext(items, to: agentsPanel?.contextSessionID)
+    }
+
+    /// What Ask Agent and Add to Agent Context pass: the selection, or the whole file when nothing is selected.
+    func askAttachment() -> Attachment? {
+        if let a = selectionAttachment() { return a }
+        guard let doc = current?.activeDocument else { return nil }
+        return .file(path: doc.path, root: current.path)
+    }
+
+    /// ⌃⌘K: the Ask Agent popover at the selection.
+    @objc func askAgentAboutSelection(_ sender: Any?) { showAskAgent(prefill: "") }
+    /// Fix with Agent…: the same popover, starting "Fix ".
+    @objc func fixWithAgent(_ sender: Any?) { showAskAgent(prefill: "Fix ") }
+
+    private func showAskAgent(prefill: String) {
+        guard agentsEnabled, let doc = current?.activeDocument, let attachment = askAttachment(),
+              let panel = makeAgentsPanel() else { return }
+        let tabs = panel.tabSessions
+        let t = AskAgentPopover.targets(tabs: tabs, selected: panel.contextSessionID)
+        let vc = AskAgentPopover(attachment: attachment, targets: t.options, default: t.default,
+                                 titles: Dictionary(tabs.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a }), prefill: prefill)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = vc
+        vc.onSend = { [weak self, weak popover] target, text, att in
+            popover?.performClose(nil)
+            self?.askAgent(target, text: text, attachment: att)
+        }
+        vc.onAddOnly = { [weak self, weak popover] target, att in
+            popover?.performClose(nil)
+            guard let self else { return }
+            if self.rightTool != .agents { self.showTool(.agents) }
+            if case .session(let id) = target { self.agentsPanel?.addContext([att], to: id) }
+            else { self.agentsPanel?.addContext([att], to: nil) }
+        }
+        let editor = doc.editor
+        popover.show(relativeTo: editor.selectionRect() ?? editor.bounds, of: editor, preferredEdge: .maxY)
+    }
+
+    /// Return in Ask Agent: a new session starts at once (Where as a draft would default); an existing one gets the
+    /// message (queued if it is working).
+    func askAgent(_ target: AskTarget, text: String, attachment: Attachment) {
+        guard let m = ensureAgentManager() else { return }
+        switch target {
+        case .newSession:
+            let root = current?.path ?? project.rootPath
+            let isolation = AgentListModel.defaultIsolation(sessions: m.sessions, currentRoot: root, isInPlace: { [weak m] in m?.isInPlace($0) ?? false })
+            startAgentSession(NewSessionRequest(prompt: text, attachments: [attachment], profileID: settings.defaultAgentProfileID,
+                                                isolate: isolation.isolate, root: root))
+        case .session(let id):
+            if rightTool != .agents { showTool(.agents) }
+            agentsPanel?.select(id)
+            Task { await m.send(id, prompt: text, attachments: [attachment.block], names: [attachment.chipName]) }
+            agentsPanel?.onSendMessage?(id)
+        }
+    }
+
+    /// The editor's context menu: Ask Agent…, Fix with Agent…, Add to Agent Context (while Agents is on).
+    func extendEditorMenu(_ menu: NSMenu) {
+        guard agentsEnabled else { return }
+        for (title, sel) in [("Ask Agent…", #selector(askAgentAboutSelection(_:))), ("Fix with Agent…", #selector(fixWithAgent(_:))),
+                             ("Add to Agent Context", #selector(addToAgentContext(_:)))] {
+            let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            it.target = self
+            menu.addItem(it)
+        }
     }
 
     // MARK: Automation harness
@@ -624,13 +753,13 @@ extension ProjectWindowController {
         let parts = arg.split(separator: " ", maxSplits: 1).map(String.init)
         switch parts.first ?? "" {
         case "open":
-            if leftTool != .agents { showTool(.agents) }
+            if rightTool != .agents { showTool(.agents) }
         case "new-fake":
             guard let fixture = ProcessInfo.processInfo.environment["IDEM_FAKE_AGENT"], let m = ensureAgentManager() else { return }
             let scenario = parts.count > 1 ? parts[1] : "basic"
             let id = "fake-\(scenario)"
             m.addProfile(AgentProfile(id: id, name: "Fake (\(scenario))", icon: "sparkles", command: "python3", args: [fixture, scenario]))
-            if leftTool != .agents { showTool(.agents) }
+            if rightTool != .agents { showTool(.agents) }
             Task { @MainActor in
                 if let sid = try? await m.start(title: nil, prompt: "Fake agent task (\(scenario))", attachments: [], profileID: id) {
                     if let repo = self.repository { self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
@@ -641,7 +770,7 @@ extension ProjectWindowController {
             // new <profileID> <prompt…>: starts a real session with a built-in/configured profile (automation only).
             let rest = parts.count > 1 ? parts[1].split(separator: " ", maxSplits: 1).map(String.init) : []
             guard rest.count == 2, let m = ensureAgentManager() else { return }
-            if leftTool != .agents { showTool(.agents) }
+            if rightTool != .agents { showTool(.agents) }
             Task { @MainActor in
                 do {
                     let sid = try await m.start(title: nil, prompt: rest[1], attachments: [], profileID: rest[0])

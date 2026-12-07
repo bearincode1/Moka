@@ -11,19 +11,12 @@ final class TaskManagerPanel: ThemedView {
     var onMove: ((TaskRecord, TaskStatus) -> Void)?
     var onRequestMoves: ((TaskRecord) -> Void)?
     var onStartSession: ((TaskRecord) -> Void)?
-    var onStartFlow: ((TaskRecord) -> Void)?
-    /// Offers "Start Flow…" next to "Start Agent Session…" (the Flows plugin is on).
-    var flowsAvailable: Bool {
-        get { model.flowsAvailable }
-        set { model.flowsAvailable = newValue }
-    }
     var onStartWorkflow: ((TaskRecord) -> Void)?
-    /// Offers "Start Workflow…" beside "Start Flow…" (the Workflows plugin is on).
+    /// Offers "Start Workflow…" (the Workflows plugin is on).
     var workflowsAvailable: Bool {
         get { model.workflowsAvailable }
         set { model.workflowsAvailable = newValue }
     }
-    var onOpenFlow: ((UUID) -> Void)?
     var onOpenWorkflow: ((UUID) -> Void)?
     var onOpenSession: ((UUID) -> Void)?
     var onRefresh: (() -> Void)?
@@ -35,7 +28,6 @@ final class TaskManagerPanel: ThemedView {
         @Published var source: TaskSource = .local
         @Published var jiraEnabled = false
         @Published var message = ""
-        @Published var flowsAvailable = false
         @Published var workflowsAvailable = false
         weak var panel: TaskManagerPanel?
     }
@@ -69,16 +61,9 @@ final class TaskManagerPanel: ThemedView {
 
     func openActivity(_ activity: TaskActivity) {
         switch activity.kind {
-        case .flow: onOpenFlow?(activity.id)
         case .workflow: onOpenWorkflow?(activity.id)
         case .session: onOpenSession?(activity.id)
         }
-    }
-
-    /// The card's and detail's "Start Flow…" action; ignored while the Flows plugin is off.
-    func startFlow(_ task: TaskRecord) {
-        guard flowsAvailable else { return }
-        onStartFlow?(task)
     }
 
     /// The card's and detail's "Start Workflow…" action; ignored while the Workflows plugin is off.
@@ -449,9 +434,6 @@ private struct TaskWorkspace: View {
             if task.source == .local {
                 Button("Edit Task…") { model.panel?.onEdit?(task) }
             }
-            if model.flowsAvailable {
-                Button("Start Flow…") { model.panel?.startFlow(task) }
-            }
             if model.workflowsAvailable {
                 Button("Start Workflow…") { model.panel?.startWorkflow(task) }
             }
@@ -531,10 +513,6 @@ private struct TaskWorkspace: View {
                     .fixedSize().accessibilityLabel("More task actions")
                 } else if let url = task.sourceURL { Link("Open in Jira", destination: url).font(look.ui(13, .medium)) }
                 Spacer()
-                if model.flowsAvailable {
-                    Button { model.panel?.startFlow(task) } label: { Label("Start Flow…", systemImage: "arrow.triangle.branch") }
-                        .buttonStyle(BoardButtonStyle(look: look))
-                }
                 if model.workflowsAvailable {
                     Button { model.panel?.startWorkflow(task) } label: {
                         Label("Start Workflow…", systemImage: "point.3.connected.trianglepath.dotted")

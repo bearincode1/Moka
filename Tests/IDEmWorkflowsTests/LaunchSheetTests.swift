@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import IDEmCore
+import IDEmTasks
 @testable import IDEmWorkflows
 
 @MainActor
@@ -99,6 +100,37 @@ final class LaunchSheetTests: XCTestCase {
         XCTAssertEqual(sheet.request?.inputs, ["task": "Do it", "spec": "/tmp/spec.md"])
     }
 
+    /// The quick start: a recipe menu in the heading. Choosing another recipe hands the host what was typed (title,
+    /// task text, the task it came from) so the other recipe's sheet starts from it.
+    func testRecipeMenuSwitchesAndCarriesWhatWasTyped() throws {
+        let (inv, r) = try investigate()
+        let qfText = try XCTUnwrap(try BuiltInResources.recipes().first { $0.name == "quick-fix" }).text
+        let qf = RecipeEntry(name: "quick-fix", scope: .builtIn, url: nil, text: qfText, recipe: try builtInRecipe("quick-fix"), error: nil)
+        let broken = RecipeEntry(name: "broken", scope: .project, url: nil, text: "{", recipe: nil, error: "bad")
+        let sheet = makeSheet(qf, try builtInRecipe("quick-fix"), recipes: [qf, inv, broken])
+        XCTAssertEqual(sheet.recipeTitles, ["quick-fix", "investigate"], "recipes that cannot run are left out")
+        XCTAssertEqual(sheet.selectedRecipeID, "builtIn/quick-fix")
+        let origin = TaskOrigin(source: .jira, key: "P-7", title: "Cart")
+        sheet.apply(LaunchCarry(title: "Cart", task: "Fix the cart", taskOrigin: origin))
+        XCTAssertEqual(sheet.inputValue("task"), "Fix the cart")
+
+        var switched: (RecipeEntry, LaunchCarry)?
+        sheet.onSwitchRecipe = { switched = ($0, $1) }
+        sheet.chooseRecipeForTesting("builtIn/investigate")
+        XCTAssertEqual(switched?.0.id, "builtIn/investigate")
+        XCTAssertEqual(switched?.1, LaunchCarry(title: "Cart", task: "Fix the cart", taskOrigin: origin))
+
+        let next = makeSheet(inv, r, recipes: [qf, inv])
+        next.apply(try XCTUnwrap(switched?.1))
+        XCTAssertEqual(next.inputValue("brief"), "Fix the cart", "the task text goes in the other recipe's prompt")
+        XCTAssertEqual(next.titleText, "Cart")
+        XCTAssertEqual(next.taskOrigin, origin)
+        XCTAssertEqual(next.selectedRecipeID, "builtIn/investigate")
+
+        // One recipe: no menu.
+        XCTAssertTrue(makeSheet(inv, r).recipeTitles.isEmpty)
+    }
+
     // MARK: Helpers
 
     private func investigate() throws -> (RecipeEntry, WorkflowRecipe) {
@@ -108,8 +140,8 @@ final class LaunchSheetTests: XCTestCase {
     }
 
     private func makeSheet(_ entry: RecipeEntry, _ r: WorkflowRecipe, projectSettings: [String: FlowStageChoice] = [:],
-                           isDirty: @escaping () async -> Bool = { false }) -> LaunchSheet {
-        LaunchSheet(entry: entry, planner: { inputs, choices in
+                           recipes: [RecipeEntry] = [], isDirty: @escaping () async -> Bool = { false }) -> LaunchSheet {
+        LaunchSheet(entry: entry, recipes: recipes, planner: { inputs, choices in
             LaunchPlanner.plan(recipe: r, inputs: inputs, role: builtInRole,
                                projectSettings: projectSettings.merging(choices) { $1 }, defaultProfile: "claude",
                                profileExists: { ["claude", "codex"].contains($0) },

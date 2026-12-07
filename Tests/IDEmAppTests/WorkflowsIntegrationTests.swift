@@ -44,6 +44,7 @@ import IDEmTasks
 @MainActor private final class FakeReviewer: WorkflowReviewer {
     struct Unused: Error {}
     func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent, excludedPaths: [String],
+                onUsage: @escaping @MainActor (TokenUsage) -> Void,
                 onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview { throw Unused() }
     func storedReview(key: String) -> StoredReview? { nil }
     func removeReviews(runID: UUID) {}
@@ -136,11 +137,11 @@ final class WorkflowsIntegrationTests: XCTestCase {
         c.showTool(.workflows)
         XCTAssertNotEqual(c.visibleTool(at: .left), .workflows)
 
-        // Plugin on: the tool is on the stripe, after Flows.
+        // Plugin on: the tool is first on the stripe.
         install(try runner([]), in: c)
         XCTAssertFalse(c.leftStripe.isToolHidden(.workflows))
         let top = c.leftStripe.topTools
-        XCTAssertEqual(Array(top.prefix(4)), [.agents, .flows, .workflows, .taskManager])
+        XCTAssertEqual(Array(top.prefix(2)), [.workflows, .taskManager], "Agents moved to the right stripe; Flows were removed")
         let menuItem = try XCTUnwrap(MainMenu.build().items.lazy.compactMap { $0.submenu }
             .flatMap(\.items).first { $0.action == #selector(ProjectActions.showWorkflowsTool(_:)) })
         XCTAssertEqual(menuItem.title, "Workflows")
@@ -450,14 +451,14 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(review.feedbackLockForTesting, ProjectWindowController.workflowComposerLockMessage)
     }
 
-    func testWorkflowSessionsListedWhileThePluginIsOn() throws {
+    func testWorkflowSourceOfferedWhileThePluginIsOn() throws {
         let s = try stepSessions(.completed)
-        XCTAssertTrue(s.panel.showsWorkflowSessions)
-        XCTAssertEqual(s.panel.originTitles, ["Direct sessions", "Workflow sessions"])
+        XCTAssertTrue(s.panel.workflowsAvailable)
+        XCTAssertEqual(s.panel.sourcesMenuForTesting.items.first { $0.title == "Workflows" }?.isHidden, false)
         XCTAssertNil(s.panel.contextMenuTitles(for: s.a).first { $0 == "Delete" || $0 == "Finish…" })
         s.controller.workflowsSettingsChanged(enabled: false)
-        XCTAssertFalse(s.panel.showsWorkflowSessions)
-        XCTAssertEqual(s.panel.originTitles, ["Direct sessions"])
+        XCTAssertFalse(s.panel.workflowsAvailable)
+        XCTAssertEqual(s.panel.sourcesMenuForTesting.items.first { $0.title == "Workflows" }?.isHidden, true)
         XCTAssertNil(s.panel.composerLock(s.a), "no runner, no lock")
     }
 
@@ -465,54 +466,67 @@ final class WorkflowsIntegrationTests: XCTestCase {
 
     private let task = TaskRecord(title: "Fix the cart", description: "The cart total ignores discounts.")
 
-    /// Starts a workflow from `task` and chooses `recipe` (an entry id) in the chooser; returns the launch sheet.
-    private func launchSheet(from task: TaskRecord, recipe: String, in c: ProjectWindowController) async throws -> LaunchSheet {
-        var presented: LaunchSheet?
-        let shown = expectation(description: "launch sheet")
-        c.workflowLaunchPresenter = { presented = $0; shown.fulfill() }
-        c.startWorkflow(from: task)
-        let chooser = try XCTUnwrap(c.workflowsPanel?.recipeChooser)
-        chooser.choose(recipe)
-        await fulfillment(of: [shown], timeout: 5)
-        return try XCTUnwrap(presented)
+    /// Starts a workflow from `task` (nil: the menu's Start Workflow…): the quick start's sheet. `recipe` (an entry id)
+    /// is then chosen in its recipe menu, and the sheet for that recipe returned.
+    private func launchSheet(from task: TaskRecord?, recipe: String? = nil, in c: ProjectWindowController) async throws -> LaunchSheet {
+        var presented: [LaunchSheet] = []
+        c.workflowLaunchPresenter = { presented.append($0) }
+        if let task { c.startWorkflow(from: task) } else { c.quickStartWorkflow(nil) }
+        for _ in 0..<200 where presented.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        let first = try XCTUnwrap(presented.first, "the sheet opens without a recipe chooser")
+        guard let recipe, recipe != first.entryID else { return first }
+        first.chooseRecipeForTesting(recipe)
+        for _ in 0..<200 where presented.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        return try XCTUnwrap(presented.last.flatMap { $0 === first ? nil : $0 })
     }
 
-    func testStartWorkflowFromTaskPrefillsTaskInput() async throws {
+    func testStartWorkflowFromTaskOpensTheQuickFixSheet() async throws {
         let recipes = URL(fileURLWithPath: root).appendingPathComponent(".idem/workflows")
         try FileManager.default.createDirectory(at: recipes, withIntermediateDirectories: true)
         try "{".write(to: recipes.appendingPathComponent("broken.workflow.json"), atomically: true, encoding: .utf8)
         let c = controller()
+        await c.bootstrapTask?.value   // start-up re-checks the plugins; install after it
         install(try runner([]), in: c)
         c.showTool(.project)
 
-        var presented: LaunchSheet?
-        c.workflowLaunchPresenter = { presented = $0 }
-        c.startWorkflow(from: task)
-        XCTAssertEqual(c.visibleTool(at: .left), .workflows, "the Workflows tool shows first")
-        let chooser = try XCTUnwrap(c.workflowsPanel?.recipeChooser)
-        XCTAssertTrue(chooser.anchor === c.workflowsPanel?.sidebar.recipesSection, "shown beside the Recipes list")
-        // No Recipes list to point at: the panel itself.
-        let panel = try XCTUnwrap(c.workflowsPanel)
-        panel.sidebar.recipesSection.isHidden = true
-        panel.chooseRecipe { _ in }
-        XCTAssertTrue(panel.recipeChooser?.anchor === panel)
-        panel.sidebar.recipesSection.isHidden = false
-        let rows = chooser.rows
-        let pipeline = try XCTUnwrap(rows.first { $0.id == "builtIn/feature-pipeline" })
-        XCTAssertEqual(pipeline.source, "Built-in")
-        XCTAssertTrue(pipeline.enabled)
-        XCTAssertFalse(pipeline.detail.isEmpty, "the recipe's description")
-        let broken = try XCTUnwrap(rows.first { $0.id == "project/broken" })
-        XCTAssertFalse(broken.enabled, "an invalid recipe cannot be chosen")
-        XCTAssertFalse(broken.detail.isEmpty, "it shows its error")
-        chooser.choose("project/broken")
-        await Task.yield()
-        XCTAssertNil(presented)
-
-        let sheet = try await launchSheet(from: task, recipe: "builtIn/feature-pipeline", in: c)
+        let sheet = try await launchSheet(from: task, in: c)
+        XCTAssertEqual(c.visibleTool(at: .left), .workflows, "the Workflows tool shows, where the run will appear")
+        XCTAssertEqual(sheet.entryID, "builtIn/quick-fix", "Flows' plan → code → review is the first-time default")
         XCTAssertEqual(sheet.inputValue("task"), "Fix the cart\n\nThe cart total ignores discounts.")
         XCTAssertEqual(sheet.titleText, "Fix the cart")
         XCTAssertEqual(sheet.taskOrigin, task.origin)
+        XCTAssertTrue(sheet.recipeTitles.contains("feature-pipeline"))
+        XCTAssertFalse(sheet.recipeTitles.contains("broken"), "an invalid recipe cannot be chosen")
+
+        // Another recipe keeps what came from the task.
+        let pipeline = try await launchSheet(from: task, recipe: "builtIn/feature-pipeline", in: c)
+        XCTAssertEqual(pipeline.entryID, "builtIn/feature-pipeline")
+        XCTAssertEqual(pipeline.inputValue("task"), "Fix the cart\n\nThe cart total ignores discounts.")
+        XCTAssertEqual(pipeline.taskOrigin, task.origin)
+
+        // The Workflows tool's own Run… still offers the chooser, which lists the broken recipe disabled.
+        let panel = try XCTUnwrap(c.workflowsPanel)
+        panel.chooseRecipe { _ in }
+        let rows = try XCTUnwrap(panel.recipeChooser).rows
+        XCTAssertEqual(rows.first { $0.id == "project/broken" }?.enabled, false)
+        XCTAssertEqual(rows.first { $0.id == "builtIn/feature-pipeline" }?.source, "Built-in")
+    }
+
+    func testQuickStartRemembersTheLastRecipeStarted() async throws {
+        let c = controller()
+        await c.bootstrapTask?.value
+        install(try runner([]), in: c)
+        defer { UserDefaults.standard.removeObject(forKey: c.workflowLastRecipeKey) }
+        UserDefaults.standard.removeObject(forKey: c.workflowLastRecipeKey)
+        let sheet = try await launchSheet(from: nil, recipe: "builtIn/investigate", in: c)
+        sheet.setInput("brief", "Why is checkout slow?")
+        XCTAssertTrue(sheet.isStartEnabled)
+        sheet.tapStart()
+        XCTAssertEqual(UserDefaults.standard.string(forKey: c.workflowLastRecipeKey), "builtIn/investigate")
+        let next = try await launchSheet(from: nil, in: c)
+        XCTAssertEqual(next.entryID, "builtIn/investigate")
+        XCTAssertTrue(MainMenu.build().items.lazy.compactMap { $0.submenu }.flatMap(\.items)
+            .contains { $0.action == #selector(ProjectActions.quickStartWorkflow(_:)) && $0.title == "Start Workflow…" })
     }
 
     func testStartWorkflowPrefillFallsBackToFirstPromptInput() async throws {
@@ -527,8 +541,10 @@ final class WorkflowsIntegrationTests: XCTestCase {
 
         // investigate's only input is the prompt `brief`; a task without a description gives its title alone.
         let c = controller()
+        await c.bootstrapTask?.value
         install(try runner([]), in: c)
         let sheet = try await launchSheet(from: TaskRecord(title: "Why is checkout slow?"), recipe: "builtIn/investigate", in: c)
+        XCTAssertEqual(sheet.entryID, "builtIn/investigate")
         XCTAssertEqual(sheet.inputValue("brief"), "Why is checkout slow?")
     }
 
@@ -793,14 +809,14 @@ final class WorkflowsIntegrationTests: XCTestCase {
         var direct = AgentSessionRecord(title: "Direct", profileID: "none", worktreePath: root, branch: "c",
                                         baseBranch: "main", status: .working)
         direct.taskOrigin = task.origin
-        let activity = TaskActivity.summary(for: task, flows: [], runs: [waiting, paused], sessions: [step, direct],
+        let activity = TaskActivity.summary(for: task, runs: [waiting, paused], sessions: [step, direct],
                                             isRunSession: { $0 == step.id })
         XCTAssertEqual(activity.map(\.id), [waiting.id, direct.id], "a run stands for its sessions; another task's run is not listed")
         XCTAssertEqual(activity.first?.label, "Workflow · Needs answers")
         XCTAssertEqual(activity.first?.needsUser, true)
         for status: RunStatus in [.completed, .failed("x"), .stopped, .finished("Merged")] {
             waiting.status = status
-            XCTAssertTrue(TaskActivity.summary(for: task, flows: [], runs: [waiting], sessions: []).isEmpty, "\(status)")
+            XCTAssertTrue(TaskActivity.summary(for: task, runs: [waiting], sessions: []).isEmpty, "\(status)")
         }
     }
 

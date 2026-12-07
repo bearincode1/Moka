@@ -105,6 +105,8 @@ final class FakeSessionHost: WorkflowSessionHost {
     /// What each session's agent reported spending, in USD.
     var costs: [UUID: Double] = [:]
     func cost(_ id: UUID) -> Double? { costs[id] }
+    var tokens: [UUID: TokenUsage] = [:]
+    func tokens(_ id: UUID) -> TokenUsage? { tokens[id] }
 
     /// Ends the session's current turn with `reply`; a queued turn then starts in the same synchronous run.
     func complete(_ id: UUID, _ reply: String) {
@@ -189,6 +191,8 @@ final class FakeReviewer: WorkflowReviewer {
     var holdReviews = false
     var pendingReviews: [CheckedContinuation<Void, Never>] = []
     var removedRuns: [UUID] = []
+    /// Per review, in order: the cumulative token reports it makes before it finishes (none once the list runs out).
+    var usage: [[TokenUsage]] = []
 
     func releaseReview() { pendingReviews.removeFirst().resume() }
 
@@ -200,9 +204,11 @@ final class FakeReviewer: WorkflowReviewer {
     func storedReview(key: String) -> StoredReview? { stored[key] }
 
     func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent,
-                excludedPaths: [String], onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
+                excludedPaths: [String], onUsage: @escaping @MainActor (TokenUsage) -> Void,
+                onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
         calls.append(Call(key: key, title: title, base: base, worktree: worktree, agent: agent, excludedPaths: excludedPaths))
         for line in progress { onProgress(line) }
+        for u in usage.isEmpty ? [] : usage.removeFirst() { onUsage(u) }
         if holdReviews { await withCheckedContinuation { pendingReviews.append($0) } }
         let findings = try (results.isEmpty ? .success(fallback) : results.removeFirst()).get()
         let review = StoredReview(
