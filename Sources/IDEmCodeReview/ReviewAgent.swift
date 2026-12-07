@@ -19,7 +19,9 @@ public extension ReviewAgentSession {
 }
 
 public protocol ReviewAgentRunner: Sendable {
-    func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession
+    /// `tools`: IDEm's review tools for the agent to read the repository with; nil when they can't be started.
+    func open(cwd: String, tools: ReviewToolsSpec?,
+              onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession
 }
 
 public enum ReviewAgentError: Error, LocalizedError {
@@ -49,11 +51,12 @@ public struct ACPReviewAgent: ReviewAgentRunner {
         self.model = model
     }
 
-    public func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
+    public func open(cwd: String, tools: ReviewToolsSpec?,
+                     onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
         let client = ACPClient(profile: profile, cwd: cwd)
         client.readOnly = true
         let session = ACPReviewSession(client: client, timeout: timeout, onProgress: onProgress)
-        try await session.start(model: model)
+        try await session.start(model: model, tools: tools)
         return session
     }
 }
@@ -72,7 +75,7 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
         self.onProgress = onProgress
     }
 
-    func start(model: String? = nil) async throws {
+    func start(model: String? = nil, tools: ReviewToolsSpec? = nil) async throws {
         let buffer = self.buffer, exit = self.exit, onProgress = self.onProgress, reported = self.reported
         client.onUpdate = { update in
             switch update {
@@ -84,7 +87,12 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
         }
         client.onExit = { message in exit.append(message) }
         try await client.start()
-        _ = try await client.newSession()
+        _ = try await client.newSession(mcpServers: tools.map { [$0.mcpServer] } ?? [])
+        // An agent with a read-only mode of its own (Codex) reviews in it; other modes (plan…) change how it answers.
+        let modes = await MainActor.run { [client] in client.modes.map(\.id) }
+        if let readOnly = modes.first(where: { Self.isReadOnlyMode($0) }) {
+            try? await client.setMode(readOnly)
+        }
         if let model, !model.isEmpty {
             let client = self.client
             let option = await MainActor.run { client.configOptions.first { $0.category.lowercased() == "model" } }
@@ -92,6 +100,11 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
                 try? await client.setConfigOption(id: option.id, value: model)
             }
         }
+    }
+
+    static func isReadOnlyMode(_ id: String) -> Bool {
+        let normalized = id.lowercased().replacingOccurrences(of: "_", with: "-")
+        return normalized == "read-only" || normalized == "readonly"
     }
 
     func ask(_ prompt: String) async throws -> String {

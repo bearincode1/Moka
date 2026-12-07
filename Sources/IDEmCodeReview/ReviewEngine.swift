@@ -197,7 +197,7 @@ public struct ReviewEngine: Sendable {
 
         onProgress(ReviewProgress(stage: .analyzing, completedBatches: 0, totalBatches: plan.batches.count,
                                   message: "Analyzing diff"))
-        let session = try await runner.open(cwd: worktree) { detail in
+        let session = try await runner.open(cwd: worktree, tools: nil) { detail in
             onProgress(ReviewProgress(stage: .analyzing, message: detail))
         }
         defer { session.close() }

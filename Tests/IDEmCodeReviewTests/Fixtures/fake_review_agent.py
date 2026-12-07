@@ -7,6 +7,14 @@ import os
 import sys
 
 scenario = sys.argv[1] if len(sys.argv) > 1 else "review"
+# An optional second argument: a file each session/new and session/set_mode request is appended to, as JSON lines.
+record_path = sys.argv[2] if len(sys.argv) > 2 else None
+
+
+def record(method, params):
+    if record_path:
+        with open(record_path, "a") as f:
+            f.write(json.dumps({"method": method, "params": params}) + "\n")
 cwd = os.getcwd()
 caps = {}
 next_id = 1000
@@ -66,13 +74,23 @@ while True:
         respond(rid, {"protocolVersion": 1, "agentCapabilities": {"loadSession": False}, "authMethods": []})
     elif method == "session/new":
         cwd = (msg.get("params") or {}).get("cwd", cwd)
+        record(method, msg.get("params") or {})
         result = {"sessionId": "s1"}
+        if scenario == "modes-ro":
+            result["modes"] = {"currentModeId": "auto", "availableModes": [
+                {"id": "read-only", "name": "Read Only"}, {"id": "auto", "name": "Auto"}]}
+        if scenario == "modes-plan":
+            result["modes"] = {"currentModeId": "default", "availableModes": [
+                {"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]}
         if scenario == "models":
             result["configOptions"] = [
                 {"id": "model", "category": "model", "name": "Model", "currentValue": current_model,
                  "options": [{"value": "model-a", "name": "Model A"}, {"value": "model-b", "name": "Model B"}]},
             ]
         respond(rid, result)
+    elif method == "session/set_mode":
+        record(method, msg.get("params") or {})
+        respond(rid, {})
     elif method == "session/set_config_option" and scenario == "models":
         current_model = (msg.get("params") or {}).get("value", current_model)
         respond(rid, {})

@@ -11,6 +11,7 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
     private var replies: [String]
     private var _prompts: [String] = []
     private var _cwds: [String] = []
+    private var _tools: [ReviewToolsSpec?] = []
     var openError: Error?
     var askError: Error?
     /// What the opened session reports as the model it runs with.
@@ -22,9 +23,12 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
 
     var prompts: [String] { lock.lock(); defer { lock.unlock() }; return _prompts }
     var cwds: [String] { lock.lock(); defer { lock.unlock() }; return _cwds }
+    /// The tools each opened session was given.
+    var tools: [ReviewToolsSpec?] { lock.lock(); defer { lock.unlock() }; return _tools }
 
-    func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
-        lock.lock(); _cwds.append(cwd); lock.unlock()
+    func open(cwd: String, tools: ReviewToolsSpec?,
+              onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
+        lock.lock(); _cwds.append(cwd); _tools.append(tools); lock.unlock()
         if let openError { throw openError }
         return StubSession(runner: self, model: model)
     }

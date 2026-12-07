@@ -15,7 +15,9 @@ public struct XalReviewAgent: ReviewAgentRunner {
         self.model = model
     }
 
-    public func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
+    /// Xal reads the repository with its own plan-mode tools; IDEm's review tools aren't attached.
+    public func open(cwd: String, tools: ReviewToolsSpec?,
+                     onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
         XalReviewSession(profile: profile, cwd: cwd, model: model, timeout: timeout, onProgress: onProgress)
     }
 }

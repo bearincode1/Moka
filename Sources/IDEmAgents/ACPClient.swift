@@ -90,8 +90,9 @@ public final class ACPClient: @unchecked Sendable {
         }
     }
 
-    public func newSession() async throws -> String {
-        let r = try await conn().request("session/new", ["cwd": cwd, "mcpServers": [Any]()]) as? [String: Any]
+    /// `mcpServers`: MCP servers the agent should connect to for this session (ACP stdio entries: name, command, args, env).
+    public func newSession(mcpServers: [[String: Any]] = []) async throws -> String {
+        let r = try await conn().request("session/new", ["cwd": cwd, "mcpServers": mcpServers]) as? [String: Any]
         guard let id = r?["sessionId"] as? String else { throw JSONRPCError(code: -32603, message: "session/new returned no sessionId") }
         setSession(id)
         await readSessionState(r)
