@@ -3,7 +3,7 @@ import SwiftUI
 import MokaCore
 import MokaTasks
 
-/// The shared create/edit task sheet, drawn in IDEm's chrome: the title and the description take the space, the
+/// The shared create/edit task sheet, drawn in Moka's chrome: the title and the description take the space, the
 /// metadata sits in a group below them, and a failed save keeps the draft open with the error inline.
 @MainActor
 final class TaskEditorSheet {
@@ -276,7 +276,7 @@ private struct TaskForm: View {
     }
 }
 
-/// The chrome's own flat pop-up button, so the sheet's choices look like every other drop-down in IDEm.
+/// The chrome's own flat pop-up button, so the sheet's choices look like every other drop-down in Moka.
 private struct ThemedPopUp: NSViewRepresentable {
     /// The pop-up keeps 5pt of its own bezel inset, so it draws itself that much to the left of the space SwiftUI gives it.
     static let inset: CGFloat = 5

@@ -102,7 +102,7 @@ extension ProjectWindowController {
             if upstream == nil || upstream!.isEmpty {
                 let a = NSAlert()
                 a.messageText = "Push “\(branch)” to origin first?"
-                a.informativeText = "The branch has no upstream yet. IDEm will run `git push -u origin \(branch)` in the terminal, then open the \(remote.host == .github ? "pull request" : "merge request") page."
+                a.informativeText = "The branch has no upstream yet. Moka will run `git push -u origin \(branch)` in the terminal, then open the \(remote.host == .github ? "pull request" : "merge request") page."
                 a.addButton(withTitle: "Push and Open"); a.addButton(withTitle: "Just Open"); a.addButton(withTitle: "Cancel")
                 let r = a.runModal()
                 if r == .alertThirdButtonReturn { return }

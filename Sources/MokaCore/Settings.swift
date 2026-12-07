@@ -6,7 +6,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case pythonIntelligence     // Python language server (Pyright / pylsp)
     case jsIntelligence         // typescript-language-server
     case swiftIntelligence      // sourcekit-lsp
-    case symbolIndex            // IDEm's own PHP symbol index (Go to Symbol, shared across worktrees)
+    case symbolIndex            // Moka's own PHP symbol index (Go to Symbol, shared across worktrees)
     case frameworkNavigation    // Laravel / Symfony awareness (routes, config, services, templates)
     case diagnostics            // Errors/warnings while typing
     case gitIntegration         // Branch status, worktrees, gutter changes
@@ -274,7 +274,7 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     public var disabledPlugins: Set<PluginID> = []
     /// Agent profile/model per workflow role id (Settings › Workflows); a step's own profile or model overrides it.
     public var workflowRoleAgents: [String: FlowStageChoice] = [:]
-    /// Give every agent IDEm starts this project's instruction files and `.moka/steering/` rules.
+    /// Give every agent Moka starts this project's instruction files and `.moka/steering/` rules.
     public var projectInstructions: Bool = true
 
     public init() {}

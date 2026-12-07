@@ -10,7 +10,7 @@ public enum SessionStatus: String, Codable, Sendable {
     public var isActive: Bool { self == .starting || self == .working || needsUser }
 }
 
-/// Which part of IDEm started a session: the Agents tool itself, or a stage of a flow, or a step of a workflow.
+/// Which part of Moka started a session: the Agents tool itself, or a stage of a flow, or a step of a workflow.
 public enum SessionOrigin: String, Codable, Hashable, Sendable, CaseIterable {
     case agents
     case flow
@@ -50,7 +50,7 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var taskOrigin: TaskOrigin?
     /// Where the session was started from. nil on records from before this was stored: treated as an Agents session.
     public var startedFrom: SessionOrigin?
-    /// The part of IDEm that started the session (`.agents` for records stored before `startedFrom` existed).
+    /// The part of Moka that started the session (`.agents` for records stored before `startedFrom` existed).
     public var origin: SessionOrigin { startedFrom ?? .agents }
     /// A read-only session (flow planner): the client refuses writes and auto-answers permissions. nil = false.
     public var readOnly: Bool?
@@ -66,7 +66,7 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     /// Set once the worktree was removed after finishing (the record stays as history). Optional so older stores decode.
     var worktreeGone: Bool?
     public var worktreeRemoved: Bool { worktreeGone ?? false }
-    /// Relative paths IDEm copied into the worktree at setup (.env, auth.json ...): the developer's real credentials.
+    /// Relative paths Moka copied into the worktree at setup (.env, auth.json ...): the developer's real credentials.
     /// nil on records from before this was stored: fall back to the `worktreeCopyFiles` patterns.
     var copiedPaths: [String]?
     /// Git blob ids of the copied credential files (non-empty ones). nil on older records: derived from the project root.
@@ -111,7 +111,7 @@ public enum BranchNaming {
     }
 }
 
-/// The credential files IDEm copied into one session worktree: they are never reviewed, committed or counted as pending.
+/// The credential files Moka copied into one session worktree: they are never reviewed, committed or counted as pending.
 public struct CopiedFileSet: Sendable {
     var paths: [String]?
     var patterns: [String]

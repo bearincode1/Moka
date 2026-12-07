@@ -1,6 +1,6 @@
 // Renders the app icon's iconset: a cream moka pot pouring coffee that forks like a branch, on terracotta.
 // Run: swift scripts/make-icon.swift [iconset-dir]   then: iconutil -c icns <iconset-dir> -o Resources/AppIcon.icns
-// The geometry is the logo's 180-unit square (y down); Sources/IDEmCore/MokaArtwork.swift holds the same shapes for the app.
+// The geometry is the logo's 180-unit square (y down); Sources/MokaCore/MokaArtwork.swift holds the same shapes for the app.
 import AppKit
 
 let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "Resources/AppIcon.iconset")

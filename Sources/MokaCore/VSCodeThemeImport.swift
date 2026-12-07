@@ -29,7 +29,7 @@ public enum VSCodeImportError: Error, LocalizedError {
     }
 }
 
-/// Converts a VS Code colour theme (JSONC) into an IDEm `Theme`. `include` is not followed.
+/// Converts a VS Code colour theme (JSONC) into a Moka `Theme`. `include` is not followed.
 public enum VSCodeThemeImport {
     public static let maxBytes = 4 * 1024 * 1024
     static let maxDepth = 64
@@ -127,7 +127,7 @@ public enum VSCodeThemeImport {
         ("addedColor", "editorGutter.addedBackground"), ("modifiedColor", "editorGutter.modifiedBackground"),
         ("deletedColor", "editorGutter.deletedBackground"),
     ]
-    /// Editor keys whose alpha IDEm renders (translucent overlays); everything else is flattened.
+    /// Editor keys whose alpha Moka renders (translucent overlays); everything else is flattened.
     private static let alphaEditorKeys: Set<String> = ["selection", "currentLine"]
 
     private static let tokenScopes: [(String, [String])] = [

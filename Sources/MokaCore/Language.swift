@@ -1,6 +1,6 @@
 import Foundation
 
-/// Languages IDEm knows about. Detection is by file name / extension.
+/// Languages Moka knows about. Detection is by file name / extension.
 public enum Language: String, Codable, CaseIterable, Sendable {
     case php, blade, twig, javascript, typescript, html, css, python, swift, json, yaml, markdown, xml, shell, sql, plain
 

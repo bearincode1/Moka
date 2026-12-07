@@ -223,7 +223,7 @@ func stripCodeFences(_ text: String) -> String {
     }
 }
 
-/// The project-instructions block IDEm put before the first prompt: one collapsed line, the block in mono when opened.
+/// The project-instructions block Moka put before the first prompt: one collapsed line, the block in mono when opened.
 @MainActor final class InstructionsItemView: NSView, TranscriptItemView {
     private let head = ClickRow()
     private let title = oneLineLabel(size: 12, color: TX.dim)

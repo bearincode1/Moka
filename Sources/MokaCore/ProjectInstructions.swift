@@ -195,14 +195,14 @@ public struct InjectedInstructions: Codable, Equatable, Sendable {
 }
 
 public enum ProjectInstructions {
-    /// Root instruction files IDEm passes to agents that do not read them natively, in injection order.
+    /// Root instruction files Moka passes to agents that do not read them natively, in injection order.
     public static let bridgedFiles = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md",
                                       ".github/copilot-instructions.md"]
     public static let steeringDirectory = ".moka/steering"
     /// The whole block's limit in UTF-8 bytes.
     public static let cap = 32 * 1024
 
-    static let header = "<project-instructions source=\"IDEm\">\nThese are this project's instructions. Follow them."
+    static let header = "<project-instructions source=\"Moka\">\nThese are this project's instructions. Follow them."
     static let footer = "</project-instructions>"
     static let pointerIntro = "Rules for specific files (read the file before working on matching files):"
 

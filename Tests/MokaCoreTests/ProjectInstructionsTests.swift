@@ -101,7 +101,7 @@ final class ProjectInstructionsTests: XCTestCase {
         write("CLAUDE.md", "Use Pest.")
         let b = try XCTUnwrap(block("codex"))
         XCTAssertEqual(b.files, ["CLAUDE.md"])
-        XCTAssertTrue(b.text.hasPrefix("<project-instructions source=\"IDEm\">\nThese are this project's instructions. Follow them."))
+        XCTAssertTrue(b.text.hasPrefix("<project-instructions source=\"Moka\">\nThese are this project's instructions. Follow them."))
         XCTAssertTrue(b.text.contains("## CLAUDE.md\nUse Pest."))
         XCTAssertTrue(b.text.hasSuffix("</project-instructions>"))
     }

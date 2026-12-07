@@ -34,7 +34,7 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
             if let v = inherited[key] { env.append("\(key)=\(v)") }
         }
         env.append("PATH=\(inherited["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")")
-        env.append("TERM_PROGRAM=IDEm")
+        env.append("TERM_PROGRAM=Moka")
         let execName = "-" + (shell as NSString).lastPathComponent   // login shell
         view.startProcess(executable: shell, args: [], environment: env, execName: execName, currentDirectory: cwd)
         isRunning = true
@@ -63,10 +63,10 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
     }
     public func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     public func processFailedToStart(source: TerminalView, error: LocalProcessError) {
-        NSLog("IDEm terminal failed to start: \(error)")
+        NSLog("Moka terminal failed to start: \(error)")
     }
     public func processTerminated(source: TerminalView, exitCode: Int32?) {
-        NSLog("IDEm terminal exited: code=\(String(describing: exitCode)) shell=\(shell) cwd=\(cwd)")
+        NSLog("Moka terminal exited: code=\(String(describing: exitCode)) shell=\(shell) cwd=\(cwd)")
         DispatchQueue.main.async {
             self.isRunning = false
             self.onChange?()

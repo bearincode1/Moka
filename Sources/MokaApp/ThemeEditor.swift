@@ -26,7 +26,7 @@ final class ThemeEditorModel: ObservableObject {
     @Published private(set) var theme: Theme {
         didSet { completed = ThemeDerivation.complete(theme); preview.theme = completed }
     }
-    /// The theme with every colour filled in, as IDEm will draw it.
+    /// The theme with every colour filled in, as Moka will draw it.
     @Published private(set) var completed: Theme
     @Published var lastError: String?
 
@@ -44,7 +44,7 @@ final class ThemeEditorModel: ObservableObject {
         preview = ThemePreviewView(theme: done)
     }
 
-    /// The colour IDEm uses for a key (derived when the theme leaves it out).
+    /// The colour Moka uses for a key (derived when the theme leaves it out).
     func color(section: Section, key: String) -> NSColor {
         let dict: [String: String]
         switch section {
@@ -80,7 +80,7 @@ final class ThemeEditorModel: ObservableObject {
         let panel = color(section: .chrome, key: "panel"), editor = color(section: .editor, key: "background")
         let worst = min(Contrast.ratio(w, panel), Contrast.ratio(w, editor))
         guard worst < ThemeDerivation.backdropFloor else { return nil }
-        return String(format: "The window backdrop is too close to the panel or editor colour (%.2f:1, needs %.2f:1); IDEm will adjust it when islands are on.",
+        return String(format: "The window backdrop is too close to the panel or editor colour (%.2f:1, needs %.2f:1); Moka will adjust it when islands are on.",
                       worst, ThemeDerivation.backdropFloor)
     }
 

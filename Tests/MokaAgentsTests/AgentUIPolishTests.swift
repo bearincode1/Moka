@@ -381,9 +381,9 @@ final class AgentUIPolishTests: XCTestCase {
         XCTAssertEqual(s.attribute(.foregroundColor, at: s.length - 1, effectiveRange: nil) as? NSColor, TX.deleted)
     }
 
-    // MARK: Continue an outside session in IDEm
+    // MARK: Continue an outside session in Moka
 
-    func testContinueExternalSessionInIDEm() async throws {
+    func testContinueExternalSessionInMoka() async throws {
         let claudeHome = tempRoot + "/claude"
         let dir = claudeHome + "/" + ExternalSessionScanner.encode(repo)
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -410,7 +410,7 @@ final class AgentUIPolishTests: XCTestCase {
         XCTAssertEqual(m.transcript(id).items.count, 2, "seeded from the CLI transcript")
         try await waitFor("loaded") { m.isLive(id) }
         XCTAssertEqual(m.transcript(id).items.count, 2, "session/load replay is not appended")
-        // It now behaves like any IDEm session: it answers a new message.
+        // It now behaves like any Moka session: it answers a new message.
         await m.send(id, prompt: "next", attachments: [])
         try await waitFor("turn done") { m.transcript(id).items.count > 3 && !(m.sessions.first?.status.isActive ?? true) }
         XCTAssertFalse(m.transcript(id).items.contains { if case .error = $0 { return true }; return false })

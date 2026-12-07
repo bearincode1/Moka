@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.build()
         AgentCenter.shared.installDelegate()
         AutomationHarness.startIfRequested()
-        // Command-line / Finder: `IDEm /path/to/project`
+        // Command-line / Finder: `moka /path/to/project`
         let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
         var opened = false
         for a in args where FileManager.default.fileExists(atPath: a) {

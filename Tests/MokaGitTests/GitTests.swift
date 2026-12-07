@@ -5,7 +5,7 @@ final class GitTests: XCTestCase {
     var tmp: String!
 
     override func setUp() {
-        tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("idemgit-\(UUID().uuidString)").resolvingSymlinksInPath().path
+        tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mokagit-\(UUID().uuidString)").resolvingSymlinksInPath().path
         try? FileManager.default.createDirectory(atPath: tmp, withIntermediateDirectories: true)
     }
     override func tearDown() { try? FileManager.default.removeItem(atPath: tmp) }

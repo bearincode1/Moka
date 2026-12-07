@@ -183,7 +183,7 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
         saveModels()
     }
 
-    /// The credential files IDEm copied into the session worktree at `worktree`. For a worktree no session owns,
+    /// The credential files Moka copied into the session worktree at `worktree`. For a worktree no session owns,
     /// the project's copy patterns, so a user's own .env never slips through.
     public func copiedFiles(worktree: String) -> CopiedFileSet {
         let path = canonicalPath(worktree)

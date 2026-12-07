@@ -97,11 +97,11 @@ final class AppearanceSettingsTests: XCTestCase {
         XCTAssertEqual(model.kind(of: neon), .imported)
         XCTAssertEqual(model.selectedID, "neon-night")
 
-        let idem = try write("Paper.json", """
+        let mokaTheme = try write("Paper.json", """
         { "name": "Paper", "isDark": false,
           "editor": { "background": "#FAFAF5", "foreground": "#202020" }, "tokens": { "keyword": "#0033AA" } }
         """)
-        let summary2 = try model.importTheme(at: idem)
+        let summary2 = try model.importTheme(at: mokaTheme)
         XCTAssertTrue(summary2.contains("Paper"), summary2)
         let paper = try XCTUnwrap(model.themes.first { $0.id == "paper" })
         XCTAssertFalse(paper.isDark)

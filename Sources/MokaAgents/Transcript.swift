@@ -8,7 +8,7 @@ public enum TranscriptItem: Identifiable {
     case plan(id: UUID, entries: [(content: String, status: String)])
     case permission(id: UUID, request: PermissionRequest, answer: String?)
     case error(id: UUID, text: String)
-    /// The project-instructions block IDEm put before the session's first prompt, and the files inlined in it.
+    /// The project-instructions block Moka put before the session's first prompt, and the files inlined in it.
     case instructions(id: UUID, text: String, files: [String])
 
     /// Stable identity: the ACP toolCallId for tools, the insertion UUID's string for everything else.

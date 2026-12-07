@@ -2,14 +2,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "IDEm",
+    name: "Moka",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "IDEm", targets: ["MokaApp"]),
+        .executable(name: "Moka", targets: ["MokaApp"]),
     ],
     dependencies: [
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.2.0"),
-        // Vendored with a fix for empty-password caching_sha2 auth (see Vendor/mysql-nio/IDEM-PATCH.md).
+        // Vendored with a fix for empty-password caching_sha2 auth (see Vendor/mysql-nio/MOKA-PATCH.md).
         .package(path: "Vendor/mysql-nio"),
     ],
     targets: [

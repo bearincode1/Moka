@@ -310,10 +310,10 @@ public final class SessionManager {
     // MARK: Start
 
     /// A session that works directly in the project checkout (no worktree of its own, branch == the project's branch).
-    /// Credential-like files IDEm copies into new worktrees; Finish never commits them.
+    /// Credential-like files Moka copies into new worktrees; Finish never commits them.
     public var worktreeCopyFiles: [String] { projectSettings.worktreeCopyFiles }
 
-    /// The credential files IDEm copied into this session's worktree (exact list; patterns only for old records).
+    /// The credential files Moka copied into this session's worktree (exact list; patterns only for old records).
     public func copiedFiles(_ rec: AgentSessionRecord) -> CopiedFileSet {
         // In place nothing was copied, but the user's own .env/auth.json must still stay out of review.json: patterns apply.
         CopiedFileSet(paths: isInPlace(rec) ? nil : rec.copiedPaths, patterns: projectSettings.worktreeCopyFiles)
@@ -399,7 +399,7 @@ public final class SessionManager {
         return rec.id
     }
 
-    /// Brings a Claude Code CLI session into IDEm: an in-place session (no worktree) on the directory and branch it ran on,
+    /// Brings a Claude Code CLI session into Moka: an in-place session (no worktree) on the directory and branch it ran on,
     /// whose transcript is seeded from `events`. The agent resumes lazily via `session/load` (or the summary prompt when the
     /// agent cannot load sessions) on the first message or `resume`.
     public func adoptExternal(_ ext: ExternalSession, events: [TranscriptEvent], profileID: String = "claude") async throws -> UUID {
@@ -1263,7 +1263,7 @@ public final class SessionManager {
         let cwd = rec.worktreePath
         let ref = tip ?? "refs/heads/\(rec.branch)"
         guard let r = try? await Shell.run("git", ["rev-parse", "--verify", "-q", "\(rec.baseBranch)^{commit}"], cwd: cwd), r.succeeded else {
-            throw SessionManagerError.failed("The base '\(rec.baseBranch)' of this session no longer exists, so IDEm cannot tell what the session added. Nothing was pushed or merged.")
+            throw SessionManagerError.failed("The base '\(rec.baseBranch)' of this session no longer exists, so Moka cannot tell what the session added. Nothing was pushed or merged.")
         }
         guard let b = try? await Shell.run("git", ["rev-parse", "--verify", "-q", ref], cwd: cwd), b.succeeded else {
             throw SessionManagerError.failed("The session branch '\(rec.branch)' no longer exists. Nothing was pushed or merged.")

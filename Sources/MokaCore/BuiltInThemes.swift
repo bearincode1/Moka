@@ -1,6 +1,6 @@
 import Foundation
 
-/// The built-in themes: IDEm Dark/Light (PhpStorm New UI), their Islands variants, Catppuccin, Dracula, Monokai and Cyberpunk Neon.
+/// The built-in themes: Moka Dark/Light (PhpStorm New UI), their Islands variants, Catppuccin, Dracula, Monokai and Cyberpunk Neon.
 /// Chrome colours come from `ChromeTheme.dark/.light`; editor and token colours mirror
 /// `EditorTheme.darcula/.light` (MokaEditor), which a test keeps in sync.
 public enum BuiltInThemes {
@@ -17,7 +17,7 @@ public enum BuiltInThemes {
     }()
 
     public static let phpstormDark = Theme(
-        id: darkID, name: "IDEm Dark", isDark: true,
+        id: darkID, name: "Moka Dark", isDark: true,
         chrome: ChromeTheme.dark.dictionary,
         editor: [
             "background": "#1E1F22", "foreground": "#BCBEC4", "gutterBackground": "#1E1F22", "gutterText": "#4B5059",
@@ -31,7 +31,7 @@ public enum BuiltInThemes {
             "heading": "#56A8F5", "link": "#548AF7", "plain": "#BCBEC4"], style: desktopStyle)
 
     public static let phpstormLight = Theme(
-        id: lightID, name: "IDEm Light", isDark: false,
+        id: lightID, name: "Moka Light", isDark: false,
         chrome: ChromeTheme.light.dictionary,
         editor: [
             "background": "#FFFFFF", "foreground": "#080808", "gutterBackground": "#FFFFFF", "gutterText": "#AEB3C2",
@@ -44,8 +44,8 @@ public enum BuiltInThemes {
             "punctuation": "#080808", "constant": "#871094", "annotation": "#9E880D", "escape": "#0037A6",
             "heading": "#0033B3", "link": "#2A5DB0", "plain": "#080808"], style: desktopStyle)
 
-    public static let islandsDark = withIslands(phpstormDark, id: "islands-dark", name: "IDEm Islands Dark")
-    public static let islandsLight = withIslands(phpstormLight, id: "islands-light", name: "IDEm Islands Light")
+    public static let islandsDark = withIslands(phpstormDark, id: "islands-dark", name: "Moka Islands Dark")
+    public static let islandsLight = withIslands(phpstormLight, id: "islands-light", name: "Moka Islands Light")
 
     private static func withIslands(_ t: Theme, id: String, name: String) -> Theme {
         var o = t; o.id = id; o.name = name; o.style.islands = true
@@ -112,7 +112,7 @@ public enum BuiltInThemes {
                  "number": "#AE81FF", "comment": "#75715E", "operator": "#F92672", "tag": "#F92672", "attribute": "#A6E22E",
                  "punctuation": "#F8F8F2", "constant": "#AE81FF", "annotation": "#FD971F", "escape": "#AE81FF",
                  "heading": "#A6E22E", "link": "#66D9EF", "plain": "#F8F8F2"],
-        source: "IDEm's own take on the classic Monokai palette (not Monokai Pro, which is commercial)")
+        source: "Moka's own take on the classic Monokai palette (not Monokai Pro, which is commercial)")
 
     public static let cyberpunkNeon: Theme = {
         var style = ThemeStyle()
@@ -131,7 +131,7 @@ public enum BuiltInThemes {
             style: style, source: roastSource)
     }()
 
-    public static let roastSource = "IDEm original"
+    public static let roastSource = "Moka original"
     public static let lightRoastID = "light-roast"
     public static let darkRoastID = "dark-roast"
 

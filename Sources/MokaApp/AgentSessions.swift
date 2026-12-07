@@ -42,7 +42,7 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         switch status {
         case .needsApproval:
             if let t = permissionTitle.flatMap({ SessionFormat.permissionTitle($0) }) { return "Wants to run: " + t }
-            return "Waiting for your approval — open IDEm to review it"
+            return "Waiting for your approval — open Moka to review it"
         case .needsInput: return "Waiting for your input"
         case .doneUnreviewed: return "Finished — ready for review"
         default: return "Failed"
@@ -334,7 +334,7 @@ extension ProjectWindowController {
         return p
     }
 
-    /// Continues a Claude Code CLI session in the IDEm terminal, in the directory it ran in.
+    /// Continues a Claude Code CLI session in the Moka terminal, in the directory it ran in.
     func resumeInTerminal(_ session: ExternalSession) {
         let dir = FileManager.default.fileExists(atPath: session.cwd) ? session.cwd : current.path
         let id = session.id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" } ? session.id : shellQuote(session.id)

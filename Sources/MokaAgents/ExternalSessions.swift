@@ -1,6 +1,6 @@
 import Foundation
 
-/// A Claude Code CLI session found under `~/.claude/projects` that did not run inside IDEm.
+/// A Claude Code CLI session found under `~/.claude/projects` that did not run inside Moka.
 public struct ExternalSession: Equatable, Identifiable, Sendable {
     public var id: String
     public var title: String

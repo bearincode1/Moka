@@ -137,7 +137,7 @@ final class TaskManagerController {
                 updateLinkedTask(linked.origin, sessionID: sessionID)
             } catch { showError(error) }
         } else {
-            // Jira associations are stored in the user's IDEm data and never written back to Jira.
+            // Jira associations are stored in the user's Moka data and never written back to Jira.
             linkJiraSession(sessionID, origin: task.origin)
         }
     }

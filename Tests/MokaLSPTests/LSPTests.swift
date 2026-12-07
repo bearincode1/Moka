@@ -158,7 +158,7 @@ final class FakeServerIntegrationTests: XCTestCase {
         let st = await c.status
         XCTAssertEqual(st, .running)
 
-        let path = "/tmp/idem-test/a b.php"
+        let path = "/tmp/moka-test/a b.php"
         await c.didOpen(path: path, language: .php, text: "<?php")
         await waitFor { diags.all.count >= 1 }
         XCTAssertEqual(diags.all.first?.0, path)

@@ -13,7 +13,7 @@ public final class EngineWorkflowReviewer: WorkflowReviewer {
     private let profiles: () -> [AgentProfile]
     private let excluding: (String) -> CopiedFileSet
 
-    /// `excluding`: for a worktree, the credential files IDEm copied into it. They never reach the review model or the
+    /// `excluding`: for a worktree, the credential files Moka copied into it. They never reach the review model or the
     /// stored review.
     public init(projectRoot: String, projectID: String, store: ReviewStore, profiles: @escaping () -> [AgentProfile],
                 excluding: @escaping (String) -> CopiedFileSet = { _ in .none }) {

@@ -244,7 +244,7 @@ private let editRolesTag = 1
                 form.review { r in
                     var set = Set(r.blocking)
                     if on { set.insert(severity) } else { set.remove(severity) }
-                    // In severity order; values IDEm does not know stay at the end.
+                    // In severity order; values Moka does not know stay at the end.
                     r.blocking = Self.severities.filter(set.contains) + r.blocking.filter { !Self.severities.contains($0) }
                 }
             }

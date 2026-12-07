@@ -153,7 +153,7 @@ public struct ReviewEngine: Sendable {
 
     /// Reviews a local checkout (committed, uncommitted and untracked changes) against `base`. The agent runs in
     /// `worktree` itself: no extra worktree is made and nothing in the checkout, index included, is modified.
-    /// `excluding`: credential files IDEm copied into the worktree (.env, auth.json …). They are not the agent's work
+    /// `excluding`: credential files Moka copied into the worktree (.env, auth.json …). They are not the agent's work
     /// and their contents never reach the review model or the stored review, committed or not.
     /// `onUsage`: the token counts the review agent reported so far, after every prompt — corrective ones and failed
     /// batches included — so a caller keeps them even when the review does not finish.

@@ -54,14 +54,14 @@ public struct Finisher {
     var beforeAbortReset: (() async -> Void)?
 
     /// Stages and commits all uncommitted changes of the session worktree (no-op when clean).
-    /// Fail closed: the agent is stopped first, the credential files IDEm copied in are unstaged, and the staged set is
+    /// Fail closed: the agent is stopped first, the credential files Moka copied in are unstaged, and the staged set is
     /// verified (no copied path or content in it, nothing in it that `expectedFiles`, the list the sheet displayed, lacks)
     /// before anything is committed. Renames are a delete plus an add on both sides (`--no-renames`).
     public func commitPending(_ id: UUID, message: String, expectedFiles: [String]? = nil, confirmed: Set<SecretValueFinding> = []) async throws {
         var rec = try record(id)
         // Never stage-all in the user's own checkout: that would commit their unrelated work in progress.
         if manager.isInPlace(rec) {
-            throw fail("This session works directly in the project. IDEm will not commit for you there: commit your own changes first.")
+            throw fail("This session works directly in the project. Moka will not commit for you there: commit your own changes first.")
         }
         rec = try await stopIfRunning(id)   // before staging: a running agent would change the files under us
         let copied = manager.copiedFiles(rec)
@@ -76,7 +76,7 @@ public struct Finisher {
         do {
             try await ops.stageAll()
             try await afterStageAll?()
-            // The credential files IDEm copied into the worktree are never committed.
+            // The credential files Moka copied into the worktree are never committed.
             let first = try await stagedPaths(ops)
             let toUnstage = first.filter { copied.contains($0) }
             if !toUnstage.isEmpty { try await ops.run(["--literal-pathspecs", "reset", "-q", "--"] + toUnstage) }
@@ -113,7 +113,7 @@ public struct Finisher {
         try await ops.run(["diff", "--cached", "--name-only", "-z", "--no-renames"]).split(separator: "\0").map(String.init)
     }
 
-    /// Paths with uncommitted changes in the session worktree, minus the credential files IDEm copied in.
+    /// Paths with uncommitted changes in the session worktree, minus the credential files Moka copied in.
     /// These are exactly the files `commitPending` would commit.
     public func pendingPaths(_ rec: AgentSessionRecord) async throws -> [String] {
         let copied = manager.copiedFiles(rec)

@@ -6,7 +6,7 @@ final class RepositoryAccessTests: XCTestCase {
     func testUnresolvableRepositoryNamesTheSignedInAccount() async {
         let runner = FakeRunner()
         runner.on(["pr", "list"], stdout: "", code: 1,
-                   stderr: "GraphQL: Could not resolve to a Repository with the name 'bearincode1/IDEm'. (repository)")
+                   stderr: "GraphQL: Could not resolve to a Repository with the name 'bearincode1/Moka'. (repository)")
         runner.on(["api", "user", "-q", ".login"], stdout: "dani\n")
         do {
             _ = try await GitHubBackend(worktree: "/repo", runner: runner).list(state: .open)

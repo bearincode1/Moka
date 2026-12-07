@@ -104,7 +104,7 @@ final class StripeIconTests: XCTestCase {
         }
         rail(true, true, "rail-left-dark-roast")
         rail(false, true, "rail-left-light-roast")
-        rail(true, false, "rail-left-idem-dark")
+        rail(true, false, "rail-left-moka-dark")
         func bar(_ dark: Bool, _ name: String) {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let stack = NSStackView()

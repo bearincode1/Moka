@@ -25,15 +25,15 @@ public final class JiraTaskProvider: TaskProvider {
     }
 
     public func create(title: String, description: String) async throws -> TaskRecord {
-        throw TaskProviderError.unavailable("Creating Jira issues from IDEm is not supported yet.")
+        throw TaskProviderError.unavailable("Creating Jira issues from Moka is not supported yet.")
     }
 
     public func update(_ task: TaskRecord) async throws -> TaskRecord {
-        throw TaskProviderError.unavailable("Editing Jira issue fields from IDEm is not supported yet.")
+        throw TaskProviderError.unavailable("Editing Jira issue fields from Moka is not supported yet.")
     }
 
     public func delete(_ task: TaskRecord) async throws {
-        throw TaskProviderError.unavailable("Deleting Jira issues from IDEm is not supported.")
+        throw TaskProviderError.unavailable("Deleting Jira issues from Moka is not supported.")
     }
 
     public func move(_ task: TaskRecord, to status: TaskStatus) async throws -> TaskRecord {

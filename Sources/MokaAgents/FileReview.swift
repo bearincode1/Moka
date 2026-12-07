@@ -136,7 +136,7 @@ struct FileReview: Codable, Equatable {
     }
 
     /// Use NUL-delimited Git output so tabs, newlines and non-ASCII names retain their identity.
-    /// `excluding`: paths IDEm itself copied into the worktree (.env ...): they are not the agent's work and must never be stored.
+    /// `excluding`: paths Moka itself copied into the worktree (.env ...): they are not the agent's work and must never be stored.
     static func scan(_ rec: AgentSessionRecord, previous: FileReview, turnStart: [String: String]?,
                      excluding: CopiedFileSet = .none) async throws -> FileReview {
         let root = rec.worktreePath

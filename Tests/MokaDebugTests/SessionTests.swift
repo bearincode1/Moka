@@ -48,7 +48,7 @@ final class FakeXdebug: @unchecked Sendable {
             usleep(50_000)
         }
         guard connected else { return }
-        send("<init \(ns) fileuri=\"file:///var/www/html/public/index.php\" language=\"PHP\" idekey=\"IDEM\"/>")
+        send("<init \(ns) fileuri=\"file:///var/www/html/public/index.php\" language=\"PHP\" idekey=\"MOKA\"/>")
         while let line = readCommand() {
             lock.lock(); _commands.append(line); lock.unlock()
             let parts = line.components(separatedBy: " -- ")

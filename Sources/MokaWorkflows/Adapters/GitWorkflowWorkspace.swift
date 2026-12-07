@@ -18,7 +18,7 @@ public final class GitWorkflowWorkspace: WorkflowGit {
     private let projectRoot: String
     private let excluding: (String) -> CopiedFileSet
 
-    /// `excluding`: for a worktree, the credential files IDEm copied into it; they are not listed as changes.
+    /// `excluding`: for a worktree, the credential files Moka copied into it; they are not listed as changes.
     public init(projectRoot: String, excluding: @escaping (String) -> CopiedFileSet = { _ in .none }) {
         self.projectRoot = projectRoot
         self.excluding = excluding

@@ -116,7 +116,7 @@ import MokaTasks
     var onSend: ((UUID) -> Void)?
     private(set) var externalSession: ExternalSession?
     private let resumeButton = FlatButton(title: "Resume in Terminal", style: .secondary, size: .small, target: nil, action: nil)
-    private let continueButton = FlatButton(title: "Continue in IDEm", style: .primary, size: .small, target: nil, action: nil)
+    private let continueButton = FlatButton(title: "Continue in Moka", style: .primary, size: .small, target: nil, action: nil)
 
     private let manager: SessionManager
     private let settings: AppSettings

@@ -1,7 +1,7 @@
 import XCTest
 @testable import MokaDebug
 
-/// Real Xdebug 3 session against PHP running in Docker (image `idem-php-xdebug`).
+/// Real Xdebug 3 session against PHP running in Docker (image `moka-php-xdebug`).
 /// Enabled with MOKA_LIVE_XDEBUG=1 (needs Docker; see scripts/xdebug-docker/Dockerfile).
 @MainActor
 final class LiveXdebugTests: XCTestCase {

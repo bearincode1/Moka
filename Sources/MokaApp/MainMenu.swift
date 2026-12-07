@@ -108,15 +108,15 @@ enum MainMenu {
 
         // App
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About IDEm", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About Moka", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(item("Settings…", #selector(AppDelegate.showSettings(_:)), ","))
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide IDEm", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide Moka", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit IDEm", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        add(main, "IDEm", appMenu)
+        appMenu.addItem(withTitle: "Quit Moka", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        add(main, "Moka", appMenu)
 
         // File
         let file = NSMenu(title: "File")

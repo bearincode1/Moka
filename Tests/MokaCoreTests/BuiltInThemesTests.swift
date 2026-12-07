@@ -15,7 +15,7 @@ final class BuiltInThemesTests: XCTestCase {
         XCTAssertEqual(BuiltInThemes.all.map(\.id), ["phpstorm-dark", "phpstorm-light", "islands-dark", "islands-light",
             "catppuccin-mocha", "catppuccin-latte", "dracula", "monokai-classic", "cyberpunk-neon",
             "light-roast", "dark-roast"])
-        XCTAssertEqual(BuiltInThemes.all.map(\.name), ["IDEm Dark", "IDEm Light", "IDEm Islands Dark", "IDEm Islands Light",
+        XCTAssertEqual(BuiltInThemes.all.map(\.name), ["Moka Dark", "Moka Light", "Moka Islands Dark", "Moka Islands Light",
             "Catppuccin Mocha", "Catppuccin Latte", "Dracula", "Monokai (classic)", "Cyberpunk Neon",
             "Light Roast", "Dark Roast"])
         XCTAssertEqual(Set(BuiltInThemes.all.map(\.id)).count, 11)

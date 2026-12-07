@@ -36,7 +36,7 @@ final class WorkflowStoreTests: XCTestCase {
             id: UUID(), title: "Coupon codes", slug: "coupon-codes", recipe: recipe, recipeText: text,
             recipeScope: .project, inputs: ["task": "Add coupons"],
             agents: ["coder": ResolvedAgent(profileID: "claude", model: "opus", warning: "w")],
-            baseCommit: "abc123", branch: "idem/coupon", worktree: "/tmp/wt", anchorSession: UUID(),
+            baseCommit: "abc123", branch: "moka/coupon", worktree: "/tmp/wt", anchorSession: UUID(),
             taskOrigin: TaskOrigin(source: .jira, key: "ABC-1", url: URL(string: "https://x.test/ABC-1"), title: "T"),
             createdAt: createdAt, updatedAt: createdAt.addingTimeInterval(60), status: status,
             executions: executions, latest: ["a": "a"], artifacts: ["requirements": ".moka/specs/s/requirements.md"],

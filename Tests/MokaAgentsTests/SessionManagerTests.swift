@@ -443,7 +443,7 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertFalse(texts(m2.transcript(id)).agentText.contains("replayed"))
     }
 
-    // MARK: continue an outside (CLI) session inside IDEm
+    // MARK: continue an outside (CLI) session inside Moka
 
     private func external(_ id: String, cwd: String) -> ExternalSession {
         ExternalSession(id: id, title: "Outside work", cwd: cwd, branch: "main", lastActivity: Date().addingTimeInterval(-3600),
@@ -744,7 +744,7 @@ final class SessionManagerTests: XCTestCase {
         let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
         try await waitFor("reply") { self.turnEnded(m, id) && m.lastAgentReply(id) != nil }
         let reply = try XCTUnwrap(m.lastAgentReply(id))
-        XCTAssertTrue(reply.hasPrefix("<project-instructions source=\"IDEm\">"))
+        XCTAssertTrue(reply.hasPrefix("<project-instructions source=\"Moka\">"))
         XCTAssertTrue(reply.hasSuffix("</project-instructions>\n\ngo"))
         XCTAssertEqual(m.instructions(id)?.files, ["AGENTS.md"])
         let users = m.transcript(id).items.compactMap { if case .user(_, let t, _) = $0 { return t } else { return nil } }
@@ -825,7 +825,7 @@ final class SessionManagerTests: XCTestCase {
                                    isolate: false, inPlaceRoot: repo)
         try await waitFor("run") { self.status(m, id) == .idle && m.lastAgentReply(id) != nil }
         let reply = try XCTUnwrap(m.lastAgentReply(id))
-        XCTAssertTrue(reply.hasPrefix("<project-instructions source=\"IDEm\">"))
+        XCTAssertTrue(reply.hasPrefix("<project-instructions source=\"Moka\">"))
         XCTAssertTrue(reply.hasSuffix("say hello"))
     }
 

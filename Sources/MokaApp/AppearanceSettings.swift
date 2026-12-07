@@ -14,7 +14,7 @@ final class AppearanceModel: ObservableObject {
 
     struct ImportError: LocalizedError {
         var errorDescription: String? {
-            "Not a theme file. Expected a VS Code theme (with \"colors\" or \"tokenColors\") or an IDEm theme (with \"chrome\", \"editor\" or \"tokens\")."
+            "Not a theme file. Expected a VS Code theme (with \"colors\" or \"tokenColors\") or a Moka theme (with \"chrome\", \"editor\" or \"tokens\")."
         }
     }
 
@@ -194,7 +194,7 @@ final class AppearanceModel: ObservableObject {
         reapply()
     }
 
-    /// Installs a theme file, VS Code or IDEm format (told apart by its keys), selects it, and returns a summary.
+    /// Installs a theme file, VS Code or Moka format (told apart by its keys), selects it, and returns a summary.
     func importTheme(at url: URL) throws -> String {
         let h = try FileHandle(forReadingFrom: url)
         defer { try? h.close() }
@@ -340,7 +340,7 @@ struct AppearanceSettingsView: View {
             get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), presenting: confirmDelete) { t in
             Button("Delete", role: .destructive) { run { try model.delete(id: t.id); return "Deleted \(t.name)." } }
         } message: { _ in
-            Text("Its file is deleted from IDEm's themes folder. If a light or dark slot used it, that slot goes back to the default theme.")
+            Text("Its file is deleted from Moka's themes folder. If a light or dark slot used it, that slot goes back to the default theme.")
         }
     }
 
@@ -387,7 +387,7 @@ struct AppearanceSettingsView: View {
                     let original = selected!.id
                     let id = try model.editableID(for: original)
                     editing = EditTarget(id: id)
-                    return id == original ? nil : "Built-in themes are read-only, so IDEm made an editable copy."
+                    return id == original ? nil : "Built-in themes are read-only, so Moka made an editable copy."
                 }
             }
             .disabled(selected == nil)
@@ -403,7 +403,7 @@ struct AppearanceSettingsView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a VS Code theme or an IDEm theme (.json)"
+        panel.message = "Choose a VS Code theme or a Moka theme (.json)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         run { try model.importTheme(at: url) }
     }

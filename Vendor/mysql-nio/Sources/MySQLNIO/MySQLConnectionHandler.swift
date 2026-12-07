@@ -160,7 +160,7 @@ final class MySQLConnectionHandler: ChannelDuplexHandler {
         case "caching_sha2_password":
             let seed = authPluginData
             if password.readableBytes == 0 {
-                // IDEm patch: an empty password must produce an empty auth response (MySQL protocol);
+                // Moka patch: an empty password must produce an empty auth response (MySQL protocol);
                 // upstream sends a scramble of "" which the server rejects for password-less accounts.
                 hash = .init()
             } else {

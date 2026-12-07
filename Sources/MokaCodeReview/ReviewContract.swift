@@ -26,7 +26,7 @@ public enum ReviewContractError: Error, LocalizedError, Equatable {
     }
 }
 
-/// The prompt IDEm sends and the parser that reads the reply. Model output is untrusted: nothing here trusts a
+/// The prompt Moka sends and the parser that reads the reply. Model output is untrusted: nothing here trusts a
 /// field the agent could have invented, and every finding is re-checked against the diff afterwards.
 public enum ReviewContract {
     public static let maxPayloadBytes = 256_000

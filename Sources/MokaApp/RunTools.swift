@@ -188,7 +188,7 @@ extension ProjectWindowController {
         guard let (exe, args) = tool else {
             let a = NSAlert()
             a.messageText = "No formatter found for \(doc.language.displayName)"
-            a.informativeText = "IDEm uses the project's own formatter: Laravel Pint or PHP-CS-Fixer for PHP, Prettier for JS/CSS/HTML, Ruff or Black for Python."
+            a.informativeText = "Moka uses the project's own formatter: Laravel Pint or PHP-CS-Fixer for PHP, Prettier for JS/CSS/HTML, Ruff or Black for Python."
             a.runModal()
             return
         }

@@ -258,7 +258,7 @@ final class PublishGateTests: XCTestCase {
         let note = m.transcript(id).items.compactMap { item -> String? in if case .error(_, let t) = item { return t } else { return nil } }
         XCTAssertTrue(note.contains { $0.contains("DB_PASSWORD") && $0.contains(".env") }, "\(note)")
         XCTAssertEqual(note.filter { $0.contains("DB_PASSWORD") }.count, 1, "recorded once")
-        // no raw secret value anywhere IDEm stores
+        // no raw secret value anywhere Moka stores
         let files = FileManager.default.enumerator(atPath: storeDir)?.compactMap { $0 as? String } ?? []
         XCTAssertFalse(files.isEmpty)
         for rel in files {

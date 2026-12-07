@@ -74,7 +74,7 @@ public final class ACPClient: @unchecked Sendable {
         let params: [String: Any] = [
             "protocolVersion": 1,
             "clientCapabilities": ["fs": ["readTextFile": true, "writeTextFile": !readOnly], "terminal": false],
-            "clientInfo": ["name": "IDEm", "version": version],
+            "clientInfo": ["name": "Moka", "version": version],
         ]
         do {
             let r = try await raceTimeout(15, onTimeout: { [weak conn] in

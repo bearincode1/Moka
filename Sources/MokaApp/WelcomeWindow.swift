@@ -32,7 +32,7 @@ struct WelcomeView: View {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
                     .font(.system(size: 34, weight: .semibold))
                     .foregroundStyle(.tint)
-                Text("IDEm").font(DialogRoast.headingNSFont(dark: dark, size: 21).map { Font($0) } ?? .system(size: 26, weight: .bold))
+                Text("Moka").font(DialogRoast.headingNSFont(dark: dark, size: 21).map { Font($0) } ?? .system(size: 26, weight: .bold))
                 Text("Lightweight IDE for PHP, JS, HTML & Python")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer().frame(height: 10)
@@ -56,7 +56,7 @@ struct WelcomeView: View {
                     }
                 }
                 Spacer()
-                Text("Drop a folder here, or run `IDEm <path>` from a terminal.")
+                Text("Drop a folder here, or run `moka <path>` from a terminal.")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             .padding(24)
@@ -133,7 +133,7 @@ final class WelcomeWindowController: NSWindowController {
                               styleMask: [.titled, .closable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
-        window.title = "Welcome to IDEm"
+        window.title = "Welcome to Moka"
         window.isReleasedWhenClosed = false
         super.init(window: window)
         window.contentViewController = NSHostingController(rootView: WelcomeView(model: model, open: open, browse: browse))

@@ -9,7 +9,7 @@ public struct SessionSources: OptionSet, Hashable, Codable, Sendable {
     public static let mine = SessionSources(rawValue: 1 << 0)
     // 1 << 1 was Flows (removed); a saved set may still carry the bit, which no session matches.
     public static let workflows = SessionSources(rawValue: 1 << 2)
-    /// Claude Code sessions that ran outside IDEm.
+    /// Claude Code sessions that ran outside Moka.
     public static let outside = SessionSources(rawValue: 1 << 3)
     public static let `default`: SessionSources = [.mine]
 }

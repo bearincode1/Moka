@@ -143,7 +143,7 @@ extension ProjectWindowController {
         return profiles.contains { $0.id == s.defaultAgentProfileID } ? s.defaultAgentProfileID : (profiles.first?.id ?? "")
     }
 
-    /// The credential files IDEm copied into a worktree, kept out of review diffs and the changed files.
+    /// The credential files Moka copied into a worktree, kept out of review diffs and the changed files.
     static func workflowCopiedFiles(host: SessionManagerWorkflowHost, manager: SessionManager) -> (String) -> CopiedFileSet {
         { [weak host, weak manager] worktree in
             host?.copiedFiles(worktree: worktree) ?? CopiedFileSet(paths: nil, patterns: manager?.worktreeCopyFiles ?? [])

@@ -33,7 +33,7 @@ final class ThemeStoreTests: XCTestCase {
         let (r, store) = make()
         try store.save(Theme(id: BuiltInThemes.darkID, name: "Mine", isDark: true))
         try store.delete(id: BuiltInThemes.darkID)
-        XCTAssertEqual(r.theme(id: BuiltInThemes.darkID)?.name, "IDEm Dark")
+        XCTAssertEqual(r.theme(id: BuiltInThemes.darkID)?.name, "Moka Dark")
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
     }
 

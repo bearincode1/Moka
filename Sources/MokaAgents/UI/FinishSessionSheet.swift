@@ -44,7 +44,7 @@ public final class FinishSessionSheet: NSObject {
     var headingLabel: NSTextField!
     private var roastObserver: RoastAppearanceObserver?
     public private(set) var hasUncommitted = false
-    /// Files Finish will commit (uncommitted changes minus the credential files IDEm copied in); shown before it acts.
+    /// Files Finish will commit (uncommitted changes minus the credential files Moka copied in); shown before it acts.
     public private(set) var filesToCommit: [String] = []
     private let filesLabel = NSTextField(wrappingLabelWithString: "")
     var filesListText: String { filesLabel.isHidden ? "" : filesLabel.stringValue }
@@ -103,7 +103,7 @@ public final class FinishSessionSheet: NSObject {
 
     /// Pull/merge request body: the agent's last message plus a signature line.
     public static func defaultBody(lastAgentMessage: String?, agentName: String) -> String {
-        let sig = "Created with IDEm agent session (\(agentName))"
+        let sig = "Created with Moka agent session (\(agentName))"
         let m = lastAgentMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return m.isEmpty ? sig : m + "\n\n" + sig
     }
@@ -271,7 +271,7 @@ public final class FinishSessionSheet: NSObject {
             }
             if inPlace {
                 requestRadio.isEnabled = false
-                note.stringValue = "This session works directly on '\(rec.branch)' in your project: there is no separate branch to merge or open a pull/merge request from, and IDEm never commits your own changes. Commit and push them yourself; here you can only discard the session record."
+                note.stringValue = "This session works directly on '\(rec.branch)' in your project: there is no separate branch to merge or open a pull/merge request from, and Moka never commits your own changes. Commit and push them yourself; here you can only discard the session record."
             }
             if !inPlace {
                 let unhashable = await finisher.unhashableCopies(rec)

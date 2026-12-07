@@ -137,7 +137,7 @@ final class AgentsRightPanelTests: XCTestCase {
         XCTAssertEqual(p.sectionTitles, ["Idle"], "outside sessions are hidden by default")
         p.sources = [.mine, .outside]
         settle(p)
-        XCTAssertEqual(p.sectionTitles, ["Idle", "Outside IDEm"])
+        XCTAssertEqual(p.sectionTitles, ["Idle", "Outside Moka"])
         XCTAssertEqual(p.externalRowTitles, ["CLI work"])
     }
 
@@ -146,7 +146,7 @@ final class AgentsRightPanelTests: XCTestCase {
         var got: SessionSources?
         p.onSourcesChange = { got = $0 }
         let menu = p.sourcesMenuForTesting
-        XCTAssertEqual(menu.items.map(\.title), ["Mine", "Workflows", "Outside IDEm"], "Flows were removed")
+        XCTAssertEqual(menu.items.map(\.title), ["Mine", "Workflows", "Outside Moka"], "Flows were removed")
         let i = try XCTUnwrap(menu.items.firstIndex { $0.title == "Workflows" })
         menu.performActionForItem(at: i)
         XCTAssertEqual(got, [.mine, .workflows])
@@ -157,7 +157,7 @@ final class AgentsRightPanelTests: XCTestCase {
     func testSourcesMenuHidesUnavailablePlugins() {
         let (p, _) = panel([record("Mine")])
         p.workflowsAvailable = false
-        XCTAssertEqual(p.sourcesMenuForTesting.items.filter { !$0.isHidden }.map(\.title), ["Mine", "Outside IDEm"])
+        XCTAssertEqual(p.sourcesMenuForTesting.items.filter { !$0.isHidden }.map(\.title), ["Mine", "Outside Moka"])
     }
 
     // MARK: Layout and focus mode (Task 3)

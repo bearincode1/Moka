@@ -322,7 +322,7 @@ public actor LSPClient {
         let markup: JSONValue = ["markdown", "plaintext"]
         var p: [String: JSONValue] = [
             "processId": .number(Double(ProcessInfo.processInfo.processIdentifier)),
-            "clientInfo": ["name": "IDEm", "version": "1.0"],
+            "clientInfo": ["name": "Moka", "version": "1.0"],
             "rootUri": .string(rootURI),
             "rootPath": .string(rootPath),
             "workspaceFolders": workspaceFolders,

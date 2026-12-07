@@ -1,4 +1,4 @@
-# IDEm patch to vapor/mysql-nio (MIT)
+# Moka patch to vapor/mysql-nio (MIT)
 
 Upstream sends `XOR(SHA256(""), …)` for `caching_sha2_password` when the password is empty. MySQL expects an empty
 auth response for password-less accounts, so those logins failed with "Access denied (using password: YES)".

@@ -36,7 +36,7 @@ public enum ReviewAgentError: Error, LocalizedError {
     }
 }
 
-/// Runs the review through IDEm's ACP agent profiles in read-only mode.
+/// Runs the review through Moka's ACP agent profiles in read-only mode.
 public struct ACPReviewAgent: ReviewAgentRunner {
     public let profile: AgentProfile
     public let timeout: TimeInterval

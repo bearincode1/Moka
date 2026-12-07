@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// Severity of one finding. `unknown` covers anything the agent sends that IDEm does not recognise.
+/// Severity of one finding. `unknown` covers anything the agent sends that Moka does not recognise.
 public enum FindingSeverity: String, Codable, Sendable, CaseIterable {
     case critical, high, medium, low, info, unknown
 

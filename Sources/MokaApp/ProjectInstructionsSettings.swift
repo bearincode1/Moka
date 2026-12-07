@@ -3,7 +3,7 @@ import MokaCore
 import SwiftUI
 
 /// Settings › Agents › Project instructions: the project's switch (`ProjectSettings.projectInstructions`) and what
-/// IDEm found to give agents — bridged root files and `.moka/steering/` rules — plus the files it could not use.
+/// Moka found to give agents — bridged root files and `.moka/steering/` rules — plus the files it could not use.
 @MainActor
 final class ProjectInstructionsSettingsModel: ObservableObject {
     /// What a saver throws when its project window has closed: the edit has nowhere to go.
@@ -62,7 +62,7 @@ struct ProjectInstructionsSection: View {
             ProjectInstructionsRows(model: model)
         } else {
             Section("Project instructions") {
-                Text("Open a project to see the instructions IDEm gives its agents.")
+                Text("Open a project to see the instructions Moka gives its agents.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

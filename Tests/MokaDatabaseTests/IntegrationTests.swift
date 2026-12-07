@@ -47,17 +47,17 @@ final class ClickHouseIntegrationTests: XCTestCase {
 
     func testEndToEnd() async throws {
         let c = try await connect()
-        _ = try await c.execute("DROP DATABASE IF EXISTS idem_t", maxRows: 10)
+        _ = try await c.execute("DROP DATABASE IF EXISTS moka_t", maxRows: 10)
         let setup = try await c.execute("""
-            CREATE DATABASE idem_t;
-            CREATE TABLE idem_t.people (id UInt32, name String, note Nullable(String), score Decimal(10,2)) ENGINE = MergeTree ORDER BY id;
-            INSERT INTO idem_t.people VALUES (1, 'Ann', NULL, 1.10), (2, 'Bob; "B"', 'x', 2.50), (3, 'Cy', 'y', 3);
-            SELECT count() AS n FROM idem_t.people
+            CREATE DATABASE moka_t;
+            CREATE TABLE moka_t.people (id UInt32, name String, note Nullable(String), score Decimal(10,2)) ENGINE = MergeTree ORDER BY id;
+            INSERT INTO moka_t.people VALUES (1, 'Ann', NULL, 1.10), (2, 'Bob; "B"', 'x', 2.50), (3, 'Cy', 'y', 3);
+            SELECT count() AS n FROM moka_t.people
             """, maxRows: 100)
         XCTAssertEqual(setup.rows, [["3"]])
         XCTAssertNotNil(setup.message)   // summary of earlier statements
 
-        let r = try await c.execute("SELECT * FROM people ORDER BY id", maxRows: 100, database: "idem_t")
+        let r = try await c.execute("SELECT * FROM people ORDER BY id", maxRows: 100, database: "moka_t")
         XCTAssertEqual(r.columns, ["id", "name", "note", "score"])
         XCTAssertEqual(r.columnTypes[2], "Nullable(String)")
         XCTAssertEqual(r.rows.count, 3)
@@ -70,15 +70,15 @@ final class ClickHouseIntegrationTests: XCTestCase {
         XCTAssertEqual(limited.rows.count, 10)
         XCTAssertTrue(limited.truncated)
 
-        let empty = try await c.execute("SELECT * FROM idem_t.people WHERE id > 100", maxRows: 10)
+        let empty = try await c.execute("SELECT * FROM moka_t.people WHERE id > 100", maxRows: 10)
         XCTAssertEqual(empty.columns.count, 4)
         XCTAssertTrue(empty.rows.isEmpty)
 
-        let ins = try await c.execute("INSERT INTO idem_t.people VALUES (4, 'Di', NULL, 4)", maxRows: 10)
+        let ins = try await c.execute("INSERT INTO moka_t.people VALUES (4, 'Di', NULL, 4)", maxRows: 10)
         XCTAssertEqual(ins.affectedRows, 1)
 
         // USE tracked client side
-        let used = try await c.execute("USE idem_t; SELECT count() FROM people", maxRows: 10)
+        let used = try await c.execute("USE moka_t; SELECT count() FROM people", maxRows: 10)
         XCTAssertEqual(used.rows, [["4"]])
 
         // Errors
@@ -87,21 +87,21 @@ final class ClickHouseIntegrationTests: XCTestCase {
 
         // Schema
         let dbs = try await c.databases()
-        XCTAssertTrue(dbs.contains("idem_t") && dbs.contains("system"))
-        let tables = try await c.tables(in: "idem_t")
+        XCTAssertTrue(dbs.contains("moka_t") && dbs.contains("system"))
+        let tables = try await c.tables(in: "moka_t")
         XCTAssertEqual(tables.map(\.name), ["people"])
         XCTAssertEqual(tables[0].kind, .table)
         XCTAssertEqual(tables[0].engine, "MergeTree")
-        let cols = try await c.columns(of: "people", in: "idem_t")
+        let cols = try await c.columns(of: "people", in: "moka_t")
         XCTAssertEqual(cols.map(\.name), ["id", "name", "note", "score"])
         XCTAssertTrue(cols[2].nullable)
         XCTAssertEqual(cols[0].key, "PRI")
-        let idx = try await c.indexes(of: "people", in: "idem_t")
+        let idx = try await c.indexes(of: "people", in: "moka_t")
         XCTAssertEqual(idx.first?.columns, ["id"])
-        let ddl = try await c.createStatement(of: "people", in: "idem_t")
-        XCTAssertTrue(ddl.contains("CREATE TABLE idem_t.people"), ddl)
+        let ddl = try await c.createStatement(of: "people", in: "moka_t")
+        XCTAssertTrue(ddl.contains("CREATE TABLE moka_t.people"), ddl)
 
-        _ = try await c.execute("DROP DATABASE idem_t", maxRows: 10)
+        _ = try await c.execute("DROP DATABASE moka_t", maxRows: 10)
         await c.close()
     }
 
@@ -192,15 +192,15 @@ final class MySQLIntegrationTests: XCTestCase {
     /// Edits through the same model / SQL generator / executor the grid uses.
     func testEditableTableDataRoundTrip() async throws {
         let c = try await connect(tls: false)
-        _ = try await c.execute("DROP DATABASE IF EXISTS idem_edit", maxRows: 10)
+        _ = try await c.execute("DROP DATABASE IF EXISTS moka_edit", maxRows: 10)
         _ = try await c.execute("""
-            CREATE DATABASE idem_edit;
-            CREATE TABLE idem_edit.items (tenant INT NOT NULL, code VARCHAR(20) NOT NULL, label TEXT NULL, qty INT NOT NULL DEFAULT 7, price DECIMAL(10,2) NULL, PRIMARY KEY (tenant, code));
-            INSERT INTO idem_edit.items VALUES (1, 'a', 'first', 1, 1.50), (1, 'b''q', 'second', 2, NULL), (2, 'a', 'third', 3, 3.25)
+            CREATE DATABASE moka_edit;
+            CREATE TABLE moka_edit.items (tenant INT NOT NULL, code VARCHAR(20) NOT NULL, label TEXT NULL, qty INT NOT NULL DEFAULT 7, price DECIMAL(10,2) NULL, PRIMARY KEY (tenant, code));
+            INSERT INTO moka_edit.items VALUES (1, 'a', 'first', 1, 1.50), (1, 'b''q', 'second', 2, NULL), (2, 'a', 'third', 3, 3.25)
             """, maxRows: 10)
 
         // Same detection path as the console.
-        let sql = "SELECT * FROM idem_edit.items ORDER BY tenant, code"
+        let sql = "SELECT * FROM moka_edit.items ORDER BY tenant, code"
         let r = try await c.execute(sql, maxRows: 100)
         let resolved = await EditableTable.analyze(sql: sql, resultColumns: r.columns, defaultDatabase: nil, connection: c)
         guard case .success(let table) = resolved else { return XCTFail("not editable: \(resolved)") }
@@ -219,7 +219,7 @@ final class MySQLIntegrationTests: XCTestCase {
         let report = try await TableEditExecutor.submit(m.statements(), on: c)
         XCTAssertEqual(report.statements, 4); XCTAssertEqual(report.affected, 4); XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
 
-        let after = try await c.execute("SELECT tenant, code, label, qty, price FROM idem_edit.items ORDER BY tenant, code", maxRows: 100)
+        let after = try await c.execute("SELECT tenant, code, label, qty, price FROM moka_edit.items ORDER BY tenant, code", maxRows: 100)
         XCTAssertEqual(after.rows, [["1", "a", tricky, "1", "1.50"], ["1", "b'q", nil, "7", nil], ["3", "new\\'x", "héllo ✓", "7", nil]])
 
         // A failing statement (duplicate PK) rolls the whole transaction back.
@@ -228,7 +228,7 @@ final class MySQLIntegrationTests: XCTestCase {
         let d = bad.addRow(); bad.set(row: d, col: 0, to: .text("1")); bad.set(row: d, col: 1, to: .text("a"))   // duplicate of (1,'a')
         do { _ = try await TableEditExecutor.submit(bad.statements(), on: c); XCTFail("expected duplicate key error") }
         catch { XCTAssertTrue(error.localizedDescription.contains("rolled back"), error.localizedDescription) }
-        let again = try await c.execute("SELECT tenant, code, label, qty, price FROM idem_edit.items ORDER BY tenant, code", maxRows: 100)
+        let again = try await c.execute("SELECT tenant, code, label, qty, price FROM moka_edit.items ORDER BY tenant, code", maxRows: 100)
         XCTAssertEqual(again.rows, after.rows)
 
         // Stale row: UPDATE matching nothing is reported as a warning, not an error.
@@ -243,47 +243,47 @@ final class MySQLIntegrationTests: XCTestCase {
         do { _ = try await TableEditExecutor.submit(m.statements(), on: ro); XCTFail() } catch {}
         await ro.close()
 
-        _ = try await c.execute("DROP DATABASE idem_edit", maxRows: 10)
+        _ = try await c.execute("DROP DATABASE moka_edit", maxRows: 10)
         await c.close()
     }
 
     func exercise(_ c: DatabaseConnection) async throws {
-        _ = try await c.execute("DROP DATABASE IF EXISTS idem_t", maxRows: 10)
+        _ = try await c.execute("DROP DATABASE IF EXISTS moka_t", maxRows: 10)
         let setup = try await c.execute("""
-            CREATE DATABASE idem_t;
-            CREATE TABLE idem_t.people (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50) NOT NULL, note TEXT NULL, score DECIMAL(10,2), born DATE, data BLOB, KEY (name));
-            INSERT INTO idem_t.people (name, note, score, born, data) VALUES ('Ann', NULL, 1.10, '2020-01-02', 'abc'), ('Bob; "B"', 'x', 2.5, NULL, REPEAT('z', 300));
-            SELECT COUNT(*) AS n FROM idem_t.people
+            CREATE DATABASE moka_t;
+            CREATE TABLE moka_t.people (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50) NOT NULL, note TEXT NULL, score DECIMAL(10,2), born DATE, data BLOB, KEY (name));
+            INSERT INTO moka_t.people (name, note, score, born, data) VALUES ('Ann', NULL, 1.10, '2020-01-02', 'abc'), ('Bob; "B"', 'x', 2.5, NULL, REPEAT('z', 300));
+            SELECT COUNT(*) AS n FROM moka_t.people
             """, maxRows: 100)
         XCTAssertEqual(setup.rows, [["2"]])
-        let r = try await c.execute("SELECT * FROM people ORDER BY id", maxRows: 100, database: "idem_t")
+        let r = try await c.execute("SELECT * FROM people ORDER BY id", maxRows: 100, database: "moka_t")
         XCTAssertEqual(r.columns, ["id", "name", "note", "score", "born", "data"])
         XCTAssertNil(r.rows[0][2])
         XCTAssertEqual(r.rows[0][3], "1.10")
         XCTAssertEqual(r.rows[0][4], "2020-01-02")
         XCTAssertEqual(r.rows[0][5], "abc")
         XCTAssertEqual(r.rows[1][5], "<BLOB 300 bytes>")
-        let upd = try await c.execute("UPDATE people SET note = 'n' WHERE id = 1", maxRows: 10, database: "idem_t")
+        let upd = try await c.execute("UPDATE people SET note = 'n' WHERE id = 1", maxRows: 10, database: "moka_t")
         XCTAssertEqual(upd.affectedRows, 1)
-        let empty = try await c.execute("SELECT * FROM people WHERE id > 100", maxRows: 10, database: "idem_t")
+        let empty = try await c.execute("SELECT * FROM people WHERE id > 100", maxRows: 10, database: "moka_t")
         XCTAssertEqual(empty.columns.count, 6)
-        let lim = try await c.execute("SELECT * FROM people", maxRows: 1, database: "idem_t")
+        let lim = try await c.execute("SELECT * FROM people", maxRows: 1, database: "moka_t")
         XCTAssertTrue(lim.truncated); XCTAssertEqual(lim.rows.count, 1)
         do { _ = try await c.execute("SELEC 1", maxRows: 10); XCTFail() } catch {}
         let dbs = try await c.databases()
-        XCTAssertTrue(dbs.contains("idem_t"))
-        let cols = try await c.columns(of: "people", in: "idem_t")
+        XCTAssertTrue(dbs.contains("moka_t"))
+        let cols = try await c.columns(of: "people", in: "moka_t")
         XCTAssertEqual(cols.first?.key, "PRI")
-        let idx = try await c.indexes(of: "people", in: "idem_t")
+        let idx = try await c.indexes(of: "people", in: "moka_t")
         XCTAssertTrue(idx.contains { $0.name == "PRIMARY" && $0.unique })
-        let ddl = try await c.createStatement(of: "people", in: "idem_t")
+        let ddl = try await c.createStatement(of: "people", in: "moka_t")
         XCTAssertTrue(ddl.contains("CREATE TABLE"))
         // cancel
         let t = Task { try await c.execute("SELECT SLEEP(20)", maxRows: 10) }
         try await Task.sleep(nanoseconds: 1_000_000_000)
         await c.cancelCurrentQuery()
         _ = try? await t.value
-        _ = try await c.execute("DROP DATABASE idem_t", maxRows: 10)
+        _ = try await c.execute("DROP DATABASE moka_t", maxRows: 10)
         await c.close()
     }
 }

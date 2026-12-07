@@ -689,7 +689,7 @@ final class SettingsWindowController: NSWindowController {
     init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 560),
                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        w.title = "IDEm Settings"
+        w.title = "Moka Settings"
         w.isReleasedWhenClosed = false
         super.init(window: w)
         w.contentViewController = NSHostingController(rootView: SettingsView(model: model, appearance: appearance))

@@ -12,7 +12,7 @@ import MokaGit
     public var onActivate: ((AgentSessionRecord) -> Void)?
     private let hosted: Bool
     public var onNewSession: (() -> Void)?
-    /// Runs `claude --resume <id>` in the IDEm terminal for a CLI session.
+    /// Runs `claude --resume <id>` in the Moka terminal for a CLI session.
     public var onResumeExternal: ((ExternalSession) -> Void)? { didSet { detail.onResumeExternal = onResumeExternal } }
     /// A CLI session was selected (the host shows the conversation pane).
     public var onActivateExternal: ((ExternalSession) -> Void)?
@@ -20,9 +20,9 @@ import MokaGit
     public var showsTitle = true { didSet { applyTitleVisibility() } }
     public var onFinish: ((UUID) -> Void)? { didSet { detail.onFinish = onFinish } }
     public var onReview: ((UUID) -> Void)? { didSet { detail.onReview = onReview } }
-    /// The agent profile an outside Claude Code session continues with inside IDEm.
+    /// The agent profile an outside Claude Code session continues with inside Moka.
     public var continueProfileID = "claude"
-    /// An outside session was brought into IDEm (the host may want to refresh worktrees).
+    /// An outside session was brought into Moka (the host may want to refresh worktrees).
     public var onContinuedExternal: ((UUID) -> Void)?
     /// Whether the host lets the user finish (and delete) a session.
     public var canFinish: (UUID) -> Bool = { _ in true } { didSet { applyHostRules() } }
@@ -53,7 +53,7 @@ import MokaGit
     /// Whether the Workflows plugin is on: its source is offered in the filter menu only then.
     public var workflowsAvailable = true
 
-    static let outsideTitle = "Outside IDEm"
+    static let outsideTitle = "Outside Moka"
 
     private enum Row: Equatable {
         /// The open new-session draft, first in the list.
@@ -679,7 +679,7 @@ import MokaGit
         return out
     }
 
-    // MARK: Claude Code sessions that ran outside IDEm
+    // MARK: Claude Code sessions that ran outside Moka
 
     /// Re-scans in the background; cheap because summaries are cached by file mtime.
     public func refreshExternalInBackground() { Task { @MainActor in await refreshExternal() } }
@@ -706,12 +706,12 @@ import MokaGit
         refreshRows(force: true)
     }
 
-    /// Brings an outside session into IDEm: an in-place session seeded with its transcript, resumed through `session/load`.
+    /// Brings an outside session into Moka: an in-place session seeded with its transcript, resumed through `session/load`.
     private func continueExternal(_ s: ExternalSession) async -> UUID? {
         guard manager.profile(continueProfileID) != nil else {
             let a = NSAlert()
             a.messageText = "Claude Code is not configured"
-            a.informativeText = "Add the \"\(continueProfileID)\" agent profile in Settings to continue this session in IDEm, or resume it in the terminal."
+            a.informativeText = "Add the \"\(continueProfileID)\" agent profile in Settings to continue this session in Moka, or resume it in the terminal."
             present(a) { _ in }
             return nil
         }
@@ -941,7 +941,7 @@ import MokaGit
         menu.removeAllItems()
         let ci = table.clickedRow
         if rows.indices.contains(ci), case .external(let e) = rows[ci] {
-            for (title, sel) in [("Continue in IDEm", #selector(menuContinueExternal(_:))), ("Resume in Terminal", #selector(menuResumeExternal(_:)))] {
+            for (title, sel) in [("Continue in Moka", #selector(menuContinueExternal(_:))), ("Resume in Terminal", #selector(menuResumeExternal(_:)))] {
                 let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
                 it.target = self; it.representedObject = e.id
                 menu.addItem(it)

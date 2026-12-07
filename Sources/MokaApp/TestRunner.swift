@@ -342,7 +342,7 @@ extension ProjectWindowController {
         guard let cmd = TestCommandBuilder.build(root: root, file: file.map(relativePath), filter: filter, python: python) else {
             let a = NSAlert()
             a.messageText = "No test runner found"
-            a.informativeText = python ? "Install pytest (pip install pytest)." : "IDEm looks for vendor/bin/pest, vendor/bin/phpunit or bin/phpunit. Run composer install first."
+            a.informativeText = python ? "Install pytest (pip install pytest)." : "Moka looks for vendor/bin/pest, vendor/bin/phpunit or bin/phpunit. Run composer install first."
             a.runModal()
             return
         }
