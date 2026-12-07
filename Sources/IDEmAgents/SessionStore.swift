@@ -6,9 +6,14 @@ public final class SessionStore {
     private let directory: URL
     private let fm = FileManager.default
     private let lock = NSLock()
+    private var transcriptHandles: [UUID: FileHandle] = [:]
     private let log = Logger(subsystem: "IDEm", category: "SessionStore")
 
     public init(directory: URL) { self.directory = directory }
+
+    deinit {
+        for handle in transcriptHandles.values { try? handle.close() }
+    }
 
     private var sessionsURL: URL { directory.appendingPathComponent("sessions.json") }
     private func transcriptURL(_ id: UUID) -> URL {
@@ -49,19 +54,33 @@ public final class SessionStore {
 
     public func appendTranscript(_ line: Data, session: UUID) {
         lock.lock(); defer { lock.unlock() }
-        let url = transcriptURL(session)
-        do {
-            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if !fm.fileExists(atPath: url.path) { fm.createFile(atPath: url.path, contents: nil) }
-            let h = try FileHandle(forWritingTo: url)
-            defer { try? h.close() }
-            try h.seekToEnd()
-            var d = line
-            d.append(0x0A)
-            try h.write(contentsOf: d)
-        } catch {
-            log.error("Failed to append transcript: \(error.localizedDescription)")
+        var data = line
+        data.append(0x0A)
+        for attempt in 0...1 {
+            do {
+                try transcriptHandle(session).write(contentsOf: data)
+                return
+            } catch {
+                try? transcriptHandles.removeValue(forKey: session)?.close()
+                if attempt == 1 { log.error("Failed to append transcript: \(error.localizedDescription)") }
+            }
         }
+    }
+
+    private func transcriptHandle(_ id: UUID) throws -> FileHandle {
+        if let handle = transcriptHandles[id] { return handle }
+        let url = transcriptURL(id)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o666)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        transcriptHandles[id] = handle
+        return handle
+    }
+
+    public func closeTranscript(session: UUID) {
+        lock.lock(); defer { lock.unlock() }
+        try? transcriptHandles.removeValue(forKey: session)?.close()
     }
 
     public func transcript(session: UUID) -> [Data] {
@@ -97,6 +116,7 @@ public final class SessionStore {
 
     public func delete(session: UUID) {
         lock.lock(); defer { lock.unlock() }
+        try? transcriptHandles.removeValue(forKey: session)?.close()
         let u = directory.appendingPathComponent(session.uuidString)
         guard fm.fileExists(atPath: u.path) else { return }
         do { try fm.removeItem(at: u) } catch { log.error("Failed to delete session data: \(error.localizedDescription)") }

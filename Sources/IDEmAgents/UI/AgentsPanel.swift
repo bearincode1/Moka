@@ -127,16 +127,15 @@ import IDEmGit
     private var themeToken: NSObjectProtocol?
     private var selectedID: UUID?
     private var selectedExternalID: String?
+    private var selectionRevision = 0
     private let scanner: ExternalSessionScanner?
     private var externalSessions: [ExternalSession] = []
     private var externalRefreshing = false
-    private var lastFire: [UUID: Date] = [:]
-    private var scheduled: Set<UUID> = []
+    private lazy var changeThrottle = SessionChangeThrottle { [weak self] id in self?.fire(id) }
     private var detachedWindows: [(window: NSWindow, view: SessionDetailView, closeToken: NSObjectProtocol)] = []
     private var presented: AnyObject?   // alert/sheet kept alive while shown
     private var ticker: Timer?
     private var observer: SessionManager.ObserverToken?
-    static let throttle: TimeInterval = 0.05
 
     public init(manager: SessionManager, settings: AppSettings, hosted: Bool = false, externalScanner: ExternalSessionScanner? = ExternalSessionScanner()) {
         self.hosted = hosted
@@ -151,7 +150,7 @@ import IDEmGit
         themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadIfRoastChanged() }
         }
-        observer = manager.addObserver { [weak self] id in self?.sessionChanged(id) }
+        observer = manager.addObserver { [weak self] id in self?.changeThrottle.submit(id) }
         refreshRows(force: true)
         // Relative times ("2m") age without any session event.
         ticker = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -439,6 +438,7 @@ import IDEmGit
         if !listModel().groups().flatMap(\.1).contains(where: { $0.id == id }) { searchField.stringValue = "" }
         selectedID = id
         selectedExternalID = nil
+        selectionRevision += 1
         showDraftPane(false)
         manager.markRead(id)
         detail.show(id)
@@ -612,23 +612,8 @@ import IDEmGit
 
     // MARK: Updates (throttled to 20 Hz per session)
 
-    private func sessionChanged(_ id: UUID) {
-        let now = Date()
-        if let last = lastFire[id], now.timeIntervalSince(last) < Self.throttle {
-            guard scheduled.insert(id).inserted else { return }
-            let delay = Self.throttle - now.timeIntervalSince(last)
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self else { return }
-                self.scheduled.remove(id)
-                self.fire(id)
-            }
-        } else {
-            fire(id)
-        }
-    }
-
     private func fire(_ id: UUID) {
-        if !manager.sessions.contains(where: { $0.id == id }) { lastFire[id] = nil; scheduled.remove(id) } else { lastFire[id] = Date() }
+        if !manager.sessions.contains(where: { $0.id == id }) { changeThrottle.cancel(id) }
         if id == selectedID { manager.markRead(id) }   // activity while visible is not "unread"
         refreshRows(force: false)
         if id == selectedID {
@@ -702,7 +687,11 @@ import IDEmGit
     private func applyExternal(_ list: [ExternalSession]) {
         guard list != externalSessions else { return }
         externalSessions = list
-        if let id = selectedExternalID, !list.contains(where: { $0.id == id }) { selectedExternalID = nil; detail.show(nil) }
+        if let id = selectedExternalID, !list.contains(where: { $0.id == id }) {
+            selectedExternalID = nil
+            selectionRevision += 1
+            detail.show(nil)
+        }
         refreshRows(force: true)
     }
 
@@ -715,31 +704,46 @@ import IDEmGit
             present(a) { _ in }
             return nil
         }
-        let events = scanner?.events(for: s) ?? []
+        let revision = selectionRevision
+        let events = await Task.detached(priority: .userInitiated) { [scanner] in scanner?.events(for: s) ?? [] }.value
+        guard selectionRevision == revision else { return nil }
         do {
             let id = try await manager.adoptExternal(s, events: events, profileID: continueProfileID)
-            externalSessions.removeAll { $0.id == s.id }
-            if selectedExternalID == s.id { selectedExternalID = nil }
-            select(id)
+            if selectionRevision == revision {
+                externalSessions.removeAll { $0.id == s.id }
+                select(id)
+            } else {
+                applyExternal(externalSessions.filter { $0.id != s.id })
+            }
             onContinuedExternal?(id)
             Task { @MainActor [manager] in try? await manager.resume(id) }
             return id
         } catch {
-            present(NSAlert(error: error)) { _ in }
+            if selectionRevision == revision { present(NSAlert(error: error)) { _ in } }
             return nil
         }
     }
 
-    private func selectExternal(_ s: ExternalSession) {
+    @discardableResult
+    func selectExternal(_ s: ExternalSession) -> Task<Void, Never> {
         selectedID = nil
         selectedExternalID = s.id
+        selectionRevision += 1
+        let revision = selectionRevision
         showDraftPane(false)
-        let events = scanner?.events(for: s) ?? []
-        var t = Transcript()
-        for e in events { t.apply(e) }
-        detail.showExternal(s, items: t.items)
+        detail.showExternal(s, items: [])
         onActivateExternal?(s)
         refreshRows(force: true)
+        let load = Task.detached(priority: .userInitiated) { [scanner] in
+            var transcript = Transcript()
+            for event in scanner?.events(for: s) ?? [] { transcript.apply(event) }
+            return transcript.items
+        }
+        return Task { @MainActor [weak self] in
+            let items = await load.value
+            guard let self, self.selectionRevision == revision else { return }
+            self.detail.showExternal(s, items: items)
+        }
     }
 
     private func refreshRows(force: Bool) {

@@ -18,7 +18,7 @@ extension ProjectWindowController {
 
     /// `<AppSupport>/IDEm/projects/<project-id>-reviews/`
     var reviewStoreDirectory: URL {
-        AppEnvironment.shared.store.baseURL
+        environment.store.baseURL
             .appendingPathComponent("projects/\(project.id.uuidString)-reviews", isDirectory: true)
     }
 

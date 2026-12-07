@@ -1,9 +1,54 @@
 import XCTest
 @testable import IDEmApp
-import IDEmAgents
+@testable import IDEmAgents
+import IDEmCore
 import IDEmTasks
 
 final class TaskActivityTests: XCTestCase {
+    @MainActor
+    func testStreamingCoalescesActivityUpdatesAndStatusChangesAreImmediate() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("idem-activity-\(UUID())")
+        let root = temp.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let environment = AppEnvironment(store: ProjectStore(baseURL: temp.appendingPathComponent("app-data")))
+        let controller = ProjectWindowController(project: ProjectRecord(name: "Activity", rootPath: root.path),
+                                                 environment: environment)
+        defer {
+            controller.close()
+            try? FileManager.default.removeItem(at: temp)
+        }
+        let session = AgentSessionRecord(title: "Streaming", profileID: "test", worktreePath: root.path,
+                                         branch: "", baseBranch: "", status: .idle)
+        SessionStore(directory: controller.agentStoreDirectory).save([session])
+        for _ in 0..<200 where controller.current == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(controller.current)
+        let manager = try XCTUnwrap(controller.ensureAgentManager())
+        let board = try XCTUnwrap(controller.ensureTaskManagerController())
+        _ = try board.localStore.insert(TaskRecord(title: "Task"))
+        // Let the board's initial refresh run before counting session-driven refreshes.
+        await Task { @MainActor in await board.refresh() }.value
+        var refreshes = 0
+        board.activityForTask = { _ in
+            refreshes += 1
+            return []
+        }
+        for _ in 0..<50 {
+            manager.record(session.id, .update(["sessionUpdate": "agent_message_chunk",
+                                               "content": ["type": "text", "text": "a"]]))
+        }
+        XCTAssertEqual(refreshes, 1)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(refreshes, 2)
+
+        manager.record(session.id, .error(text: "another change"))
+        let beforeStatus = refreshes
+        manager.setStatusForTesting(session.id, .working)
+        XCTAssertEqual(refreshes, beforeStatus + 1)
+        XCTAssertEqual(controller.agentStatuses[session.id], .working)
+    }
+
     func testMatchingAndDeduplication() {
         var local = TaskRecord(key: "ABC-1", title: "Local")
         var jira = TaskRecord(key: local.key, title: "Jira", source: .jira)

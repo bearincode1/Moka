@@ -14,7 +14,7 @@ extension AppDelegate {
 
 extension ProjectWindowController {
     var databaseStoreURL: URL {
-        AppEnvironment.shared.store.baseURL.appendingPathComponent("projects/\(project.id.uuidString)-databases.json")
+        environment.store.baseURL.appendingPathComponent("projects/\(project.id.uuidString)-databases.json")
     }
 
     /// Opens this project's data sources in their own window.

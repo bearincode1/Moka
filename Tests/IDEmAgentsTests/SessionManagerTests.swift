@@ -11,6 +11,55 @@ final class SessionManagerTests: XCTestCase {
     private var storeDir = ""
     private var managers: [SessionManager] = []
 
+    func testSavedTranscriptsLoadOnlyOnFirstAccess() throws {
+        let first = savedSession()
+        let second = savedSession()
+        let store = SessionStore(directory: URL(fileURLWithPath: storeDir))
+        store.save([first, second])
+        for id in [first.id, second.id] {
+            store.appendTranscript(TranscriptEvent.user(text: "Previous prompt", attachments: []).data(), session: id)
+            store.appendTranscript(TranscriptEvent.error(text: "Previous error").data(), session: id)
+        }
+        let reopened = try manager("silent")
+        XCTAssertFalse(reopened.isTranscriptLoaded(first.id))
+        XCTAssertFalse(reopened.isTranscriptLoaded(second.id))
+        XCTAssertEqual(reopened.transcript(first.id).items.count, 2)
+        XCTAssertTrue(reopened.isTranscriptLoaded(first.id))
+        XCTAssertFalse(reopened.isTranscriptLoaded(second.id))
+    }
+
+    func testRecordingBeforeFirstReadPreservesSavedTranscript() throws {
+        let session = savedSession()
+        let store = SessionStore(directory: URL(fileURLWithPath: storeDir))
+        store.save([session])
+        store.appendTranscript(TranscriptEvent.error(text: "saved").data(), session: session.id)
+        let reopened = try manager("silent")
+        XCTAssertFalse(reopened.isTranscriptLoaded(session.id))
+        reopened.recordFinishNote(session.id, "new")
+        let errors = reopened.transcript(session.id).items.compactMap { item -> String? in
+            if case .error(_, let text) = item { return text }
+            return nil
+        }
+        XCTAssertEqual(errors, ["saved", "new"])
+    }
+
+    func testTranscriptAppendsStayInOrderAcrossCloseAndReopen() {
+        let store = SessionStore(directory: URL(fileURLWithPath: storeDir))
+        let id = UUID()
+        let lines = (0..<1_000).map { Data("\($0)".utf8) }
+        for line in lines { store.appendTranscript(line, session: id) }
+        XCTAssertEqual(store.transcript(session: id), lines)
+        store.closeTranscript(session: id)
+        let next = Data("after reopening".utf8)
+        store.appendTranscript(next, session: id)
+        XCTAssertEqual(store.transcript(session: id), lines + [next])
+    }
+
+    private func savedSession() -> AgentSessionRecord {
+        AgentSessionRecord(title: "Saved session", profileID: "fake", worktreePath: repo, branch: "main",
+                           baseBranch: "main", status: .idle)
+    }
+
     override func setUp() async throws {
         tempRoot = canonicalPath(NSTemporaryDirectory() + "sm-\(UUID().uuidString)")
         repo = tempRoot + "/proj"
