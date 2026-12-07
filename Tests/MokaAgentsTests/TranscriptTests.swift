@@ -142,6 +142,36 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(nextStatus(.idle, .markedDone, hasChanges: false), .done)
     }
 
+    func testNeedsInputIsWaitingNotRunning() {
+        // A turn that ended on a question waits for the user, but no turn runs: Stop, Queue and the slot are free.
+        XCTAssertTrue(SessionStatus.needsInput.needsUser)
+        XCTAssertFalse(SessionStatus.needsInput.isActive)
+        XCTAssertTrue(SessionStatus.needsApproval.isActive)
+        XCTAssertEqual(nextStatus(.needsInput, .promptSent, hasChanges: false), .working)
+        XCTAssertEqual(nextStatus(.needsInput, .processExited, hasChanges: false), .needsInput)
+    }
+
+    func testReplyAsksUser() {
+        // The screenshot's reply: the question is in the last paragraph, which ends with "say so."
+        XCTAssertTrue(replyAsksUser("""
+            The main thing to settle is **when a card should leave Brewing**:
+
+            | Option | Trade-off |
+            |---|---|
+            | **A** | No bouncing |
+
+            Which option do you want, and do the names work? Correct anything I got wrong, or say so.
+            """))
+        XCTAssertTrue(replyAsksUser("Should I go ahead?"))
+        XCTAssertTrue(replyAsksUser("Want me to add tests too?**\n"))
+        XCTAssertTrue(replyAsksUser("Which one do you prefer — A or B?\n\nLet me know."), "a short sign-off after the question")
+        XCTAssertFalse(replyAsksUser("Done. All tests pass."))
+        XCTAssertFalse(replyAsksUser("Why did it fail? The cache was stale.\n\nFixed it and all tests pass now, nothing else to do here."))
+        XCTAssertFalse(replyAsksUser("Fetched `https://x.test/a?b=1` and saved it."), "a ? inside inline code or a URL")
+        XCTAssertFalse(replyAsksUser("Here is the query:\n\n```sql\nSELECT * FROM t WHERE a = ?\n```"), "ends in a code block")
+        XCTAssertFalse(replyAsksUser(""))
+    }
+
     private func kinds(_ t: Transcript) -> [String] {
         t.items.map {
             switch $0 {

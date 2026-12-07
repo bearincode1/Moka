@@ -188,6 +188,62 @@ extension Transcript {
     }
 }
 
+// MARK: - Questions
+
+/// Whether an agent's final reply hands the turn back with a question: its last paragraph asks one, or the one before
+/// it ends on one and the last is a short sign-off ("Let me know."). Agents usually ask in prose rather than through a tool,
+/// so this is what tells a session that waits for the user apart from one that finished. A `?` in inline code, a URL
+/// or a trailing code block does not count.
+public func replyAsksUser(_ reply: String) -> Bool {
+    var lines = reply.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+    while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
+    // Paragraphs outside code fences; a reply that ends inside or with a code block asks nothing.
+    var paragraphs: [String] = []
+    var current: [String] = []
+    var inFence = false
+    var endsInCode = false
+    for line in lines {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("```") || t.hasPrefix("~~~") {
+            if !current.isEmpty { paragraphs.append(current.joined(separator: " ")); current = [] }
+            inFence.toggle()
+            endsInCode = true
+            continue
+        }
+        if inFence { continue }
+        if t.isEmpty {
+            if !current.isEmpty { paragraphs.append(current.joined(separator: " ")); current = [] }
+        } else {
+            current.append(t)
+            endsInCode = false
+        }
+    }
+    if !current.isEmpty { paragraphs.append(current.joined(separator: " ")) }
+    guard !endsInCode, !inFence, let last = paragraphs.last else { return false }
+    if asksQuestion(last) { return true }
+    guard last.count <= 80, paragraphs.count >= 2 else { return false }
+    return asksQuestion(paragraphs[paragraphs.count - 2], atEnd: true)
+}
+
+/// A `?` that ends a sentence (followed by a space, closing markup or the end), outside inline code; with `atEnd`,
+/// only one that ends the paragraph.
+private func asksQuestion(_ paragraph: String, atEnd: Bool = false) -> Bool {
+    var prose = ""
+    var inCode = false
+    for c in paragraph {
+        if c == "`" { inCode.toggle(); continue }
+        if !inCode { prose.append(c) }
+    }
+    let closers: Set<Character> = ["*", "_", ")", "\"", "'", "\u{201D}", "\u{2019}", "]"]
+    let chars = Array(prose)
+    for (i, c) in chars.enumerated() where c == "?" {
+        var j = i + 1
+        while j < chars.count, closers.contains(chars[j]) { j += 1 }
+        if j == chars.count || (!atEnd && chars[j].isWhitespace) { return true }
+    }
+    return false
+}
+
 // MARK: - Status machine
 
 public enum StatusEvent {

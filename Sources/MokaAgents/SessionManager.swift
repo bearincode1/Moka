@@ -542,7 +542,7 @@ public final class SessionManager {
         }
     }
 
-    private func isBusy(_ s: SessionStatus) -> Bool { s == .working || s == .needsApproval || s == .needsInput }
+    private func isBusy(_ s: SessionStatus) -> Bool { s == .working || s == .needsApproval }
 
     private func pump() {
         guard !isShutDown else { return }
@@ -783,11 +783,18 @@ public final class SessionManager {
             var next = nextStatus(cur == .needsApproval ? .working : cur, .turnEnded(reason), hasChanges: changes)
             if changes && next == .idle { next = .doneUnreviewed }
             if cur == .failed || cur == .done { next = cur }
+            // A reply that ends on a question waits for the user (who gets the badge and a notification). Not for a
+            // workflow step: its run decides what follows a turn.
+            if reason == .end_turn, next == .idle || next == .doneUnreviewed,
+               sessions.first(where: { $0.id == id })?.origin != .workflow,
+               let reply = lastAgentReply(id), replyAsksUser(reply) {
+                next = .needsInput
+            }
             setStatus(id, next)
         }
         mutate(id) { r in
-            if r.status == .doneUnreviewed || r.status == .idle { r.unread = true }
-            if r.status == .doneUnreviewed { r.reviewed = false }
+            if r.status == .doneUnreviewed || r.status == .idle || r.status == .needsInput { r.unread = true }
+            if r.status == .doneUnreviewed || (r.status == .needsInput && changes) { r.reviewed = false }
         }
         if rt.stopRequested { rt.client?.stop(); rt.client = nil }
         endTurn(id, rt)
