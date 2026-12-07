@@ -1035,8 +1035,7 @@ import MokaReview
         func tag(_ text: String, _ color: NSColor, filled: Bool = true, font: NSFont = RV.mono(10, bold: true)) {
             tags.append(TagView(text, color: color, filled: filled, font: font)); words.append(text)
         }
-        let stateColor: NSColor = s.state == "open" ? RV.green : s.state == "merged" ? NSColor.systemPurple : RV.secondary
-        tag(s.state.uppercased(), stateColor)
+        tag(s.state.uppercased(), RV.stateColor(s.state))
         if s.isDraft { tag("DRAFT", RV.secondary) }
         tag("\(s.sourceBranch) → \(s.targetBranch)", RV.secondary, filled: false, font: RV.mono(11))
         tag("@\(s.author)", RV.secondary, filled: false, font: RV.mono(11))

@@ -148,6 +148,9 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { item is Group }
     func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
 
+    /// Background of the matched text in a result line.
+    static func matchHighlight(_ t: ChromeTheme) -> NSColor { t.accent.withAlphaComponent(0.35) }
+
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let tf = NSTextField(labelWithString: "")
         tf.lineBreakMode = .byTruncatingTail
@@ -157,18 +160,18 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
             let s = NSMutableAttributedString(string: (rel as NSString).lastPathComponent,
                                               attributes: [.font: UI.Font.ui(UI.Font.base, .medium)])
             s.append(NSAttributedString(string: "  \((rel as NSString).deletingLastPathComponent)  (\(groups[g.index].lines.count))",
-                                        attributes: [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: NSColor.secondaryLabelColor]))
+                                        attributes: [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: UI.dynamic { $0.secondaryText }]))
             tf.attributedStringValue = s
         } else if let l = item as? Line {
             let r = groups[l.g].lines[l.i]
             let trimmed = r.text.trimmingCharacters(in: .whitespaces)
             let lead = (r.text as NSString).length - (trimmed as NSString).length
             let s = NSMutableAttributedString(string: "\(r.line + 1)  ", attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor])
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: UI.dynamic { $0.secondaryText }])
             let body = NSMutableAttributedString(string: String(trimmed.prefix(300)), attributes: [.font: NSFont(name: "JetBrainsMono-Regular", size: 12) ?? NSFont.monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)]) // font-sweep: allow result body text
             let hl = NSRange(location: r.column - lead, length: r.length)
             if hl.location >= 0, NSMaxRange(hl) <= body.length {
-                body.addAttributes([.backgroundColor: ChromeTheme.hex(0x3574F0).withAlphaComponent(0.35)], range: hl)
+                body.addAttributes([.backgroundColor: Self.matchHighlight(ChromeTheme.current(for: o))], range: hl)
             }
             s.append(body)
             tf.attributedStringValue = s

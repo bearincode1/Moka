@@ -42,6 +42,12 @@ public enum RV {
     public static let yellow = status(.marigold, 0xD9B44A, 0x9A7300)
     public static let green = status(.meadow, 0x5FB865, 0x067D17)
     public static let blue = status(.lagoon, 0x548AF7, 0x2B5FD9)
+    public static let purple = status(.plum, 0xA371F7, 0x8250DF)
+
+    /// Colour of a request's state pill: open, merged, anything else (closed).
+    public static func stateColor(_ state: String) -> NSColor {
+        state == "open" ? green : state == "merged" ? purple : secondary
+    }
 
     /// True when the theme in effect for the app's appearance is a Roast theme. The review views read it when they
     /// build, and rebuild when the theme or appearance changes.
