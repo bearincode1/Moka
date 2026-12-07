@@ -1,5 +1,6 @@
 import XCTest
 import IDEmAgents
+import IDEmCore
 import IDEmCodeReview
 import IDEmTasks
 @testable import IDEmWorkflows
@@ -15,6 +16,7 @@ final class FakeSessionHost: WorkflowSessionHost {
         let agent: ResolvedAgent
         let worktree: String
         let readOnly: Bool
+        var contextPaths: [String] = []
     }
 
     /// A real temporary folder; each workspace's worktree is a folder inside it.
@@ -64,9 +66,10 @@ final class FakeSessionHost: WorkflowSessionHost {
     }
 
     func startSession(title: String, prompt: String, agent: ResolvedAgent, worktree: String, readOnly: Bool,
-                      taskOrigin: TaskOrigin?) async throws -> UUID {
+                      taskOrigin: TaskOrigin?, contextPaths: [String]) async throws -> UUID {
         let id = UUID()
-        starts.append(Start(id: id, title: title, prompt: prompt, agent: agent, worktree: worktree, readOnly: readOnly))
+        starts.append(Start(id: id, title: title, prompt: prompt, agent: agent, worktree: worktree, readOnly: readOnly,
+                            contextPaths: contextPaths))
         if holdStarts { await withCheckedContinuation { pendingStarts.append($0) } }
         statuses[id] = startStatus
         replies[id] = startReply
@@ -105,6 +108,9 @@ final class FakeSessionHost: WorkflowSessionHost {
     /// What each session's agent reported spending, in USD.
     var costs: [UUID: Double] = [:]
     func cost(_ id: UUID) -> Double? { costs[id] }
+    /// The project-instructions block each session got, as Agents records it.
+    var instructionsBySession: [UUID: InjectedInstructions] = [:]
+    func instructions(_ id: UUID) -> InjectedInstructions? { instructionsBySession[id] }
     var tokens: [UUID: TokenUsage] = [:]
     func tokens(_ id: UUID) -> TokenUsage? { tokens[id] }
 

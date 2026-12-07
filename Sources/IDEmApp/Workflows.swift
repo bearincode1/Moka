@@ -114,6 +114,20 @@ extension ProjectWindowController {
             })
     }
 
+    /// Settings › Agents › Project instructions for this project.
+    func projectInstructionsSettings() -> ProjectInstructionsSettingsModel {
+        ProjectInstructionsSettingsModel(projectName: project.name, root: project.rootPath,
+                                         enabled: projectSettings.projectInstructions, save: { [weak self] on in
+            guard let self, !self.didShutdown else { throw ProjectInstructionsSettingsModel.ProjectClosed() }
+            guard self.projectSettings.projectInstructions != on else { return }
+            var next = self.projectSettings
+            next.projectInstructions = on
+            try AppEnvironment.shared.store.saveProjectSettings(next, root: self.project.rootPath)
+            self.projectSettings = next
+            self.agentManager?.setProjectInstructions(on)
+        })
+    }
+
     /// Writes `.idem/project.json`; the in-memory settings change only once the file is written.
     private func saveWorkflowRoleAgents(_ choices: [String: FlowStageChoice]) throws {
         guard projectSettings.workflowRoleAgents != choices else { return }
@@ -401,7 +415,8 @@ extension ProjectWindowController {
                                    profileExists: { id in profiles.contains { $0.id == id } },
                                    profileName: { id in profiles.first { $0.id == id }?.name ?? id })
             }, role: role, profiles: profiles, advertisedModels: advertisedModels, isDirty: { await git.isDirty() },
-               baseCommit: base)
+               baseCommit: base, suggestReviewers: AppEnvironment.shared.settings.suggestReviewerModel,
+               verifiedProfiles: AppEnvironment.shared.settings.verifiedAgentProfiles)
             if let task { sheet.prefill(from: task) }
             if let carry { sheet.apply(carry) }
             sheet.onSwitchRecipe = { [weak self] next, carried in self?.presentWorkflowLaunch(next, carry: carried) }

@@ -156,6 +156,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var reviewAgentProfileID: String? = nil
     /// Code review: the model AI reviews run with unless one is chosen when the review starts (nil = the agent's own).
     public var reviewModel: String? = nil
+    /// Workflows launch sheet: suggest a different agent or model for a reviewing role that shares the writer's.
+    public var suggestReviewerModel: Bool = true
+    /// Agent profiles seen working on this machine (a Check passed or a session connected), for that suggestion.
+    public var verifiedAgentProfiles: Set<String> = []
     /// Self-hosted GitLab host used by the Review tab (e.g. gitlab.example.com); empty infers it from the remote.
     public var gitlabHost: String = ""
     /// Set once the Code Review plugin has been switched on by default for a settings file that predates it.
@@ -236,6 +240,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         if !agentsPluginMigrated { enabledPlugins.insert(.agents); agentsPluginMigrated = true }   // new default-on plugin
         reviewAgentProfileID = try? c.decode(String.self, forKey: .reviewAgentProfileID)
         reviewModel = try? c.decode(String.self, forKey: .reviewModel)
+        suggestReviewerModel = (try? c.decode(Bool.self, forKey: .suggestReviewerModel)) ?? d.suggestReviewerModel
+        verifiedAgentProfiles = (try? c.decode(Set<String>.self, forKey: .verifiedAgentProfiles)) ?? []
         gitlabHost = (try? c.decode(String.self, forKey: .gitlabHost)) ?? d.gitlabHost
         codeReviewPluginMigrated = (try? c.decode(Bool.self, forKey: .codeReviewPluginMigrated)) ?? false
         if !codeReviewPluginMigrated { enabledPlugins.insert(.codeReview); codeReviewPluginMigrated = true }
@@ -245,6 +251,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         if !taskManagerPluginMigrated { enabledPlugins.insert(.taskManager); taskManagerPluginMigrated = true }
     }
     private static func makeDefault() -> AppSettings { AppSettings() }
+
+    /// These settings with `other` added to the verified agent profiles.
+    public func withVerified(_ other: Set<String>) -> AppSettings {
+        var s = self
+        s.verifiedAgentProfiles.formUnion(other)
+        return s
+    }
 }
 
 /// Per-project settings that teams can commit: `<repo>/.idem/project.json`.
@@ -261,6 +274,8 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     public var disabledPlugins: Set<PluginID> = []
     /// Agent profile/model per workflow role id (Settings › Workflows); a step's own profile or model overrides it.
     public var workflowRoleAgents: [String: FlowStageChoice] = [:]
+    /// Give every agent IDEm starts this project's instruction files and `.idem/steering/` rules.
+    public var projectInstructions: Bool = true
 
     public init() {}
 
@@ -272,6 +287,7 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
         excludedFolders = (try? c.decode([String].self, forKey: .excludedFolders)) ?? []
         disabledPlugins = PluginID.decodeSet(c, forKey: .disabledPlugins) ?? []
         workflowRoleAgents = (try? c.decodeIfPresent([String: FlowStageChoice].self, forKey: .workflowRoleAgents)) ?? [:]
+        projectInstructions = (try? c.decodeIfPresent(Bool.self, forKey: .projectInstructions)) ?? true
         // Flows were removed: their stage agents become the matching roles' unless the user set those.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         let flowAgents = (try? legacy.decodeIfPresent([String: FlowStageChoice].self, forKey: .flowDefaults)) ?? [:]
@@ -283,6 +299,7 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     private enum LegacyKeys: String, CodingKey { case flowDefaults }
 
     private enum CodingKeys: String, CodingKey {
-        case worktreeSetupCommand, worktreeCopyFiles, worktreeDirectory, excludedFolders, disabledPlugins, workflowRoleAgents
+        case worktreeSetupCommand, worktreeCopyFiles, worktreeDirectory, excludedFolders, disabledPlugins, workflowRoleAgents,
+             projectInstructions
     }
 }

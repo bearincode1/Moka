@@ -175,4 +175,16 @@ final class StepSessionTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.executions["a"]?.continuedByUser, false)
         runner.stop(id)
     }
+
+    // MARK: Project instructions
+
+    func testStepStartPassesChangedFilesAndArtifactsAsContextPaths() async throws {
+        let (runner, host, git, _, _, _) = makeRunner()
+        git.changes = [WorkflowChangedFile(status: "M", path: "app/Models/User.php", additions: 1, deletions: 0)]
+        let id = try await runner.launch(request(recipe(step("design", role: "designer",
+                                                             artifacts: ["design": "{{run.dir}}/design.md"]))))
+        await settle()
+        XCTAssertEqual(host.starts.first?.contextPaths, ["app/Models/User.php", ".idem/specs/my-run/design.md"])
+        runner.stop(id)
+    }
 }

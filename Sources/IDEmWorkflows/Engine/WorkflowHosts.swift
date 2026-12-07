@@ -1,6 +1,7 @@
 import Foundation
 import IDEmAgents
 import IDEmCodeReview
+import IDEmCore
 import IDEmTasks
 
 /// The run's worktree and branch, and the session that anchors them in Agents.
@@ -18,8 +19,9 @@ public struct WorkflowWorkspaceInfo: Codable, Equatable, Sendable {
 @MainActor
 public protocol WorkflowSessionHost: AnyObject {
     func createWorkspace(title: String, baseCommit: String, taskOrigin: TaskOrigin?) async throws -> WorkflowWorkspaceInfo
+    /// `contextPaths`: worktree-relative paths that pick which file-specific steering rules the first prompt inlines.
     func startSession(title: String, prompt: String, agent: ResolvedAgent, worktree: String, readOnly: Bool,
-                      taskOrigin: TaskOrigin?) async throws -> UUID
+                      taskOrigin: TaskOrigin?, contextPaths: [String]) async throws -> UUID
     func findSession(title: String, startedAfter: Date) -> UUID?
     func send(_ id: UUID, prompt: String) async
     /// nil when the session no longer exists.
@@ -48,6 +50,8 @@ public protocol WorkflowSessionHost: AnyObject {
     func forget(_ ids: [UUID])
     /// What this very session's agent reported spending so far, in USD (not its follow-ups'); nil when it reports none.
     func cost(_ id: UUID) -> Double?
+    /// The project-instructions block the session's first prompt carried; nil when it carried none.
+    func instructions(_ id: UUID) -> InjectedInstructions?
     /// The tokens the session's agent reported in all, follow-ups not included; nil when it reported none.
     func tokens(_ id: UUID) -> TokenUsage?
 }
@@ -59,6 +63,7 @@ extension WorkflowSessionHost {
     public func followUps(of id: UUID) -> [UUID] { [] }
     public func forget(_ ids: [UUID]) {}
     public func cost(_ id: UUID) -> Double? { nil }
+    public func instructions(_ id: UUID) -> InjectedInstructions? { nil }
     public func tokens(_ id: UUID) -> TokenUsage? { nil }
 }
 

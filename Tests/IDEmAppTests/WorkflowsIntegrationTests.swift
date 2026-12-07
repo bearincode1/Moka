@@ -19,7 +19,7 @@ import IDEmTasks
         return workspace
     }
     func startSession(title: String, prompt: String, agent: ResolvedAgent, worktree: String, readOnly: Bool,
-                      taskOrigin: TaskOrigin?) async throws -> UUID { throw Unused() }
+                      taskOrigin: TaskOrigin?, contextPaths: [String]) async throws -> UUID { throw Unused() }
     func findSession(title: String, startedAfter: Date) -> UUID? { nil }
     func send(_ id: UUID, prompt: String) async {}
     func status(_ id: UUID) -> SessionStatus? { nil }

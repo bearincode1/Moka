@@ -90,6 +90,8 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     /// agent reply before the send ("" when it had none). Reconciling the turn after a quit takes an idle session's
     /// reply only when it differs: the same reply means the prompt never reached the session.
     public var replyBaseline: String?
+    /// Approval gates: passage comments the user has written but not sent yet; nil when there are none.
+    public var draftComments: [GateComment]?
     /// A review's tokens, as its agent last reported them (a review runs in the review engine, not a session).
     public var tokens: TokenUsage?
 
@@ -134,6 +136,20 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         pendingFeedback = try c.decodeIfPresent(String.self, forKey: .pendingFeedback)
         replyBaseline = try c.decodeIfPresent(String.self, forKey: .replyBaseline)
         tokens = try c.decodeIfPresent(TokenUsage.self, forKey: .tokens)
+        draftComments = try c.decodeIfPresent([GateComment].self, forKey: .draftComments)
+    }
+}
+
+/// A comment on a passage of an artifact at an approval gate: the artifact's name as the gate lists it, the exact
+/// text the user selected, and what they said about it.
+public struct GateComment: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var artifact: String
+    public var quote: String
+    public var text: String
+
+    public init(id: UUID = UUID(), artifact: String, quote: String, text: String) {
+        self.id = id; self.artifact = artifact; self.quote = quote; self.text = text
     }
 }
 

@@ -8,12 +8,14 @@ public enum TranscriptItem: Identifiable {
     case plan(id: UUID, entries: [(content: String, status: String)])
     case permission(id: UUID, request: PermissionRequest, answer: String?)
     case error(id: UUID, text: String)
+    /// The project-instructions block IDEm put before the session's first prompt, and the files inlined in it.
+    case instructions(id: UUID, text: String, files: [String])
 
     /// Stable identity: the ACP toolCallId for tools, the insertion UUID's string for everything else.
     public var id: String {
         switch self {
         case .user(let id, _, _), .agent(let id, _), .thought(let id, _), .plan(let id, _),
-             .permission(let id, _, _), .error(let id, _):
+             .permission(let id, _, _), .error(let id, _), .instructions(let id, _, _):
             return id.uuidString
         case .tool(let info): return info.id
         }
@@ -108,6 +110,10 @@ public struct Transcript {
         items[i] = .permission(id: id, request: r, answer: optionId ?? "cancelled")
     }
 
+    public mutating func addInstructions(_ text: String, files: [String]) {
+        items.append(.instructions(id: UUID(), text: text, files: files))
+    }
+
     public mutating func addError(_ s: String) {
         items.append(.error(id: UUID(), text: s))
     }
@@ -125,6 +131,7 @@ public enum TranscriptEvent {
     case permission(id: UUID, params: [String: Any])
     case answer(id: UUID, option: String?)
     case error(text: String)
+    case instructions(text: String, files: [String])
 
     /// One JSON line (no trailing newline, no embedded newlines).
     public func data() -> Data {
@@ -135,6 +142,7 @@ public enum TranscriptEvent {
         case .permission(let id, let params): d = ["t": "permission", "id": id.uuidString, "params": params]
         case .answer(let id, let opt): d = ["t": "answer", "id": id.uuidString, "option": opt ?? NSNull()]
         case .error(let text): d = ["t": "error", "text": text]
+        case .instructions(let text, let files): d = ["t": "instructions", "text": text, "files": files]
         }
         return (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])) ?? Data("{}".utf8)
     }
@@ -159,6 +167,9 @@ public enum TranscriptEvent {
         case "error":
             guard let text = d["text"] as? String else { return nil }
             self = .error(text: text)
+        case "instructions":
+            guard let text = d["text"] as? String else { return nil }
+            self = .instructions(text: text, files: d["files"] as? [String] ?? [])
         default: return nil
         }
     }
@@ -172,6 +183,7 @@ extension Transcript {
         case .permission(let id, let params): addPermission(PermissionRequest.parse(params), id: id)
         case .answer(let id, let opt): answerPermission(id, optionId: opt)
         case .error(let text): addError(text)
+        case .instructions(let text, let files): addInstructions(text, files: files)
         }
     }
 }
