@@ -44,7 +44,14 @@ import IDEmReview
     private var requests: [PullRequestSummary] = []
     private var selected: PullRequestSummary?
     private var details: PullRequestDetails?
-    private var filter: ReviewListFilter = .open
+    /// The list opens on the requests waiting for your review: they're what you came for, and listing every open
+    /// request first is slower on busy repositories.
+    private var filter: ReviewListFilter = .reviewRequested
+    var listFilter: ReviewListFilter { filter }
+    /// The filter the popup and the Roast tabs show (tests).
+    var shownFilterTitles: [String] {
+        [filterControl.titleOfSelectedItem ?? "", ReviewListFilter.allCases[roastTabs.selectedSegment].title]
+    }
     private var loadToken = 0, detailToken = 0
     private var busyCount = 0
     private var stored: StoredReview?
@@ -159,6 +166,7 @@ import IDEmReview
         roastTabs.translatesAutoresizingMaskIntoConstraints = false
         roastTabs.heightAnchor.constraint(equalToConstant: QuietSegmentedControl.height).isActive = true
         roastTabs.setAccessibilityLabel("Request filter")
+        roastTabs.select(ReviewListFilter.allCases.firstIndex(of: filter) ?? 0, notify: false)
         roastTabs.onSelect = { [weak self] i in
             guard let self else { return }
             self.filterControl.selectItem(at: i)
@@ -333,7 +341,7 @@ import IDEmReview
 
     private func build() {
         filterControl.addItems(withTitles: ReviewListFilter.allCases.map(\.title))
-        filterControl.selectItem(at: 0)
+        filterControl.selectItem(at: ReviewListFilter.allCases.firstIndex(of: filter) ?? 0)
         filterControl.target = self
         filterControl.action = #selector(filterChanged)
         filterControl.setContentHuggingPriority(.required, for: .horizontal)

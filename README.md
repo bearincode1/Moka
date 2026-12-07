@@ -287,8 +287,8 @@ It is off unless that variable is set. See `Sources/IDEmApp/AutomationHarness.sw
 - **Tests tool window (⌘4):** Run Test at Cursor (⌃⇧R), Run Tests in File (⌃⇧T) and Run All Tests (⌃⌥T) with PHPUnit, Pest or
   pytest. Results show as a pass/fail tree with timings and failure messages. Double-click jumps to the failing line, and
   you can rerun all or only the failed tests.
-- **Code Review tool window (⌃⌘P):** GitHub (through `gh`) and GitLab (through `glab`). Filter by Open, Mine,
-  Review requested or Closed. The selected request has three tabs: **Overview** (score, AI assessment, summary,
+- **Code Review tool window (⌃⌘P):** GitHub (through `gh`) and GitLab (through `glab`). It opens on Review requested;
+  filter by Open, Mine or Closed too. The selected request has three tabs: **Overview** (score, AI assessment, summary,
   findings), **Changes** (the diff, with AI findings shown under the lines they point at) and **Comments**.
   Comment, Approve, Merge (merge/squash/rebase), and **Check Out in Worktree**, which opens the PR branch as a new
   worktree in the same window.

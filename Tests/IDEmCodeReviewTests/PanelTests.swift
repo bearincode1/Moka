@@ -36,6 +36,12 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(state.contains("stale=false"), state)
     }
 
+    func testListOpensOnTheRequestsAskingForYourReview() {
+        let p = panel()
+        XCTAssertEqual(p.listFilter, .reviewRequested)
+        XCTAssertEqual(p.shownFilterTitles, ["Review requested", "Review requested"], "the popup and the Roast tabs agree")
+    }
+
     func testMissingWorktreeFolderIsReported() {
         let p = panel()   // built on /nonexistent
         p.refresh()
