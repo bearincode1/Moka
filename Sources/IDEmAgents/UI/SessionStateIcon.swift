@@ -16,7 +16,7 @@ enum SessionStateIcon {
         """
     }
 
-    /// The drawing in a 20-unit square, in black: a bean (grinding), a steaming full cup (ready to taste), a full cup on
+    /// The drawing in a 20-unit square, in black: a bean (grinding), a steaming full cup (reviewing), a full cup on
     /// a saucer (served), an empty cup (resting).
     static func svg(for status: SessionStatus) -> String? {
         let body: String

@@ -110,7 +110,7 @@ final class SessionRowRoastTests: XCTestCase {
             let v = row(record("Old idea", .idle), flowStep: "plan")
             XCTAssertEqual(v.lineTexts, ["Old idea", "Claude · plan", "Resting"])
             XCTAssertEqual(v.activityTextColor?.usingColorSpace(.sRGB), chrome.secondaryText.usingColorSpace(.sRGB))
-            XCTAssertEqual(row(record("x", .doneUnreviewed)).lineTexts[2], "Ready to taste")
+            XCTAssertEqual(row(record("x", .doneUnreviewed)).lineTexts[2], "Reviewing")
             XCTAssertEqual(row(record("x", .done)).lineTexts[2], "Served")
             XCTAssertEqual(row(record("x", .failed)).lineTexts[2], "Failed")
         }

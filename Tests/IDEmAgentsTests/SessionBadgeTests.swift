@@ -52,7 +52,7 @@ final class SessionBadgeTests: XCTestCase {
     }
 
     func testWording() {
-        let roast: [SessionStatus: String] = [.starting: "Grinding…", .working: "Brewing…", .doneUnreviewed: "Ready to taste",
+        let roast: [SessionStatus: String] = [.starting: "Grinding…", .working: "Brewing…", .doneUnreviewed: "Reviewing",
                                               .done: "Served", .idle: "Resting"]
         for s in allStatuses {
             let today = SessionFormat.statusText(s)
