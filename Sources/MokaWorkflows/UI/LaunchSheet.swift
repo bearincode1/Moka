@@ -44,10 +44,16 @@ public struct LaunchCarry: Equatable, Sendable {
     private var suggestions: [String: ResolvedAgent] = [:]
 
     private let panel: NSPanel
-    private let titleField = WorkflowField()
+    private let titleBox = FieldTextBox(placeholder: "Title (optional)")
+    private var titleField: NSTextField { titleBox.field }
+    private let root = RoastSheetRoot()
+    private let heading = lineLabel("", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
+    private var observer: RoastAppearanceObserver?
+    private var startTwin: RoastButtonTwin!
+    private var cancelTwin: RoastButtonTwin!
     private var inputFields: [String: InputField] = [:]
-    private(set) var popups: [String: FlatPopUpButton] = [:]
-    private(set) var models: [String: NSComboBox] = [:]
+    private(set) var popups: [String: FieldPopUpButton] = [:]
+    private(set) var models: [String: FieldSuggestBox] = [:]
     private let baseLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
     private let warning = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.orange)
     private let issuesStack = NSStackView()
@@ -59,7 +65,7 @@ public struct LaunchCarry: Equatable, Sendable {
     public var entryID: String { entry.id }
     /// The recipes the heading's menu offers (those that can run); empty when there is no choice to make.
     private let recipes: [RecipeEntry]
-    private let recipeMenu = FlatPopUpButton()
+    private let recipeMenu = FieldPopUpButton()
 
     public init(entry: RecipeEntry, recipes: [RecipeEntry] = [], planner: @escaping Planner, role: @escaping (String) -> WorkflowRole?,
                 profiles: [AgentProfile], advertisedModels: @escaping (String) -> [String],
@@ -113,10 +119,10 @@ public struct LaunchCarry: Equatable, Sendable {
 
     private func selectedProfileID(_ role: String) -> String? { popups[role]?.selectedItem?.representedObject as? String }
 
-    func modelChoices(for role: String) -> [String] { models[role]?.objectValues.dropFirst().compactMap { $0 as? String } ?? [] }
+    func modelChoices(for role: String) -> [String] { Array(models[role]?.suggestions.dropFirst() ?? []) }
 
     private func modelText(for role: String) -> String {
-        let text = ((models[role]?.currentEditor()?.string ?? models[role]?.stringValue) ?? "")
+        let text = (models[role]?.stringValue ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return text == Self.agentDefault ? "" : text
     }
@@ -205,7 +211,10 @@ public struct LaunchCarry: Equatable, Sendable {
     }
 
     var titleText: String { get { titleField.stringValue } set { titleField.stringValue = newValue; updateStart() } }
-    var isStartEnabled: Bool { startButton.isEnabled }
+    var isStartEnabled: Bool { startTwin.isEnabled }
+    var visibleButtonsForTesting: [NSButton] { [cancelTwin.visible, startTwin.visible] }
+    var headingFontForTesting: NSFont { heading.font ?? RV.sans(12) }
+    var rootForTesting: NSView { root }
     var warningVisible: Bool { !warning.isHidden }
     var warningText: String { warning.stringValue }
     var baseText: String { baseLabel.stringValue }
@@ -300,12 +309,14 @@ public struct LaunchCarry: Equatable, Sendable {
     // MARK: UI
 
     private func build() {
-        let root = ThemedView()
         root.fill = { $0.panel }
         panel.contentView = root
+        observer = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
+        root.roastObserver = observer
 
-        let heading = lineLabel("Run \(entry.name)", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
+        heading.stringValue = "Run \(entry.name)"
         var views: [NSView] = [heading]
+        var headingRow: NSView = heading
         if !recipes.isEmpty {
             // The quick start's recipe menu: "Run [quick-fix ▾]".
             heading.stringValue = "Run"
@@ -315,27 +326,26 @@ public struct LaunchCarry: Equatable, Sendable {
                 recipeMenu.lastItem?.toolTip = r.recipe?.description
             }
             recipeMenu.selectItem(at: recipes.firstIndex { $0.id == entry.id } ?? 0)
-            recipeMenu.size = .regular
             recipeMenu.target = self; recipeMenu.action = #selector(recipeChosen(_:))
             recipeMenu.setAccessibilityLabel("Recipe")
+            recipeMenu.widthAnchor.constraint(equalToConstant: 220).isActive = true
             let row = NSStackView(views: [heading, recipeMenu])
-            row.spacing = 8
+            row.spacing = 10
+            headingRow = row
             views = [row]
         }
         if let d = entry.recipe?.description, !d.isEmpty {
-            views.append(WrapLabel(d, font: RV.sans(UI.Font.body), color: RV.secondary))
+            views.append(WrapLabel(d, font: UI.Font.ui(13), color: RV.secondary))
         }
 
-        titleField.placeholderString = "Title (optional)"
-        titleField.font = WF.text(13.5)
         titleField.delegate = self
-        views.append(titleField)
+        titleField.setAccessibilityLabel("Title")
+        views.append(labelled("Title", titleBox))
 
         for (name, input) in (entry.recipe?.inputs ?? [:]).sorted(by: { $0.key < $1.key }) {
-            let label = caption(name.uppercased() + (input.required ? "" : "  (optional)"))
             let field = InputField(input, delegate: self, choose: { [weak self] f in self?.chooseFile(for: f) })
             inputFields[name] = field
-            views += [label, field.view]
+            views.append(labelled(name.prefix(1).uppercased() + name.dropFirst() + (input.required ? "" : " (optional)"), field.view))
         }
 
         baseLabel.stringValue = "Starts from \(String(baseCommit.prefix(7)))"
@@ -349,36 +359,54 @@ public struct LaunchCarry: Equatable, Sendable {
         issuesStack.spacing = 4
         views.append(issuesStack)
 
-        let cancel = WorkflowButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
-        cancel.keyEquivalent = "\u{1b}"
-        startButton.target = self
-        startButton.action = #selector(startTapped)
-        startButton.keyEquivalent = "\r"
-        startButton.keyEquivalentModifierMask = [.command]
+        let cancelNative = WorkflowButton(title: "Cancel", style: .secondary, target: nil, action: nil)
+        cancelTwin = RoastButtonTwin(native: cancelNative, kind: .text(quiet: false), title: "Cancel", key: "\u{1b}",
+                                     target: self, action: #selector(cancelTapped))
+        startTwin = RoastButtonTwin(native: startButton, kind: .primary(shortcut: "⌘↩"), title: "Start", key: "\r", modifiers: [.command],
+                                    target: self, action: #selector(startTapped))
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let buttons = NSStackView(views: [spacer, cancel, startButton])
+        let buttons = NSStackView(views: [spacer] + cancelTwin.views + startTwin.views)
         buttons.spacing = 8
         views.append(buttons)
 
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
-        stack.setCustomSpacing(14, after: titleField)
-        stack.setCustomSpacing(16, after: warning)
-        stack.setCustomSpacing(16, after: issuesStack)
+        stack.spacing = 14
+        stack.setCustomSpacing(8, after: headingRow)
+        stack.setCustomSpacing(8, after: baseLabel)
+        stack.setCustomSpacing(22, after: issuesStack)
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -20),
             root.widthAnchor.constraint(equalToConstant: 640),
         ])
-        for v in views where v !== heading && v !== baseLabel {
+        for v in views where v !== headingRow && v !== baseLabel {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
+        refreshRoast()
+    }
+
+    /// The form kit's field: its label over the control, which takes the sheet's width.
+    private func labelled(_ title: String, _ view: NSView) -> NSView {
+        let l = lineLabel(title, font: UI.Font.ui(12, .medium), color: RV.secondary)
+        let col = NSStackView(views: [l, view])
+        col.orientation = .vertical; col.alignment = .leading; col.spacing = 6
+        view.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
+        return col
+    }
+
+    /// The Roast themes get the heading face and the Roast buttons; the others keep the Workflows buttons.
+    private func refreshRoast() {
+        let isRoast = IconCatalog.isRoast(for: root)
+        startTwin?.apply(isRoast: isRoast)
+        cancelTwin?.apply(isRoast: isRoast)
+        heading.font = isRoast ? UI.Font.heading(20) : UI.Font.ui(16, .semibold)
+        fitToContent()
     }
 
     private func roleGrid() -> NSGridView {
@@ -388,20 +416,16 @@ public struct LaunchCarry: Equatable, Sendable {
         grid.addRow(with: [caption("ROLE"), caption("ACCESS"), caption("AGENT"), caption("MODEL")])
         for (i, id) in roleIDs.enumerated() {
             let planned = plannedAgents[id]
-            let popup = FlatPopUpButton()
-            popup.size = .regular
-            popup.maxTitleWidth = 150
+            let popup = FieldPopUpButton()
             for p in profiles { popup.addItem(withTitle: p.name); popup.lastItem?.representedObject = p.id }
             if let index = profiles.firstIndex(where: { $0.id == planned?.profileID }) { popup.selectItem(at: index) }
             popup.target = self; popup.action = #selector(profileChanged(_:))
             popup.tag = i
             popups[id] = popup
-            let combo = NSComboBox()
-            combo.completes = true
-            combo.font = RV.sans(UI.Font.body)
-            combo.placeholderString = Self.agentDefault
-            combo.delegate = self
-            combo.translatesAutoresizingMaskIntoConstraints = false
+            let combo = FieldSuggestBox(placeholder: Self.agentDefault, suggestions: [])
+            combo.field.delegate = self
+            combo.field.setAccessibilityLabel("Model for \(id)")
+            combo.onPick = { [weak self] _ in self?.updateStart() }
             combo.widthAnchor.constraint(equalToConstant: 180).isActive = true
             combo.stringValue = planned?.model ?? ""
             models[id] = combo
@@ -443,11 +467,7 @@ public struct LaunchCarry: Equatable, Sendable {
     private func reloadModels(_ role: String) {
         guard let combo = models[role] else { return }
         let ids = selectedProfileID(role).map(advertisedModels) ?? []
-        let text = combo.stringValue
-        combo.removeAllItems()
-        combo.addItems(withObjectValues: [Self.agentDefault] + ids)
-        combo.numberOfVisibleItems = min(10, ids.count + 1)
-        if combo.stringValue != text { combo.stringValue = text }
+        combo.suggestions = [Self.agentDefault] + ids
     }
 
     /// Refreshes Start and the issues list from a fresh plan.
@@ -464,8 +484,8 @@ public struct LaunchCarry: Equatable, Sendable {
         for v in issuesStack.arrangedSubviews { v.widthAnchor.constraint(equalTo: issuesStack.widthAnchor).isActive = true }
         issuesStack.isHidden = lines.isEmpty
         fitToContent()
-        startButton.isEnabled = entry.recipe != nil && plan.canStart
-        startButton.needsDisplay = true
+        startTwin.isEnabled = entry.recipe != nil && plan.canStart
+        startTwin.visible.needsDisplay = true
     }
 
     // MARK: Actions
@@ -512,13 +532,9 @@ public struct LaunchCarry: Equatable, Sendable {
     private func close() { panel.sheetParent?.endSheet(panel) }
 }
 
-extension LaunchSheet: NSTextViewDelegate, NSTextFieldDelegate, NSComboBoxDelegate {
+extension LaunchSheet: NSTextViewDelegate, NSTextFieldDelegate {
     public func textDidChange(_ notification: Notification) { updateStart() }
     public func controlTextDidChange(_ obj: Notification) { updateStart() }
-    public func comboBoxSelectionDidChange(_ notification: Notification) {
-        // The combo's text changes after this notification.
-        DispatchQueue.main.async { [weak self] in self?.updateStart() }
-    }
 }
 
 /// One input's editor: a multi-line text for `prompt`, a field for `string`, a field and Choose… for `file`.
@@ -539,40 +555,21 @@ extension LaunchSheet: NSTextViewDelegate, NSTextFieldDelegate, NSComboBoxDelega
         let button = WorkflowButton(title: "Choose…", style: .secondary, target: nil, action: nil)
         switch input.kind {
         case .prompt:
-            let t = NSTextView()
-            t.isRichText = false
-            t.font = RV.sans(UI.Font.base)
-            t.textColor = RV.text
-            t.drawsBackground = false
-            t.isAutomaticQuoteSubstitutionEnabled = false
-            t.isAutomaticDashSubstitutionEnabled = false
-            t.textContainerInset = NSSize(width: 6, height: 6)
-            t.isVerticallyResizable = true
-            t.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-            t.autoresizingMask = [.width]
-            t.textContainer?.widthTracksTextView = true
-            t.string = ""
-            t.delegate = delegate
-            let scroll = FlatScrollView()
-            scroll.documentView = t
-            scroll.hasVerticalScroller = true
-            scroll.autohidesScrollers = true
-            scroll.translatesAutoresizingMaskIntoConstraints = false
-            scroll.heightAnchor.constraint(equalToConstant: 110).isActive = true
-            text = t; field = nil; view = scroll; firstResponder = t
+            let area = FieldTextArea(editable: true, mono: false, height: 110)
+            area.textView.isAutomaticDashSubstitutionEnabled = false
+            area.textView.delegate = delegate
+            text = area.textView; field = nil; view = area; firstResponder = area.textView
         case .string, .file:
-            let f = WorkflowField()
-            f.font = WF.text(13.5)
-            f.placeholderString = input.defaultValue
-            f.delegate = delegate
-            text = nil; field = f; firstResponder = f
+            let box = FieldTextBox(placeholder: input.defaultValue ?? "")
+            box.field.delegate = delegate
+            text = nil; field = box.field; firstResponder = box.field
             if input.kind == .file {
-                let row = NSStackView(views: [f, button])
+                let row = NSStackView(views: [box, button])
                 row.orientation = .horizontal
                 row.spacing = 8
                 view = row
             } else {
-                view = f
+                view = box
             }
         }
         super.init()
