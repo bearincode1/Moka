@@ -77,11 +77,13 @@ public struct ReviewEngine: Sendable {
     public let worktreeRoot: URL
     /// The IDEm executable that serves the review tools; nil uses the running one (no tools when that isn't IDEm).
     public let toolsExecutable: String?
+    /// How picky the review is: stated in the prompt, and applied to the findings afterwards.
+    public let level: ReviewLevel
 
     public init(backend: (any ReviewBackend)?, projectRoot: String, projectID: String, profile: AgentProfile,
                 model: String? = nil, runner: (any ReviewAgentRunner)? = nil, store: ReviewStore, guidelines: String? = nil,
                 batchBudget: Int = 80_000, readOnlyWorktree: Bool = true, worktreeRoot: URL? = nil,
-                toolsExecutable: String? = nil) {
+                toolsExecutable: String? = nil, level: ReviewLevel = .balanced) {
         self.backend = backend
         self.projectRoot = projectRoot
         self.projectID = projectID
@@ -96,6 +98,7 @@ public struct ReviewEngine: Sendable {
         self.readOnlyWorktree = readOnlyWorktree
         self.worktreeRoot = worktreeRoot ?? Self.defaultWorktreeRoot
         self.toolsExecutable = toolsExecutable
+        self.level = level
     }
 
     public static var defaultWorktreeRoot: URL {
@@ -104,7 +107,7 @@ public struct ReviewEngine: Sendable {
             .appendingPathComponent("review-worktrees", isDirectory: true)
     }
 
-    public func run(number: Int, summary request: PullRequestSummary,
+    public func run(number: Int, summary request: PullRequestSummary, brief: ReviewBrief? = nil,
                     onProgress: @escaping @Sendable (ReviewProgress) -> Void,
                     onUsage: @escaping @Sendable (TokenUsage) -> Void = { _ in }) async throws -> StoredReview {
         guard let backend else { throw ReviewEngineError.fetchFailed("No forge for this project.") }
@@ -146,7 +149,9 @@ public struct ReviewEngine: Sendable {
             let stored = try await review(rawDiff: raw, key: StoredReview.key(provider: provider.rawValue, number: number),
                                           provider: provider.rawValue, number: number, head: head, base: base,
                                           worktree: worktree, ciStatus: request.checksStatus, isolated: true,
-                                          startedAt: startedAt, runID: runID, onProgress: onProgress, onUsage: onUsage)
+                                          startedAt: startedAt, runID: runID,
+                                          brief: brief ?? ReviewBrief(goal: request.title),
+                                          onProgress: onProgress, onUsage: onUsage)
             await Self.cleanup(repo: repo, worktree: worktree)
             return stored
         } catch {
@@ -162,7 +167,7 @@ public struct ReviewEngine: Sendable {
     /// `onUsage`: the token counts the review agent reported so far, after every prompt — corrective ones and failed
     /// batches included — so a caller keeps them even when the review does not finish.
     public func runLocal(key: String, title: String, base: String, worktree: String,
-                         excluding: CopiedFileSet = .none,
+                         excluding: CopiedFileSet = .none, brief: ReviewBrief? = nil,
                          onProgress: @escaping @Sendable (ReviewProgress) -> Void,
                          onUsage: @escaping @Sendable (TokenUsage) -> Void = { _ in }) async throws -> StoredReview {
         let startedAt = Date()
@@ -186,14 +191,14 @@ public struct ReviewEngine: Sendable {
         }
         return try await review(rawDiff: raw, key: key, provider: "flow", number: 0, head: "worktree", base: base,
                                 worktree: worktree, ciStatus: nil, isolated: false, startedAt: startedAt, runID: UUID().uuidString,
-                                onProgress: onProgress, onUsage: onUsage)
+                                brief: brief ?? ReviewBrief(goal: title), onProgress: onProgress, onUsage: onUsage)
     }
 
     // MARK: The run
 
     private func review(rawDiff raw: String, key: String, provider: String, number: Int, head: String, base: String,
                         worktree: String, ciStatus: String?, isolated: Bool, startedAt: Date, runID: String,
-                        onProgress: @escaping @Sendable (ReviewProgress) -> Void,
+                        brief: ReviewBrief, onProgress: @escaping @Sendable (ReviewProgress) -> Void,
                         onUsage: @escaping @Sendable (TokenUsage) -> Void) async throws -> StoredReview {
         let diff = ReviewDiffParser.parse(raw)
         let plan = Self.plan(diff, budget: batchBudget)
@@ -206,7 +211,10 @@ public struct ReviewEngine: Sendable {
         defer { try? FileManager.default.removeItem(at: toolLog) }
         let tools = toolsExecutable.map { ReviewTools.spec(root: worktree, logURL: toolLog, executable: $0) }
             ?? ReviewTools.spec(root: worktree, logURL: toolLog)
-        let session = try await runner.open(cwd: worktree, tools: tools) { detail in
+        let attached = runner.attachesTools ? tools : nil
+        var brief = brief
+        if brief.guidelines.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { brief.guidelines = guidelines }
+        let session = try await runner.open(cwd: worktree, tools: attached) { detail in
             onProgress(ReviewProgress(stage: .analyzing, message: detail))
         }
         defer { session.close() }
@@ -233,8 +241,8 @@ public struct ReviewEngine: Sendable {
                                       message: "Analyzing batch \(index + 1) of \(plan.batches.count)"))
             let prompt = ReviewContract.prompt(diffBatch: batch.text,
                                                manifest: "Changed files in this batch: " + batch.files.joined(separator: ", "),
-                                               guidelines: guidelines, base: base, head: head,
-                                               readOnlyWorktree: true)
+                                               brief: index == 0 ? brief.render() : nil, level: level,
+                                               base: base, head: head, tools: attached != nil)
             inputCharacters += prompt.count
             do {
                 let reply = try await Self.reply(session: session, prompt: prompt)
@@ -254,18 +262,49 @@ public struct ReviewEngine: Sendable {
 
         onProgress(ReviewProgress(stage: .validating, completedBatches: plan.batches.count,
                                   totalBatches: plan.batches.count, message: "Validating findings"))
-        let findings = ReviewAnchor.dedupe(candidates.map { ReviewAnchor.anchor($0, diff: diff, worktree: worktree) })
+        func kept(_ candidates: [FindingCandidate]) -> [ReviewFinding] {
+            candidates.map { ReviewAnchor.anchor($0, diff: diff, worktree: worktree) }.filter { level.admits($0) }
+        }
+        var findings = ReviewAnchor.dedupe(kept(candidates))
+
+        // The change as a whole: the overall verdict, goal coverage, risks across files.
+        var final: ReviewReply?
+        var finalFailure: String?
+        if failed.count < plan.batches.count {
+            onProgress(ReviewProgress(stage: .validating, completedBatches: plan.batches.count,
+                                      totalBatches: plan.batches.count, message: "Assessing the whole change"))
+            let prompt = ReviewContract.finalPrompt(level: level, batchSummaries: summaries, findings: findings)
+            inputCharacters += prompt.count
+            do {
+                final = try await Self.reply(session: session, prompt: prompt)
+                await report()
+            } catch is CancellationError {
+                await report()
+                throw CancellationError()
+            } catch {
+                await report()
+                finalFailure = error.localizedDescription
+            }
+        }
+        if let final {
+            findings = ReviewAnchor.dedupe(findings + kept(final.findings))
+            risks.append(final.risk)
+        }
 
         var toolCalls = Self.toolCalls(log: toolLog)
         let ownReads = await session.observedReads
         if ownReads > 0 { toolCalls[ReviewRunMetadata.agentReadKey] = ownReads }
         let repositoryAccess = !toolCalls.isEmpty
 
-        var limitations = summaries.flatMap(\.limitations)
+        var limitations = final.map(\.summary.limitations) ?? summaries.flatMap(\.limitations)
         if !repositoryAccess {
             limitations.insert("The reviewer did not read the repository beyond the diff; findings rest on the changed lines alone.", at: 0)
         }
-        if plan.batches.count > 1 {
+        limitations += brief.limitations
+        if let finalFailure {
+            limitations.append("The final pass over the whole change failed: \(finalFailure)")
+        }
+        if plan.batches.count > 1, final == nil {
             limitations.append("Cross-batch interactions were not assessed together.")
         }
         if !plan.skipped.isEmpty {
@@ -278,13 +317,28 @@ public struct ReviewEngine: Sendable {
         }
         limitations.append("Static source analysis; no runtime tests or security scanners were executed.")
 
-        let merged = ReviewSummary(
-            verdict: summaries.max(by: { $0.verdict.rank < $1.verdict.rank })?.verdict ?? .unknown,
-            headline: summaries.first(where: { !$0.headline.isEmpty })?.headline ?? "",
-            changeOverview: Self.union(summaries.flatMap(\.changeOverview)),
-            risks: Self.union(summaries.flatMap(\.risks)),
-            testGaps: Self.union(summaries.flatMap(\.testGaps)),
-            limitations: Self.union(limitations))
+        let mergedVerdict = summaries.max(by: { $0.verdict.rank < $1.verdict.rank })?.verdict ?? .unknown
+        let merged: ReviewSummary
+        if let overall = final?.summary {
+            merged = ReviewSummary(
+                verdict: overall.verdict == .unknown ? mergedVerdict : overall.verdict,
+                headline: overall.headline.isEmpty
+                    ? summaries.first(where: { !$0.headline.isEmpty })?.headline ?? "" : overall.headline,
+                changeOverview: overall.changeOverview.isEmpty
+                    ? Self.union(summaries.flatMap(\.changeOverview)) : overall.changeOverview,
+                risks: Self.union(overall.risks + summaries.flatMap(\.risks)),
+                testGaps: Self.union(overall.testGaps + summaries.flatMap(\.testGaps)),
+                limitations: Self.union(limitations))
+        } else {
+            merged = ReviewSummary(
+                verdict: mergedVerdict,
+                headline: summaries.first(where: { !$0.headline.isEmpty })?.headline ?? "",
+                changeOverview: Self.union(summaries.flatMap(\.changeOverview)),
+                risks: Self.union(summaries.flatMap(\.risks)),
+                testGaps: Self.union(summaries.flatMap(\.testGaps)),
+                limitations: Self.union(limitations))
+        }
+        if let rationale = final?.riskRationale, !rationale.isEmpty { rationales.insert(rationale, at: 0) }
 
         onProgress(ReviewProgress(stage: .saving, completedBatches: plan.batches.count,
                                   totalBatches: plan.batches.count, message: "Saving review"))

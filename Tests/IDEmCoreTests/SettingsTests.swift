@@ -49,6 +49,18 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(s.withVerified(["codex"]).verifiedAgentProfiles, ["claude", "codex"])
     }
 
+    func testReviewLevelDefaultsToBalanced() throws {
+        XCTAssertEqual(ProjectSettings().reviewLevel, .balanced)
+        let old = try JSONDecoder().decode(ProjectSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(old.reviewLevel, .balanced)
+        var s = ProjectSettings(); s.reviewLevel = .thorough
+        let back = try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(back.reviewLevel, .thorough)
+        let unknown = try JSONDecoder().decode(ProjectSettings.self, from: Data(#"{"reviewLevel":"nitpicky"}"#.utf8))
+        XCTAssertEqual(unknown.reviewLevel, .balanced)
+        XCTAssertEqual(ReviewLevel.allCases.map(\.title), ["Essential", "Balanced", "Thorough"])
+    }
+
     func testProjectInstructionsOffSurvivesSaving() throws {
         var s = ProjectSettings(); s.projectInstructions = false
         let back = try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(s))

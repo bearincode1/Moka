@@ -35,7 +35,10 @@ public enum FindingSeverity: String, Codable, Sendable, CaseIterable {
 }
 
 public enum FindingCategory: String, Codable, Sendable, CaseIterable {
-    case correctness, security, performance, maintainability, testing, documentation, usability, unknown
+    case correctness, security, performance, maintainability, testing, documentation, usability
+    /// The change does not cover something its goal (description, ticket) asks for.
+    case goal
+    case unknown
 
     public init(rawAIValue: String?) {
         let normalized = rawAIValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -61,6 +64,7 @@ public enum FindingCategory: String, Codable, Sendable, CaseIterable {
         case .testing: return "Testing"
         case .documentation: return "Docs"
         case .usability: return "Usability"
+        case .goal: return "Goal"
         case .unknown: return "General"
         }
     }

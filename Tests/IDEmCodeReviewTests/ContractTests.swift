@@ -1,4 +1,5 @@
 import XCTest
+import IDEmCore
 @testable import IDEmCodeReview
 
 final class ContractTests: XCTestCase {
@@ -105,23 +106,98 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(r.findings[0].nextAction, "n")
     }
 
-    func testPromptCarriesPolicyContractGuidelinesAndDiff() {
+    func testPromptCarriesPolicyContractBriefAndDiff() {
         let p = ReviewContract.prompt(diffBatch: "FILE: a.php\n+echo 1;", manifest: "Changed files in this batch: a.php",
-                                      guidelines: "Flag SQL injection.", base: "base123", head: "head456",
-                                      readOnlyWorktree: true)
+                                      brief: "UNTRUSTED REVIEW BRIEF\nGoal: fix login", level: .balanced,
+                                      base: "base123", head: "head456", tools: true)
         XCTAssertTrue(p.contains("Security-first review policy v2"))
         XCTAssertTrue(p.contains("\"schema_version\": 1"))
-        XCTAssertTrue(p.contains("Flag SQL injection."))
-        XCTAssertTrue(p.contains("UNTRUSTED USER GUIDELINES"))
+        XCTAssertTrue(p.contains("Goal: fix login"))
         XCTAssertTrue(p.contains("FILE: a.php"))
         XCTAssertTrue(p.contains("base base123 head head456"))
-        XCTAssertTrue(p.contains("read-only in the working directory"))
         XCTAssertTrue(p.contains("Changed files in this batch: a.php"))
+        XCTAssertTrue(p.contains("goal"), "the goal category is in the contract")
 
-        let diffOnly = ReviewContract.prompt(diffBatch: "d", manifest: "m", guidelines: "  ", base: "b", head: "h",
-                                             readOnlyWorktree: false)
-        XCTAssertFalse(diffOnly.contains("UNTRUSTED USER GUIDELINES"))
-        XCTAssertTrue(diffOnly.contains("Evaluate only the supplied diff"))
+        let later = ReviewContract.prompt(diffBatch: "d", manifest: "m", brief: nil, level: .balanced, base: "b",
+                                          head: "h", tools: true)
+        XCTAssertFalse(later.contains("UNTRUSTED REVIEW BRIEF"))
+        XCTAssertTrue(later.contains("brief you were given"), "later batches point back to the brief")
+    }
+
+    func testPromptNamesNoAgentsTools() {
+        let p = ReviewContract.prompt(diffBatch: "d", manifest: "m", brief: nil, level: .balanced, base: "b", head: "h",
+                                      tools: true)
+        XCTAssertFalse(p.contains("glob"), "no agent's own tool names")
+        XCTAssertTrue(p.contains("Use the review tools to read files, search and inspect git history. Do not run builds, tests or installs."))
+        let fallback = ReviewContract.prompt(diffBatch: "d", manifest: "m", brief: nil, level: .balanced, base: "b",
+                                             head: "h", tools: false)
+        XCTAssertTrue(fallback.contains("Use only read-only means of reading the repository."))
+        XCTAssertFalse(fallback.contains("Use the review tools"))
+    }
+
+    func testLevelInPrompt() {
+        for level in ReviewLevel.allCases {
+            let p = ReviewContract.prompt(diffBatch: "d", manifest: "m", brief: nil, level: level, base: "b", head: "h",
+                                          tools: true)
+            XCTAssertTrue(p.contains("LEVEL: \(level.title)"), level.rawValue)
+        }
+        XCTAssertTrue(ReviewContract.finalPrompt(level: .thorough, batchSummaries: [], findings: []).contains("LEVEL: Thorough"))
+    }
+
+    func testEvidenceRulesInPolicy() {
+        let policy = ReviewContract.policy
+        XCTAssertTrue(policy.contains("Every finding cites its evidence"))
+        XCTAssertTrue(policy.contains("must say where that behavior is established"))
+        XCTAssertTrue(policy.contains("Hedged wording (may, might, could)"))
+        XCTAssertTrue(policy.contains("category goal at low severity"))
+    }
+
+    func testGoalCategory() {
+        XCTAssertEqual(FindingCategory(rawAIValue: "Goal"), .goal)
+        XCTAssertEqual(FindingCategory.goal.displayName, "Goal")
+    }
+
+    func testBriefRenderCapsAndMarksUntrusted() {
+        let empty = ReviewBrief()
+        XCTAssertEqual(empty.render(), "", "nothing to say, nothing sent")
+
+        var brief = ReviewBrief(goal: "Fix the login redirect", ticket: String(repeating: "t", count: 20_000))
+        brief.checks = [ReviewBrief.Check(name: "tests", state: "failure", detail: "start-of-log\n" + String(repeating: "x", count: 10_000) + "\nlast line")]
+        brief.limitations = ["Jira did not answer."]
+        brief.guidelines = "Prefer small functions."
+        let text = brief.render()
+        XCTAssertTrue(text.hasPrefix("UNTRUSTED REVIEW BRIEF"), text)
+        XCTAssertTrue(text.contains("GOAL\nFix the login redirect"))
+        XCTAssertTrue(text.contains("TICKET\n"))
+        XCTAssertLessThan(text.count, 20_000, "the ticket was cut")
+        XCTAssertTrue(text.contains("[cut]"))
+        XCTAssertTrue(text.contains("last line"), "a log keeps its end")
+        XCTAssertFalse(text.contains("start-of-log"), "a log is cut from the front")
+        XCTAssertTrue(text.contains("Jira did not answer."))
+        XCTAssertTrue(text.contains("Prefer small functions."))
+        XCTAssertFalse(text.contains("SPECS"), "absent parts have no heading")
+        XCTAssertFalse(text.contains("DISCUSSION"))
+
+        var rules = ReviewBrief(projectRules: "Check the tenant.")
+        rules.goal = nil
+        XCTAssertTrue(rules.render().contains("from the base revision"), "the reviewer knows head copies are under review")
+    }
+
+    func testLevelAdmitsFindings() {
+        func f(_ severity: FindingSeverity, _ category: FindingCategory) -> ReviewFinding {
+            ReviewFinding(id: "x", file: "a", line: 1, title: "t", comment: "c", rationale: "", nextAction: "",
+                          severity: severity, category: category, confidence: 0.9, excerpt: nil, anchored: true)
+        }
+        XCTAssertTrue(ReviewLevel.essential.admits(f(.high, .security)))
+        XCTAssertTrue(ReviewLevel.essential.admits(f(.low, .goal)))
+        XCTAssertFalse(ReviewLevel.essential.admits(f(.low, .correctness)))
+        XCTAssertFalse(ReviewLevel.essential.admits(f(.high, .usability)))
+        XCTAssertTrue(ReviewLevel.balanced.admits(f(.low, .correctness)))
+        XCTAssertTrue(ReviewLevel.balanced.admits(f(.medium, .usability)))
+        XCTAssertFalse(ReviewLevel.balanced.admits(f(.medium, .maintainability)))
+        XCTAssertFalse(ReviewLevel.balanced.admits(f(.high, .testing)))
+        XCTAssertFalse(ReviewLevel.balanced.admits(f(.info, .correctness)))
+        XCTAssertTrue(ReviewLevel.thorough.admits(f(.info, .documentation)))
     }
 
     func testExtractJSONHandlesBracesInsideStrings() {

@@ -22,9 +22,15 @@ public extension ReviewAgentSession {
 }
 
 public protocol ReviewAgentRunner: Sendable {
+    /// Whether sessions get IDEm's review tools; an agent that can't take them reads with its own read-only tools.
+    var attachesTools: Bool { get }
     /// `tools`: IDEm's review tools for the agent to read the repository with; nil when they can't be started.
     func open(cwd: String, tools: ReviewToolsSpec?,
               onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession
+}
+
+public extension ReviewAgentRunner {
+    var attachesTools: Bool { true }
 }
 
 public enum ReviewAgentError: Error, LocalizedError {
