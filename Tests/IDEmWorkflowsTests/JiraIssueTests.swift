@@ -1,0 +1,54 @@
+import XCTest
+import IDEmTasks
+
+/// Answers Jira requests from a table keyed by URL path.
+final class JiraStubProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var responses: [String: (status: Int, body: String)] = [:]
+    nonisolated(unsafe) static var requested: [String] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        Self.requested.append(url.path + (url.query.map { "?" + $0 } ?? ""))
+        let answer = Self.responses[url.path] ?? (404, "{}")
+        let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(answer.body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+/// One issue by key, for the review brief's ticket.
+final class JiraIssueTests: XCTestCase {
+    private func client() -> JiraClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [JiraStubProtocol.self]
+        return JiraClient(configuration: JiraConfiguration(siteURL: URL(string: "https://acme.atlassian.net")!,
+                                                           accountEmail: "a@b.c", projectKey: "PROJ", statusMapping: [:]),
+                          token: "t", session: URLSession(configuration: config))
+    }
+
+    override func setUp() { JiraStubProtocol.responses = [:]; JiraStubProtocol.requested = [] }
+
+    func testIssueByKey() async throws {
+        JiraStubProtocol.responses["/rest/api/3/issue/PROJ-12"] = (200, """
+        {"key":"PROJ-12","fields":{"summary":"Login redirect","description":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Send users to the dashboard."}]}]},"status":{"name":"In Progress"}}}
+        """)
+        let issue = try await client().issue(key: "PROJ-12")
+        XCTAssertEqual(issue?.key, "PROJ-12")
+        XCTAssertEqual(issue?.fields.summary, "Login redirect")
+        XCTAssertTrue(issue?.fields.description?.plainText.contains("Send users to the dashboard.") ?? false)
+        XCTAssertEqual(JiraStubProtocol.requested, ["/rest/api/3/issue/PROJ-12?fields=summary,description,status"])
+    }
+
+    func testUnknownIssueIsNil() async throws {
+        let issue = try await client().issue(key: "PROJ-999")
+        XCTAssertNil(issue)
+    }
+
+    func testOtherFailuresThrow() async {
+        JiraStubProtocol.responses["/rest/api/3/issue/PROJ-1"] = (401, "{}")
+        do { _ = try await client().issue(key: "PROJ-1"); XCTFail("expected an error") } catch {}
+    }
+}

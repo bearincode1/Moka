@@ -79,11 +79,16 @@ public struct ReviewEngine: Sendable {
     public let toolsExecutable: String?
     /// How picky the review is: stated in the prompt, and applied to the findings afterwards.
     public let level: ReviewLevel
+    /// Where a PR review looks up its ticket; nil when no task manager is set up.
+    public let tickets: (any ReviewTicketSource)?
+    /// Whether the project's instruction files and steering go into the brief (`ProjectSettings.projectInstructions`).
+    public let projectInstructions: Bool
 
     public init(backend: (any ReviewBackend)?, projectRoot: String, projectID: String, profile: AgentProfile,
                 model: String? = nil, runner: (any ReviewAgentRunner)? = nil, store: ReviewStore, guidelines: String? = nil,
                 batchBudget: Int = 80_000, readOnlyWorktree: Bool = true, worktreeRoot: URL? = nil,
-                toolsExecutable: String? = nil, level: ReviewLevel = .balanced) {
+                toolsExecutable: String? = nil, level: ReviewLevel = .balanced,
+                tickets: (any ReviewTicketSource)? = nil, projectInstructions: Bool = true) {
         self.backend = backend
         self.projectRoot = projectRoot
         self.projectID = projectID
@@ -99,6 +104,8 @@ public struct ReviewEngine: Sendable {
         self.worktreeRoot = worktreeRoot ?? Self.defaultWorktreeRoot
         self.toolsExecutable = toolsExecutable
         self.level = level
+        self.tickets = tickets
+        self.projectInstructions = projectInstructions
     }
 
     public static var defaultWorktreeRoot: URL {
@@ -146,18 +153,53 @@ public struct ReviewEngine: Sendable {
             try Task.checkCancellation()
             let raw = try await Self.git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=3",
                                           base, head], cwd: projectRoot) { .diffFailed($0) }
+            let reviewBrief: ReviewBrief
+            if let brief { reviewBrief = brief } else {
+                reviewBrief = await pullRequestBrief(backend: backend, number: number, request: request, base: base,
+                                                     head: head, onProgress: onProgress)
+            }
             let stored = try await review(rawDiff: raw, key: StoredReview.key(provider: provider.rawValue, number: number),
                                           provider: provider.rawValue, number: number, head: head, base: base,
                                           worktree: worktree, ciStatus: request.checksStatus, isolated: true,
                                           startedAt: startedAt, runID: runID,
-                                          brief: brief ?? ReviewBrief(goal: request.title),
-                                          onProgress: onProgress, onUsage: onUsage)
+                                          brief: reviewBrief, onProgress: onProgress, onUsage: onUsage)
             await Self.cleanup(repo: repo, worktree: worktree)
             return stored
         } catch {
             await Self.cleanup(repo: repo, worktree: worktree)
             throw error
         }
+    }
+
+    /// How long the forge may take to report a request's details or its checks.
+    static let forgeTimeout: TimeInterval = 30
+
+    /// The PR's description, discussion, CI and ticket, and the project's rules as of `base`. What can't be fetched
+    /// is a limitation, never a failure.
+    private func pullRequestBrief(backend: any ReviewBackend, number: Int, request: PullRequestSummary, base: String,
+                                  head: String, onProgress: @escaping @Sendable (ReviewProgress) -> Void) async -> ReviewBrief {
+        onProgress(ReviewProgress(stage: .preparing, message: "Gathering context"))
+        var limitations: [String] = []
+        var details: PullRequestDetails?
+        do {
+            details = try await withThrowingTimeout(Self.forgeTimeout) { try await backend.details(number: number) }
+        } catch {
+            limitations.append("The PR's description and discussion could not be fetched: \(error.localizedDescription)")
+        }
+        var checks: [ReviewCheck] = []
+        do {
+            checks = try await withThrowingTimeout(Self.forgeTimeout) { try await backend.checks(number: number) }
+        } catch {
+            limitations.append("CI results could not be fetched: \(error.localizedDescription)")
+        }
+        let changed = (try? await Self.git(["diff", "--name-only", "--no-renames", "-z", base, head], cwd: projectRoot) {
+            .diffFailed($0)
+        })?.split(separator: "\0").map(String.init) ?? []
+        var brief = await ReviewBriefBuilder.forPullRequest(details: details, summary: request, checks: checks, base: base,
+                                                            changedFiles: changed, root: projectRoot, tickets: tickets,
+                                                            projectInstructions: projectInstructions)
+        brief.limitations = limitations + brief.limitations
+        return brief
     }
 
     /// Reviews a local checkout (committed, uncommitted and untracked changes) against `base`. The agent runs in

@@ -129,6 +129,38 @@ final class EngineTests: XCTestCase {
         return #"{"schema_version":1,"summary":{"verdict":"needs_attention","headline":"\#(headline)","change_overview":[],"risks":[],"test_gaps":[],"limitations":["batch limitation"]},"risk":25,"risk_rationale":"r","findings":[\#(items.joined(separator: ","))]}"#
     }
 
+    private func engine(runner: StubRunner, backend: StubBackend, tickets: (any ReviewTicketSource)? = nil) -> ReviewEngine {
+        ReviewEngine(backend: backend, projectRoot: repo, projectID: "project",
+                     profile: AgentProfile(id: "stub", name: "Stub agent", icon: "x", command: "true"),
+                     runner: runner, store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")),
+                     guidelines: "", worktreeRoot: URL(fileURLWithPath: root + "/worktrees"),
+                     toolsExecutable: "/Applications/IDEm.app/Contents/MacOS/IDEm", tickets: tickets)
+    }
+
+    func testPullRequestBriefCarriesDescriptionDiscussionChecksAndRules() async throws {
+        let backend = StubBackend(head: head)
+        backend.body = "Adds the two config files."
+        backend.comments = [ReviewComment(id: "1", author: "bob", body: "Is $c used anywhere?")]
+        backend.reviewChecks = [ReviewCheck(name: "phpunit", state: "fail", logTail: "1 test failed: AppTest")]
+        let runner = StubRunner(replies: [cleanReply])
+        _ = try await engine(runner: runner, backend: backend).run(number: 1, summary: request) { _ in }
+        let first = runner.prompts[0]
+        XCTAssertTrue(first.contains("Feature\n\nAdds the two config files."), first)
+        XCTAssertTrue(first.contains("bob: Is $c used anywhere?"))
+        XCTAssertTrue(first.contains("- phpunit: fail\n1 test failed: AppTest"))
+    }
+
+    func testUnavailableContextBecomesALimitation() async throws {
+        let backend = StubBackend(head: head)
+        backend.detailsError = ReviewError.failed("gh: timeout")
+        backend.checksError = ReviewError.failed("gh: no access")
+        let stored = try await engine(runner: StubRunner(replies: [cleanReply]), backend: backend)
+            .run(number: 1, summary: request) { _ in }
+        XCTAssertTrue(stored.summary.limitations.contains { $0.contains("description and discussion could not be fetched") },
+                      "\(stored.summary.limitations)")
+        XCTAssertTrue(stored.summary.limitations.contains { $0.contains("CI results could not be fetched") })
+    }
+
     func testBriefOnlyInFirstBatch() async throws {
         let runner = StubRunner(replies: [cleanReply])
         _ = try await engine(runner: runner, budget: 260).run(number: 1, summary: request) { _ in }
