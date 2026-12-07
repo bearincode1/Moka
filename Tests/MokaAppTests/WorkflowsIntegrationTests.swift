@@ -601,6 +601,33 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(linked, anchor)
     }
 
+    func testRunsMoveTheirLocalTask() async throws {
+        let c = controller()
+        let board = try XCTUnwrap(c.ensureTaskManagerController())
+        let stored = try board.localStore.insert(TaskRecord(title: "Fix the cart"))
+        let host = FakeHost()
+        host.workspace = WorkflowWorkspaceInfo(anchorSession: UUID(), worktree: root + "/wt", branch: "wf/fix-the-cart")
+        let r = try runner([], host: host)
+        install(r, in: c)
+        func status() async throws -> TaskStatus? { try await board.localStore.listTasks().first?.status }
+        let recipe = WorkflowRecipe(version: 1, name: "empty", description: nil, inputs: [:], steps: [])
+        let launched = expectation(description: "launched")
+        c.onWorkflowLaunched = { _ in launched.fulfill() }
+        c.launchWorkflow(LaunchRequest(recipe: recipe, recipeText: "", scope: .project, title: "Fix the cart",
+                                       inputs: [:], agents: [:], taskOrigin: stored.origin))
+        await fulfillment(of: [launched], timeout: 5)
+        let id = try XCTUnwrap(r.runs.first?.id)
+        r.update(id) { $0.status = .running }
+        var current = try await status()
+        XCTAssertNotEqual(current, .todo, "the launch moved the card")
+        r.update(id) { $0.status = .completed }
+        current = try await status()
+        XCTAssertEqual(current, .review)
+        r.markFinished(id, outcome: "Merged")
+        current = try await status()
+        XCTAssertEqual(current, .done)
+    }
+
     func testTaskBoardShowsRunActivityAndOpensTheRun() async throws {
         let c = controller()
         c.showTool(.taskManager)

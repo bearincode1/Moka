@@ -186,11 +186,11 @@ private struct TaskWorkspace: View {
         model.tasks.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.key.localizedCaseInsensitiveContains(query) }
     }
 
-    /// "12 tasks · 3 in progress".
+    /// "12 tasks · 3 brewing".
     static func counts(_ tasks: [TaskRecord]) -> String {
         let active = tasks.filter { $0.status == .inProgress }.count
         let total = "\(tasks.count) task\(tasks.count == 1 ? "" : "s")"
-        return active > 0 ? "\(total) · \(active) in progress" : total
+        return active > 0 ? "\(total) · \(active) brewing" : total
     }
 
     var body: some View {

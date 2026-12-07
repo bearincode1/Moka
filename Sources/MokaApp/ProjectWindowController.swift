@@ -98,6 +98,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var jiraTaskProvider: (any TaskProvider)?
     var agentObserver: SessionManager.ObserverToken?
     var agentStatuses: [UUID: SessionStatus] = [:]
+    /// How each session was last seen finished, so only a new finish moves its task.
+    var agentFinishes: [UUID: FinishState] = [:]
     lazy var agentChangeThrottle = SessionChangeThrottle { [weak self] id in self?.refreshAgentActivity(id) }
     var debugSession: DebugSession?
     var debugPanel: DebugPanel?

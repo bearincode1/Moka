@@ -9,10 +9,28 @@ public enum TaskStatus: String, Codable, CaseIterable, Identifiable, Hashable, S
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .todo: return "To Do"
-        case .inProgress: return "In Progress"
-        case .review: return "Review"
-        case .done: return "Done"
+        case .todo: return "Beans"
+        case .inProgress: return "Brewing"
+        case .review: return "Tasting"
+        case .done: return "Served"
+        }
+    }
+}
+
+/// Something that happened to a task's agent work, which moves a local task along the board.
+public enum TaskMilestone: Sendable {
+    /// A session or workflow run started.
+    case started
+    /// A run completed, or a merge request was opened.
+    case readyForReview
+    case merged
+
+    /// Where a task in `current` goes; nil leaves it where it is.
+    public func status(after current: TaskStatus) -> TaskStatus? {
+        switch self {
+        case .started: return current == .inProgress ? nil : .inProgress
+        case .readyForReview: return current == .todo || current == .inProgress ? .review : nil
+        case .merged: return current == .done ? nil : .done
         }
     }
 }

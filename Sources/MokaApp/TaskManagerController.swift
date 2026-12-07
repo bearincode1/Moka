@@ -170,6 +170,14 @@ final class TaskManagerController {
         render()
     }
 
+    /// Moves a local task along the board. Jira issues are never written to.
+    func advance(_ origin: TaskOrigin, _ milestone: TaskMilestone) {
+        guard origin.source == .local else { return }
+        do {
+            if try localStore.advance(key: origin.key, milestone) { Task { await refreshLocalBoard() } }
+        } catch { showError(error) }
+    }
+
     func updateActivity() {
         let activity = tasks.reduce(into: [UUID: [TaskActivity]]()) { result, task in
             if let runs = activityForTask?(task), !runs.isEmpty { result[task.id] = runs }
@@ -298,6 +306,29 @@ final class TaskManagerController {
 }
 
 extension ProjectWindowController {
+    /// Moves the local task a session or run came from. Does nothing while the Task Manager plugin is off.
+    func advanceTask(_ origin: TaskOrigin?, _ milestone: TaskMilestone?) {
+        guard let origin, origin.source == .local, let milestone else { return }
+        ensureTaskManagerController()?.advance(origin, milestone)
+    }
+
+    static func taskMilestone(_ finish: FinishState) -> TaskMilestone? {
+        switch finish {
+        case .merged: .merged
+        case .mrOpened: .readyForReview
+        case .none, .discarded: nil
+        }
+    }
+
+    static func taskMilestone(_ status: RunStatus) -> TaskMilestone? {
+        switch status {
+        case .completed: .readyForReview
+        case .finished(let outcome) where outcome == workflowOutcome(.merged): .merged
+        case .finished(let outcome) where outcome == workflowOutcome(.mrOpened("")): .readyForReview
+        default: nil
+        }
+    }
+
     @objc func showTaskManagerTool(_ sender: Any?) {
         guard taskManagerEnabled else { return }
         toggleTool(.taskManager)

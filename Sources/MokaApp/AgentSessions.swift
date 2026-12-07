@@ -232,7 +232,10 @@ extension ProjectWindowController {
         agentManager = m
         taskManagerController?.updateActivity()
         agentCenter.register(self)
-        for r in m.sessions { agentStatuses[r.id] = r.status }
+        for r in m.sessions {
+            agentStatuses[r.id] = r.status
+            agentFinishes[r.id] = r.finish
+        }
         if settings.resumeAgentsOnOpen {
             for r in m.sessions where r.interrupted && !r.worktreeRemoved { Task { try? await m.resume(r.id) } }
         }
@@ -288,7 +291,7 @@ extension ProjectWindowController {
     /// View › Agents Focus Mode: opens the panel if needed, then swaps the list for session tabs (or back).
     @objc func toggleAgentsFocusMode(_ sender: Any?) {
         guard agentsEnabled else { return }
-        if rightTool != .agents { showTool(.agents) }
+        if visibleTool(at: .right) != .agents { showTool(.agents) }
         guard let p = agentsPanel else { return }
         p.setFocusMode(!p.focusMode)
     }
@@ -400,6 +403,7 @@ extension ProjectWindowController {
             taskManagerController?.updateActivity()
             agentsPanel = nil
             agentStatuses = [:]
+            agentFinishes = [:]
             notifiedAgentPermissions = [:]
         } else if agentsEnabled {
             agentManager?.updateConfiguration(settings: settings, profiles: settings.effectiveAgentProfiles)
@@ -526,11 +530,17 @@ extension ProjectWindowController {
         guard let rec = m.sessions.first(where: { $0.id == id }) else {
             agentChangeThrottle.cancel(id)
             agentStatuses[id] = nil
+            agentFinishes[id] = nil
             notifiedAgentPermissions[id] = nil
             refreshAgentActivity(id)
             return
         }
         let previous = agentStatuses.updateValue(rec.status, forKey: id)
+        // A run's own sessions start as it walks its steps: the run's start is what moves the task.
+        if previous == nil, rec.origin == .agents { advanceTask(rec.taskOrigin, .started) }
+        if agentFinishes.updateValue(rec.finish, forKey: id) != rec.finish {
+            advanceTask(rec.taskOrigin, Self.taskMilestone(rec.finish))
+        }
         guard previous != rec.status || rec.status == .needsApproval else {
             agentChangeThrottle.submit(id)
             return
@@ -593,7 +603,7 @@ extension ProjectWindowController {
         let prefill = DraftPrefill(prompt: prompt, attachments: attachments, initialTitle: initialTitle, branchTitle: branchTitle,
                                    taskOrigin: taskOrigin, profileID: profileID)
         guard let draft = makeNewSessionDraft(prefill, root: current.path) else { return }
-        if rightTool != .agents { showTool(.agents) }
+        if visibleTool(at: .right) != .agents { showTool(.agents) }
         if agentsPanel?.hasDraft != true { draftOnCreated = onCreated }
         agentsPanel?.showDraft(draft)
     }
@@ -688,7 +698,7 @@ extension ProjectWindowController {
 
     private func addAgentContext(_ items: [Attachment]) {
         guard !items.isEmpty else { return }
-        if rightTool != .agents { showTool(.agents) }
+        if visibleTool(at: .right) != .agents { showTool(.agents) }
         agentsPanel?.addContext(items, to: agentsPanel?.contextSessionID)
     }
 
@@ -721,7 +731,7 @@ extension ProjectWindowController {
         vc.onAddOnly = { [weak self, weak popover] target, att in
             popover?.performClose(nil)
             guard let self else { return }
-            if self.rightTool != .agents { self.showTool(.agents) }
+            if self.visibleTool(at: .right) != .agents { self.showTool(.agents) }
             if case .session(let id) = target { self.agentsPanel?.addContext([att], to: id) }
             else { self.agentsPanel?.addContext([att], to: nil) }
         }
@@ -740,7 +750,7 @@ extension ProjectWindowController {
             startAgentSession(NewSessionRequest(prompt: text, attachments: [attachment], profileID: settings.defaultAgentProfileID,
                                                 isolate: isolation.isolate, root: root))
         case .session(let id):
-            if rightTool != .agents { showTool(.agents) }
+            if visibleTool(at: .right) != .agents { showTool(.agents) }
             agentsPanel?.select(id)
             Task { await m.send(id, prompt: text, attachments: [attachment.block], names: [attachment.chipName]) }
             agentsPanel?.onSendMessage?(id)
@@ -765,13 +775,13 @@ extension ProjectWindowController {
         let parts = arg.split(separator: " ", maxSplits: 1).map(String.init)
         switch parts.first ?? "" {
         case "open":
-            if rightTool != .agents { showTool(.agents) }
+            if visibleTool(at: .right) != .agents { showTool(.agents) }
         case "new-fake":
             guard let fixture = ProcessInfo.processInfo.environment["MOKA_FAKE_AGENT"], let m = ensureAgentManager() else { return }
             let scenario = parts.count > 1 ? parts[1] : "basic"
             let id = "fake-\(scenario)"
             m.addProfile(AgentProfile(id: id, name: "Fake (\(scenario))", icon: "sparkles", command: "python3", args: [fixture, scenario]))
-            if rightTool != .agents { showTool(.agents) }
+            if visibleTool(at: .right) != .agents { showTool(.agents) }
             Task { @MainActor in
                 if let sid = try? await m.start(title: nil, prompt: "Fake agent task (\(scenario))", attachments: [], profileID: id) {
                     if let repo = self.repository { self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
@@ -782,7 +792,7 @@ extension ProjectWindowController {
             // new <profileID> <prompt…>: starts a real session with a built-in/configured profile (automation only).
             let rest = parts.count > 1 ? parts[1].split(separator: " ", maxSplits: 1).map(String.init) : []
             guard rest.count == 2, let m = ensureAgentManager() else { return }
-            if rightTool != .agents { showTool(.agents) }
+            if visibleTool(at: .right) != .agents { showTool(.agents) }
             Task { @MainActor in
                 do {
                     let sid = try await m.start(title: nil, prompt: rest[1], attachments: [], profileID: rest[0])

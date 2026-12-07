@@ -68,6 +68,17 @@ public final class LocalTaskStore: TaskProvider {
         return cached![index]
     }
 
+    /// Moves the task with `key` as `milestone` says; false when there is no such task or it stays where it is.
+    public func advance(key: String, _ milestone: TaskMilestone) throws -> Bool {
+        try loadIfNeeded()
+        guard let index = cached?.firstIndex(where: { $0.key == key }),
+              let next = cached.flatMap({ milestone.status(after: $0[index].status) }) else { return false }
+        cached?[index].status = next
+        cached?[index].updatedAt = Date()
+        try save()
+        return true
+    }
+
     private func loadIfNeeded() throws {
         guard cached == nil else { return }
         guard FileManager.default.fileExists(atPath: fileURL.path) else { cached = []; return }
