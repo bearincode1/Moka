@@ -88,8 +88,17 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         guard let lm = editorTextView.layoutManager, let tc = editorTextView.textContainer else { return nil }
         let r = editorTextView.selectedRange()
         let glyphs = lm.glyphRange(forCharacterRange: NSRange(location: r.location, length: max(r.length, 0)), actualCharacterRange: nil)
-        var rect = r.length > 0 ? lm.boundingRect(forGlyphRange: glyphs, in: tc)
-            : lm.lineFragmentRect(forGlyphAt: min(glyphs.location, max(lm.numberOfGlyphs - 1, 0)), effectiveRange: nil)
+        var rect: NSRect
+        if r.length > 0 {
+            rect = lm.boundingRect(forGlyphRange: glyphs, in: tc)
+        } else if glyphs.location >= lm.numberOfGlyphs, !lm.extraLineFragmentRect.isEmpty {
+            // The caret in an empty document or after a final newline: the extra line, which has no glyph to ask about.
+            rect = lm.extraLineFragmentRect
+        } else if lm.numberOfGlyphs > 0 {
+            rect = lm.lineFragmentRect(forGlyphAt: min(glyphs.location, lm.numberOfGlyphs - 1), effectiveRange: nil)
+        } else {
+            return nil
+        }
         rect.origin.x += editorTextView.textContainerOrigin.x
         rect.origin.y += editorTextView.textContainerOrigin.y
         let visible = convert(rect, from: editorTextView).intersection(bounds)
