@@ -44,11 +44,20 @@
         {
           "continueSession": true,
           "id": "apply",
-          "prompt": "Apply the approved change in {{artifacts.change}}: implement the items under # Tasks in order, following # Design, so the code meets every requirement and scenario under # Spec delta. Do not edit that file (it is read-only) and do not touch openspec/ yet.\n\nReview findings to address (may be empty):\n{{review.output}}\n\nReply with the numbers of all the tasks completed so far (for example 1.1, 1.2) and anything left undone.",
+          "prompt": "Apply the approved change in {{artifacts.change}}: implement the items under # Tasks in order, following # Design, so the code meets every requirement and scenario under # Spec delta. Do not edit that file (it is read-only) and do not touch openspec/ yet.\n\nReview findings to address (may be empty):\n{{review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}\n\nReply with the numbers of all the tasks completed so far (for example 1.1, 1.2) and anything left undone.",
           "role": "coder",
           "type": "step"
         },
         {
+          "id": "run-tests",
+          "prompt": "Build the project and run its tests and linters. Do not change any file.\nReport the commands you ran and their output as evidence. PASSED only if everything passes; anything else is FAILED.",
+          "role": "validator",
+          "type": "step"
+        },
+        {
+          "checks": [
+            "run-tests"
+          ],
           "id": "review",
           "role": "reviewer",
           "type": "review"

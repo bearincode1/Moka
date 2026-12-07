@@ -68,7 +68,7 @@ public struct ReviewBrief: Sendable, Equatable {
                 Self.head(discussion.map { "- " + $0 }.joined(separator: "\n"), Self.discussionCap))
         }
         if !checks.isEmpty {
-            add("CHECKS", checks.map { check in
+            add("CHECKS (a failure this change causes is a high-severity correctness finding, anchored to the changed line most likely responsible)", checks.map { check in
                 var line = "- \(check.name): \(check.state)"
                 if let detail = check.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
                     line += "\n" + Self.tail(detail, Self.checkCap)

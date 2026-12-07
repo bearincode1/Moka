@@ -183,6 +183,11 @@ final class ContractTests: XCTestCase {
         XCTAssertTrue(rules.render().contains("from the base revision"), "the reviewer knows head copies are under review")
     }
 
+    func testFailedChecksAreToBeReportedAsFindings() {
+        let text = ReviewBrief(checks: [ReviewBrief.Check(name: "run-tests", state: "failed", detail: "1 failed")]).render()
+        XCTAssertTrue(text.contains("a failure this change causes is a high-severity correctness finding"), text)
+    }
+
     func testLevelAdmitsFindings() {
         func f(_ severity: FindingSeverity, _ category: FindingCategory) -> ReviewFinding {
             ReviewFinding(id: "x", file: "a", line: 1, title: "t", comment: "c", rationale: "", nextAction: "",
