@@ -87,6 +87,7 @@ import MokaTasks
         case .needsUser: return StateBadge.Look(symbol: "hand.raised.fill", tint: tint)
         case .paused: return StateBadge.Look(symbol: "pause.fill", tint: tint)
         case .completed, .finished: return StateBadge.Look(symbol: "checkmark", tint: tint)
+        case .inReview: return StateBadge.Look(symbol: "diamond", tint: tint)
         case .failed: return StateBadge.Look(symbol: "xmark", tint: tint)
         case .stopped: return StateBadge.Look(symbol: "stop.fill", tint: tint)
         }
