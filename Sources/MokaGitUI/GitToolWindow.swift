@@ -6,6 +6,9 @@ import MokaGit
 @MainActor public final class GitToolWindow: NSView {
     public var onOpenFile: ((String, Int) -> Void)? { didSet { ctx.onOpenFile = onOpenFile } }
     public var onRepositoryChanged: (() -> Void)? { didSet { ctx.onRepositoryChanged = onRepositoryChanged } }
+    /// Shows a file's diff in the host's view. Set, the Commit tab also previews the selected file; unset, diffs open
+    /// in a separate window.
+    public var onShowDiff: ((GitDiffRequest) -> Void)? { didSet { ctx.onShowDiff = onShowDiff } }
 
     private let ctx: GitContext
     private let tabBar = FlatTabBar(titles: ["Commit", "Log", "Branches"])

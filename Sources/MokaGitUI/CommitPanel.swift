@@ -117,6 +117,10 @@ final class ChangeCell: NSTableCellView {
     private var groups: [CommitNode] = []
     private var draftBeforeAmend = ""
     private var reloadToken = 0
+    /// The latest diff asked for; an older one still loading is dropped (arrowing through the list).
+    private var diffToken = 0
+    /// True while a reload puts the selection back, which must not show the diff again.
+    private var restoringSelection = false
     private var groupByDirectory = true
     private var monospaced = UserDefaults.standard.bool(forKey: CommitPanel.monoKey)
 
@@ -404,7 +408,9 @@ final class ChangeCell: NSTableCellView {
             for r in 0..<outline.numberOfRows {
                 if let p = (outline.item(atRow: r) as? CommitNode)?.entry?.path, selectedPaths.contains(p) { rows.insert(r) }
             }
+            restoringSelection = true
             outline.selectRowIndexes(rows, byExtendingSelection: false)
+            restoringSelection = false
         }
         emptyView.isHidden = !groups.isEmpty
         updateCommitEnabled()
@@ -511,6 +517,13 @@ final class ChangeCell: NSTableCellView {
         return rows.compactMap { outline.item(atRow: $0) as? CommitNode }.flatMap(\.files).filter { seen.insert($0.entry?.path ?? "").inserted }
     }
 
+    /// With a host that shows diffs in place, selecting one file shows its diff there (PhpStorm's diff preview).
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard ctx.onShowDiff != nil, !restoringSelection, outline.selectedRowIndexes.count == 1,
+              let n = outline.item(atRow: outline.selectedRow) as? CommitNode, n.isFile else { return }
+        showDiff(n)
+    }
+
     @objc private func doubleClicked() {
         guard outline.clickedRow >= 0, let n = outline.item(atRow: outline.clickedRow) as? CommitNode, n.isFile else { return }
         showDiff(n)
@@ -521,15 +534,19 @@ final class ChangeCell: NSTableCellView {
         let ops = ctx.ops
         let abs = ctx.root + "/" + e.path
         let c = ctx
+        diffToken += 1
+        let token = diffToken
         Task {
             if e.isUntracked {
                 c.showDiff(path: abs, leftTitle: "(none)", left: "", rightTitle: "Working Copy", right: GitContext.readFile(abs))
             } else if e.isStaged && !e.hasWorktreeChanges {
                 let l = await ops.fileAt(ref: "HEAD", path: e.oldPath ?? e.path) ?? ""
                 let r = await ops.fileAt(ref: "", path: e.path) ?? ""
+                guard token == diffToken else { return }
                 c.showDiff(path: abs, leftTitle: "HEAD", left: l, rightTitle: "Staged", right: r)
             } else {
                 let l = await ops.fileAt(ref: "HEAD", path: e.oldPath ?? e.path) ?? ""
+                guard token == diffToken else { return }
                 c.showDiff(path: abs, leftTitle: "HEAD", left: l, rightTitle: "Working Copy", right: GitContext.readFile(abs))
             }
         }

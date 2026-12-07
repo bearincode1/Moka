@@ -514,20 +514,25 @@ public final class FlatTabBar: ThemedView {
 
 /// Section header text ("CHANGES  3 files") and status colours shared by tool windows.
 public enum UIStyle {
-    public static func statusColor(_ code: String, dark: Bool) -> NSColor {
+    /// Colour of a file's VCS status ("M", "A", "D", "?", "C", "R") from the theme's palette, so change lists match
+    /// the theme instead of fixed IntelliJ colours: added meadow, modified lagoon, unversioned poppy, conflict
+    /// tangerine, deleted secondary text.
+    public static func statusColor(_ code: String, in t: ChromeTheme) -> NSColor {
         switch code {
-        case "M", "R": return dark ? ChromeTheme.hex(0x6897BB) : ChromeTheme.hex(0x0032A0)   // modified: blue
-        case "A": return dark ? ChromeTheme.hex(0x629755) : ChromeTheme.hex(0x067D17)        // added: green
-        case "D": return dark ? ChromeTheme.hex(0x6C6C6C) : ChromeTheme.hex(0x6C707E)        // deleted: grey
-        case "?": return dark ? ChromeTheme.hex(0xD1675A) : ChromeTheme.hex(0xC7222D)        // unversioned: red
-        case "C": return ChromeTheme.hex(0xE5A04C)                                            // conflict
-        default: return dark ? ChromeTheme.hex(0xDFE1E5) : .black
+        case "M", "R": return t.lagoon
+        case "A": return t.meadow
+        case "D": return t.secondaryText
+        case "?": return t.poppy
+        case "C": return t.tangerine
+        default: return t.text
         }
     }
 
-    /// Dynamic version of `statusColor` for views that must follow appearance without refreshing.
+    /// Dynamic version of `statusColor` for views that must follow appearance and theme without refreshing.
     public static func dynamicStatusColor(_ code: String) -> NSColor {
-        NSColor(name: nil) { ap in statusColor(code, dark: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua) }
+        NSColor(name: nil) { ap in
+            statusColor(code, in: ThemeRegistry.shared.resolvedChrome(dark: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua))
+        }
     }
 
     /// Standard tool window table setup: 24pt rows, flat selection, no grid.
