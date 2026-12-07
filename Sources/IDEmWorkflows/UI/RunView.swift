@@ -30,6 +30,10 @@ import IDEmTasks
     private let titleLabel = lineLabel(font: RV.sans(UI.Font.title, .semibold), color: RV.text)
     private let pill = TagView("", color: RV.dim)
     private let detailLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    /// Where the run came from: its task (the key a link when the origin has a web URL), then its branch and base commit.
+    private let provenanceLabel = WrapLabel("", font: RV.mono(11), color: RV.secondary)
+    /// The task's link, when the origin has an http or https URL.
+    private(set) var taskLinkURL: URL?
     /// Tokens per step and in all, as Flows showed them per stage; hidden until some of the run's work reports counts.
     private let usageLabel = WrapLabel("", font: RV.mono(11), color: RV.secondary)
     private let buttons: [Control: FlatButton]
@@ -88,6 +92,8 @@ import IDEmTasks
 
     var headerTitle: String { titleLabel.stringValue }
     var headerDetail: String { detailLabel.stringValue }
+    /// The provenance row's text (tests).
+    var provenanceText: String { provenanceLabel.stringValue }
     var statusPill: String { pill.text }
     /// The tokens line under the header (tests).
     var usageText: String { usageLabel.isHidden ? "" : usageLabel.stringValue }
@@ -119,13 +125,12 @@ import IDEmTasks
         let steps = run.recipe.allNodes.filter {
             switch $0 { case .step, .command, .review: return true; default: return false }
         }.count
-        // The task the run started from, as Flows show it.
-        let task = run.taskOrigin.map { "\($0.source == .jira ? "Jira" : "Task") \($0.key)" }
         let cost = runner.cost(runID)
         let usage = runner.usage(runID)
-        detailLabel.stringValue = ["\(steps) \(steps == 1 ? "step" : "steps")", "base \(run.baseCommit.prefix(7))", run.branch,
-                                   task, cost.map(Self.costText), usage.map { Self.tokensText($0.total) }]
+        detailLabel.stringValue = ["\(steps) \(steps == 1 ? "step" : "steps")", cost.map(Self.costText),
+                                   usage.map { Self.tokensText($0.total) }]
             .compactMap { $0 }.joined(separator: " · ")
+        refreshProvenance(run)
         detailLabel.toolTip = [cost.map(Self.costTip), usage.map { Self.tokensTip($0.total) }].compactMap { $0 }.joined(separator: "\n")
         usageLabel.stringValue = usage.map(Self.usageLine) ?? ""
         usageLabel.isHidden = usage == nil
@@ -137,6 +142,36 @@ import IDEmTasks
         if case .needsUser = run.status, run.status != shownStatus { selectWaitingNode(run) }
         shownStatus = run.status
         refreshDetail()
+    }
+
+    /// The provenance row: "Jira ABC-12 · Fix login   ⎇ idem/fix-login @ a1b2c3d", or "Started without a task" for a run
+    /// with no task origin. The key links to the task's URL when it is http or https.
+    private func refreshProvenance(_ run: WorkflowRun) {
+        let p = WorkflowStyle.provenance(run)
+        let font = RV.mono(11)
+        let text = NSMutableAttributedString()
+        func append(_ s: String, color: NSColor = RV.secondary) {
+            text.append(NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color]))
+        }
+        taskLinkURL = nil
+        if let origin = run.taskOrigin, let task = p.task {
+            append(task)
+            if let url = origin.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                let keyStart = "\(origin.source == .jira ? "Jira" : "Task") ".utf16.count
+                text.addAttributes([.link: url, .foregroundColor: RV.accent],
+                                   range: NSRange(location: keyStart, length: origin.key.utf16.count))
+                taskLinkURL = url
+            }
+        } else {
+            append("Started without a task")
+        }
+        if let git = p.git {
+            if text.length > 0 { append("   ") }
+            append(git)
+        }
+        provenanceLabel.attributedStringValue = text
+        provenanceLabel.isSelectable = taskLinkURL != nil
+        provenanceLabel.toolTip = p.tooltip.isEmpty ? nil : p.tooltip
     }
 
     /// Selects the node that needs the user, showing the passes of the repeats it is in (their latest pass, as
@@ -453,12 +488,12 @@ import IDEmTasks
         specStrip.orientation = .horizontal
         specStrip.alignment = .centerY
         specStrip.spacing = 12
-        let header = NSStackView(views: [titleRow, detailRow, usageLabel, specStrip])
+        let header = NSStackView(views: [titleRow, detailRow, provenanceLabel, usageLabel, specStrip])
         header.orientation = .vertical
         header.alignment = .leading
         header.spacing = 6
         header.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 10, right: 12)
-        for v in [titleRow, detailRow, usageLabel, specStrip] as [NSView] {
+        for v in [titleRow, detailRow, provenanceLabel, usageLabel, specStrip] as [NSView] {
             v.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -28).isActive = true
         }
         detailRow.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -28).isActive = true
