@@ -2,6 +2,7 @@ import Foundation
 import MokaCore
 import MokaGit
 import MokaGitUI
+import MokaReview
 import MokaTasks
 
 public enum SessionManagerError: LocalizedError {
@@ -107,7 +108,7 @@ public final class SessionManager {
         var contextPaths: [String] = []
     }
 
-    private let projectRoot: String
+    let projectRoot: String
     public var projectRootPath: String { projectRoot }
     private let store: SessionStore
     private var settings: AppSettings
@@ -356,6 +357,7 @@ public final class SessionManager {
         }
         let worktree: String
         let branch: String
+        var startCommit: String?
         if isolate {
             let local = Set((try? await repo.localBranches()) ?? [])
             // No suspension between computing the name and reserving it, so concurrent starts cannot collide.
@@ -367,6 +369,8 @@ public final class SessionManager {
             let w = try await repo.createWorktree(WorktreeCreateRequest(mode: .newBranch(name: branch, base: baseCommit ?? base), path: nil),
                                                   settings: projectSettings)
             worktree = canonicalPath(w.path)
+            startCommit = (try? await Shell.output("git", ["rev-parse", "HEAD"], cwd: worktree))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
             worktree = root
             branch = base
@@ -374,6 +378,7 @@ public final class SessionManager {
         guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
         var rec = AgentSessionRecord(title: resolvedTitle, profileID: profileID, worktreePath: worktree,
                                      branch: branch, baseBranch: base, status: .starting)
+        if let startCommit, !startCommit.isEmpty { rec.baseCommit = startCommit }
         if let initialDraft {
             let unnamed = title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
             rec.firstMessageTitle = unnamed ? .useMessage : .keepName
@@ -1093,12 +1098,57 @@ public final class SessionManager {
     public enum BranchDisposal: Sendable { case keep, deleteIfMerged, force }
 
     /// Records how the session was finished (merge request opened, merged, discarded).
+    /// A pushed PR/MR with a recognisable number is followed until it is merged or closed: the session stays as it is
+    /// (not done) and gets `pr`. Anything else marks the session done, as before.
     public func markFinished(_ id: UUID, _ state: FinishState) {
+        if case .mrOpened(let url) = state, let number = PullRequestRef.number(fromURL: url) {
+            mutate(id, save: true) { r in
+                r.finish = state
+                r.pr = SessionPullRequest(url: url, number: number)
+            }
+            return
+        }
         mutate(id, save: true) { $0.finish = state }
         if state != .discarded { markDone(id) }
     }
 
+    /// Sessions whose PR is being watched.
+    public var watchedPullRequests: [AgentSessionRecord] { sessions.filter { $0.pr?.watching == true } }
+
+    /// Records one poll of a session's PR. `status` nil (the poll failed) keeps the last status; `error` replaces the
+    /// last error. A merged or closed PR makes the session done. A merged one stops being watched; a closed one is
+    /// still followed until it is cleaned up, since it may be reopened, which puts the session back in review.
+    public func updatePullRequest(_ id: UUID, status: PullRequestStatus?, error: String?, at date: Date) {
+        guard let before = sessions.first(where: { $0.id == id })?.pr else { return }
+        mutate(id, save: true, touch: false) { r in
+            r.pr?.lastPolled = date
+            r.pr?.lastError = error
+            if let status {
+                r.pr?.status = status
+                if status.state == .merged { r.pr?.watching = false }
+            }
+        }
+        guard let status, before.status?.state != status.state else { return }
+        if status.state != .open { markDone(id) }
+        else if before.status?.state == .closed, sessions.first(where: { $0.id == id })?.status == .done { setStatus(id, .idle) }
+    }
+
+    /// The commit Moka last pushed (or saved) for the session's branch.
+    public func recordTip(_ id: UUID, _ sha: String) {
+        mutate(id, save: true, touch: false) { $0.tipCommit = sha }
+    }
+
+    /// Stops polling a session's PR (the user let go of it); the PR record stays.
+    public func stopWatching(_ id: UUID) {
+        mutate(id, save: true, touch: false) { $0.pr?.watching = false }
+    }
+
     func setBaseBranchForTesting(_ id: UUID, _ base: String) { mutate(id, save: true) { $0.baseBranch = base } }
+    func setHistoryForTesting(_ id: UUID, base: String?, tip: String?) { mutate(id, save: true) { $0.baseCommit = base; $0.tipCommit = tip } }
+    func setHistory(_ id: UUID, base: String?, tip: String) {
+        mutate(id, save: true, touch: false) { $0.baseCommit = base; $0.tipCommit = tip; $0.historyFiles = nil }
+    }
+    func cacheHistoryFiles(_ id: UUID, _ files: [HistoryFile]) { mutate(id, save: true, touch: false) { $0.historyFiles = files } }
     func setStatusForTesting(_ id: UUID, _ s: SessionStatus) { setStatus(id, s) }
 
     /// Removes the worktree (and per `branch` the session branch) but keeps the record as history.
@@ -1107,6 +1157,7 @@ public final class SessionManager {
         guard let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
         stop(id)
         if isInPlace(rec) { return [] }   // the project checkout is never removed
+        await saveHistory(id)   // the record stays: keep its commits readable after the worktree and branch are gone
         let warnings = try await removeWorktreeAndBranch(rec, branch)
         runtimes[id]?.review = FileReview()
         runtimes[id]?.reviewRevision += 1
@@ -1150,6 +1201,7 @@ public final class SessionManager {
         stop(id)
         var warnings: [String] = []
         if removeWorktree { warnings = try await removeWorktreeAndBranch(rec, branch) }
+        await deleteHistoryRef(id)
         sessions.removeAll { $0.id == id }
         runtimes[id] = nil
         drafts[id] = nil

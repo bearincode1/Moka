@@ -3,6 +3,8 @@ import XCTest
 @testable import MokaAgents
 import MokaCore
 import MokaTasks
+import MokaReview
+import MokaWorkflows
 
 @MainActor
 final class TaskStatusAutomationTests: XCTestCase {
@@ -69,5 +71,45 @@ final class TaskStatusAutomationTests: XCTestCase {
         controller.agentSessionChanged(session.id)
         current = try await status()
         XCTAssertEqual(current, .todo)
+    }
+    func testRunStatusesMoveTheirTask() {
+        XCTAssertEqual(ProjectWindowController.taskMilestone(RunStatus.completed), .readyForReview)
+        XCTAssertEqual(ProjectWindowController.taskMilestone(RunStatus.inReview("https://example.test/1")), .readyForReview)
+        XCTAssertEqual(ProjectWindowController.taskMilestone(RunStatus.finished("Merged")), .merged)
+        XCTAssertEqual(ProjectWindowController.taskMilestone(RunStatus.finished("Merge request opened")), .readyForReview,
+                       "a request Moka could not follow")
+        XCTAssertNil(ProjectWindowController.taskMilestone(RunStatus.finished("Closed")))
+        XCTAssertNil(ProjectWindowController.taskMilestone(RunStatus.finished("Discarded")))
+    }
+
+    func testAPullRequestMergedOnTheServerMovesTheTaskToDone() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("moka-task-status-\(UUID())")
+        let root = temp.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let environment = AppEnvironment(store: ProjectStore(baseURL: temp.appendingPathComponent("app-data")))
+        let controller = ProjectWindowController(project: ProjectRecord(name: "Status", rootPath: root.path),
+                                                 environment: environment)
+        defer {
+            controller.close()
+            try? FileManager.default.removeItem(at: temp)
+        }
+        let board = try XCTUnwrap(controller.ensureTaskManagerController())
+        let task = try board.localStore.insert(TaskRecord(title: "Task"))
+        var session = AgentSessionRecord(title: "Work", profileID: "test", worktreePath: root.path,
+                                         branch: "", baseBranch: "", status: .idle)
+        session.taskOrigin = task.origin
+        SessionStore(directory: controller.agentStoreDirectory).save([session])
+        let manager = try XCTUnwrap(controller.ensureAgentManager())
+        func status() async throws -> TaskStatus? { try await board.localStore.listTasks().first?.status }
+
+        manager.markFinished(session.id, .mrOpened("https://github.com/o/r/pull/1"))
+        var current = try await status()
+        XCTAssertEqual(current, .review)
+
+        let merged = PullRequestStatus(state: .merged, title: "T", isDraft: false, reviewDecision: nil, checksStatus: nil,
+                                       hasConflicts: false, headSHA: "h", unresolvedThreads: 0)
+        manager.updatePullRequest(session.id, status: merged, error: nil, at: Date())
+        current = try await status()
+        XCTAssertEqual(current, .done, "merged on the server: the task is done")
     }
 }

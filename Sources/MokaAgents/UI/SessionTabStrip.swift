@@ -138,9 +138,9 @@ import MokaCore
         sessionTitle = r.title
         title = " " + r.title + "  "
         image = Self.glyph(r.status)
-        toolTip = r.title + " · " + SessionFormat.statusText(r.status)
+        toolTip = r.title + " · " + SessionFormat.displayStatus(r)
         isSelectedTab = selected
-        setAccessibilityLabel(r.title + ", " + SessionFormat.statusText(r.status))
+        setAccessibilityLabel(r.title + ", " + SessionFormat.displayStatus(r))
     }
 
     /// The draft's tab: italic "New session" with a pencil.

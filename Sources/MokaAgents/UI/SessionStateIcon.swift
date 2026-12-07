@@ -40,6 +40,21 @@ enum SessionStateIcon {
         return #"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">"# + body + "</svg>"
     }
 
+    /// The status whose drawing a record shows: a request in review is still being reviewed (the steaming cup), a
+    /// merged one is served, a closed one is the empty cup; otherwise the session's own status.
+    static func drawnStatus(_ r: AgentSessionRecord) -> SessionStatus {
+        guard SessionFormat.phaseText(r) != nil, let phase = r.reviewPhase else { return r.status }
+        switch phase {
+        case .inReview: return .doneUnreviewed
+        case .merged: return .done
+        case .closed: return .idle
+        }
+    }
+
+    static func svg(for r: AgentSessionRecord) -> String? { svg(for: drawnStatus(r)) }
+
+    @MainActor static func image(for r: AgentSessionRecord) -> NSImage? { image(for: drawnStatus(r)) }
+
     @MainActor private static var cache: [SessionStatus: NSImage] = [:]
 
     /// A template image, 14 pt, or nil for a status with no icon.

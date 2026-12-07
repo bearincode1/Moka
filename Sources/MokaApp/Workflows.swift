@@ -205,25 +205,34 @@ extension ProjectWindowController {
     private func workflowSessionChanged(_ id: UUID) {
         guard let runner = workflowRunner,
               let record = agentManager?.sessions.first(where: { $0.id == id }) else { return }
-        Self.mirrorFinish(of: id, finish: record.finish, into: runner)
+        Self.mirrorFinish(of: record, into: runner)
     }
 
-    /// The run's outcome for its anchor session's finish; nil while it is not finished.
-    static func workflowOutcome(_ finish: FinishState) -> String? {
-        switch finish {
-        case .none: return nil
-        case .merged: return "Merged"
-        case .mrOpened: return "Merge request opened"
-        case .discarded: return "Discarded"
+    /// Where a run stands for its anchor session: in review (the PR's URL) while the PR it opened is open, finished
+    /// (the outcome) once it is merged, closed, merged locally or discarded; both nil while it is not finished. A
+    /// request opened before Moka followed PRs (or one it can't follow) finishes the run as before.
+    static func workflowOutcome(_ record: AgentSessionRecord) -> (inReview: String?, finished: String?) {
+        switch record.finish {
+        case .none: return (nil, nil)
+        case .merged: return (nil, "Merged")
+        case .discarded: return (nil, "Discarded")
+        case .mrOpened:
+            switch record.reviewPhase {
+            case .inReview: return (record.pr?.url, nil)
+            case .merged: return (nil, "Merged")
+            case .closed: return (nil, "Closed")
+            case nil: return (nil, "Merge request opened")
+            }
         }
     }
 
-    /// Finishes the runs anchored by `session` once that session is finished (merged, merge request, discarded).
-    static func mirrorFinish(of session: UUID, finish: FinishState, into runner: WorkflowRunner) {
-        guard let outcome = workflowOutcome(finish) else { return }
-        for run in runner.runs where run.anchorSession == session {
+    /// Moves the runs anchored by the session along with it: in review while its PR is open, finished once it is done.
+    static func mirrorFinish(of record: AgentSessionRecord, into runner: WorkflowRunner) {
+        let outcome = workflowOutcome(record)
+        for run in runner.runs where run.anchorSession == record.id {
             if case .finished = run.status { continue }
-            runner.markFinished(run.id, outcome: outcome)
+            if let finished = outcome.finished { runner.markFinished(run.id, outcome: finished) }
+            else if let url = outcome.inReview { runner.markInReview(run.id, url: url) }
         }
     }
 
@@ -241,7 +250,18 @@ extension ProjectWindowController {
                     warnings.append(error.localizedDescription)
                 }
             }
-            if deletion.removeWorktree, let anchor = deletion.anchor, manager.sessions.contains(where: { $0.id == anchor }) {
+            if deletion.removeWorktree, let anchor = deletion.anchor, let rec = manager.sessions.first(where: { $0.id == anchor }) {
+                // Its PR is still open: close it too, or leave it open; either way stop following it. Cancel keeps the
+                // anchor and its worktree (reachable in the Agents tab).
+                if let ask = PullRequestAlerts.openRequest(rec, verb: "Removing the worktree of") {
+                    guard let self else { return }
+                    let resp = await self.answer(ask)
+                    if resp == .alertThirdButtonReturn { return }
+                    do { try await self.letGoOfRequest(anchor, close: resp == .alertFirstButtonReturn) } catch {
+                        self.presentWorkflowAlert(NSAlert(error: error))
+                        return
+                    }
+                }
                 do { warnings += try await manager.delete(anchor, removeWorktree: true) } catch {
                     self?.presentWorkflowAlert(NSAlert(error: error))
                     return
@@ -254,6 +274,13 @@ extension ProjectWindowController {
                 self?.presentWorkflowAlert(alert)
             }
         }
+    }
+
+    /// Shows a question and waits for the answer (`alertResponder` answers it in tests).
+    private func answer(_ alert: NSAlert) async -> NSApplication.ModalResponse {
+        if let alertResponder { return alertResponder(alert) }
+        guard let window else { return alert.runModal() }
+        return await withCheckedContinuation { c in alert.beginSheetModal(for: window) { c.resume(returning: $0) } }
     }
 
     private func presentWorkflowAlert(_ alert: NSAlert) {
@@ -476,7 +503,7 @@ extension ProjectWindowController {
         case .needsUser(.sessionWaiting): return "The agent is waiting for input or permission"
         case .completed: return "Completed. Ready to finish."
         case .failed(let message): return message.isEmpty ? "Failed" : "Failed: \(message)"
-        case .running, .paused, .stopped, .finished: return nil
+        case .running, .paused, .stopped, .finished, .inReview: return nil
         }
     }
 

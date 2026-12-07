@@ -105,7 +105,7 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         super.init()
     }
 
-    private func deliver(_ content: UNMutableNotificationContent, identifier: String) {
+    func deliver(_ content: UNMutableNotificationContent, identifier: String) {
         content.sound = .default
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         if let submitRequest { submitRequest(request) }
@@ -230,11 +230,12 @@ extension ProjectWindowController {
         m.onProfileVerified = { id in AppEnvironment.shared.update { $0.verifiedAgentProfiles.insert(id) } }
         agentObserver = m.addObserver { [weak self] id in self?.agentSessionChanged(id) }
         agentManager = m
+        installPRWatcher(for: m)
         taskManagerController?.updateActivity()
         agentCenter.register(self)
         for r in m.sessions {
             agentStatuses[r.id] = r.status
-            agentFinishes[r.id] = r.finish
+            agentMilestones.updateValue(Self.taskMilestone(r), forKey: r.id)
         }
         if settings.resumeAgentsOnOpen {
             for r in m.sessions where r.interrupted && !r.worktreeRemoved { Task { try? await m.resume(r.id) } }
@@ -283,6 +284,12 @@ extension ProjectWindowController {
         i.onReview = { [weak self] id in self?.showAgentReview(id) }
         i.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         i.onOpenWorktree = { [weak self] path in self?.switchToWorktree(path: canonicalPath(path)) }
+        i.onRefreshPullRequests = { [weak self] in
+            guard let w = self?.prWatcher else { return }
+            Task { await w.pollNow(force: true) }
+        }
+        i.onCleanUp = { [weak self] id in self?.cleanUpSession(id) }
+        i.onOpenHistoryFile = { [weak self] id, f in self?.openSessionHistoryFile(id, f) }
         i.show(id)
         sessionInspector = i
         return i
@@ -321,6 +328,8 @@ extension ProjectWindowController {
         p.onReview = { [weak self] id in self?.showAgentReview(id) }
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
         p.onFinish = { [weak self] id in self?.presentFinishSession(id) }
+        p.onLetGoOfRequest = { [weak self] id, close in try await self?.letGoOfRequest(id, close: close) }
+        p.onOpenHistoryFile = { [weak self] id, f in self?.openSessionHistoryFile(id, f) }
         p.detailView.makeDetails = { [weak self] id in self?.makeSessionDetails(id) }
         p.detailView.onOpenTerminal = { [weak self] id in self?.openAgentTerminal(id) }
         // The panel's own memory, per project.
@@ -389,6 +398,7 @@ extension ProjectWindowController {
         if let o = agentObserver { agentManager?.removeObserver(o) }
         agentObserver = nil
         agentChangeThrottle.cancelAll()
+        stopPRWatcher()
         agentManager?.shutdown()
         agentCenter.forget(project: project.id)
     }
@@ -403,7 +413,7 @@ extension ProjectWindowController {
             taskManagerController?.updateActivity()
             agentsPanel = nil
             agentStatuses = [:]
-            agentFinishes = [:]
+            agentMilestones = [:]
             notifiedAgentPermissions = [:]
         } else if agentsEnabled {
             agentManager?.updateConfiguration(settings: settings, profiles: settings.effectiveAgentProfiles)
@@ -530,7 +540,7 @@ extension ProjectWindowController {
         guard let rec = m.sessions.first(where: { $0.id == id }) else {
             agentChangeThrottle.cancel(id)
             agentStatuses[id] = nil
-            agentFinishes[id] = nil
+            agentMilestones.removeValue(forKey: id)
             notifiedAgentPermissions[id] = nil
             refreshAgentActivity(id)
             return
@@ -538,8 +548,9 @@ extension ProjectWindowController {
         let previous = agentStatuses.updateValue(rec.status, forKey: id)
         // A run's own sessions start as it walks its steps: the run's start is what moves the task.
         if previous == nil, rec.origin == .agents { advanceTask(rec.taskOrigin, .started) }
-        if agentFinishes.updateValue(rec.finish, forKey: id) != rec.finish {
-            advanceTask(rec.taskOrigin, Self.taskMilestone(rec.finish))
+        let milestone = Self.taskMilestone(rec)
+        if agentMilestones.updateValue(milestone, forKey: id) != .some(milestone) {
+            advanceTask(rec.taskOrigin, milestone)
         }
         guard previous != rec.status || rec.status == .needsApproval else {
             agentChangeThrottle.submit(id)
@@ -670,6 +681,12 @@ extension ProjectWindowController {
         sheet.onFinished = { [weak self] _ in
             guard let self, let repo = self.repository else { return }
             Task { @MainActor in self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }
+        }
+        // A fresh writer agent per draft (Regenerate asks again); the sheet stops it when it closes.
+        sheet.describe = { [weak self] id in
+            guard let self else { return (PRContext(agentName: "agent"), nil) }
+            let context = await self.pullRequestContext(for: id)
+            return (context, await self.pullRequestWriterAgent())
         }
         sheet.present(in: window)
     }

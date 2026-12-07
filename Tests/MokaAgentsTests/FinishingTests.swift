@@ -24,9 +24,42 @@ final class MockBackend: ReviewBackend, @unchecked Sendable {
     func checkout(number: Int) async throws {}
     func createRequest(title: String, body: String, source: String, target: String) async throws -> String {
         lock.withLock { _calls.append(Call(title: title, body: body, source: source, target: target)) }
-        return "https://example.com/pr/1"
+        return createdURL
+    }
+    /// The URL `createRequest` returns.
+    var createdURL = "https://example.com/pr/1"
+    /// What `status` returns (or throws), in order; the last one repeats.
+    var statuses: [Result<PullRequestStatus, Error>] = [.success(.mock())]
+    private var _statusCalls = 0
+    var statusCalls: Int { lock.withLock { _statusCalls } }
+    private var _closed: [Int] = []
+    var closed: [Int] { lock.withLock { _closed } }
+    /// Delay inside `status`, to observe overlapping calls.
+    var statusDelay: UInt64 = 0
+    private var _inFlight = 0, _maxInFlight = 0
+    var maxInFlight: Int { lock.withLock { _maxInFlight } }
+    func status(number: Int) async throws -> PullRequestStatus {
+        let r: Result<PullRequestStatus, Error> = lock.withLock {
+            _statusCalls += 1
+            _inFlight += 1; _maxInFlight = max(_maxInFlight, _inFlight)
+            return statuses.count > 1 ? statuses.removeFirst() : statuses[0]
+        }
+        if statusDelay > 0 { try? await Task.sleep(nanoseconds: statusDelay) }
+        lock.withLock { _inFlight -= 1 }
+        return try r.get()
+    }
+    func close(number: Int) async throws { lock.withLock { _closed.append(number) } }
+}
+
+extension PullRequestStatus {
+    static func mock(_ state: State = .open, decision: String? = nil, checks: String? = nil, conflicts: Bool = false,
+                     unresolved: Int? = 0, head: String = "h") -> PullRequestStatus {
+        PullRequestStatus(state: state, title: "T", isDraft: false, reviewDecision: decision, checksStatus: checks,
+                          hasConflicts: conflicts, headSHA: head, unresolvedThreads: unresolved)
     }
 }
+
+final class CallCount { var n = 0 }
 
 @MainActor
 final class FinishingTests: XCTestCase {
@@ -267,20 +300,160 @@ final class FinishingTests: XCTestCase {
         XCTAssertEqual(rec(m, id)?.status, .done)
     }
 
-    func testPushWithRemoveWorktreeKeepsBranchAndRecord() async throws {
+    func testPushNeverRemovesWorktree() async throws {
         let bare = tempRoot + "/origin.git"
         _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
         _ = try await git(["remote", "add", "origin", bare])
         let m = try manager(); let id = try await session(m)
         let wt = try XCTUnwrap(rec(m, id)).worktreePath
-        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        let mock = MockBackend(); mock.createdURL = "https://github.com/o/r/pull/1"
+        let f = Finisher(manager: m, mainWorktree: repo, backend: mock)
         try await f.commitPending(id, message: "x")
         _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: true)
-        let branches = try await git(["branch", "--list", "agent/add-a-file"])
-        XCTAssertTrue(branches.contains("agent/add-a-file"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: wt))
-        XCTAssertEqual(rec(m, id)?.finish, .mrOpened("https://example.com/pr/1"))
-        XCTAssertEqual(rec(m, id)?.worktreeRemoved, true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wt))
+        XCTAssertEqual(rec(m, id)?.worktreeRemoved, false)
+        XCTAssertEqual(rec(m, id)?.reviewPhase, .inReview)
+        let tip = try await git(["rev-parse", "agent/add-a-file"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(rec(m, id)?.tipCommit, tip)
+    }
+
+    func testPushToOpenRequestPushesWithoutCreating() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        let m = try manager(); let id = try await session(m)
+        let wt = try XCTUnwrap(rec(m, id)).worktreePath
+        let opener = MockBackend(); opener.createdURL = "https://github.com/o/r/pull/1"
+        try await Finisher(manager: m, mainWorktree: repo, backend: opener).commitPending(id, message: "x")
+        _ = try await Finisher(manager: m, mainWorktree: repo, backend: opener).run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false)
+        try "more\n".write(toFile: wt + "/more.txt", atomically: true, encoding: .utf8)
+        let mock = MockBackend()
+        let f = Finisher(manager: m, mainWorktree: repo, backend: mock)
+        try await f.commitPending(id, message: "more")
+        let state = try await f.run(id, .pushToOpenRequest, removeWorktree: true)
+        XCTAssertEqual(state, .mrOpened("https://github.com/o/r/pull/1"))
+        XCTAssertTrue(mock.calls.isEmpty)
+        let local = try await git(["rev-parse", "agent/add-a-file"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let remote = try await git(["rev-parse", "agent/add-a-file"], cwd: bare).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(local, remote)
+        XCTAssertEqual(rec(m, id)?.tipCommit, local)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wt))
+        XCTAssertEqual(rec(m, id)?.reviewPhase, .inReview)
+    }
+
+    func testPushToOpenRequestWithoutPRFails() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        let m = try manager(); let id = try await session(m)
+        let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
+        try await f.commitPending(id, message: "x")
+        do { _ = try await f.run(id, .pushToOpenRequest, removeWorktree: false); XCTFail("must refuse without a PR") } catch {}
+        let branches = try await git(["branch", "--list", "agent/add-a-file"], cwd: bare)
+        XCTAssertFalse(branches.contains("agent/add-a-file"))
+    }
+
+    func testSheetHidesRemoveWorktreeForPush() async throws {
+        let m = try manager(); let id = try await session(m)
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: MockBackend(), defaultAction: "mr")
+        try await waitFor("request option") { sheet.selectedOption == .request }
+        XCTAssertFalse(sheet.removeOptionVisible)
+        sheet.chooseForTesting(.merge)
+        XCTAssertTrue(sheet.removeOptionVisible)
+        sheet.chooseForTesting(.request)
+        XCTAssertFalse(sheet.removeOptionVisible)
+    }
+
+    func testSheetOffersOnlyPushAndDiscardWhileInReview() async throws {
+        let m = try manager(); let id = try await session(m)
+        m.markFinished(id, .mrOpened("https://github.com/o/r/pull/7"))
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: MockBackend(), defaultAction: "merge")
+        try await waitFor("request option") { sheet.selectedOption == .request }
+        XCTAssertFalse(sheet.mergeOptionVisible)
+        XCTAssertEqual(sheet.requestOptionTitle, "Push changes to #7")
+        XCTAssertFalse(sheet.requestFieldsVisible)
+        XCTAssertFalse(sheet.removeOptionVisible)
+        XCTAssertEqual(sheet.selectedAction.map { "\($0)" }, "pushToOpenRequest")
+    }
+
+    // MARK: Generated description
+
+    private func describingSheet(_ m: SessionManager, _ id: UUID, agent: FakeWriterAgent,
+                                 calls: CallCount? = nil) -> FinishSessionSheet {
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: MockBackend(), defaultAction: "mr")
+        sheet.describe = { _ in
+            calls?.n += 1
+            return (PRContext(request: "Add a file", agentName: "Fake"), agent)
+        }
+        return sheet
+    }
+
+    func testSheetWritesDescription() async throws {
+        let m = try manager(); let id = try await session(m)
+        let sheet = describingSheet(m, id, agent: FakeWriterAgent(reply: "TITLE: Add a.php\n---\n## Summary\nAdds a file."))
+        try await waitFor("draft") { !sheet.writing && sheet.titleText == "Add a.php" }
+        XCTAssertTrue(sheet.bodyText.hasPrefix("## Summary\nAdds a file."))
+        XCTAssertEqual(sheet.writerNote, "")
+        XCTAssertEqual(sheet.selectedAction.map { "\($0)" }?.contains("Add a.php"), true)
+    }
+
+    func testUserEditsAreKept() async throws {
+        let m = try manager(); let id = try await session(m)
+        let sheet = describingSheet(m, id, agent: FakeWriterAgent(reply: "TITLE: Drafted\n---\nDrafted body", delay: 0.5))
+        XCTAssertTrue(sheet.writing)
+        sheet.typeBodyForTesting("My own words")
+        try await waitFor("draft") { !sheet.writing }
+        XCTAssertEqual(sheet.bodyText, "My own words")
+        XCTAssertEqual(sheet.titleText, "Drafted")
+        sheet.regenerateForTesting()
+        try await waitFor("regenerated") { !sheet.writing && sheet.bodyText.hasPrefix("Drafted body") }
+    }
+
+    func testFallbackNoteShown() async throws {
+        struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
+        let m = try manager(); let id = try await session(m)
+        let sheet = describingSheet(m, id, agent: FakeWriterAgent(error: Boom()))
+        try await waitFor("fallback") { !sheet.writing }
+        XCTAssertTrue(sheet.writerNote.hasPrefix("Written without an agent"), sheet.writerNote)
+        XCTAssertTrue(sheet.bodyText.contains("## Summary"))
+    }
+
+    func testNoWriterWhileInReview() async throws {
+        let m = try manager(); let id = try await session(m)
+        m.markFinished(id, .mrOpened("https://github.com/o/r/pull/7"))
+        let calls = CallCount()
+        let sheet = describingSheet(m, id, agent: FakeWriterAgent(reply: "TITLE: x\n---\ny"), calls: calls)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertFalse(sheet.writing)
+        XCTAssertEqual(calls.n, 0)
+    }
+
+    func testCloseStopsWriter() async throws {
+        let m = try manager(); let id = try await session(m)
+        let agent = FakeWriterAgent(reply: "TITLE: Late\n---\nLate body", delay: 2)
+        let sheet = describingSheet(m, id, agent: agent)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let before = sheet.titleText
+        sheet.cancelForTesting()
+        try await waitFor("stopped") { agent.stopped >= 1 }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(sheet.titleText, before)
+        XCTAssertEqual(rec(m, id)?.finish, FinishState.none)
+    }
+
+    func testFinishStopsWriter() async throws {
+        let m = try manager(); let id = try await session(m)
+        let agent = FakeWriterAgent(reply: "TITLE: Late\n---\nLate body", delay: 2)
+        let sheet = describingSheet(m, id, agent: agent)
+        sheet.chooseForTesting(.merge)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(sheet.writing)
+        let before = sheet.titleText
+        sheet.finishForTesting()
+        try await waitFor("stopped") { agent.stopped >= 1 }
+        XCTAssertFalse(sheet.writing)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(sheet.titleText, before, "nothing is written after finishing")
     }
 
     func testMergeRefusesDetachedProjectRoot() async throws {
@@ -360,6 +533,8 @@ final class FinishingTests: XCTestCase {
         let f = Finisher(manager: m, mainWorktree: repo, backend: MockBackend())
         try await f.commitPending(id, message: "x")
         _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: true)
+        // Pushing keeps the worktree now; remove it as cleanup would (branch kept), for the removed-worktree cases.
+        _ = try await m.removeWorktree(id, branch: .keep)
         return f
     }
 

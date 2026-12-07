@@ -196,6 +196,26 @@ public struct GitLabBackend: ReviewBackend {
         guard let url = Self.createdURL(out) else { throw ReviewError.parse(String(out.prefix(200))) }
         return url
     }
+
+    // MARK: Status
+
+    /// `notesJSON` nil: the notes could not be read, so the unresolved count is unknown.
+    static func parseStatus(_ viewJSON: String, notesJSON: String?) throws -> PullRequestStatus {
+        guard let o = try jsonObject(viewJSON) as? [String: Any], let s = parseSummary(o) else { throw ReviewError.parse("mr view") }
+        let state: PullRequestStatus.State = s.state == "merged" ? .merged : s.state == "closed" ? .closed : .open   // "locked": being merged, still open
+        let unresolved = notesJSON.map { parseNotes($0).filter { $0.isResolved == false }.count }
+        return PullRequestStatus(state: state, title: s.title, isDraft: s.isDraft, reviewDecision: s.reviewDecision,
+                                 checksStatus: s.checksStatus, hasConflicts: (o["has_conflicts"] as? Bool) ?? false,
+                                 headSHA: (o["sha"] as? String) ?? "", unresolvedThreads: unresolved)
+    }
+
+    public func status(number: Int) async throws -> PullRequestStatus {
+        let view = try await cli.run(Self.viewArguments(number))
+        let notes = try? await cli.run(Self.notesArguments(number))
+        return try Self.parseStatus(view, notesJSON: notes)
+    }
+
+    public func close(number: Int) async throws { _ = try await cli.run(["mr", "close", String(number)]) }
 }
 
 public enum ReviewBackendFactory {

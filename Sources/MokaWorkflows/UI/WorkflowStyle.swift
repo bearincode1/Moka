@@ -44,6 +44,7 @@ import MokaTasks
         case .needsUser: return "▲"
         case .paused: return "‖"
         case .completed, .finished: return "✓"
+        case .inReview: return "◇"
         case .failed: return "✗"
         case .stopped: return "■"
         }
@@ -55,6 +56,7 @@ import MokaTasks
         case .needsUser: return RV.orange
         case .paused: return RV.yellow
         case .completed, .finished: return RV.green
+        case .inReview: return RV.blue
         case .failed: return RV.red
         case .stopped: return RV.dim
         }
@@ -98,6 +100,7 @@ import MokaTasks
         case .completed: return "Completed · \(duration(run.updatedAt.timeIntervalSince(run.createdAt)))"
         case .failed(let message): return "Failed · \(message)"
         case .stopped: return "Stopped"
+        case .inReview(let url): return "In review · \(url)"
         case .finished(let outcome): return "Finished · \(outcome)"
         }
     }

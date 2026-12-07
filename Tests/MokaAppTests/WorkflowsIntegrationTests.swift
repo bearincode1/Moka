@@ -1,4 +1,5 @@
 import XCTest
+import MokaReview
 import AppKit
 import UserNotifications
 @testable import MokaApp
@@ -204,13 +205,13 @@ final class WorkflowsIntegrationTests: XCTestCase {
         done.anchorSession = anchor
         let other = run("Other")
         let r = try runner([done, other])
-        ProjectWindowController.mirrorFinish(of: anchor, finish: .none, into: r)
+        ProjectWindowController.mirrorFinish(of: anchorRecord(anchor, .none), into: r)
         XCTAssertEqual(r.run(done.id)?.status, .completed, "not finished yet")
-        ProjectWindowController.mirrorFinish(of: anchor, finish: .merged, into: r)
+        ProjectWindowController.mirrorFinish(of: anchorRecord(anchor, .merged), into: r)
         XCTAssertEqual(r.run(done.id)?.status, .finished("Merged"))
         XCTAssertEqual(r.run(other.id)?.status, .completed, "another run's anchor")
         // A second notification changes nothing.
-        ProjectWindowController.mirrorFinish(of: anchor, finish: .discarded, into: r)
+        ProjectWindowController.mirrorFinish(of: anchorRecord(anchor, .discarded), into: r)
         XCTAssertEqual(r.run(done.id)?.status, .finished("Merged"))
 
         // The panel's Finish… and delete go through the app.
@@ -219,6 +220,65 @@ final class WorkflowsIntegrationTests: XCTestCase {
         let panel = try XCTUnwrap(c.makeWorkflowsPanel())
         XCTAssertNotNil(panel.onFinish)
         XCTAssertNotNil(panel.onDeleted)
+    }
+
+    private func anchorRecord(_ id: UUID, _ finish: FinishState, pr state: PullRequestStatus.State? = nil, url: String = "https://github.com/o/r/pull/3") -> AgentSessionRecord {
+        var r = AgentSessionRecord(id: id, title: "Run", profileID: "none", worktreePath: root + "/wt", branch: "wf/run", baseBranch: "main",
+                                   status: .idle, finish: finish)
+        if let state {
+            let status = PullRequestStatus(state: state, title: "T", isDraft: false, reviewDecision: nil, checksStatus: nil,
+                                           hasConflicts: false, headSHA: "h", unresolvedThreads: 0)
+            r.pr = SessionPullRequest(url: url, number: 3, status: status, watching: state == .open)
+        } else if case .mrOpened = finish {
+            r.pr = SessionPullRequest(url: url, number: 3)
+        }
+        return r
+    }
+
+    func testMirrorInReviewThenMerged() throws {
+        let url = "https://github.com/o/r/pull/3"
+        XCTAssertEqual(ProjectWindowController.workflowOutcome(anchorRecord(UUID(), .none)).inReview, nil)
+        XCTAssertEqual(ProjectWindowController.workflowOutcome(anchorRecord(UUID(), .mrOpened(url))).inReview, url)
+        XCTAssertNil(ProjectWindowController.workflowOutcome(anchorRecord(UUID(), .mrOpened(url))).finished)
+        var legacy = anchorRecord(UUID(), .mrOpened("https://example.com/x")); legacy.pr = nil
+        XCTAssertEqual(ProjectWindowController.workflowOutcome(legacy).finished, "Merge request opened", "no tracked PR: as before")
+
+        let anchor = UUID()
+        var a = run("A"); a.anchorSession = anchor
+        let r = try runner([a])
+        ProjectWindowController.mirrorFinish(of: anchorRecord(anchor, .mrOpened(url)), into: r)
+        XCTAssertEqual(r.run(a.id)?.status, .inReview(url))
+        ProjectWindowController.mirrorFinish(of: anchorRecord(anchor, .mrOpened(url), pr: .open), into: r)
+        XCTAssertEqual(r.run(a.id)?.status, .inReview(url), "still in review")
+        ProjectWindowController.mirrorFinish(of: anchorRecord(anchor, .mrOpened(url), pr: .merged), into: r)
+        XCTAssertEqual(r.run(a.id)?.status, .finished("Merged"))
+
+        for (finish, pr, outcome) in [(FinishState.mrOpened(url), PullRequestStatus.State?.some(.closed), "Closed"),
+                                      (.discarded, nil, "Discarded"), (.merged, nil, "Merged"),
+                                      (.discarded, .open, "Discarded")] {
+            let id = UUID()
+            var b = run("B"); b.anchorSession = id
+            let rb = try runner([b])
+            ProjectWindowController.mirrorFinish(of: anchorRecord(id, finish, pr: pr), into: rb)
+            XCTAssertEqual(rb.run(b.id)?.status, .finished(outcome), "\(finish) \(String(describing: pr))")
+        }
+    }
+
+    func testDeleteRunWithOpenPRAsks() async throws {
+        let s = try stepSessions(.inReview("https://github.com/o/r/pull/3"))
+        s.manager.markFinished(s.anchor, .mrOpened("https://github.com/o/r/pull/3"))
+        var asked: [[String]] = []
+        s.controller.alertResponder = { alert in asked.append(alert.buttons.map(\.title)); return .alertThirdButtonReturn }
+        let all = WorkflowRunDeletion(anchor: s.anchor, sessions: [s.a, s.b], removeWorktree: true)
+        await s.controller.deleteWorkflowRunSessions(all)?.value
+        XCTAssertEqual(asked, [["Close the PR too", "Leave it open", "Cancel"]])
+        XCTAssertTrue(s.manager.sessions.contains { $0.id == s.anchor }, "cancel keeps the anchor and its worktree")
+
+        asked = []
+        s.controller.alertResponder = { alert in asked.append(alert.buttons.map(\.title)); return .alertSecondButtonReturn }
+        await s.controller.deleteWorkflowRunSessions(all)?.value
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertFalse(s.manager.sessions.contains { $0.id == s.anchor }, "left open: the anchor is deleted")
     }
 
     func testDisablingPluginSuspendsRuns() throws {

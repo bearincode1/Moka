@@ -647,6 +647,24 @@ public final class WorkflowRunner {
         if let worktree = run.worktree { Task { await restoreWritable(id, worktree: worktree) } }
     }
 
+    /// Records that Finish opened the anchor's pull/merge request: the run is in review until `markFinished`. As with
+    /// Finish, a walker still running is let go of and the worktree is made writable again (the review loop pushes
+    /// fixes from it). Ignored once finished, and when already in review.
+    public func markInReview(_ id: UUID, url: String) {
+        guard let run = run(id) else { return }
+        switch run.status {
+        case .finished, .inReview: return
+        default: break
+        }
+        cancelWalker(id)
+        let t = now()
+        update(id, event: ("◇ In review · \(url)", "info")) { r in
+            Self.settleBusyExecutions(&r, as: .interrupted, at: t)
+            r.status = .inReview(url)
+        }
+        if let worktree = run.worktree { Task { await restoreWritable(id, worktree: worktree) } }
+    }
+
     /// For when the window closes: lets go of every walker without cancelling its sessions, marks running executions
     /// interrupted and active runs paused ("Interrupted by quit"), and saves them. Write permission stays as it is:
     /// read-only sessions may still be working.
