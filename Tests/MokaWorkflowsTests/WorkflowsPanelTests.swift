@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import MokaTasks
 @testable import MokaWorkflows
 
 @MainActor
@@ -36,6 +37,23 @@ final class WorkflowsPanelTests: XCTestCase {
     }
 
     private func frame(_ view: NSView, in panel: NSView) -> NSRect { panel.convert(view.bounds, from: view) }
+
+    func testSidebarRowsShowTaskKeyAndTooltipListsProvenance() throws {
+        var jira = run("Login fix", minutesAgo: 5)
+        jira.taskOrigin = TaskOrigin(source: .jira, key: "ABC-12", url: nil, title: "Fix login")
+        jira.branch = "moka/fix-login"
+        let standalone = run("Cart", minutesAgo: 1)
+        let runner = try runner([jira, standalone])
+        let panel = WorkflowsPanel(runner: runner, library: library(), git: FakeGit())
+        panel.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        panel.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(panel.sidebar.runRowTexts, ["✓ Cart", "✓ Login fix  ABC-12"], "the key is secondary text after the title")
+        XCTAssertEqual(panel.sidebar.runRowTooltip(jira.id),
+                       "Completed · <1 min\nTask: Jira ABC-12 · Fix login\nBranch: moka/fix-login\nBase commit: base")
+        XCTAssertEqual(panel.sidebar.runRowTooltip(standalone.id), "Completed · <1 min\nBase commit: base",
+                       "no task line for a standalone run")
+    }
 
     func testSidebarListsRunsAboveRecipesWithNeedsYouFirst() async throws {
         let oldest = run("Flaky cart test", minutesAgo: 60)

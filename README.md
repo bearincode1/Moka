@@ -46,7 +46,7 @@ Optional tools that turn on more intelligence (Moka shows what's missing in **Se
   filling from a thin stream in rows and the status bar, the pot heating at medium sizes, and the pot pouring on long waits such as a diff
   loading in Code Review. It stays still when macOS **Reduce Motion** is on.
 - **Roast themes:** Light Roast and Dark Roast, a warm vintage pair with a painted rainbow-arc backdrop, enamel icons, Fraunces headings, and coffee wording on the Agents screen.
-- **Import…** takes a VS Code theme (`.json`, comments and trailing commas allowed) or an Moka theme file. VS Code colours
+- **Import…** takes a VS Code theme (`.json`, comments and trailing commas allowed) or a Moka theme file. VS Code colours
   are mapped to Moka's; token colours that would be hard to read are adjusted, and the summary says what changed.
 - **Edit…** opens the colour editor: Chrome, Editor and Syntax colour wells with a live preview (PHP highlighted by
   Moka's real lexer). Changes save after a short pause and apply to open windows at once. Warnings flag hard-to-read
@@ -290,20 +290,32 @@ It is off unless that variable is set. See `Sources/MokaApp/AutomationHarness.sw
 - **Tests tool window (⌘4):** Run Test at Cursor (⌃⇧R), Run Tests in File (⌃⇧T) and Run All Tests (⌃⌥T) with PHPUnit, Pest or
   pytest. Results show as a pass/fail tree with timings and failure messages. Double-click jumps to the failing line, and
   you can rerun all or only the failed tests.
-- **Code Review tool window (⌃⌘P):** GitHub (through `gh`) and GitLab (through `glab`). Filter by Open, Mine,
-  Review requested or Closed. The selected request has three tabs: **Overview** (score, AI assessment, summary,
+- **Code Review tool window (⌃⌘P):** GitHub (through `gh`) and GitLab (through `glab`). It opens on Review requested;
+  filter by Open, Mine or Closed too. The selected request has three tabs: **Overview** (score, AI assessment, summary,
   findings), **Changes** (the diff, with AI findings shown under the lines they point at) and **Comments**.
   Comment, Approve, Merge (merge/squash/rebase), and **Check Out in Worktree**, which opens the PR branch as a new
   worktree in the same window.
 
   **AI review.** *Run AI Review* checks the request's exact head revision out into a temporary read-only worktree and
-  runs your agent profile over it once (read, search and glob only) with a security-first policy and a strict JSON
-  contract. You get a deterministic 0–100 score from six monitors (risk, security, tests, CI, coverage, size) next to
+  runs your agent profile over it with a security-first policy and a strict JSON contract.
+  - **Context first.** Before the diff, the reviewer gets a brief: the request's title, description and discussion,
+    the linked Jira ticket (a key such as `PAY-12` in the branch, title or description, when Jira is set up), CI's
+    results with the tail of failed jobs' logs, and the project's rules (`AGENTS.md`, `CLAUDE.md` and the other
+    instruction files, `.moka/steering/`, and the team's `.moka/review-guidelines.md`), all read from the base
+    revision so a request can't rewrite the rules it's reviewed by. What Moka couldn't fetch is listed, not fatal.
+  - **The same tools on every agent.** Claude Code, Codex and OpenCode read the repository through Moka's own review
+    tools (read, search, list, git log, blame and show), and Moka refuses their requests to run anything else. The
+    reviewer runs no builds or tests: that's CI's job. A review whose reviewer read nothing beyond the diff is marked **Diff only**, and posting it asks first.
+  - **Pickiness.** Essential, Balanced (the default) or Thorough, per project in Settings › Review and saved in
+    `.moka/project.json`; the run form can change it for one review. Findings need evidence; hedged doubts go to the
+    review's limitations instead of becoming comments. A final pass over the whole change writes the summary.
+
+  You get a deterministic 0–100 score from six monitors (risk, security, tests, CI, coverage, size) next to
   the agent's own advisory risk band. Findings that cannot be anchored to a changed line are kept but not postable.
   Accept, edit or reject, then **Post selected** sends them as inline comments; nothing is posted automatically, and a
   review goes stale when the head revision moves. Reviews live in
-  `~/Library/Application Support/Moka/projects/<project-id>-reviews/`; the guidelines sent with every review are in
-  `~/Library/Application Support/Moka/review-guidelines.md` (Settings › Review).
+  `~/Library/Application Support/Moka/projects/<project-id>-reviews/`; your personal guidelines, sent after the
+  project's, are in `~/Library/Application Support/Moka/review-guidelines.md` (Settings › Review).
 
 ## Xdebug with Docker
 
@@ -314,6 +326,9 @@ Your compose volumes are turned into path mappings automatically, and symlinked 
 
 - Merge-request line comments and some `glab` flags have only been checked against recorded CLI output, not a live GitLab server.
 - AI review posts single-line comments on head-side lines only; a finding about a deleted line stays unanchored.
+- Codex reviews in its read-only mode, whose sandbox runs read-only shell commands without asking Moka: they can't
+  write or reach the network, but they can read files outside the review worktree. Findings are never posted without
+  you, so read what you post.
 - An AI review has been run end to end with a real agent (Copilot) against a local repository. It has not been run
   against a live GitHub or GitLab request: listing, revisions and posting are covered by unit tests only.
 - The review list shows `gh`'s own error in projects whose `origin` is an SSH host alias or whose repository the

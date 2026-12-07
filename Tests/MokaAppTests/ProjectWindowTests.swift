@@ -6,19 +6,38 @@ import MokaCore
 
 @MainActor
 final class ProjectWindowTests: XCTestCase {
+    func testWindowBecomingKeySchedulesGitRefresh() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("moka-window-\(UUID())")
+        let root = temp.appendingPathComponent("repository")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        _ = try await Shell.output("git", ["init", "-b", "main"], cwd: root.path)
+        let environment = AppEnvironment(store: ProjectStore(baseURL: temp.appendingPathComponent("app-data")))
+        let controller = ProjectWindowController(project: ProjectRecord(name: "Repository", rootPath: root.path),
+                                                 environment: environment)
+        defer { controller.close() }
+        for _ in 0..<200 where controller.current == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(controller.current)
+        XCTAssertNotNil(controller.repository)
+        let before = controller.gitRefreshCount
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: try XCTUnwrap(controller.window))
+        XCTAssertEqual(controller.gitRefreshCount, before + 1)
+    }
+
     /// Opening a project must survive the window setup. The review banner and the inline review cards both run there,
     /// and both used to read the active worktree before it existed.
     func testOpeningAProjectBuildsTheWindow() {
         let root = NSTemporaryDirectory() + "moka-window-" + UUID().uuidString
         try? FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         let record = ProjectRecord(name: "scratch", rootPath: root)
+        let base = URL(fileURLWithPath: root + "-app-data")
         defer {
             try? FileManager.default.removeItem(atPath: root)
-            let state = AppEnvironment.shared.store.baseURL
-                .appendingPathComponent("projects/\(record.id.uuidString).json")
-            try? FileManager.default.removeItem(at: state)
+            try? FileManager.default.removeItem(at: base)
         }
-        let controller = ProjectWindowController(project: record)
+        let controller = ProjectWindowController(project: record, environment: AppEnvironment(store: ProjectStore(baseURL: base)))
         XCTAssertNotNil(controller.window)
         controller.close()
     }
@@ -27,14 +46,12 @@ final class ProjectWindowTests: XCTestCase {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let record = ProjectRecord(name: "scratch", rootPath: root.path)
-        let controller = ProjectWindowController(project: record)
+        let base = URL(fileURLWithPath: root.path + "-app-data")
+        let controller = ProjectWindowController(project: record, environment: AppEnvironment(store: ProjectStore(baseURL: base)))
         defer {
             controller.close()
             UserDefaults.standard.removeObject(forKey: controller.leftToolKey)
-            let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
-            for suffix in [".json", "-agents", "-tasks"] {
-                try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
-            }
+            try? FileManager.default.removeItem(at: base)
             try? FileManager.default.removeItem(at: root)
         }
         let tree = controller.fileTree
@@ -77,17 +94,15 @@ final class ProjectWindowTests: XCTestCase {
         let root = NSTemporaryDirectory() + "moka-window-" + UUID().uuidString
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         let record = ProjectRecord(name: "scratch", rootPath: root)
+        let base = URL(fileURLWithPath: root + "-app-data")
         let registry = ThemeRegistry.shared
         let savedThemes = registry.userThemes
         defer {
             registry.userThemes = savedThemes
             try? FileManager.default.removeItem(atPath: root)
-            let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
-            for suffix in [".json", "-agents", "-tasks"] {
-                try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))
-            }
+            try? FileManager.default.removeItem(at: base)
         }
-        let controller = ProjectWindowController(project: record)
+        let controller = ProjectWindowController(project: record, environment: AppEnvironment(store: ProjectStore(baseURL: base)))
         defer { controller.close() }
 
         // Islands on: shadow the active theme of this window's appearance with one that has rounded surfaces.
@@ -96,7 +111,7 @@ final class ProjectWindowTests: XCTestCase {
         style.islands = true
         style.cornerRadius = 8
         registry.userThemes = [Theme(id: registry.resolvedTheme(dark: dark).id, name: "Islands", isDark: dark, style: style)]
-        let resolved = registry.resolvedStyle(dark: dark, settings: AppEnvironment.shared.settings)
+        let resolved = registry.resolvedStyle(dark: dark, settings: controller.settings)
         try XCTSkipUnless(resolved.islands, "islands are switched off in Settings")
         let radius = CGFloat(resolved.cornerRadius)
         XCTAssertEqual(controller.leftDock.cornerRadius, 0)

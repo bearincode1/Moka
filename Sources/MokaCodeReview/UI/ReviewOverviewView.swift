@@ -30,6 +30,8 @@ import MokaCore
     /// Folded sections the reviewer opened or closed.
     private var folds: [String: Bool] = [:]
     private weak var progressLabel: NSTextField?
+    /// Whether the Diff only warning is shown (tests).
+    private(set) var diffOnlyBannerVisible = false
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -112,6 +114,12 @@ import MokaCore
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         progressLabel = nil
         put(hero())
+        diffOnlyBannerVisible = review?.isDiffOnly == true
+        if diffOnlyBannerVisible {
+            put(bulletRow("Diff only: the reviewer read nothing beyond the changed lines, so its findings rest on the diff "
+                          + "alone and may miss how the change fits the rest of the code.",
+                          color: RV.orange, textColor: RV.text, symbol: "▲"))
+        }
         if let review {
             put(headline(review))
             for (group, items) in FindingGroup.grouped(review.findings) { put(findingsSection(group, items)) }

@@ -11,15 +11,14 @@ final class CodeReviewIntegrationTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("moka-review-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let project = ProjectRecord(name: "Review workspace", rootPath: root.path)
-        let controller = ProjectWindowController(project: project)
+        let appData = URL(fileURLWithPath: root.path + "-app-data")
+        let environment = AppEnvironment(store: ProjectStore(baseURL: appData))
+        let controller = ProjectWindowController(project: project, environment: environment)
         defer {
             controller.close()
             UserDefaults.standard.removeObject(forKey: controller.leftToolKey)
             try? FileManager.default.removeItem(at: root)
-            let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
-            for suffix in [".json", "-reviews"] {
-                try? FileManager.default.removeItem(at: projects.appendingPathComponent(project.id.uuidString + suffix))
-            }
+            try? FileManager.default.removeItem(at: appData)
         }
         let window = try XCTUnwrap(controller.window)
         let content = try XCTUnwrap(window.contentView)
@@ -131,16 +130,16 @@ final class CodeReviewIntegrationTests: XCTestCase {
         _ = try await git("-c", "user.name=Review Test", "-c", "user.email=review@example.test", "commit", "-m", "Change")
         let head = try await git("rev-parse", "HEAD")
 
-        let controller = ProjectWindowController(project: project)
+        let appData = URL(fileURLWithPath: root.path + "-app-data")
+        let environment = AppEnvironment(store: ProjectStore(baseURL: appData))
+        let controller = ProjectWindowController(project: project, environment: environment)
         let scratch = controller.reviewWorktreeRoot
         defer {
             controller.reviewPanel?.closeReviewWorkspace()
             controller.close()
             UserDefaults.standard.removeObject(forKey: controller.leftToolKey)
             try? FileManager.default.removeItem(atPath: scratch)
-            try? FileManager.default.removeItem(at: controller.reviewStoreDirectory)
-            let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
-            try? FileManager.default.removeItem(at: projects.appendingPathComponent(project.id.uuidString + ".json"))
+            try? FileManager.default.removeItem(at: appData)
         }
         let finding = ReviewFinding(id: "finding", file: "file.txt", line: 2, title: "Check change", comment: "Check",
                                     rationale: "", nextAction: "", severity: .high, category: .security, anchored: true)

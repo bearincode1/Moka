@@ -36,6 +36,12 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(state.contains("stale=false"), state)
     }
 
+    func testListOpensOnTheRequestsAskingForYourReview() {
+        let p = panel()
+        XCTAssertEqual(p.listFilter, .reviewRequested)
+        XCTAssertEqual(p.shownFilterTitles, ["Review requested", "Review requested"], "the popup and the Roast tabs agree")
+    }
+
     func testMissingWorktreeFolderIsReported() {
         let p = panel()   // built on /nonexistent
         p.refresh()
@@ -117,6 +123,49 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(ReviewOverviewView.color(for: MonitorLevel.waiting) === RV.yellow)
         XCTAssertTrue(ReviewOverviewView.riskColor(0) === RV.green)
         XCTAssertTrue(ReviewOverviewView.riskColor(100) === RV.red)
+    }
+
+    private func review(repositoryAccess: Bool?) -> StoredReview {
+        var run = ReviewRunMetadata(runID: "r", profileID: "codex", profileName: "Codex", startedAt: Date(),
+                                    completedAt: Date(), batchCount: 1, contextMode: "worktree_agent", inputCharacters: 10)
+        run.repositoryAccess = repositoryAccess
+        return StoredReview(key: "github|1", provider: "github", number: 1, headSHA: "abc", baseSHA: "base",
+                            summary: ReviewSummary(verdict: .clear, headline: "Fine"), risk: 10, riskRationale: "",
+                            findings: [], coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
+                            stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0), run: run, ciStatus: nil)
+    }
+
+    func testDiffOnlyReviewShowsBannerAndConfirmsPost() {
+        let overview = ReviewOverviewView(frame: .zero)
+        overview.update(review: review(repositoryAccess: false), scorecard: nil, stale: false, busy: false, postable: 1)
+        XCTAssertTrue(overview.diffOnlyBannerVisible)
+        overview.update(review: review(repositoryAccess: true), scorecard: nil, stale: false, busy: false, postable: 1)
+        XCTAssertFalse(overview.diffOnlyBannerVisible)
+        overview.update(review: review(repositoryAccess: nil), scorecard: nil, stale: false, busy: false, postable: 1)
+        XCTAssertFalse(overview.diffOnlyBannerVisible, "reviews stored before Moka recorded reads are not flagged")
+
+        let p = panel()
+        var asked = 0
+        p.confirmDiffOnlyPost = { asked += 1; return false }
+        XCTAssertFalse(p.mayPost(review(repositoryAccess: false)), "declined: nothing is posted")
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(p.mayPost(review(repositoryAccess: true)))
+        XCTAssertEqual(asked, 1, "a review that read the repository posts without asking")
+        p.confirmDiffOnlyPost = { asked += 1; return true }
+        XCTAssertTrue(p.mayPost(review(repositoryAccess: false)))
+    }
+
+    func testRunFormOffersLevelDefaultingToProject() {
+        let p = panel()
+        p.reviewLevel = .essential
+        let field = p.levelField()
+        XCTAssertEqual(field.label, "Pickiness")
+        guard case .choice(let items, _, let selected) = field.kind else { return XCTFail("not a choice") }
+        XCTAssertEqual(items, ["Essential", "Balanced", "Thorough"])
+        XCTAssertEqual(selected, 0)
+        p.reviewLevel = .thorough
+        guard case .choice(_, _, let selected2) = p.levelField().kind else { return XCTFail() }
+        XCTAssertEqual(selected2, 2)
     }
 
     func testScoreCellShowsTheScoreOnlyForReviewedRequests() {

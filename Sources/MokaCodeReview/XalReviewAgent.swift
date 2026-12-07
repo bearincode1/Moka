@@ -15,7 +15,11 @@ public struct XalReviewAgent: ReviewAgentRunner {
         self.model = model
     }
 
-    public func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
+    public var attachesTools: Bool { false }
+
+    /// Xal reads the repository with its own plan-mode tools; Moka's review tools aren't attached.
+    public func open(cwd: String, tools: ReviewToolsSpec?,
+                     onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
         XalReviewSession(profile: profile, cwd: cwd, model: model, timeout: timeout, onProgress: onProgress)
     }
 }
@@ -30,6 +34,10 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
     private var current: XalRunner?
     private var reportedModel: String?
     private let reported = TokenUsageBox()
+    private let reads = ReadCounter()
+
+    /// Xal's own read-only tool calls (plan mode), across every run of the session.
+    var observedReads: Int { get async { reads.count } }
 
     /// The model asked for, else the one Xal reported when its last run started.
     var model: String? {
@@ -57,7 +65,7 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
         let runner = XalRunner(command: profile.command, arguments: args, cwd: cwd)
         lock.withLock { current = runner }
         let replies = TextBuffer(), failure = TextBuffer(), streamed = TextBuffer()
-        let progress = onProgress, reported = self.reported
+        let progress = onProgress, reported = self.reported, reads = self.reads
         let status = try await withThrowingTimeout(timeout, onTimeout: { runner.cancel() }) {
             try await withTaskCancellationHandler {
                 try await runner.run { line in
@@ -65,7 +73,9 @@ final class XalReviewSession: ReviewAgentSession, @unchecked Sendable {
                     case .sessionStarted(_, let model, _): self.noteModel(model)
                     case .assistantMessage(let text): replies.reset(); replies.append(text)
                     case .textDelta(let text): streamed.append(text)
-                    case .toolStarted(_, _, let title, _) where !title.isEmpty: progress(title)
+                    case .toolStarted(let callID, _, let title, let readOnly):
+                        if readOnly { reads.note(callID) }
+                        if !title.isEmpty { progress(title) }
                     case .turnEnded(let counts, _): if let counts { reported.apply(turn: counts) }
                     case .turnFailed(let message, let counts, _):
                         if let counts { reported.apply(turn: counts) }

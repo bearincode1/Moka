@@ -58,6 +58,21 @@ final class ReadOnlyTests: XCTestCase {
         XCTAssertTrue(box.text.contains("read allow"), box.text)
     }
 
+    /// Codex asks to approve each MCP tool call by its id alone; Moka approves those to its own review server only.
+    func testMCPCallsAreApprovedOnlyForApprovedServers() async throws {
+        for (approved, expected) in [(Set(["moka-review"]), "m1 allow_once;m2 cancel;x1 cancel;"),
+                                     (Set<String>(), "m1 cancel;m2 cancel;x1 cancel;")] {
+            let box = Box()
+            let c = try client("readonly-mcp", into: box)
+            c.approvedMCPServers = approved
+            try await c.start()
+            _ = try await c.newSession()
+            _ = try await c.prompt([.text("go")])
+            c.stop()
+            XCTAssertEqual(box.text, expected, "\(approved)")
+        }
+    }
+
     func testAutoAnswerPolicy() {
         func optionID(kind: ToolKind, options: [PermissionOption]) -> String? {
             let request = PermissionRequest(toolCall: ToolCallInfo(id: "t", title: "T", kind: kind), options: options)

@@ -62,6 +62,9 @@
       "type": "repeat"
     },
     {
+      "checks": [
+        "check"
+      ],
       "id": "review",
       "role": "reviewer",
       "type": "review"

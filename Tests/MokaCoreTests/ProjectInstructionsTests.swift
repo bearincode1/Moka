@@ -92,6 +92,19 @@ final class ProjectInstructionsTests: XCTestCase {
         ProjectInstructions.block(ProjectInstructions.scan(root: root), native: .builtIn(for: profileID), contextPaths: context)
     }
 
+    func testScanFromFilesMatchesScanOfARoot() throws {
+        let files = ["AGENTS.md": "Use Pest.", "GEMINI.md": "Gemini rules.",
+                     ".moka/steering/api.md": "---\ninclusion: fileMatch\nfileMatchPattern: \"app/Http/**\"\n---\nCheck the tenant.",
+                     ".moka/steering/always.md": "Be kind.", ".moka/steering/notes.txt": "ignored",
+                     ".moka/steering/broken.md": "---\ninclusion: sometimes\n---\nx", "README.md": "not an instruction file"]
+        for (path, text) in files { write(path, text) }
+        XCTAssertEqual(ProjectInstructions.scan(files: files), ProjectInstructions.scan(root: root))
+        let scan = ProjectInstructions.scan(files: files)
+        XCTAssertEqual(scan.bridged.map(\.path), ["AGENTS.md", "GEMINI.md"])
+        XCTAssertEqual(scan.steering.map(\.path), [".moka/steering/always.md", ".moka/steering/api.md"])
+        XCTAssertEqual(scan.warnings.count, 1)
+    }
+
     func testShimClaudeMdImportingAgentsMdInjectsNothingForClaude() throws {
         write("CLAUDE.md", "@AGENTS.md\n"); write("AGENTS.md", "Use Pest.")
         XCTAssertNil(block("claude"))

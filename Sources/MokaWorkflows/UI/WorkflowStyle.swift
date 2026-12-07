@@ -1,5 +1,6 @@
 import AppKit
 import MokaCodeReview
+import MokaTasks
 
 /// Glyphs, colours and words for runs and node executions, shared by the sidebar and the run view.
 @MainActor enum WorkflowStyle {
@@ -57,6 +58,28 @@ import MokaCodeReview
         case .failed: return RV.red
         case .stopped: return RV.dim
         }
+    }
+
+    /// Where a run came from, as text: its task, its branch and base commit. Shared by the run header and the sidebar.
+    static func provenance(_ run: WorkflowRun) -> RunProvenance {
+        let task = run.taskOrigin.map { origin -> String in
+            let label = "\(origin.source == .jira ? "Jira" : "Task") \(origin.key)"
+            let title = origin.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return title.isEmpty ? label : "\(label) · \(title)"
+        }
+        let branch = run.branch.flatMap { $0.isEmpty ? nil : $0 }
+        let base = String(run.baseCommit.prefix(7))
+        let git: String?
+        switch (branch, base.isEmpty) {
+        case let (branch?, false): git = "⎇ \(branch) @ \(base)"
+        case let (branch?, true): git = "⎇ \(branch)"
+        case (nil, false): git = "base \(base)"
+        case (nil, true): git = nil
+        }
+        let tooltip = [task.map { "Task: \($0)" }, branch.map { "Branch: \($0)" },
+                       run.baseCommit.isEmpty ? nil : "Base commit: \(run.baseCommit)"]
+            .compactMap { $0 }.joined(separator: "\n")
+        return RunProvenance(task: task, git: git, tooltip: tooltip)
     }
 
     /// "Running · code-loop pass 2 of 3", "Needs you · Approve spec", "Needs you · plan has questions",
@@ -167,4 +190,12 @@ import MokaCodeReview
         let da = a.key.split(separator: "/").count, db = b.key.split(separator: "/").count
         return da != db ? da > db : a.key < b.key
     }
+}
+
+/// The text for where a run came from: `task` nil when the run started without one, `git` nil when neither a branch nor
+/// a base commit is known, `tooltip` empty when there is nothing to list.
+struct RunProvenance: Equatable {
+    let task: String?
+    let git: String?
+    let tooltip: String
 }

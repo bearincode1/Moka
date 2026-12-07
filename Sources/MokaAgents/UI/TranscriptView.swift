@@ -698,9 +698,14 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     private var prints: [String: Int] = [:]
     private var kinds: [String: String] = [:]
     private(set) var itemCount = 0
-    /// The last update, replayed when the theme or appearance changes so the lines are restyled both ways.
+    /// Keep the visible items for appearance changes without sharing the session's full transcript buffer.
     private var lastItems: [TranscriptItem] = []
+    private var lastHidden = 0
     private var lastRunning = false
+    private var countedDiffs: [String: (revision: UUID, files: [TurnFile])] = [:]
+    private(set) var diffLineCountComputations = 0
+    private(set) var configuredItemCount = 0
+    var retainedItemCount: Int { lastItems.count }
     private var renderedKey: String?
     private var themeObserver: NSObjectProtocol?
     var scrollView: NSScrollView { scroll }
@@ -764,7 +769,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     /// Re-renders the items when the roast look in effect changed (roast or not, dark or light roast).
     private func restyleIfNeeded() {
         guard renderedKey != nil, renderedKey != TranscriptStyle.resolve(for: self).renderKey else { return }
-        update(lastItems, forceBottom: false, running: lastRunning)
+        render(lastItems, hidden: lastHidden, forceBottom: false, running: lastRunning)
     }
     private var clipObserver: NSObjectProtocol?
     private var lastClipSize = NSSize.zero
@@ -780,7 +785,8 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     func reset() {
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
         views = [:]; prints = [:]; kinds = [:]; itemCount = 0
-        lastItems = []; renderedKey = nil
+        lastItems = []; lastHidden = 0; renderedKey = nil
+        countedDiffs.removeAll()
     }
 
     private var isAtBottom: Bool {
@@ -808,10 +814,11 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     }
 
     /// Files an agent edited during each turn (keyed by the index of the turn's last item): path (as reported) and added lines.
-    static func turnFiles(_ items: [TranscriptItem], running: Bool) -> [Int: [TurnFile]] {
+    private func turnFiles(_ items: [TranscriptItem], running: Bool) -> [Int: [TurnFile]] {
         var out: [Int: [TurnFile]] = [:]
         var current: [String: Int] = [:]
         var order: [String] = []
+        var visibleDiffs: [String: (revision: UUID, files: [TurnFile])] = [:]
         func flush(_ at: Int) {
             if !order.isEmpty { out[at] = order.map { TurnFile(path: $0, added: current[$0] ?? 0) } }
             current = [:]; order = []
@@ -819,25 +826,40 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         for (i, item) in items.enumerated() {
             switch item {
             case .user: if i > 0 { flush(i - 1) }
-            case .tool(let t):
-                for d in t.diffs {
-                    if current[d.path] == nil { order.append(d.path) }
-                    current[d.path, default: 0] += ToolItemView.counts(old: d.oldText, new: d.newText).added
+            case .tool(let t) where !t.diffs.isEmpty:
+                let files: [TurnFile]
+                if let cached = countedDiffs[t.id], cached.revision == t.diffRevision {
+                    files = cached.files
+                } else {
+                    diffLineCountComputations += 1
+                    files = t.diffs.map { diff in
+                        TurnFile(path: diff.path, added: ToolItemView.counts(old: diff.oldText, new: diff.newText).added)
+                    }
+                }
+                visibleDiffs[t.id] = (t.diffRevision, files)
+                for file in files {
+                    if current[file.path] == nil { order.append(file.path) }
+                    current[file.path, default: 0] += file.added
                 }
             default: break
             }
         }
+        countedDiffs = visibleDiffs
         if !running, !items.isEmpty { flush(items.count - 1) }
         return out
     }
 
     /// Reconciles the stack with `items`; `forceBottom` is used when a different session was just shown.
     func update(_ all: [TranscriptItem], forceBottom: Bool = false, running: Bool = false) {
+        lastItems = Array(all.suffix(Self.maxItems))
+        lastHidden = all.count - lastItems.count
+        lastRunning = running
+        render(lastItems, hidden: lastHidden, forceBottom: forceBottom, running: running)
+    }
+
+    private func render(_ items: [TranscriptItem], hidden: Int, forceBottom: Bool, running: Bool) {
         let wasAtBottom = forceBottom || pinned
         pinned = wasAtBottom
-        let hidden = max(0, all.count - Self.maxItems)
-        let items = Array(all.suffix(Self.maxItems))
-        lastItems = all; lastRunning = running
         let style = TranscriptStyle.resolve(for: self)
         if let key = renderedKey, key != style.renderKey { views = [:]; prints = [:]; kinds = [:] }  // rebuilt in the new look
         renderedKey = style.renderKey
@@ -845,7 +867,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         ctx.style = style
         if style.roast != nil, let f = style.attributes(for: .prose)[.font] as? NSFont { ctx.font = f }
         var entries: [Entry] = []
-        let turns = Self.turnFiles(items, running: running)
+        let turns = turnFiles(items, running: running)
         for (index, item) in items.enumerated() {
             let id = item.id
             entries.append(Entry(id: id, kind: Self.kind(item), fingerprint: Self.fingerprint(item, queued: ctx.queuedUserIDs.contains(id)),
@@ -871,6 +893,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
             }
             if prints[e.id] != e.fingerprint {
                 e.apply(view!)
+                configuredItemCount += 1
                 prints[e.id] = e.fingerprint
             }
             desired.append(view!)
@@ -929,12 +952,12 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     private static func fingerprint(_ i: TranscriptItem, queued: Bool) -> Int {
         var h = Hasher()
         switch i {
-        case .user(_, let t, let a): h.combine(t.count); h.combine(a); h.combine(queued)
-        case .agent(_, let t), .thought(_, let t), .error(_, let t): h.combine(t.count)
+        case .user(_, let t, let a): h.combine(t.utf8.count); h.combine(a); h.combine(queued)
+        case .agent(_, let t), .thought(_, let t), .error(_, let t): h.combine(t.utf8.count)
         case .tool(let t):
-            h.combine(t.title); h.combine(t.status.rawValue); h.combine(t.kind.rawValue); h.combine(t.text.count)
+            h.combine(t.title); h.combine(t.status.rawValue); h.combine(t.kind.rawValue)
+            h.combine(t.textRevision); h.combine(t.diffRevision)
             for l in t.locations { h.combine(l.path); h.combine(l.line) }
-            for d in t.diffs { h.combine(d.path); h.combine(d.newText.count); h.combine(d.oldText?.count) }
         case .plan(_, let e): for x in e { h.combine(x.content); h.combine(x.status) }
         case .permission(_, let r, let a): h.combine(r.toolCall.title); h.combine(r.options.map(\.id)); h.combine(a)
         case .instructions(_, let t, let f): h.combine(t.count); h.combine(f)

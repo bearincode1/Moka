@@ -30,7 +30,8 @@ set. Old flow runs and the sessions they started are no longer shown.
 ## Running a recipe
 
 1. Open the **Workflows** tool on the left stripe. The top half lists **Runs** and the bottom half lists **Recipes**
-   (Project, User, Built-in). The tool's badge counts runs that need you.
+   (Project, User, Built-in). The tool's badge counts runs that need you. A run started from a task shows the task's
+   key in dim text after its title; hovering the row shows the status, the task, the branch and the base commit.
 2. Press **▶** on a recipe, or **Run…** in the recipe editor. Or use **Start Workflow…** (Code menu, or on a Task
    Manager task, which fills in the task and links the run to it): it opens the launch sheet at once with the recipe
    you last started in the project, else `quick-fix`. The **Run** menu at the top of the sheet switches recipe and
@@ -50,8 +51,11 @@ set. Old flow runs and the sessions they started are no longer shown.
 
 ### The run view
 
-- **Header**: the recipe and run title, the status (Running, Needs you, Paused, Completed, Failed), the base commit,
-  the branch, the run's cost so far, and the spec documents with a ✓ once approved. A document edited after you
+- **Header**: the recipe and run title, the status (Running, Needs you, Paused, Completed, Failed), and a provenance
+  row: the task the run started from (`Jira ABC-12 · Fix login`, or `Task LOC-3 · …` for a local task; the key opens the
+  ticket when the task has a web URL), or "Started without a task", then the branch and base commit
+  (`⎇ agent/fix-login @ a1b2c3d`, or just the base commit before the branch exists). Then the run's cost so far, and
+  the spec documents with a ✓ once approved. A document edited after you
   approved it is marked as changed. The buttons are **Pause**, **Resume**, **Stop**, **Retry** (on a failed step), **Finish…** and **Delete
   Run…**.
 - **Cost**: the sum of what the run's agent sessions report (step sessions, follow-ups and the run's main session),
@@ -73,7 +77,10 @@ set. Old flow runs and the sessions they started are no longer shown.
   - **Files**, the run's diff;
   - **Open in Agents ↗**, to open the step's session.
 
-  Review steps show the usual code-review card.
+  Review steps show the usual code-review card. Their reviewer gets the run's brief first: the run's title and
+  inputs, its task (with the Jira ticket's text for a Jira task), the approved spec documents, the results of the
+  steps named in `checks`, and the project's rules as of the run's base commit. A review whose reviewer read nothing
+  beyond the diff says "(diff only)" in its event and still completes.
 
 ### When a run needs you
 
@@ -115,6 +122,12 @@ run's step sessions.
 | **goal** | Work toward a goal | work ⇄ check until it's fully met (≤10 passes) |
 | **investigate** | Read-only question | one researcher step that writes a cited Markdown report |
 
+**Tests run before every built-in review.** Each built-in recipe with a review runs the project's tests in a
+validator step just before it (`run-tests`; explore-plan-build and tdd use their `check` and `green` steps) and names
+that step in the review's `checks`. The coder sees the last test run next to the findings, and a failing test is a
+blocking finding, so a loop doesn't approve until the tests pass. Don't want that? Duplicate the recipe and remove the
+step.
+
 Built-ins are read-only. **Duplicate to project** makes an editable copy in `.moka/workflows/`. A project recipe with
 the same name takes precedence over the built-in.
 
@@ -128,7 +141,7 @@ the same name takes precedence over the built-in.
 | **Parallel** | Runs branches at the same time. The join policy is `all` (the first failure cancels the rest), `allSettled` (wait for all of them) or `any` (the first success wins). Only read-only work may run in parallel. |
 | **Approval** | Stops for you on named spec documents, and names the step that revises them. |
 | **Command** | Runs a shell command in the worktree (600 s timeout by default). Exit 0 means `passed`, anything else `failed`. A failure is a verdict for a loop to act on, not a run failure. |
-| **Review** | Runs Moka's code review engine on the run's diff against its base. No blocking findings means `approved`, otherwise `changesRequested`. The default blocking severities are critical, high and medium. |
+| **Review** | Runs Moka's code review engine on the run's diff against its base. No blocking findings means `approved`, otherwise `changesRequested`. The default blocking severities are critical, high and medium. Optional `checks` names earlier steps or commands whose latest result the reviewer sees, and `level` (`essential`, `balanced`, `thorough`) overrides the project's pickiness. |
 
 **Verdicts.** Agent steps get a verdict by ending their reply with `VERDICT: APPROVED`, `CHANGES_REQUESTED`, `PASSED`
 or `FAILED`. The built-in reviewer and validator roles are told to do so.

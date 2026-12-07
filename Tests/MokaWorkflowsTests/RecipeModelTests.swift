@@ -37,6 +37,20 @@ final class RecipeModelTests: XCTestCase {
         XCTAssertEqual(try RecipeCoding.encode(try RecipeCoding.decode(data)), data)
     }
 
+    func testReviewChecksAndLevelRoundTripAndAreOmittedWhenUnset() throws {
+        let plain = WorkflowRecipe(version: 1, name: "t", description: nil, inputs: [:],
+                                   steps: [.review(ReviewNode(id: "rev", role: "reviewer"))])
+        let text = String(decoding: try RecipeCoding.encode(plain), as: UTF8.self)
+        XCTAssertFalse(text.contains("checks"), text)
+        XCTAssertFalse(text.contains("level"), text)
+        let set = WorkflowRecipe(version: 1, name: "t", description: nil, inputs: [:],
+                                 steps: [.review(ReviewNode(id: "rev", role: "reviewer", checks: ["tests"], level: .thorough))])
+        XCTAssertEqual(try RecipeCoding.decode(try RecipeCoding.encode(set)), set)
+        let unknownLevel = #"{"version":1,"name":"t","steps":[{"type":"review","id":"rev","role":"reviewer","level":"pedantic"}]}"#
+        guard case .review(let rv) = try RecipeCoding.decode(Data(unknownLevel.utf8)).steps[0] else { return XCTFail() }
+        XCTAssertNil(rv.level, "an unknown level falls back to the project's")
+    }
+
     func testUnknownNodeTypeNamesTheNode() {
         let json = #"{"version":1,"name":"r","steps":[{"type":"watch","id":"w"}]}"#
         XCTAssertThrowsError(try RecipeCoding.decode(Data(json.utf8))) { e in

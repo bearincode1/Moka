@@ -1,5 +1,9 @@
 import AppKit
 import MokaCore
+import MokaCodeReview
+
+// `Moka --review-tools <root> --log <path>`: the AI reviewer's read-only tools over stdio, no window.
+if ReviewTools.serveIfRequested() { exit(0) }
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared

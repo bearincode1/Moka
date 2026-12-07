@@ -181,7 +181,19 @@ final class RecipeItem {
     // MARK: Test hooks
 
     var listedRunIDs: [UUID] { runItems.map(\.run.id) }
-    var runRowTexts: [String] { runItems.map { "\(WorkflowStyle.glyph(for: $0.run.status)) \($0.run.title)" } }
+    /// Each run row as shown: glyph, title, then the task key when the run has one.
+    var runRowTexts: [String] {
+        runItems.map { item in
+            ["\(WorkflowStyle.glyph(for: item.run.status)) \(item.run.title)", item.run.taskOrigin?.key]
+                .compactMap { $0 }.joined(separator: "  ")
+        }
+    }
+    /// The tooltip of a run's row (tests).
+    func runRowTooltip(_ id: UUID) -> String? {
+        guard let item = outlineItem(forRun: id) as? RunItem else { return nil }
+        let row = runsOutline.row(forItem: item)
+        return row >= 0 ? runsOutline.view(atColumn: 0, row: row, makeIfNecessary: true)?.toolTip : nil
+    }
     var selectedRunRow: Int { runsOutline.selectedRow }
     /// The outline's item on the run's row.
     func outlineItem(forRun id: UUID) -> AnyObject? {
@@ -400,8 +412,9 @@ final class RecipeItem {
             let needsUser = Self.needsUser(run.run)
             cell.set(glyph: WorkflowStyle.glyph(for: run.run.status), color: WorkflowStyle.color(for: run.run.status),
                      title: run.run.title, trailing: needsUser ? "needs you" : WorkflowStyle.relativeTime(run.run.updatedAt),
-                     trailingColor: needsUser ? RV.orange : RV.dim)
-            cell.toolTip = WorkflowStyle.statusText(run.run)
+                     trailingColor: needsUser ? RV.orange : RV.dim, taskKey: run.run.taskOrigin?.key)
+            let provenance = WorkflowStyle.provenance(run.run)
+            cell.toolTip = [WorkflowStyle.statusText(run.run), provenance.tooltip].filter { !$0.isEmpty }.joined(separator: "\n")
             return cell
         case let node as NodeItem:
             let cell = reuse(outlineView) { SidebarCell(frame: .zero) }
@@ -577,15 +590,19 @@ final class RecipeItem {
 @MainActor final class SidebarCell: NSTableCellView {
     private let glyph = lineLabel(font: RV.mono(11), color: RV.dim)
     private let title = lineLabel(font: RV.sans(UI.Font.body), color: RV.text)
+    /// A run's task key, dim, after its title; the first text to shorten when the row is narrow.
+    private let taskKeyLabel = lineLabel(font: RV.mono(10.5), color: RV.dim)
     private let trailing = lineLabel(font: RV.mono(10.5), color: RV.dim)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         glyph.setContentCompressionResistancePriority(.required, for: .horizontal)
+        taskKeyLabel.setContentCompressionResistancePriority(.init(150), for: .horizontal)
+        taskKeyLabel.setContentHuggingPriority(.required, for: .horizontal)
         trailing.setContentCompressionResistancePriority(.init(400), for: .horizontal)
         trailing.setContentHuggingPriority(.required, for: .horizontal)
         title.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [glyph, title, trailing])
+        let row = NSStackView(views: [glyph, title, taskKeyLabel, trailing])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 6
@@ -601,7 +618,9 @@ final class RecipeItem {
     required init?(coder: NSCoder) { fatalError() }
 
     func set(glyph g: String, color: NSColor, title t: String, trailing note: String, trailingColor: NSColor,
-             header: Bool = false) {
+             header: Bool = false, taskKey key: String? = nil) {
+        taskKeyLabel.stringValue = key ?? ""
+        taskKeyLabel.isHidden = key == nil
         glyph.stringValue = g
         glyph.textColor = color
         glyph.isHidden = g.isEmpty

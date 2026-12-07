@@ -1,4 +1,5 @@
 import Foundation
+import MokaCore
 
 // MARK: - Recipe
 
@@ -411,14 +412,18 @@ public struct ReviewNode: Codable, Equatable, Sendable {
     public var description: String?
     public var role: String
     public var blocking: [String]
+    /// Earlier nodes (a test step, a lint command…) whose latest output and verdict the reviewer gets in its brief.
+    public var checks: [String]
+    /// How picky this review is; nil uses the project's level.
+    public var level: ReviewLevel?
 
     public init(id: String, title: String? = nil, description: String? = nil, role: String,
-                blocking: [String] = ReviewNode.defaultBlocking) {
+                blocking: [String] = ReviewNode.defaultBlocking, checks: [String] = [], level: ReviewLevel? = nil) {
         self.id = id; self.title = title; self.description = description
-        self.role = role; self.blocking = blocking
+        self.role = role; self.blocking = blocking; self.checks = checks; self.level = level
     }
 
-    private enum Keys: String, CodingKey { case id, title, description, role, blocking }
+    private enum Keys: String, CodingKey { case id, title, description, role, blocking, checks, level }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -427,6 +432,8 @@ public struct ReviewNode: Codable, Equatable, Sendable {
         description = try c.decodeIfPresent(String.self, forKey: .description)
         role = try NodeFields.required(c, .role, id)
         blocking = try c.decodeIfPresent([String].self, forKey: .blocking) ?? ReviewNode.defaultBlocking
+        checks = try c.decodeIfPresent([String].self, forKey: .checks) ?? []
+        level = (try? c.decodeIfPresent(ReviewLevel.self, forKey: .level)) ?? nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -436,6 +443,8 @@ public struct ReviewNode: Codable, Equatable, Sendable {
         try c.encodeIfPresent(description, forKey: .description)
         try c.encode(role, forKey: .role)
         if blocking != ReviewNode.defaultBlocking { try c.encode(blocking, forKey: .blocking) }
+        if !checks.isEmpty { try c.encode(checks, forKey: .checks) }
+        try c.encodeIfPresent(level, forKey: .level)
     }
 }
 

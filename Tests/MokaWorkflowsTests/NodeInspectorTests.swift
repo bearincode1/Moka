@@ -473,6 +473,27 @@ final class NodeInspectorTests: XCTestCase {
         XCTAssertEqual(a3.reviseStep, "")
     }
 
+    func testReviewChecksAndPickiness() throws {
+        try write(.command(CommandNode(id: "tests", run: "make test")), .review(ReviewNode(id: "r", role: "reviewer")),
+                  .command(CommandNode(id: "after", run: "make")))
+        let editor = try editor()
+        let inspector = editor.inspector
+        select("r", in: editor)
+        XCTAssertEqual(inspector.toggleNames(prefix: "check."), ["check.tests"], "only nodes that run before it")
+        inspector.setChecked("check.tests", true)
+        guard case .review(let r)? = node("r", editor) else { return XCTFail() }
+        XCTAssertEqual(r.checks, ["tests"])
+
+        XCTAssertEqual(inspector.titles("level"), ["Project's level", "Essential", "Balanced", "Thorough"])
+        XCTAssertEqual(inspector.selectedTitle("level"), "Project's level")
+        inspector.choose("level", "Thorough")
+        guard case .review(let r2)? = node("r", editor) else { return XCTFail() }
+        XCTAssertEqual(r2.level, .thorough)
+        inspector.choose("level", "Project's level")
+        guard case .review(let r3)? = node("r", editor) else { return XCTFail() }
+        XCTAssertNil(r3.level)
+    }
+
     func testOtherNodeFields() throws {
         try write(.parallel(ParallelNode(id: "p", branches: [.review(ReviewNode(id: "r", role: "reviewer"))])),
                   .command(CommandNode(id: "c", run: "make")))

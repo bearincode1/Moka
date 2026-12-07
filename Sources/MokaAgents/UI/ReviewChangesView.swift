@@ -24,6 +24,8 @@ import MokaGitUI
     public var onSend: ((UUID) -> Void)?
     public private(set) var isMaximized = false
     private var observer: SessionManager.ObserverToken?
+    private var reviewRevision: Int?
+    private lazy var changeThrottle = SessionChangeThrottle { [weak self] _ in self?.reload() }
     private var record: AgentSessionRecord? { manager.sessions.first { $0.id == sessionID } }
 
     private enum Item: Equatable { case heading(String, Int), file(PendingReviewFile) }
@@ -63,7 +65,15 @@ import MokaGitUI
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 640))
         fill = { $0.editor }
         build()
-        observer = manager.addObserver { [weak self] id in if id == sessionID { self?.reload() } }
+        observer = manager.addObserver { [weak self] id in
+            guard let self, id == sessionID else { return }
+            if self.reviewRevision != self.manager.reviewRevision(id) {
+                self.changeThrottle.cancel(id)
+                self.reload()
+            } else {
+                self.changeThrottle.submit(id)
+            }
+        }
         reload()
     }
     public required init?(coder: NSCoder) { fatalError() }
@@ -233,6 +243,7 @@ import MokaGitUI
     var feedbackLockForTesting: String? { feedback.isEnabled ? nil : feedback.placeholderString }
 
     public func reload() {
+        reviewRevision = manager.reviewRevision(sessionID)
         refreshComposerLock()
         let pending = manager.pendingFiles(sessionID)
         if let r = record, let stat = r.diffStat, stat.added + stat.removed > 0 {

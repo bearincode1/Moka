@@ -1,6 +1,8 @@
 import XCTest
 import MokaAgents
 import MokaCodeReview
+import MokaTasks
+import MokaCore
 @testable import MokaWorkflows
 
 @MainActor
@@ -9,8 +11,9 @@ final class CommandReviewTests: XCTestCase {
         .command(CommandNode(id: id, run: run, timeoutSec: timeoutSec))
     }
 
-    private func review(_ id: String = "rev", blocking: [String] = ReviewNode.defaultBlocking) -> WorkflowNode {
-        .review(ReviewNode(id: id, role: "reviewer", blocking: blocking))
+    private func review(_ id: String = "rev", blocking: [String] = ReviewNode.defaultBlocking, checks: [String] = [],
+                        level: ReviewLevel? = nil) -> WorkflowNode {
+        .review(ReviewNode(id: id, role: "reviewer", blocking: blocking, checks: checks, level: level))
     }
 
     private func finding(_ file: String, _ line: Int, _ severity: FindingSeverity, _ title: String,
@@ -128,6 +131,49 @@ final class CommandReviewTests: XCTestCase {
     }
 
     // MARK: - Review
+
+    func testReviewGetsRunGoalTaskAndChecks() async throws {
+        let (runner, _, _, reviewer, commands, _) = makeRunner()
+        commands.enqueue(CommandResult(exitCode: 1, output: "2 passed, 1 failed: LoginTest", timedOut: false))
+        var launch = request(recipe(command("run-tests"), review("rev", checks: ["run-tests"])),
+                             inputs: ["task": "Redirect to the dashboard after login", "empty": " "], title: "Fix login")
+        launch.taskOrigin = TaskOrigin(source: .jira, key: "PROJ-12", title: "Login redirect")
+        let id = try await runner.launch(launch)
+        try await waitFor("the review") { !reviewer.briefs.isEmpty }
+        let brief = reviewer.briefs[0]
+        XCTAssertEqual(brief.goal, "Fix login\n\ntask: Redirect to the dashboard after login")
+        XCTAssertEqual(brief.ticket, "PROJ-12: Login redirect")
+        XCTAssertEqual(brief.ticketKey, "PROJ-12", "a Jira task can be looked up")
+        XCTAssertEqual(brief.checks, [ReviewBrief.Check(name: "run-tests", state: "failed",
+                                                        detail: "2 passed, 1 failed: LoginTest")])
+        XCTAssertEqual(reviewer.levels, [.balanced], "the project's level when the node sets none")
+        _ = id
+    }
+
+    func testCheckThatHasNotRunIsSaidSo() async throws {
+        let (runner, _, _, reviewer, _, _) = makeRunner()
+        _ = try await runner.launch(request(recipe(review("rev", checks: ["later"]), command("later"))))
+        try await waitFor("the review") { !reviewer.briefs.isEmpty }
+        XCTAssertEqual(reviewer.briefs[0].checks, [ReviewBrief.Check(name: "later", state: "not run yet")])
+    }
+
+    func testReviewNodeLevelOverridesTheProjects() async throws {
+        let (runner, _, _, reviewer, _, _) = makeRunner()
+        runner.reviewLevel = { .essential }
+        _ = try await runner.launch(request(recipe(review("r1"), review("r2", level: .thorough))))
+        try await waitFor("both reviews") { reviewer.levels.count == 2 }
+        XCTAssertEqual(reviewer.levels, [.essential, .thorough])
+    }
+
+    func testDiffOnlyReviewIsMarked() async throws {
+        let (runner, _, _, reviewer, _, _) = makeRunner()
+        reviewer.diffOnly = true
+        let id = try await runner.launch(request(recipe(review("rev"))))
+        try await waitFor("the run to complete") { runner.run(id)?.status == .completed }
+        let events = runner.run(id)?.events.map(\.text) ?? []
+        XCTAssertTrue(events.contains("└ rev: no blocking findings → approved (diff only)"), "\(events)")
+        XCTAssertEqual(runner.run(id)?.executions["rev"]?.verdict, .approved, "a blind review still completes")
+    }
 
     func testReviewApprovedWhenNoBlocking() async throws {
         let (runner, host, _, reviewer, _, store) = makeRunner()

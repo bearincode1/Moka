@@ -209,30 +209,45 @@ public enum ProjectInstructions {
     public static func scan(root: String) -> InstructionScan {
         let fm = FileManager.default
         let base = URL(fileURLWithPath: root)
+        var files: [String: String] = [:]
+        var unreadable: [String] = []
+        func read(_ rel: String) {
+            let url = base.appendingPathComponent(rel)
+            guard fm.fileExists(atPath: url.path) else { return }
+            guard let data = fm.contents(atPath: url.path), let text = String(data: data, encoding: .utf8) else {
+                unreadable.append("\(rel): could not be read as UTF-8 text")
+                return
+            }
+            files[rel] = text
+        }
+        bridgedFiles.forEach(read)
+        let dir = base.appendingPathComponent(steeringDirectory)
+        for name in ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []) where isSteeringName(name) {
+            read("\(steeringDirectory)/\(name)")
+        }
+        var result = scan(files: files)
+        result.warnings = unreadable + result.warnings
+        return result
+    }
+
+    /// The same scan over files already read (relative path → text), e.g. from a git revision. Other paths are ignored.
+    public static func scan(files: [String: String]) -> InstructionScan {
         var result = InstructionScan()
         for path in bridgedFiles {
-            let url = base.appendingPathComponent(path)
-            guard fm.fileExists(atPath: url.path) else { continue }
-            guard let data = fm.contents(atPath: url.path), let text = String(data: data, encoding: .utf8) else {
-                result.warnings.append("\(path): could not be read as UTF-8 text")
-                continue
-            }
-            result.bridged.append(BridgedFile(path: path, text: text))
+            if let text = files[path] { result.bridged.append(BridgedFile(path: path, text: text)) }
         }
-        let dir = base.appendingPathComponent(steeringDirectory)
-        let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
-            .filter { $0.lowercased().hasSuffix(".md") }.sorted()
-        for name in names {
-            let rel = "\(steeringDirectory)/\(name)"
-            guard let data = fm.contents(atPath: dir.appendingPathComponent(name).path),
-                  let text = String(data: data, encoding: .utf8) else {
-                result.warnings.append("\(rel): could not be read as UTF-8 text")
-                continue
-            }
-            do { result.steering.append(try SteeringFile.parse(path: rel, text: text)) }
+        let prefix = steeringDirectory + "/"
+        let steering = files.keys.filter { $0.hasPrefix(prefix) && isSteeringName(String($0.dropFirst(prefix.count))) }
+        for rel in steering.sorted() {
+            do { result.steering.append(try SteeringFile.parse(path: rel, text: files[rel] ?? "")) }
             catch { result.warnings.append(error.localizedDescription) }
         }
         return result
+    }
+
+    /// A steering file's name: a Markdown file directly in the steering folder.
+    static func isSteeringName(_ name: String) -> Bool {
+        !name.contains("/") && name.lowercased().hasSuffix(".md")
     }
 
     public static func block(_ scan: InstructionScan, native: NativeInstructions,

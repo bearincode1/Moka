@@ -19,6 +19,48 @@ final class FakeRunner: CLIRunner, @unchecked Sendable {
     }
 }
 
+final class ReviewChecksTests: XCTestCase {
+    private func lines(_ n: Int) -> String { (1...n).map { "log line \($0)" }.joined(separator: "\n") }
+
+    func testGitHubChecksWithFailedJobLogTails() async throws {
+        let runner = FakeRunner()
+        // gh exits 1 when a check failed; the JSON is still on stdout.
+        runner.on(GitHubBackend.checksArguments(42), stdout: """
+        [{"name":"build","bucket":"pass","state":"SUCCESS","link":"https://github.com/a/b/actions/runs/1/job/11"},
+         {"name":"tests","bucket":"fail","state":"FAILURE","link":"https://github.com/a/b/actions/runs/1/job/12"},
+         {"name":"deploy","bucket":"pending","state":"PENDING","link":""}]
+        """, code: 1)
+        runner.on(GitHubBackend.failedLogArguments(job: "12"), stdout: lines(100))
+        let checks = try await GitHubBackend(worktree: "/repo", runner: runner).checks(number: 42)
+        XCTAssertEqual(checks.map(\.name), ["build", "tests", "deploy"])
+        XCTAssertEqual(checks.map(\.state), ["pass", "fail", "pending"])
+        XCTAssertNil(checks[0].logTail)
+        let tail = try XCTUnwrap(checks[1].logTail)
+        XCTAssertEqual(tail.split(separator: "\n").count, 80)
+        XCTAssertTrue(tail.hasSuffix("log line 100"))
+        XCTAssertFalse(tail.contains("log line 20\n"))
+    }
+
+    func testGitHubWithoutChecksIsEmpty() async throws {
+        let runner = FakeRunner()
+        runner.on(GitHubBackend.checksArguments(42), stdout: "", code: 1, stderr: "no checks reported on the 'x' branch")
+        let checks = try await GitHubBackend(worktree: "/repo", runner: runner).checks(number: 42)
+        XCTAssertTrue(checks.isEmpty)
+    }
+
+    func testGitLabPipelineJobsWithFailedTraceTails() async throws {
+        let runner = FakeRunner()
+        runner.on(GitLabBackend.pipelinesArguments(15), stdout: #"[{"id":77,"status":"failed"},{"id":70,"status":"success"}]"#)
+        runner.on(GitLabBackend.jobsArguments(pipeline: 77), stdout: #"[{"id":5,"name":"lint","status":"success"},{"id":6,"name":"phpunit","status":"failed"}]"#)
+        runner.on(GitLabBackend.traceArguments(job: 6), stdout: lines(100))
+        let checks = try await GitLabBackend(worktree: "/repo", runner: runner).checks(number: 15)
+        XCTAssertEqual(checks.map(\.name), ["lint", "phpunit"])
+        XCTAssertEqual(checks.map(\.state), ["success", "failed"])
+        XCTAssertEqual(checks[1].logTail?.split(separator: "\n").count, 80)
+        XCTAssertTrue(checks[1].logTail?.hasSuffix("log line 100") ?? false)
+    }
+}
+
 let ghListJSON = """
 [{"number":42,"title":"Add review panel","author":{"login":"dani","is_bot":false},"headRefName":"feature/review","baseRefName":"main","state":"OPEN","isDraft":true,"url":"https://github.com/acme/app/pull/42","updatedAt":"2026-11-20T10:15:30Z","reviewDecision":"CHANGES_REQUESTED","statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS","name":"build"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE","name":"lint"}]},
 {"number":7,"title":"Fix typo","author":{"login":"bob"},"headRefName":"typo","baseRefName":"main","state":"OPEN","isDraft":false,"url":"https://github.com/acme/app/pull/7","updatedAt":"2026-11-19T08:00:00Z","reviewDecision":"APPROVED","statusCheckRollup":[{"__typename":"StatusContext","state":"PENDING"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]},

@@ -82,6 +82,16 @@ public enum RecipeValidator {
                 checkText(c.run, allowed: .all, at: e, tree, r, error)
             case .review(let rv):
                 if role(rv.role) == nil { error(id, "Review \"\(id)\" uses unknown role \"\(rv.role)\".") }
+                for check in rv.checks {
+                    guard let t = tree.firstIndex[check] else {
+                        error(id, "Review \"\(id)\" checks unknown node \"\(check)\"."); continue
+                    }
+                    if !tree.entries[t].node.isRunnable {
+                        error(id, "Review \"\(id)\" checks \"\(check)\", which produces no output.")
+                    } else if !tree.isVisible(t, from: e.index) {
+                        error(id, "Review \"\(id)\" checks \"\(check)\", which does not run before it.")
+                    }
+                }
             case .loop(let l):
                 if !(1...50).contains(l.maxIterations) {
                     error(id, "Repeat \"\(id)\" has maxIterations \(l.maxIterations); it must be between 1 and 50.")
@@ -139,6 +149,15 @@ public enum RecipeValidator {
         }
         candidates += runKeys.sorted().map { .run($0) } + loopKeys.sorted().map { .loop($0) }
         return candidates.filter { referenceProblem($0, at: tree.entries[at], tree, r) == nil }
+    }
+
+    /// The nodes a review at `nodeID` may name in `checks`: runnable nodes whose output it can see, in recipe order.
+    public static func checkCandidates(for nodeID: String, in r: WorkflowRecipe) -> [String] {
+        let tree = Tree(r)
+        guard let at = tree.firstIndex[nodeID] else { return [] }
+        return tree.entries.filter { e in
+            e.node.isRunnable && e.node.id != nodeID && tree.firstIndex[e.node.id] == e.index && tree.isVisible(e.index, from: at)
+        }.map(\.node.id)
     }
 
     /// The steps that run strictly before `nodeID` (not its ancestors, not in another branch of a parallel around it),

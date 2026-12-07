@@ -117,7 +117,7 @@ extension ProjectWindowController {
         ps.worktreeSetupCommand = setupCommand
         if saveDefaults {
             projectSettings = ps
-            try? AppEnvironment.shared.store.saveProjectSettings(ps, root: project.rootPath)
+            try? environment.store.saveProjectSettings(ps, root: project.rootPath)
         }
         statusBar.progress.stringValue = "Creating worktree…"
         statusBar.setBusy(true)

@@ -11,15 +11,26 @@ public protocol ReviewAgentSession: Sendable {
     /// Token counts the agent reported for the session so far (every prompt asked, retries included); nil when it
     /// reported none.
     var usage: TokenUsage? { get async }
+    /// Reads and searches the agent made with its own tools (not Moka's review tools, which log themselves).
+    var observedReads: Int { get async }
 }
 
 public extension ReviewAgentSession {
     var model: String? { get async { nil } }
     var usage: TokenUsage? { get async { nil } }
+    var observedReads: Int { get async { 0 } }
 }
 
 public protocol ReviewAgentRunner: Sendable {
-    func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession
+    /// Whether sessions get Moka's review tools; an agent that can't take them reads with its own read-only tools.
+    var attachesTools: Bool { get }
+    /// `tools`: Moka's review tools for the agent to read the repository with; nil when they can't be started.
+    func open(cwd: String, tools: ReviewToolsSpec?,
+              onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession
+}
+
+public extension ReviewAgentRunner {
+    var attachesTools: Bool { true }
 }
 
 public enum ReviewAgentError: Error, LocalizedError {
@@ -49,11 +60,14 @@ public struct ACPReviewAgent: ReviewAgentRunner {
         self.model = model
     }
 
-    public func open(cwd: String, onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
+    public func open(cwd: String, tools: ReviewToolsSpec?,
+                     onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
         let client = ACPClient(profile: profile, cwd: cwd)
         client.readOnly = true
+        // Codex asks to approve every MCP call, even in its read-only mode: Moka's own tools are approved.
+        if tools != nil { client.approvedMCPServers = [ReviewTools.serverName] }
         let session = ACPReviewSession(client: client, timeout: timeout, onProgress: onProgress)
-        try await session.start(model: model)
+        try await session.start(model: model, tools: tools)
         return session
     }
 }
@@ -65,6 +79,9 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
     private let buffer = TextBuffer()
     private let exit = TextBuffer()
     private let reported = TokenUsageBox()
+    private let reads = ReadCounter()
+
+    var observedReads: Int { get async { reads.count } }
 
     init(client: ACPClient, timeout: TimeInterval, onProgress: @escaping @Sendable (String) -> Void) {
         self.client = client
@@ -72,19 +89,27 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
         self.onProgress = onProgress
     }
 
-    func start(model: String? = nil) async throws {
+    func start(model: String? = nil, tools: ReviewToolsSpec? = nil) async throws {
         let buffer = self.buffer, exit = self.exit, onProgress = self.onProgress, reported = self.reported
+        let reads = self.reads
         client.onUpdate = { update in
             switch update {
             case .agentMessage(let text): buffer.append(text)
-            case .toolCall(let info) where !info.title.isEmpty: onProgress(info.title)
+            case .toolCall(let info):
+                if info.kind == .read || info.kind == .search, !ReadCounter.isMokaTool(info.title) { reads.note(info.id) }
+                if !info.title.isEmpty { onProgress(info.title) }
             case .usage(let report): if let cumulative = report.tokens { reported.apply(cumulative: cumulative) }
             default: break
             }
         }
         client.onExit = { message in exit.append(message) }
         try await client.start()
-        _ = try await client.newSession()
+        _ = try await client.newSession(mcpServers: tools.map { [$0.mcpServer] } ?? [])
+        // An agent with a read-only mode of its own (Codex) reviews in it; other modes (plan…) change how it answers.
+        let modes = await MainActor.run { [client] in client.modes.map(\.id) }
+        if let readOnly = modes.first(where: { Self.isReadOnlyMode($0) }) {
+            try? await client.setMode(readOnly)
+        }
         if let model, !model.isEmpty {
             let client = self.client
             let option = await MainActor.run { client.configOptions.first { $0.category.lowercased() == "model" } }
@@ -92,6 +117,11 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
                 try? await client.setConfigOption(id: option.id, value: model)
             }
         }
+    }
+
+    static func isReadOnlyMode(_ id: String) -> Bool {
+        let normalized = id.lowercased().replacingOccurrences(of: "_", with: "-")
+        return normalized == "read-only" || normalized == "readonly"
     }
 
     func ask(_ prompt: String) async throws -> String {
@@ -152,6 +182,25 @@ final class TokenUsageBox: @unchecked Sendable {
     func apply(cumulative: TokenUsage) { lock.lock(); tracker.apply(cumulative: cumulative); lock.unlock() }
     func apply(turn: TokenUsage) { lock.lock(); tracker.apply(turn: turn); lock.unlock() }
     var total: TokenUsage { lock.lock(); defer { lock.unlock() }; return tracker.total }
+}
+
+/// The distinct read and search calls an agent made with its own tools (an update repeats a call's id).
+final class ReadCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids: Set<String> = []
+    private var anonymous = 0
+
+    func note(_ id: String) {
+        lock.lock(); defer { lock.unlock() }
+        if id.isEmpty { anonymous += 1 } else { ids.insert(id) }
+    }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return ids.count + anonymous }
+
+    /// A call to Moka's own review tools, which the tool server already logs.
+    static func isMokaTool(_ title: String) -> Bool {
+        let t = title.lowercased()
+        return t.contains(ReviewTools.serverName) || t.contains("moka_review")
+    }
 }
 
 final class TextBuffer: @unchecked Sendable {

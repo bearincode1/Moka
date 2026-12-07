@@ -139,6 +139,28 @@ public struct ShellCLIRunner: CLIRunner {
     }
 }
 
+/// One CI check of a request, for the reviewer's brief.
+public struct ReviewCheck: Sendable, Equatable {
+    public var name: String
+    /// The forge's state, normalised where it has one (GitHub's bucket: pass, fail, pending, skipping, cancel).
+    public var state: String
+    /// The end of a failed job's log.
+    public var logTail: String?
+    public init(name: String, state: String, logTail: String? = nil) {
+        self.name = name; self.state = state; self.logTail = logTail
+    }
+
+    /// How many lines of a failed job's log the brief keeps, and how many failed jobs' logs are fetched.
+    public static let tailLines = 80
+    public static let maxLogs = 3
+
+    static func tail(_ text: String) -> String {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let trimmed = lines.last == "" ? lines.dropLast() : lines[...]
+        return trimmed.suffix(tailLines).joined(separator: "\n")
+    }
+}
+
 public protocol ReviewBackend: Sendable {
     var provider: ReviewProvider { get }
     func list(state: ReviewListFilter) async throws -> [PullRequestSummary]
@@ -155,6 +177,12 @@ public protocol ReviewBackend: Sendable {
     func checkout(number: Int) async throws
     /// Creates a PR/MR from `source` into `target` and returns its URL.
     func createRequest(title: String, body: String, source: String, target: String) async throws -> String
+    /// The request's CI checks, with the log tails of failed ones; empty when the forge reports none.
+    func checks(number: Int) async throws -> [ReviewCheck]
+}
+
+public extension ReviewBackend {
+    func checks(number: Int) async throws -> [ReviewCheck] { [] }
 }
 
 // MARK: - Shared helpers
@@ -207,6 +235,15 @@ struct CLIExec {
             throw ReviewError.failed(err.isEmpty ? "\(provider.cliName) exited with code \(r.exitCode)" : err)
         }
         return r.stdout
+    }
+
+    /// Runs the CLI without treating a non-zero exit as failure (`gh pr checks` exits 1 when a check failed, 8 when one
+    /// is pending); nil when it can't be launched.
+    func runAllowingFailure(_ args: [String]) async -> ShellResult? {
+        if let host, !host.isEmpty {
+            return try? await runner.run("env", ["GITLAB_HOST=\(host)", provider.cliName] + args, cwd: worktree)
+        }
+        return try? await runner.run(provider.cliName, args, cwd: worktree)
     }
 
     private func isSignedIn() async -> Bool {

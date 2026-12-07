@@ -21,6 +21,8 @@ public struct GitHubBackend: ReviewBackend {
         }
     }
     static func viewArguments(_ n: Int) -> [String] { ["pr", "view", String(n), "--json", viewFields] }
+    static func checksArguments(_ n: Int) -> [String] { ["pr", "checks", String(n), "--json", "name,bucket,state,link"] }
+    static func failedLogArguments(job: String) -> [String] { ["run", "view", "--job", job, "--log-failed"] }
     static func diffArguments(_ n: Int) -> [String] { ["pr", "diff", String(n), "--color", "never"] }
     static func commentArguments(_ n: Int, body: String) -> [String] { ["pr", "comment", String(n), "--body", body] }
     static func approveArguments(_ n: Int) -> [String] { ["pr", "review", String(n), "--approve"] }
@@ -157,6 +159,33 @@ public struct GitHubBackend: ReviewBackend {
     }
 
     public func diff(number: Int) async throws -> String { try await cli.run(Self.diffArguments(number)) }
+
+    public func checks(number: Int) async throws -> [ReviewCheck] {
+        guard let r = await cli.runAllowingFailure(Self.checksArguments(number)),
+              let rows = (try? jsonObject(r.stdout)) as? [[String: Any]] else {
+            return []   // No checks on the branch, or no CLI: nothing to report.
+        }
+        var checks: [ReviewCheck] = []
+        var logs = 0
+        for row in rows {
+            let name = row["name"] as? String ?? "check"
+            let bucket = (row["bucket"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (row["state"] as? String ?? "")
+            var check = ReviewCheck(name: name, state: bucket.lowercased())
+            if check.state == "fail", logs < ReviewCheck.maxLogs, let job = Self.jobID(row["link"] as? String),
+               let log = try? await cli.run(Self.failedLogArguments(job: job)), !log.isEmpty {
+                check.logTail = ReviewCheck.tail(log)
+                logs += 1
+            }
+            checks.append(check)
+        }
+        return checks
+    }
+
+    /// The Actions job id in a check's link (`…/actions/runs/<run>/job/<job>`).
+    static func jobID(_ link: String?) -> String? {
+        guard let link, let range = link.range(of: #"/actions/runs/\d+/job/(\d+)"#, options: .regularExpression) else { return nil }
+        return link[range].split(separator: "/").last.map(String.init)
+    }
     public func revisions(number: Int) async throws -> (base: String?, head: String) {
         let head = try await cli.run(Self.headShaArguments(number)).trimmingCharacters(in: .whitespacesAndNewlines)
         return (nil, head)

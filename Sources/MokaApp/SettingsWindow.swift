@@ -70,7 +70,16 @@ final class SettingsModel: ObservableObject {
         let instructions = projectInstructionsProvider()
         instructions?.onProjectClosed = { [weak self] in self?.refreshWorkflowRoles() }
         projectInstructions = instructions
+        let level = reviewLevelProvider()
+        level?.onProjectClosed = { [weak self] in self?.refreshWorkflowRoles() }
+        reviewLevel = level
     }
+
+    // MARK: Review pickiness
+
+    /// Builds Settings › Review › Pickiness for the frontmost project; nil when no project window is open.
+    var reviewLevelProvider: () -> ReviewLevelSettingsModel? = { nil }
+    @Published var reviewLevel: ReviewLevelSettingsModel?
 
     // MARK: Project instructions
 
@@ -400,7 +409,8 @@ struct AgentsSettingsView: View {
     }
 }
 
-/// Settings › Review: which agent and model run AI reviews, and the guidelines sent with every review.
+/// Settings › Review: which agent and model run AI reviews, the project's pickiness, and the guidelines sent with
+/// every review.
 struct ReviewSettingsView: View {
     @ObservedObject var model: SettingsModel
     @State private var models: [String] = []
@@ -444,9 +454,10 @@ struct ReviewSettingsView: View {
                         ForEach(offered, id: \.self) { Text($0).tag($0) }
                     }
                 }
-                Text("A review runs the agent once, read-only, in a temporary worktree of the request's head revision. Nothing is posted unless you post it. The default model is preselected when a review starts; pick another one there to use it for that review only. A model the agent does not advertise is ignored.")
+                Text("A review runs the agent read-only in a temporary worktree of the request's head revision. It reads the repository through Moka's review tools and runs no builds or tests: CI's results are part of its brief. Nothing is posted unless you post it. The default model is preselected when a review starts; pick another one there to use it for that review only. A model the agent does not advertise is ignored.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            ReviewLevelSection(model: model.reviewLevel)
             Section("Self-hosted GitLab") {
                 TextField("GitLab host", text: $model.settings.gitlabHost, prompt: Text("gitlab.example.com"))
                     .autocorrectionDisabled()
@@ -470,7 +481,7 @@ struct ReviewSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { _ = ReviewGuidelines.load(); models = advertised }
+        .onAppear { _ = ReviewGuidelines.load(); models = advertised; model.refreshWorkflowRoles() }
         .onChange(of: model.settings.reviewAgentProfileID) { _, _ in models = advertised }
     }
 
@@ -698,6 +709,7 @@ final class SettingsWindowController: NSWindowController {
         w.center()
         model.workflowRolesProvider = { ProjectWindowController.frontmost?.workflowRoleSettings() }
         model.projectInstructionsProvider = { ProjectWindowController.frontmost?.projectInstructionsSettings() }
+        model.reviewLevelProvider = { ProjectWindowController.frontmost?.reviewLevelSettings() }
         // Settings › Workflows follows the project window that was in front when Settings came forward.
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w,
                                                                 queue: .main) { [weak self] _ in

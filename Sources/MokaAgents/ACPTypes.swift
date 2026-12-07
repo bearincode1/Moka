@@ -33,8 +33,15 @@ public struct ToolCallInfo {
     public var kind: ToolKind
     public var status: ToolStatus
     public var locations: [(path: String, line: Int?)]
-    public var diffs: [(path: String, oldText: String?, newText: String)]
-    public var text: String
+    public var diffs: [(path: String, oldText: String?, newText: String)] {
+        didSet { diffRevision = UUID() }
+    }
+    public var text: String {
+        didSet { textRevision = UUID() }
+    }
+    // Tool updates can replace content with the same byte count.
+    private(set) var diffRevision = UUID()
+    private(set) var textRevision = UUID()
 
     public init(id: String, title: String = "", kind: ToolKind = .other, status: ToolStatus = .pending,
                 locations: [(path: String, line: Int?)] = [],

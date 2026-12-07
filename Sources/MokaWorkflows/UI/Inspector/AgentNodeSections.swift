@@ -232,6 +232,10 @@ private let editRolesTag = 1
     private let form: InspectorForm
     private var role: FlatPopUpButton!
     private var toggles: [String: FlatToggleButton] = [:]
+    private var level: FlatPopUpButton!
+    private let checklist = NSStackView()
+    /// The checklist's node ids, in order.
+    private var checkIDs: [String] = []
 
     init(_ form: InspectorForm) {
         self.form = form
@@ -249,9 +253,23 @@ private let editRolesTag = 1
                 }
             }
         }
+        level = form.popup("level") { popup in
+            let raw = popup.selectedItem?.representedObject as? String
+            form.review { $0.level = raw.flatMap(ReviewLevel.init(rawValue:)) }
+        }
+        level.addItem(withTitle: "Project's level")
+        for l in ReviewLevel.allCases {
+            level.addItem(withTitle: l.title)
+            level.lastItem?.representedObject = l.rawValue
+        }
+        checklist.orientation = .vertical
+        checklist.alignment = .leading
+        checklist.spacing = 2
         rows = [
             labeled("Role", role, fill: false),
             labeled("Blocking severities", inspectorColumn(Self.severities.compactMap { toggles[$0] }, spacing: 2)),
+            labeled("Pickiness", level, fill: false),
+            labeled("Checks (results the reviewer sees)", checklist),
         ]
     }
 
@@ -259,5 +277,24 @@ private let editRolesTag = 1
         guard case .review(let r)? = ctx.node else { return }
         fillRolePopup(role, selected: r.role, ctx)
         for (severity, toggle) in toggles { toggle.state = r.blocking.contains(severity) ? .on : .off }
+        level.selectItem(at: level.itemArray.firstIndex { $0.representedObject as? String == r.level?.rawValue } ?? 0)
+
+        // Earlier nodes with a result; a check that no longer qualifies stays, marked.
+        let candidates = RecipeValidator.checkCandidates(for: r.id, in: ctx.recipe)
+        let next = candidates + r.checks.filter { !candidates.contains($0) }
+        if next != checkIDs {
+            checkIDs = next
+            form.remove(prefix: "check.")
+            checklist.setViews(checkIDs.map { id in
+                let title = candidates.contains(id) ? id : "\(id) (does not run before this review)"
+                return form.toggle("check.\(id)", title: title) { [form] on in
+                    form.review { r in
+                        let set = Set(r.checks).union(on ? [id] : []).subtracting(on ? [] : [id])
+                        r.checks = next.filter(set.contains)
+                    }
+                }
+            }, in: .top)
+        }
+        for id in checkIDs { (form.controls["check.\(id)"] as? NSButton)?.state = r.checks.contains(id) ? .on : .off }
     }
 }

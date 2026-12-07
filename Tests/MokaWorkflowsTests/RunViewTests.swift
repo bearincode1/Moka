@@ -4,6 +4,7 @@ import AppKit
 import CryptoKit
 import MokaAgents
 import MokaCodeReview
+import MokaTasks
 @testable import MokaWorkflows
 
 @MainActor
@@ -122,13 +123,48 @@ final class RunViewTests: XCTestCase {
         XCTAssertEqual(single.outline.passChoices(forRepeat: "design-loop"), [])
     }
 
+    func testProvenanceRowShowsTaskAndGitAndLinksTheKey() throws {
+        var run = designRun()
+        run.taskOrigin = TaskOrigin(source: .jira, key: "ABC-12", url: URL(string: "https://example.atlassian.net/browse/ABC-12"),
+                                    title: "Fix login")
+        let view = RunView(runner: try runner([run]), runID: run.id, git: FakeGit())
+        XCTAssertEqual(view.provenanceText, "Jira ABC-12 · Fix login   ⎇ wf/coupon-codes @ a1b2c3d")
+        XCTAssertEqual(view.taskLinkURL, URL(string: "https://example.atlassian.net/browse/ABC-12"))
+        XCTAssertEqual(view.headerDetail, "3 steps", "the task is not repeated in the detail line")
+    }
+
+    func testLocalTaskWithoutURLIsPlainText() throws {
+        var run = designRun()
+        run.taskOrigin = TaskOrigin(source: .local, key: "LOC-3", url: nil, title: "Tidy cart")
+        let view = RunView(runner: try runner([run]), runID: run.id, git: FakeGit())
+        XCTAssertEqual(view.provenanceText, "Task LOC-3 · Tidy cart   ⎇ wf/coupon-codes @ a1b2c3d")
+        XCTAssertNil(view.taskLinkURL)
+    }
+
+    func testOnlyWebURLsAreLinked() throws {
+        var run = designRun()
+        run.taskOrigin = TaskOrigin(source: .jira, key: "ABC-12", url: URL(string: "moka://tasks/ABC-12"), title: "Fix login")
+        XCTAssertNil(RunView(runner: try runner([run]), runID: run.id, git: FakeGit()).taskLinkURL, "a non-http scheme")
+        run.taskOrigin?.url = URL(string: "HTTPS://example.atlassian.net/browse/ABC-12")
+        XCTAssertNotNil(RunView(runner: try runner([run]), runID: run.id, git: FakeGit()).taskLinkURL, "https in any case")
+    }
+
+    func testProvenanceWithoutTitleOrBranch() throws {
+        var run = designRun()
+        run.taskOrigin = TaskOrigin(source: .jira, key: "ABC-12", url: nil, title: "")
+        run.branch = nil
+        let view = RunView(runner: try runner([run]), runID: run.id, git: FakeGit())
+        XCTAssertEqual(view.provenanceText, "Jira ABC-12   base a1b2c3d", "no empty branch placeholder")
+    }
+
     func testHeaderButtonsPerStatus() throws {
         let run = designRun()
         let runner = try runner([run])
         runner.update(run.id) { $0.status = .running } // a run saved running is interrupted when the runner loads it
         let view = RunView(runner: runner, runID: run.id, git: FakeGit())
         XCTAssertEqual(view.headerTitle, "test · Coupon codes")
-        XCTAssertEqual(view.headerDetail, "3 steps · base a1b2c3d · wf/coupon-codes")
+        XCTAssertEqual(view.headerDetail, "3 steps")
+        XCTAssertEqual(view.provenanceText, "Started without a task   ⎇ wf/coupon-codes @ a1b2c3d")
         XCTAssertEqual(view.statusPill, "◐ Running")
 
         let expected: [(RunStatus, [String])] = [

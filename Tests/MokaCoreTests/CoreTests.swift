@@ -2,6 +2,11 @@ import XCTest
 @testable import MokaCore
 
 final class CoreTests: XCTestCase {
+    func testShellDisablesOptionalLocksOnlyForGit() {
+        XCTAssertEqual(Shell.environment(for: "/usr/bin/git")["GIT_OPTIONAL_LOCKS"], "0")
+        XCTAssertEqual(Shell.environment(for: "/bin/ls")["GIT_OPTIONAL_LOCKS"], Shell.environment["GIT_OPTIONAL_LOCKS"])
+    }
+
     func testLanguageDetection() {
         XCTAssertEqual(Language.detect(path: "/a/resources/views/x.blade.php"), .blade)
         XCTAssertEqual(Language.detect(path: "/a/templates/base.html.twig"), .twig)

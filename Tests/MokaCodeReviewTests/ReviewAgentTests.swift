@@ -18,15 +18,69 @@ final class ReviewAgentTests: XCTestCase {
         super.tearDown()
     }
 
-    private func agent(_ scenario: String, timeout: TimeInterval = 30, model: String? = nil) throws -> ACPReviewAgent {
+    private func agent(_ scenario: String, timeout: TimeInterval = 30, model: String? = nil,
+                       record: String? = nil) throws -> ACPReviewAgent {
         let path = try XCTUnwrap(Bundle.module.path(forResource: "fake_review_agent", ofType: "py", inDirectory: "Fixtures"))
         return ACPReviewAgent(profile: AgentProfile(id: "fake", name: "Fake", icon: "x", command: "/usr/bin/env",
-                                                     args: ["python3", path, scenario]),
+                                                     args: ["python3", path, scenario] + (record.map { [$0] } ?? [])),
                               timeout: timeout, model: model)
     }
 
+    private func recorded(_ path: String) throws -> [(method: String, params: [String: Any])] {
+        guard FileManager.default.fileExists(atPath: path) else { return [] }
+        return try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n").map { line in
+            let o = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] ?? [:]
+            return (o["method"] as? String ?? "", o["params"] as? [String: Any] ?? [:])
+        }
+    }
+
+    func testReviewSessionAttachesTheToolServer() async throws {
+        let rec = dir + "/record.jsonl"
+        let spec = ReviewToolsSpec(command: "/A/Moka", args: ["--review-tools", dir, "--log", dir + "/log"],
+                                   logURL: URL(fileURLWithPath: dir + "/log"))
+        let session = try await agent("review", record: rec).open(cwd: dir, tools: spec) { _ in }
+        session.close()
+        let new = try XCTUnwrap(try recorded(rec).first { $0.method == "session/new" })
+        let servers = new.params["mcpServers"] as? [[String: Any]] ?? []
+        XCTAssertEqual(servers.count, 1)
+        XCTAssertEqual(servers.first?["name"] as? String, "moka-review")
+        XCTAssertEqual(servers.first?["command"] as? String, "/A/Moka")
+        XCTAssertEqual(servers.first?["args"] as? [String], ["--review-tools", dir, "--log", dir + "/log"])
+    }
+
+    /// Agents that ask to approve each MCP call (Codex) get Moka's own review tools approved, and only when attached.
+    func testReviewSessionApprovesItsOwnToolServer() async throws {
+        let spec = ReviewToolsSpec(command: "/A/Moka", args: [], logURL: URL(fileURLWithPath: dir + "/log"))
+        for (tools, expected) in [(spec as ReviewToolsSpec?, "allow_once"), (nil, "cancel")] {
+            let rec = dir + "/approval-\(expected).jsonl"
+            let session = try await agent("mcp-approval", record: rec).open(cwd: dir, tools: tools) { _ in }
+            _ = try await session.ask("review")
+            session.close()
+            let answers = try recorded(rec).filter { $0.method == "permission" }.map { $0.params["answer"] as? String }
+            XCTAssertEqual(answers, [expected])
+        }
+    }
+
+    func testReviewSessionPicksReadOnlyMode() async throws {
+        let ro = dir + "/ro.jsonl"
+        try await agent("modes-ro", record: ro).open(cwd: dir, tools: nil) { _ in }.close()
+        XCTAssertEqual(try recorded(ro).filter { $0.method == "session/set_mode" }.map { $0.params["modeId"] as? String },
+                       ["read-only"])
+        let plan = dir + "/plan.jsonl"
+        try await agent("modes-plan", record: plan).open(cwd: dir, tools: nil) { _ in }.close()
+        XCTAssertTrue(try recorded(plan).filter { $0.method == "session/set_mode" }.isEmpty, "plan is not a read-only mode")
+    }
+
+    func testAcpSessionCountsTheAgentsOwnReads() async throws {
+        let session = try await agent("reads").open(cwd: dir, tools: nil) { _ in }
+        defer { session.close() }
+        _ = try await session.ask("review this change")
+        let reads = await session.observedReads
+        XCTAssertEqual(reads, 2, "one read and one search, each call counted once; edits and Moka's own tools are not")
+    }
+
     func testAdvertisesNoWritesAndReturnsTheReply() async throws {
-        let session = try await agent("review").open(cwd: dir) { _ in }
+        let session = try await agent("review").open(cwd: dir, tools: nil) { _ in }
         defer { session.close() }
         let text = try await session.ask("review this change")
         XCTAssertTrue(text.contains("\"writeTextFile\": false"), text)
@@ -41,17 +95,19 @@ final class ReviewAgentTests: XCTestCase {
         let profile = AgentProfile(id: "xal", name: "Xal", icon: "x", command: "/bin/sh", args: ["-c", script, "sh"],
                                    runner: .xalHeadless)
         let progress = TextBuffer()
-        let session = try await XalReviewAgent(profile: profile, model: "m1").open(cwd: dir) { progress.append($0) }
+        let session = try await XalReviewAgent(profile: profile, model: "m1").open(cwd: dir, tools: nil) { progress.append($0) }
         defer { session.close() }
         let text = try await session.ask("review this")
         XCTAssertTrue(text.hasPrefix("final: run --format jsonl --mode plan --model m1"), text)
         XCTAssertEqual(progress.text, "Read a.php")
         let model = await session.model
         XCTAssertEqual(model, "m1")
+        let reads = await session.observedReads
+        XCTAssertEqual(reads, 1, "Xal's own read-only tool calls count as repository reads")
     }
 
     func testAcpSessionReportsWhatTheAgentSpentOnEveryPrompt() async throws {
-        let session = try await agent("review").open(cwd: dir) { _ in }
+        let session = try await agent("review").open(cwd: dir, tools: nil) { _ in }
         defer { session.close() }
         _ = try await session.ask("review this change")
         let first = await session.usage
@@ -65,7 +121,7 @@ final class ReviewAgentTests: XCTestCase {
         let script = #"printf '%s\n' '{"type":"assistant_message","text":"final"}' '{"type":"turn_ended","usage":{"totalInputTokens":120,"cacheReadInputTokens":80,"outputTokens":15}}'"#
         let profile = AgentProfile(id: "xal", name: "Xal", icon: "x", command: "/bin/sh", args: ["-c", script, "sh"],
                                    runner: .xalHeadless)
-        let session = try await XalReviewAgent(profile: profile).open(cwd: dir) { _ in }
+        let session = try await XalReviewAgent(profile: profile).open(cwd: dir, tools: nil) { _ in }
         defer { session.close() }
         _ = try await session.ask("review this")
         let first = await session.usage
@@ -76,7 +132,7 @@ final class ReviewAgentTests: XCTestCase {
     }
 
     func testChosenModelIsSelectedWhenTheAgentAdvertisesIt() async throws {
-        let session = try await agent("models", model: "model-a").open(cwd: dir) { _ in }
+        let session = try await agent("models", model: "model-a").open(cwd: dir, tools: nil) { _ in }
         defer { session.close() }
         let text = try await session.ask("review this change")
         XCTAssertTrue(text.contains("model model-a"), text)
@@ -85,7 +141,7 @@ final class ReviewAgentTests: XCTestCase {
     }
 
     func testUnknownModelKeepsTheAgentDefault() async throws {
-        let session = try await agent("models", model: "nope").open(cwd: dir) { _ in }
+        let session = try await agent("models", model: "nope").open(cwd: dir, tools: nil) { _ in }
         defer { session.close() }
         let text = try await session.ask("review this change")
         XCTAssertTrue(text.contains("model model-b"), text)
@@ -94,7 +150,7 @@ final class ReviewAgentTests: XCTestCase {
     }
 
     func testWritesAreRefused() async throws {
-        let session = try await agent("write").open(cwd: dir) { _ in }
+        let session = try await agent("write").open(cwd: dir, tools: nil) { _ in }
         defer { session.close() }
         let text = try await session.ask("review this change")
         XCTAssertTrue(text.contains("write refused"), text)
@@ -103,7 +159,7 @@ final class ReviewAgentTests: XCTestCase {
 
     func testTimeoutStopsTheAgent() async throws {
         // The "silent" scenario answers initialize and session/new but never the prompt.
-        let session = try await agent("silent", timeout: 0.3).open(cwd: dir) { _ in }
+        let session = try await agent("silent", timeout: 0.3).open(cwd: dir, tools: nil) { _ in }
         defer { session.close() }
         do {
             _ = try await session.ask("review this change")

@@ -76,6 +76,7 @@ public final class SessionManager {
         var reviewRevision = 0
         var turnStart: [String: String]?
         var transcript = Transcript()
+        var transcriptLoaded = false
         var client: ACPClient?
         var xalRunner: XalRunner?
         var xalProvider: String?
@@ -136,9 +137,6 @@ public final class SessionManager {
                 loaded[i].interrupted = true
                 repaired = true
             }
-            for line in store.transcript(session: loaded[i].id) {
-                if let e = TranscriptEvent(line: line) { rt.transcript.apply(e) }
-            }
             runtimes[loaded[i].id] = rt
         }
         sessions = loaded
@@ -153,7 +151,21 @@ public final class SessionManager {
     /// True while an agent client is connected for the session (test hook).
     func isLive(_ id: UUID) -> Bool { runtimes[id]?.client != nil }
 
-    public func transcript(_ id: UUID) -> Transcript { runtimes[id]?.transcript ?? Transcript() }
+    func isTranscriptLoaded(_ id: UUID) -> Bool { runtimes[id]?.transcriptLoaded == true }
+
+    public func transcript(_ id: UUID) -> Transcript { ensureTranscript(id)?.transcript ?? Transcript() }
+
+    @discardableResult
+    private func ensureTranscript(_ id: UUID) -> Runtime? {
+        guard let runtime = runtimes[id] else { return nil }
+        if !runtime.transcriptLoaded {
+            for line in store.transcript(session: id) {
+                if let event = TranscriptEvent(line: line) { runtime.transcript.apply(event) }
+            }
+            runtime.transcriptLoaded = true
+        }
+        return runtime
+    }
 
     /// Number of prompts waiting behind the running turn (the last that many user items of the transcript).
     public func queuedCount(_ id: UUID) -> Int { runtimes[id]?.queued.filter { !$0.connectOnly }.count ?? 0 }
@@ -421,6 +433,7 @@ public final class SessionManager {
         runtimes[rec.id] = rt
         sessions.append(rec)
         persist()
+        ensureTranscript(rec.id)
         for e in events { rt.transcript.apply(e); store.appendTranscript(e.data(), session: rec.id) }
         if let i = sessions.firstIndex(where: { $0.id == rec.id }) { sessions[i].lastActivity = ext.lastActivity }
         persist()
@@ -1034,6 +1047,7 @@ public final class SessionManager {
             if rt.queued.contains(where: { $0.instructions != nil }) { restoreInstructions(id) }
             rt.queued.removeAll()
             resolveResumeWaiters(rt, nil)
+            store.closeTranscript(session: id)
         }
         waiting.removeAll()
         for i in sessions.indices where sessions[i].status.isActive {
@@ -1117,6 +1131,7 @@ public final class SessionManager {
             }
         }
         // The worktree is gone by now: a failing branch deletion is reported in the transcript, not thrown.
+        defer { store.closeTranscript(session: rec.id) }
         let ops = GitOperations(root: projectRoot)
         guard branch != .keep, await ops.refExists("refs/heads/\(rec.branch)") else { return [] }
         do { try await ops.deleteBranch(name: rec.branch, force: branch == .force) }
@@ -1157,6 +1172,8 @@ public final class SessionManager {
         guard sessions.first(where: { $0.id == id })?.worktreeRemoved != true else { return [] }
         return runtimes[id]?.review.pending.values.map(\.file).sorted { $0.path < $1.path } ?? []
     }
+
+    func reviewRevision(_ id: UUID) -> Int? { runtimes[id]?.reviewRevision }
 
     public func refreshReview(_ id: UUID) async { await updateReview(id, start: nil) }
 
@@ -1339,10 +1356,11 @@ public final class SessionManager {
         changed(id)
     }
 
-    private func record(_ id: UUID, _ e: TranscriptEvent) {
-        guard let rt = runtimes[id] else { return }
+    func record(_ id: UUID, _ e: TranscriptEvent) {
+        guard let rt = ensureTranscript(id) else { return }
         rt.transcript.apply(e)
         store.appendTranscript(e.data(), session: id)
+        if isShutDown { store.closeTranscript(session: id) }
         if let i = sessions.firstIndex(where: { $0.id == id }) { sessions[i].lastActivity = Date() }
         changed(id)
     }

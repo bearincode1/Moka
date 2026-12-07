@@ -25,6 +25,9 @@ public struct GitLabBackend: ReviewBackend {
     }
     static let userArguments = ["api", "user"]
     static func viewArguments(_ n: Int) -> [String] { ["mr", "view", String(n), "-F", "json"] }
+    static func pipelinesArguments(_ n: Int) -> [String] { ["api", "projects/:id/merge_requests/\(n)/pipelines"] }
+    static func jobsArguments(pipeline: Int) -> [String] { ["api", "projects/:id/pipelines/\(pipeline)/jobs?per_page=100"] }
+    static func traceArguments(job: Int) -> [String] { ["api", "projects/:id/jobs/\(job)/trace"] }
     static func notesArguments(_ n: Int) -> [String] { ["api", "projects/:id/merge_requests/\(n)/notes?per_page=100&sort=asc"] }
     static func diffArguments(_ n: Int) -> [String] { ["mr", "diff", String(n), "--raw"] }
     static func commentArguments(_ n: Int, body: String) -> [String] { ["mr", "note", String(n), "-m", body] }
@@ -143,6 +146,27 @@ public struct GitLabBackend: ReviewBackend {
     }
 
     public func diff(number: Int) async throws -> String { try await cli.run(Self.diffArguments(number)) }
+    /// The jobs of the request's latest pipeline, with the trace tails of failed ones.
+    public func checks(number: Int) async throws -> [ReviewCheck] {
+        guard let pipelines = (try? jsonObject(try await cli.run(Self.pipelinesArguments(number)))) as? [[String: Any]],
+              let latest = pipelines.first.flatMap({ ($0["id"] as? NSNumber)?.intValue }),
+              let jobs = (try? jsonObject(try await cli.run(Self.jobsArguments(pipeline: latest)))) as? [[String: Any]] else {
+            return []
+        }
+        var checks: [ReviewCheck] = []
+        var logs = 0
+        for job in jobs {
+            var check = ReviewCheck(name: job["name"] as? String ?? "job", state: (job["status"] as? String ?? "").lowercased())
+            if check.state == "failed", logs < ReviewCheck.maxLogs, let id = (job["id"] as? NSNumber)?.intValue,
+               let trace = try? await cli.run(Self.traceArguments(job: id)), !trace.isEmpty {
+                check.logTail = ReviewCheck.tail(trace)
+                logs += 1
+            }
+            checks.append(check)
+        }
+        return checks
+    }
+
     public func revisions(number: Int) async throws -> (base: String?, head: String) {
         let view = try await cli.run(Self.viewArguments(number))
         guard let o = try jsonObject(view) as? [String: Any], let refs = o["diff_refs"] as? [String: Any],

@@ -126,9 +126,10 @@ public protocol WorkflowGit: AnyObject {
 
 @MainActor
 public protocol WorkflowReviewer: AnyObject {
-    /// `onUsage`: the review agent's tokens so far (cumulative), whenever it reports them.
+    /// `onUsage`: the review agent's tokens so far (cumulative), whenever it reports them. `brief`: the run's goal,
+    /// task, approved specs and the review node's checks; `level`: how picky the review is.
     func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent, excludedPaths: [String],
-                onUsage: @escaping @MainActor (TokenUsage) -> Void,
+                brief: ReviewBrief, level: ReviewLevel, onUsage: @escaping @MainActor (TokenUsage) -> Void,
                 onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview
     /// The review stored under `key`, as `review` saved it.
     func storedReview(key: String) -> StoredReview?

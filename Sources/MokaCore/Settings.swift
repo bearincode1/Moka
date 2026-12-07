@@ -260,6 +260,38 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// How picky the AI reviewer is: what it reports, and what Moka keeps of what it reports.
+public enum ReviewLevel: String, Codable, CaseIterable, Sendable {
+    /// Bugs, security holes, data loss, regressions, and the change not doing what its goal asks.
+    case essential
+    /// Essential, plus likely problems: missing error handling, unhandled edge cases, risky assumptions.
+    case balanced
+    /// Balanced, plus maintainability, test gaps, naming and clarity.
+    case thorough
+
+    public var title: String {
+        switch self {
+        case .essential: return "Essential"
+        case .balanced: return "Balanced"
+        case .thorough: return "Thorough"
+        }
+    }
+
+    /// Whether a finding of this severity and category (their raw values) is reported at this level.
+    public func admits(severity: String, category: String) -> Bool {
+        switch self {
+        case .thorough:
+            return true
+        case .balanced:
+            return severity != "info" && !["maintainability", "documentation", "testing"].contains(category)
+        case .essential:
+            if category == "goal" { return true }
+            return ["critical", "high", "medium"].contains(severity)
+                && ["correctness", "security", "performance", "unknown"].contains(category)
+        }
+    }
+}
+
 /// Per-project settings that teams can commit: `<repo>/.moka/project.json`.
 public struct ProjectSettings: Codable, Equatable, Sendable {
     /// Command run in a fresh worktree after creation (e.g. "composer install").
@@ -276,6 +308,8 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     public var workflowRoleAgents: [String: FlowStageChoice] = [:]
     /// Give every agent Moka starts this project's instruction files and `.moka/steering/` rules.
     public var projectInstructions: Bool = true
+    /// How picky AI reviews of this project are (Settings › Code Review); shared with the team.
+    public var reviewLevel: ReviewLevel = .balanced
 
     public init() {}
 
@@ -288,6 +322,7 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
         disabledPlugins = PluginID.decodeSet(c, forKey: .disabledPlugins) ?? []
         workflowRoleAgents = (try? c.decodeIfPresent([String: FlowStageChoice].self, forKey: .workflowRoleAgents)) ?? [:]
         projectInstructions = (try? c.decodeIfPresent(Bool.self, forKey: .projectInstructions)) ?? true
+        reviewLevel = (try? c.decodeIfPresent(ReviewLevel.self, forKey: .reviewLevel)) ?? .balanced
         // Flows were removed: their stage agents become the matching roles' unless the user set those.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         let flowAgents = (try? legacy.decodeIfPresent([String: FlowStageChoice].self, forKey: .flowDefaults)) ?? [:]
@@ -300,6 +335,6 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case worktreeSetupCommand, worktreeCopyFiles, worktreeDirectory, excludedFolders, disabledPlugins, workflowRoleAgents,
-             projectInstructions
+             projectInstructions, reviewLevel
     }
 }
