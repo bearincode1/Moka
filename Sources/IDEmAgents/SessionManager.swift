@@ -2,6 +2,7 @@ import Foundation
 import IDEmCore
 import IDEmGit
 import IDEmGitUI
+import IDEmReview
 import IDEmTasks
 
 public enum SessionManagerError: LocalizedError {
@@ -356,6 +357,7 @@ public final class SessionManager {
         }
         let worktree: String
         let branch: String
+        var startCommit: String?
         if isolate {
             let local = Set((try? await repo.localBranches()) ?? [])
             // No suspension between computing the name and reserving it, so concurrent starts cannot collide.
@@ -367,6 +369,8 @@ public final class SessionManager {
             let w = try await repo.createWorktree(WorktreeCreateRequest(mode: .newBranch(name: branch, base: baseCommit ?? base), path: nil),
                                                   settings: projectSettings)
             worktree = canonicalPath(w.path)
+            startCommit = (try? await Shell.output("git", ["rev-parse", "HEAD"], cwd: worktree))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
             worktree = root
             branch = base
@@ -374,6 +378,7 @@ public final class SessionManager {
         guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
         var rec = AgentSessionRecord(title: resolvedTitle, profileID: profileID, worktreePath: worktree,
                                      branch: branch, baseBranch: base, status: .starting)
+        if let startCommit, !startCommit.isEmpty { rec.baseCommit = startCommit }
         if let initialDraft {
             let unnamed = title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
             rec.firstMessageTitle = unnamed ? .useMessage : .keepName
@@ -1093,9 +1098,41 @@ public final class SessionManager {
     public enum BranchDisposal: Sendable { case keep, deleteIfMerged, force }
 
     /// Records how the session was finished (merge request opened, merged, discarded).
+    /// A pushed PR/MR with a recognisable number is followed until it is merged or closed: the session stays as it is
+    /// (not done) and gets `pr`. Anything else marks the session done, as before.
     public func markFinished(_ id: UUID, _ state: FinishState) {
+        if case .mrOpened(let url) = state, let number = PullRequestRef.number(fromURL: url) {
+            mutate(id, save: true) { r in
+                r.finish = state
+                r.pr = SessionPullRequest(url: url, number: number)
+            }
+            return
+        }
         mutate(id, save: true) { $0.finish = state }
         if state != .discarded { markDone(id) }
+    }
+
+    /// Sessions whose PR is being watched.
+    public var watchedPullRequests: [AgentSessionRecord] { sessions.filter { $0.pr?.watching == true } }
+
+    /// Records one poll of a session's PR. `status` nil (the poll failed) keeps the last status; `error` replaces the
+    /// last error. A PR that is now merged or closed stops being watched and the session becomes done.
+    public func updatePullRequest(_ id: UUID, status: PullRequestStatus?, error: String?, at date: Date) {
+        guard let before = sessions.first(where: { $0.id == id })?.pr else { return }
+        mutate(id, save: true, touch: false) { r in
+            r.pr?.lastPolled = date
+            r.pr?.lastError = error
+            if let status {
+                r.pr?.status = status
+                if status.state != .open { r.pr?.watching = false }
+            }
+        }
+        if let status, status.state != .open, before.status?.state != status.state { markDone(id) }
+    }
+
+    /// Stops polling a session's PR (the user let go of it); the PR record stays.
+    public func stopWatching(_ id: UUID) {
+        mutate(id, save: true, touch: false) { $0.pr?.watching = false }
     }
 
     func setBaseBranchForTesting(_ id: UUID, _ base: String) { mutate(id, save: true) { $0.baseBranch = base } }
