@@ -108,6 +108,11 @@ public struct ChromeTheme {
     public let composer: NSColor
     private let enamels: [Stripe: NSColor]?
 
+    /// The surface every boxed input shares (text fields, text areas, pop-up fields): a quiet fill that stands off
+    /// the sheet, inside a hairline rim. The accent replaces the rim while the input has the keyboard focus.
+    public var inputFill: NSColor { isDark ? fill : editor }
+    public var inputRim: NSColor { isDark ? rim : border }
+
     /// The six accent stripes of the Roast palette.
     public enum Stripe: String, CaseIterable { case meadow, marigold, tangerine, poppy, plum, lagoon }
 
@@ -705,8 +710,8 @@ open class FlatScrollView: NSScrollView {
     public required init?(coder: NSCoder) { fatalError() }
     private func refresh() {
         let t = ChromeTheme.current(for: self)
-        layer?.backgroundColor = t.editor.cgColor
-        layer?.borderColor = t.selected.cgColor
+        layer?.backgroundColor = t.inputFill.cgColor
+        layer?.borderColor = t.inputRim.cgColor
     }
     open override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
     open override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }

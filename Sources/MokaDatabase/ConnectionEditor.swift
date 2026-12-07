@@ -91,8 +91,8 @@ struct ConnectionEditorForm: View {
         }
         .textFieldStyle(.plain)
         .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: theme.editor)))
-        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(nsColor: theme.selected), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: UI.Radius.medium).fill(Color(nsColor: theme.inputFill)))
+        .overlay(RoundedRectangle(cornerRadius: UI.Radius.medium).stroke(Color(nsColor: theme.inputRim), lineWidth: 1))
     }
 
     private func row<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {

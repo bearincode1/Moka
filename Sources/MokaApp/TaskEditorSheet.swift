@@ -239,13 +239,16 @@ private struct TaskForm: View {
 
     private var separator: some View { Rectangle().fill(Color(nsColor: chrome.border)).frame(height: 1) }
 
-    /// Input fill: the editor colour with the theme's 1px border.
-    private var input: some View { surface(radius: UI.Radius.medium) }
+    /// Input surface: the shared input fill inside its hairline rim.
+    private var input: some View {
+        RoundedRectangle(cornerRadius: UI.Radius.medium)
+            .fill(Color(nsColor: chrome.inputFill))
+            .overlay(RoundedRectangle(cornerRadius: UI.Radius.medium).stroke(Color(nsColor: chrome.inputRim), lineWidth: 1))
+    }
 
+    /// Group outline: a rim only, so the inputs inside keep their own fill.
     private func surface(radius: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: radius)
-            .fill(Color(nsColor: chrome.editor))
-            .overlay(RoundedRectangle(cornerRadius: radius).stroke(Color(nsColor: chrome.selected), lineWidth: 1))
+        RoundedRectangle(cornerRadius: radius).stroke(Color(nsColor: chrome.inputRim), lineWidth: 1)
     }
 
     // MARK: Actions

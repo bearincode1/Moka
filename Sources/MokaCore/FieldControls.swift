@@ -11,12 +11,12 @@ public enum FieldStyle {
         let box = rect.insetBy(dx: 0.5, dy: 0.5)
         let path = CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let base = t.isDark ? t.fill : t.editor
+        let base = t.inputFill
         ctx.addPath(path)
         ctx.setFillColor((hovering && enabled ? (base.blended(withFraction: 0.04, of: t.text) ?? base) : base).cgColor)
         ctx.fillPath()
         ctx.addPath(path)
-        ctx.setStrokeColor((focused ? t.accent : (t.isDark ? t.rim : t.border)).cgColor)
+        ctx.setStrokeColor((focused ? t.accent : t.inputRim).cgColor)
         ctx.setLineWidth(focused ? 1.5 : 1)
         ctx.strokePath()
     }
