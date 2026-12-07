@@ -58,7 +58,7 @@ extension AgentsPanel {
         let newButton = RoastButton(kind: .primary(shortcut: AgentsRoastChrome.newSessionShortcut), title: "New session", target: self, action: #selector(newSession))
         newButton.keyEquivalent = ""   // the shortcut is shown, not bound: Return must not start a session
         newButton.toolTip = "New Agent Session"
-        newButton.leadingImage = IconCatalog.image(.portafilter, for: ThemeRegistry.shared.resolvedTheme(dark: true))
+        newButton.leadingImage = IconCatalog.image(.newSession, for: ThemeRegistry.shared.resolvedTheme(dark: true))
         newButton.translatesAutoresizingMaskIntoConstraints = false
         r.newButton = newButton
         r.bottomBar.addSubview(newButton)
@@ -75,7 +75,7 @@ extension AgentsPanel {
         }
         r.countsRoastTrailing = countsLabel.trailingAnchor.constraint(lessThanOrEqualTo: r.flowsQuiet!.leadingAnchor, constant: -6)
 
-        // Empty state: the portafilter in faded print above "Nothing brewing".
+        // Empty state: two coffee beans in faded print above "Nothing brewing".
         r.emptyImage.imageScaling = .scaleProportionallyUpOrDown
         r.emptyImage.alphaValue = AgentsRoastChrome.emptyImageAlpha
         r.emptyImage.setAccessibilityElement(false)
@@ -141,12 +141,12 @@ extension AgentsPanel {
     /// The enamel image follows light/dark within a roast too, so it is refreshed on every appearance change.
     func refreshRoastEmptyImage() {
         guard IconCatalog.isRoast(for: table) else { return }
-        let img = IconCatalog.image(.portafilter, fallbackSymbol: "cup.and.saucer", for: table, pointSize: 32)
+        let img = IconCatalog.image(.beans, fallbackSymbol: "cup.and.saucer", for: table, pointSize: 32)
         img?.size = NSSize(width: 32, height: 32)
         roast.emptyImage.image = img
         if let leading = roast.newButton {
             let dark = table.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            leading.leadingImage = IconCatalog.image(.portafilter, for: ThemeRegistry.shared.resolvedTheme(dark: dark))
+            leading.leadingImage = IconCatalog.image(.newSession, for: ThemeRegistry.shared.resolvedTheme(dark: dark))
         }
     }
 
@@ -172,9 +172,9 @@ extension AgentsPanel {
         return s
     }
 
-    /// The project row's new-session button under a roast: the portafilter icon button.
+    /// The project row's new-session button under a roast: the bean-with-a-plus icon button.
     func roastProjectPlus() -> NSButton {
-        let b = RoastButton(kind: .icon(.portafilter, fallbackSymbol: "plus.circle"), title: "", target: self, action: #selector(newSession))
+        let b = RoastButton(kind: .icon(.newSession, fallbackSymbol: "plus.circle"), title: "", target: self, action: #selector(newSession))
         b.toolTip = "New Agent Session"
         b.translatesAutoresizingMaskIntoConstraints = false
         return b

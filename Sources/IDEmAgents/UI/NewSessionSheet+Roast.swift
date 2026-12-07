@@ -9,7 +9,7 @@ extension NewSessionSheet {
         let isRoast = IconCatalog.isRoast(for: root)
         startTwin.apply(isRoast: isRoast)
         cancelTwin.apply(isRoast: isRoast)
-        startTwin.roast.leadingImage = IconCatalog.image(.portafilter, fallbackSymbol: "cup.and.saucer", for: root, pointSize: 14)
+        startTwin.roast.leadingImage = IconCatalog.image(.newSession, fallbackSymbol: "plus.circle", for: root, pointSize: 14)
         headingLabel.font = isRoast ? UI.Font.heading(20) : UI.Font.ui(16, .semibold)
         root.needsLayout = true
     }

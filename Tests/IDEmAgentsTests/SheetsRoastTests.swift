@@ -26,7 +26,7 @@ final class SheetsRoastTests: XCTestCase {
                 guard let cancel = v[0] as? RoastButton, let start = v[1] as? RoastButton else { return XCTFail() }
                 if case .text(let quiet) = cancel.kind { XCTAssertFalse(quiet) } else { XCTFail("cancel must be a plain text button") }
                 if case .primary(let sc) = start.kind { XCTAssertEqual(sc, "⌘↩") } else { XCTFail("start must be primary") }
-                XCTAssertNotNil(start.leadingImage, "portafilter")
+                XCTAssertNotNil(start.leadingImage, "new-session bean")
                 XCTAssertEqual(start.keyEquivalent, "\r")
                 XCTAssertEqual(start.keyEquivalentModifierMask, [.command])
                 XCTAssertEqual(cancel.keyEquivalent, "\u{1b}")
