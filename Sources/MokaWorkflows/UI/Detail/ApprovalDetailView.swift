@@ -20,17 +20,17 @@ import MokaCore
     private let runID: UUID
     private let runner: WorkflowRunner
     private let node: ApprovalNode
-    private let tabBar: FlatTabBar
-    private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let tabBar: PillTabBar
+    private let captionLabel = detailTitle()
     private let revisionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let openButton = FlatButton(title: "Open in editor", style: .secondary, size: .small, target: nil, action: nil)
+    private let openButton = WorkflowButton(title: "Open in editor", style: .secondary, size: .small, target: nil, action: nil)
     private let text = StepDetailView.textView()
     private lazy var scroll = StepDetailView.scroll(text)
     private let stateLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
     private let comment = NSTextView()
-    private let approveButton = FlatButton(title: "Approve", style: .primary, size: .small, target: nil, action: nil)
-    private let changesButton = FlatButton(title: "Request changes", style: .secondary, size: .small, target: nil, action: nil)
-    private let commentButton = FlatButton(title: "Comment", style: .secondary, size: .small, target: nil, action: nil)
+    private let approveButton = WorkflowButton(title: "Approve", style: .primary, size: .small, target: nil, action: nil)
+    private let changesButton = WorkflowButton(title: "Request changes", style: .secondary, size: .small, target: nil, action: nil)
+    private let commentButton = WorkflowButton(title: "Comment", style: .secondary, size: .small, target: nil, action: nil)
     private let commentList = GateCommentList()
     /// Passage comments not sent yet; saved on the gate (`NodeExecution.draftComments`) on every change.
     private var comments: [GateComment] = []
@@ -47,7 +47,7 @@ import MokaCore
         self.runID = runID
         self.key = key
         self.node = node
-        tabBar = FlatTabBar(titles: node.artifacts)
+        tabBar = PillTabBar(titles: node.artifacts)
         super.init(frame: .zero)
         captionLabel.stringValue = executionCaption(node.title ?? node.id, key: key)
         build()
@@ -407,7 +407,7 @@ import MokaCore
         let source = url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "_\(name) is missing._"
         showMarkdown(source, in: text)
         let title = lineLabel(name, font: RV.sans(UI.Font.base, .semibold), color: RV.text)
-        let open = FlatButton(title: "Open in editor", style: .secondary, size: .small, target: self, action: #selector(openTapped))
+        let open = WorkflowButton(title: "Open in editor", style: .secondary, size: .small, target: self, action: #selector(openTapped))
         open.isEnabled = url != nil
         let bar = detailBar([title], [open])
         let scroll = StepDetailView.scroll(text)

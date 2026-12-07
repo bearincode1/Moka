@@ -43,7 +43,7 @@ struct TurnFile: Equatable {
     init(roast: Bool = false) {
         self.roast = roast
         allChanges = roast ? RoastButton(kind: .text(quiet: true), title: "All Changes", target: nil, action: nil)
-                           : FlatButton(title: "All Changes", style: .secondary, target: nil, action: nil)
+                           : FlatButton(title: "All Changes", style: .secondary, size: .small, target: nil, action: nil)
         super.init(frame: .zero)
         fillColor = roast ? { $0.fill } : { $0.editor }
         layer?.cornerRadius = roast ? 16 : UI.Radius.large
@@ -51,7 +51,6 @@ struct TurnFile: Equatable {
         title.translatesAutoresizingMaskIntoConstraints = false
         allChanges.target = self; allChanges.action = #selector(openReview)
         allChanges.translatesAutoresizingMaskIntoConstraints = false
-        if !roast { allChanges.heightAnchor.constraint(equalToConstant: UI.Control.small).isActive = true }
         list.orientation = .vertical; list.alignment = .leading; list.spacing = 5
         list.translatesAutoresizingMaskIntoConstraints = false
         more.isBordered = false

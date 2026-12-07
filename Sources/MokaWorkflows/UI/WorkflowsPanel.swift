@@ -39,7 +39,7 @@ import MokaCore
     private(set) var runView: RunView?
     /// The selected recipe's editor.
     private(set) var editor: RecipeEditorView?
-    private let placeholder = WrapLabel("Select a run, or launch a recipe with ▶.", font: RV.sans(UI.Font.base),
+    private let placeholder = WrapLabel("Select a run, or launch a recipe with ▶.", font: WF.text(14),
                                         color: RV.secondary)
     private var selection: Selection?
     private var observerToken: ObserverToken?
@@ -236,7 +236,7 @@ import MokaCore
             self.createRecipe(named: entry.name) { try self.library.duplicateToProject(entry, as: $0) }
         }
 
-        right.fill = { $0.editor }
+        right.fill = { $0.panel }
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         right.addSubview(placeholder)
         placeholder.alignment = .center

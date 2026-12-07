@@ -11,14 +11,14 @@ import MokaCore
     private let runID: UUID
     private let runner: WorkflowRunner
     private let node: RepeatNode
-    private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let captionLabel = detailTitle()
     private let messageLabel = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.text)
     private let noteLabel = WrapLabel(waitingForBranchesNote, font: RV.sans(UI.Font.body), color: RV.secondary)
-    private let anotherButton = FlatButton(title: "Run one more pass", style: .primary, size: .small, target: nil,
+    private let anotherButton = WorkflowButton(title: "Run one more pass", style: .primary, size: .small, target: nil,
                                            action: nil)
-    private let continueButton = FlatButton(title: "Continue anyway", style: .secondary, size: .small, target: nil,
+    private let continueButton = WorkflowButton(title: "Continue anyway", style: .secondary, size: .small, target: nil,
                                             action: nil)
-    private let stopButton = FlatButton(title: "Stop", style: .secondary, size: .small, target: nil, action: nil)
+    private let stopButton = WorkflowButton(title: "Stop", style: .secondary, size: .small, target: nil, action: nil)
 
     init(runner: WorkflowRunner, runID: UUID, key: String, node: RepeatNode) {
         self.runner = runner

@@ -46,13 +46,14 @@ import MokaCore
     /// The user is choosing between their edits and the file.
     private var resolving = false
 
-    private let titleLabel = lineLabel(font: RV.sans(UI.Font.title, .semibold), color: RV.text)
-    private let scopeTag = TagView("", color: RV.secondary, filled: false, font: RV.mono(10))
-    private let subtitle = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
+    private let titleLabel = lineLabel(font: WF.heading(24), color: RV.text)
+    private let icon = RecipeIconTile()
+    private let scopeTag = TagView("", color: RV.secondary, filled: true, font: WF.text(11, .semibold))
+    private let subtitle = WrapLabel("", font: WF.text(13.5), color: RV.secondary)
     private let editRow = NSStackView()
     private let readOnlyNote = lineLabel("Built-in recipes are read-only. Duplicate one to the project to edit it.",
-                                         font: RV.sans(UI.Font.body), color: RV.secondary)
-    private var buttons: [Tool: FlatButton] = [:]
+                                         font: WF.text(12.5), color: RV.secondary)
+    private var buttons: [Tool: WorkflowButton] = [:]
     private let split = ThemedSplitView()
     private let footer = IssuesFooter()
 
@@ -66,6 +67,22 @@ import MokaCore
         static let editing: [Tool] = [.addStep, .addReview, .addCommand, .addApproval, .addLoop, .addParallel,
                                       .duplicate, .delete, .wrapLoop, .wrapParallel, .unwrap]
         static let header: [Tool] = [.duplicateToProject, .openJSON, .run]
+
+        /// What the button shows: the "+ " of the add tools becomes a plus symbol.
+        var display: (title: String, symbol: String?) {
+            switch self {
+            case .addStep, .addReview, .addCommand, .addApproval, .addLoop, .addParallel:
+                return (String(rawValue.dropFirst(2)), "plus")
+            case .duplicate: return (rawValue, "plus.square.on.square")
+            case .delete: return (rawValue, "trash")
+            case .wrapLoop: return (rawValue, "arrow.triangle.2.circlepath")
+            case .wrapParallel: return (rawValue, "arrow.triangle.branch")
+            case .unwrap: return (rawValue, "arrow.up.left.and.arrow.down.right")
+            case .duplicateToProject: return (rawValue, "doc.on.doc")
+            case .openJSON: return (rawValue, "curlybraces")
+            case .run: return (rawValue, "play.fill")
+            }
+        }
 
         var newKind: NewNodeKind? {
             switch self {
@@ -519,7 +536,7 @@ import MokaCore
 
     // MARK: Layout
 
-    @objc private func buttonTapped(_ sender: FlatButton) {
+    @objc private func buttonTapped(_ sender: WorkflowButton) {
         guard let tool = buttons.first(where: { $0.value === sender })?.key else { return }
         toolTapped(tool)
     }
@@ -543,10 +560,12 @@ import MokaCore
     }
 
     private func build() {
-        fill = { $0.editor }
+        fill = { $0.panel }
         for tool in Tool.allCases {
-            let button = FlatButton(title: tool.rawValue, style: tool == .run ? .primary : .secondary, size: .small,
-                                    target: self, action: #selector(buttonTapped(_:)))
+            let button = WorkflowButton(title: tool.display.title, symbol: tool.display.symbol,
+                                        style: tool == .run ? .primary : .secondary,
+                                        size: Tool.header.contains(tool) ? .regular : .small,
+                                        target: self, action: #selector(buttonTapped(_:)))
             buttons[tool] = button
         }
         outline.onSelect = { [weak self] _ in
@@ -578,14 +597,19 @@ import MokaCore
         outline.onMove = { [weak self] id, parent, index in self?.move(id, into: parent, at: index) }
         footer.onSelect = { [weak self] in self?.selectIssue($0) }
         scopeTag.text = WorkflowStyle.scopeTitle(entry.scope)
+        let look = WorkflowStyle.recipeSymbol(entry.name)
+        icon.symbol = look.symbol
+        icon.tint = look.tint
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.init(200), for: .horizontal)
-        let titleRow = NSStackView(views: [titleLabel, scopeTag, spacer] + Tool.header.compactMap { buttons[$0] })
+        let titleRow = NSStackView(views: [icon, titleLabel, scopeTag, spacer] + Tool.header.compactMap { buttons[$0] })
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
         titleRow.spacing = 8
+        titleRow.setCustomSpacing(12, after: icon)
+        titleRow.setCustomSpacing(12, after: titleLabel)
         editRow.orientation = .horizontal
         editRow.alignment = .centerY
         editRow.spacing = 6
@@ -595,17 +619,18 @@ import MokaCore
         let header = NSStackView(views: [titleRow, subtitle, editRow, readOnlyNote])
         header.orientation = .vertical
         header.alignment = .leading
-        header.spacing = 6
-        header.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 10, right: 12)
-        titleRow.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -28).isActive = true
-        subtitle.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -28).isActive = true
-        editRow.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -28).isActive = true
+        header.spacing = 10
+        header.setCustomSpacing(14, after: subtitle)
+        header.edgeInsets = NSEdgeInsets(top: 18, left: 22, bottom: 14, right: 16)
+        titleRow.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -38).isActive = true
+        subtitle.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -38).isActive = true
+        editRow.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -38).isActive = true
 
         split.isVertical = true
         // The panes start at sizes their minimum widths fit in; at zero size the split's first layout breaks them.
         split.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
-        outline.frame = NSRect(x: 0, y: 0, width: 520, height: 400)
-        inspector.frame = NSRect(x: 521, y: 0, width: 279, height: 400)
+        outline.frame = NSRect(x: 0, y: 0, width: 480, height: 400)
+        inspector.frame = NSRect(x: 481, y: 0, width: 319, height: 400)
         split.addArrangedSubview(outline)
         split.addArrangedSubview(inspector)
         split.setHoldingPriority(.init(240), forSubviewAt: 0)
@@ -613,7 +638,7 @@ import MokaCore
         NSLayoutConstraint.activate([
             outline.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
             inspector.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
-            inspector.widthAnchor.constraint(equalToConstant: 280).withPriority(.init(250)),
+            inspector.widthAnchor.constraint(equalToConstant: 320).withPriority(.init(250)),
         ])
 
         for v in [header, split, footer] as [NSView] {
@@ -628,5 +653,17 @@ import MokaCore
             footer.topAnchor.constraint(equalTo: split.bottomAnchor), footer.leadingAnchor.constraint(equalTo: leadingAnchor),
             footer.trailingAnchor.constraint(equalTo: trailingAnchor), footer.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+    }
+
+    /// The inspector's width when the editor first has its size (later the user's divider stays).
+    static let inspectorWidth: CGFloat = 320
+    private var placedDivider = false
+
+    override func layout() {
+        super.layout()
+        guard !placedDivider, split.bounds.width > Self.inspectorWidth + 240 else { return }
+        placedDivider = true
+        let position = split.bounds.width - Self.inspectorWidth - split.dividerThickness
+        DispatchQueue.main.async { [weak self] in self?.split.setPosition(position.rounded(), ofDividerAt: 0) }
     }
 }

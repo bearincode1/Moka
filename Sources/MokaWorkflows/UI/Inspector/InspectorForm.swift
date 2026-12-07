@@ -93,7 +93,7 @@ struct InspectorContext {
     @discardableResult
     func field(_ name: String, mono: Bool = false, placeholder: String? = nil,
                commit: @escaping (String) -> Void) -> FieldCommit {
-        let field = NSTextField()
+        let field = WorkflowField()
         configure(field, mono: mono, placeholder: placeholder)
         return register(name, field, commit: commit)
     }
@@ -114,14 +114,14 @@ struct InspectorContext {
         return popup
     }
 
-    func toggle(_ name: String, title: String, action: @escaping (Bool) -> Void) -> FlatToggleButton {
-        let toggle = FlatToggleButton(title: title, target: nil, action: nil)
+    func toggle(_ name: String, title: String, action: @escaping (Bool) -> Void) -> WorkflowSwitch {
+        let toggle = WorkflowSwitch(title: title, target: nil, action: nil)
         wire(name, toggle) { action(($0 as! NSButton).state == .on) }
         return toggle
     }
 
-    func button(_ name: String, title: String, action: @escaping () -> Void) -> FlatButton {
-        let button = FlatButton(title: title, style: .secondary, size: .small, target: nil, action: nil)
+    func button(_ name: String, title: String, action: @escaping () -> Void) -> WorkflowButton {
+        let button = WorkflowButton(title: title, style: .secondary, size: .small, target: nil, action: nil)
         wire(name, button) { _ in action() }
         return button
     }
@@ -148,7 +148,7 @@ struct InspectorContext {
 
     /// A red message under a field, hidden while empty.
     func errorLabel(_ key: String) -> WrapLabel {
-        let label = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.red)
+        let label = WrapLabel("", font: WF.text(12.5), color: RV.red)
         label.isHidden = true
         errors[key] = label
         return label
@@ -179,8 +179,8 @@ struct InspectorContext {
     // MARK: Plumbing
 
     private func configure(_ field: NSTextField, mono: Bool, placeholder: String?) {
-        field.font = mono ? RV.mono(UI.Font.body) : RV.sans(UI.Font.base)
-        field.bezelStyle = .roundedBezel
+        field.font = mono ? WF.mono(12.5) : WF.text(13)
+        if !(field is WorkflowField) { field.bezelStyle = .roundedBezel }
         field.placeholderString = placeholder
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false

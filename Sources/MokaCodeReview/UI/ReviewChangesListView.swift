@@ -122,6 +122,8 @@ import MokaGitUI
         findingsPane.translatesAutoresizingMaskIntoConstraints = false
         findingsPane.addSubview(findingsScroll)
         findingsHeight = findingsPane.heightAnchor.constraint(equalToConstant: 0)
+        let findingsBottom = findingsScroll.bottomAnchor.constraint(equalTo: findingsPane.bottomAnchor)
+        findingsBottom.priority = .init(999)
 
         placeholder.alignment = .center
         let right = NSView()
@@ -140,7 +142,8 @@ import MokaGitUI
             findingsScroll.topAnchor.constraint(equalTo: findingsPane.topAnchor, constant: 1),
             findingsScroll.leadingAnchor.constraint(equalTo: findingsPane.leadingAnchor),
             findingsScroll.trailingAnchor.constraint(equalTo: findingsPane.trailingAnchor),
-            findingsScroll.bottomAnchor.constraint(equalTo: findingsPane.bottomAnchor),
+            // Below the pane's 1 pt top border; gives way while the pane is collapsed to zero height.
+            findingsBottom,
             findingsBox.topAnchor.constraint(equalTo: fdoc.topAnchor), findingsBox.leadingAnchor.constraint(equalTo: fdoc.leadingAnchor),
             findingsBox.trailingAnchor.constraint(equalTo: fdoc.trailingAnchor), findingsBox.bottomAnchor.constraint(equalTo: fdoc.bottomAnchor),
             fdoc.topAnchor.constraint(equalTo: findingsScroll.contentView.topAnchor),

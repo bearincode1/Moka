@@ -23,17 +23,18 @@ import MokaCore
     private let runID: UUID
     private let runner: WorkflowRunner
     private let git: WorkflowGit
-    private let tabBar = FlatTabBar(titles: StepDetailView.titles)
-    private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let tabBar = PillTabBar(titles: StepDetailView.titles, symbols: ["doc.text", "text.alignleft", "bubble.left.and.bubble.right", "folder"])
+    private let captionLabel = detailTitle()
     private let errorLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.red)
     private let continuedLabel = WrapLabel(StepDetailView.continuedText, font: RV.sans(UI.Font.body), color: RV.secondary)
-    private let openButton = FlatButton(title: "Open in Agents ↗", style: .secondary, size: .small, target: nil, action: nil)
+    private let openButton = WorkflowButton(title: "Open in Agents", symbol: "arrow.up.forward", style: .secondary, size: .small,
+                                            target: nil, action: nil)
     /// "+ project instructions (N files)": shows the block the session got before the prompt.
-    private let instructionsButton = FlatButton(title: "", style: .secondary, size: .small, target: nil, action: nil)
+    private let instructionsButton = WorkflowButton(title: "", style: .secondary, size: .small, target: nil, action: nil)
     private var instructions: InjectedInstructions?
     private var instructionsShown = false
     private let body = NSView()
-    private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
+    private let placeholder = WrapLabel("", font: WF.text(13.5), color: RV.secondary)
     private let outputText = StepDetailView.textView()
     private let promptText = StepDetailView.textView()
     private lazy var outputScroll = StepDetailView.scroll(outputText)
@@ -70,7 +71,7 @@ import MokaCore
             instructions = runner.instructions(runID, key: key)
             instructionsShown = false
             outputText.textStorage?.setAttributedString(output.map {
-                MarkdownRenderer.render($0, font: RV.sans(UI.Font.base), codeFont: RV.mono(UI.Font.body))
+                MarkdownRenderer.render($0, font: WF.text(13.5), codeFont: WF.mono(12))
             } ?? NSAttributedString())
             showPrompt()
             errorLabel.stringValue = execution?.error ?? ""
@@ -122,6 +123,19 @@ import MokaCore
         outputScroll.isHidden = tab != .output || output == nil
         promptScroll.isHidden = tab != .prompt || prompt == nil
         instructionsButton.isHidden = tab != .prompt || prompt == nil || instructions == nil
+        // The changes list needs a wide pane: it joins the view only while its tab shows, so the other tabs leave the
+        // timeline beside them its width.
+        if tab == .files, changesView.superview == nil {
+            changesView.translatesAutoresizingMaskIntoConstraints = false
+            body.addSubview(changesView, positioned: .below, relativeTo: placeholder)
+            NSLayoutConstraint.activate([
+                changesView.topAnchor.constraint(equalTo: body.topAnchor), changesView.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+                changesView.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+                changesView.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+            ])
+        } else if tab != .files, changesView.superview != nil {
+            changesView.removeFromSuperview()
+        }
         changesView.isHidden = tab != .files
         if tab == .transcript { showSession() }
         shownSessionView?.isHidden = tab != .transcript
@@ -202,7 +216,7 @@ import MokaCore
         text.isEditable = false
         text.isSelectable = true
         text.drawsBackground = false
-        text.textContainerInset = NSSize(width: 16, height: 14)
+        text.textContainerInset = NSSize(width: 18, height: 14)
         text.isVerticallyResizable = true
         text.isHorizontallyResizable = false
         text.minSize = .zero
@@ -235,16 +249,23 @@ import MokaCore
         instructionsButton.target = self
         instructionsButton.action = #selector(instructionsTapped)
         instructionsButton.isHidden = true
-        let bar = detailBar([captionLabel, instructionsButton], [openButton])
-        let column = NSStackView(views: [tabBar, bar, continuedLabel, errorLabel])
+        let bar = detailBar([captionLabel], [instructionsButton, openButton])
+        let tabs = NSStackView(views: [tabBar])
+        tabs.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 8, right: 14)
+        let rule = ThemedView()
+        rule.fill = WF.rimFill
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        let column = NSStackView(views: [bar, tabs, rule, continuedLabel, errorLabel])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 0
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
-        for v in [tabBar, bar] as [NSView] { v.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true }
-        for v in [continuedLabel, errorLabel] { v.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -32).isActive = true }
-        column.setCustomSpacing(4, after: bar)
+        for v in [bar, rule] as [NSView] { v.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true }
+        tabBar.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor, constant: -28).isActive = true
+        for v in [continuedLabel, errorLabel] { v.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -36).isActive = true }
+        column.setCustomSpacing(8, after: rule)
         body.translatesAutoresizingMaskIntoConstraints = false
         addSubview(body)
         NSLayoutConstraint.activate([
@@ -254,11 +275,11 @@ import MokaCore
             body.leadingAnchor.constraint(equalTo: leadingAnchor), body.trailingAnchor.constraint(equalTo: trailingAnchor),
             body.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        for v in [outputScroll, promptScroll, changesView] as [NSView] { pin(v, to: body) }
+        for v in [outputScroll, promptScroll] as [NSView] { pin(v, to: body) }
         body.addSubview(placeholder)
         NSLayoutConstraint.activate([
             placeholder.topAnchor.constraint(equalTo: body.topAnchor, constant: 14),
-            placeholder.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 16),
+            placeholder.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 18),
             placeholder.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -16),
         ])
     }
@@ -270,7 +291,7 @@ import MokaCore
 @MainActor final class SessionWaitingView: NSView {
     var onOpenSession: ((UUID) -> Void)?
     let key: String
-    private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let captionLabel = detailTitle()
     private let messageLabel = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.text)
     private var sessionID: UUID?
 
@@ -279,7 +300,8 @@ import MokaCore
         super.init(frame: .zero)
         captionLabel.stringValue = executionCaption(title, key: key)
         messageLabel.stringValue = "▲ \(title) is waiting for you in its session. Answer it there and the run carries on."
-        let open = FlatButton(title: "Open session", style: .primary, size: .small, target: self, action: #selector(openTapped))
+        let open = WorkflowButton(title: "Open session", symbol: "arrow.up.forward", style: .primary, size: .small,
+                                  target: self, action: #selector(openTapped))
         let island = ReviewIsland([messageLabel, detailBar([], [open])], spacing: 8)
         let column = NSStackView(views: [detailBar([captionLabel], []), island])
         column.orientation = .vertical

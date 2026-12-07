@@ -17,12 +17,12 @@ import MokaCore
     private let runner: WorkflowRunner
     private let title: String
     private let questions: [WorkflowQuestion]
-    private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let captionLabel = detailTitle()
     private let stateLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
     private let fields: [NSTextField]
-    private let guessesButton = FlatButton(title: "Use your best guesses", style: .secondary, size: .small, target: nil,
+    private let guessesButton = WorkflowButton(title: "Use your best guesses", style: .secondary, size: .small, target: nil,
                                            action: nil)
-    private let sendButton = FlatButton(title: "Send", style: .primary, size: .small, target: nil, action: nil)
+    private let sendButton = WorkflowButton(title: "Send", style: .primary, size: .small, target: nil, action: nil)
 
     init(runner: WorkflowRunner, runID: UUID, key: String, title: String, questions: [WorkflowQuestion]) {
         self.runner = runner

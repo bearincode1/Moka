@@ -63,8 +63,8 @@ private let editRolesTag = 1
     private var references: FlatPopUpButton!
     private let artifactRows = NSStackView()
     private var artifactKeys: [String] = []
-    private var continueSession: FlatToggleButton!
-    private var captureOutput: FlatToggleButton!
+    private var continueSession: WorkflowSwitch!
+    private var captureOutput: WorkflowSwitch!
 
     init(_ form: InspectorForm) {
         self.form = form
@@ -231,7 +231,7 @@ private let editRolesTag = 1
     private(set) var rows: [NSView] = []
     private let form: InspectorForm
     private var role: FlatPopUpButton!
-    private var toggles: [String: FlatToggleButton] = [:]
+    private var toggles: [String: WorkflowSwitch] = [:]
     private var level: FlatPopUpButton!
     private let checklist = NSStackView()
     /// The checklist's node ids, in order.

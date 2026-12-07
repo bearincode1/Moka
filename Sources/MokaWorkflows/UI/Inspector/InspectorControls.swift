@@ -116,13 +116,13 @@ public struct InspectorAgents {
         super.init()
         textView.isRichText = false
         textView.allowsUndo = false
-        textView.font = RV.mono(UI.Font.body)
+        textView.font = WF.mono(12.5)
         textView.textColor = RV.text
         textView.drawsBackground = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
-        textView.textContainerInset = NSSize(width: 4, height: 6)
+        textView.textContainerInset = NSSize(width: 8, height: 8)
         textView.isVerticallyResizable = true
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.autoresizingMask = [.width]
@@ -245,7 +245,7 @@ final class PromptTextView: NSTextView {
 // MARK: - Layout helpers
 
 @MainActor func inspectorCaption(_ text: String) -> NSTextField {
-    lineLabel(text.uppercased(), font: RV.sans(UI.Font.caption, .semibold), color: RV.secondary)
+    lineLabel(text, font: WF.text(12.5, .semibold), color: RV.secondary)
 }
 
 /// A caption above a control that fills the width.
@@ -253,7 +253,7 @@ final class PromptTextView: NSTextView {
     let stack = NSStackView(views: [inspectorCaption(caption), control])
     stack.orientation = .vertical
     stack.alignment = .leading
-    stack.spacing = 4
+    stack.spacing = 6
     stack.translatesAutoresizingMaskIntoConstraints = false
     if fill { control.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
     return stack
@@ -264,7 +264,7 @@ final class PromptTextView: NSTextView {
     let row = NSStackView(views: views)
     row.orientation = .horizontal
     row.alignment = .centerY
-    row.spacing = 6
+    row.spacing = 8
     row.translatesAutoresizingMaskIntoConstraints = false
     for v in views where !flexible.contains(where: { $0 === v }) {
         v.setContentHuggingPriority(.init(260), for: .horizontal)

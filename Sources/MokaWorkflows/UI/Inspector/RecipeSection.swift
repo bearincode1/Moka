@@ -29,13 +29,14 @@ import MokaCore
         }
         inputRows.orientation = .vertical
         inputRows.alignment = .leading
-        inputRows.spacing = 4
+        inputRows.spacing = 8
         let inputError = form.errorLabel("inputs")
-        let add = form.button("+ Input", title: "+ Input") { [weak self] in self?.addInput() }
+        let add = form.button("+ Input", title: "Add input") { [weak self] in self?.addInput() }
+        add.symbol = "plus"
         rows = [
             labeled("Name", inspectorColumn([name.field, nameError], spacing: 4)),
             labeled("Description", summary.field),
-            labeled("Inputs", inspectorColumn([inputRows, inputError, add], spacing: 4)),
+            labeled("Inputs", inspectorColumn([inputRows, inputError, add], spacing: 8)),
         ]
     }
 
@@ -71,22 +72,41 @@ import MokaCore
         }
         kind.addItems(withTitles: Self.kinds.map(\.rawValue))
         kind.size = .small
-        let required = form.toggle("input.\(i).required", title: "required") { [weak self] on in
+        let required = form.toggle("input.\(i).required", title: "Required") { [weak self] on in
             self?.changeInput(at: i) { $0.required = on }
         }
         let value = form.field("input.\(i).default", placeholder: "default") { [weak self] value in
             self?.changeInput(at: i) { $0.defaultValue = value.isEmpty ? nil : value }
         }
-        let remove = form.button("input.\(i).remove", title: "−") { [weak self] in
+        let remove = form.button("input.\(i).remove", title: "") { [weak self] in
             guard let self, self.names.indices.contains(i) else { return }
             let key = self.names[i]
             self.form.setError("inputs", nil)
             self.form.changeRecipe { $0.inputs[key] = nil }
         }
-        name.field.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        let row = inspectorRow([name.field, kind, required, value.field, remove], flexible: [value.field])
-        inputRows.addArrangedSubview(row)
-        row.widthAnchor.constraint(equalTo: inputRows.widthAnchor).isActive = true
+        remove.symbol = "xmark"
+        remove.toolTip = "Remove input"
+        remove.setAccessibilityLabel("Remove input")
+        kind.size = .regular
+        kind.setContentCompressionResistancePriority(.init(240), for: .horizontal)
+        name.field.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+        value.field.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+        // Two lines in a card: name, kind and remove; then the default value and whether it is required.
+        let top = inspectorRow([name.field, kind, remove], flexible: [name.field])
+        let bottom = inspectorRow([value.field, required], flexible: [value.field])
+        let card = WFCard(fill: { $0.isDark ? $0.panel.blended(withFraction: 0.06, of: .white) ?? $0.panel
+                                             : $0.panel.blended(withFraction: 0.025, of: .black) ?? $0.panel },
+                          radius: WF.controlRadius + 2)
+        let column = inspectorColumn([top, bottom], spacing: 8)
+        card.addSubview(column)
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
+            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+            column.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
+        ])
+        inputRows.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: inputRows.widthAnchor).isActive = true
         form.applyEditable()
     }
 

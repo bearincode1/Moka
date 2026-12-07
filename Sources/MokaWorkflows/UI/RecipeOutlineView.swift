@@ -23,12 +23,30 @@ struct OutlineRowContent: Equatable {
     var verdictColor = RV.dim
     var duration = ""
     var tooltip: String?
+    /// The round badge on the timeline.
+    var badge = StateBadge.Look(symbol: nil, tint: RV.dim, ring: true)
+    /// Nesting depth (0 = a top-level node) and the timeline's lines through the row.
+    var depth = 0
+    var rail = TimelineRail()
+    /// A container: the row shows a chevron that folds its children.
+    var isContainer = false
 
     /// `glyph title  role  badges  progress  note  verdict  duration`, without the empty parts.
     var text: String {
         ([glyph.isEmpty ? title : "\(glyph) \(title)", role] + badges + [progress, note, verdict, duration])
             .filter { !$0.isEmpty }.joined(separator: "  ")
     }
+}
+
+/// The timeline lines through a row: `true` where the line is drawn as done (the run went past it), `false` where
+/// it is still ahead, nil where there is no line.
+struct TimelineRail: Equatable {
+    /// From the previous sibling down to this row's badge.
+    var above: Bool?
+    /// From this row's badge down to the next sibling.
+    var below: Bool?
+    /// The lines of the ancestors passing by on their way to their own next siblings, outermost first.
+    var through: [Bool?] = []
 }
 
 /// A node of the recipe tree. Items are classes kept from one update to the next by their path (node ids from the root,
@@ -289,8 +307,9 @@ struct OutlineRowContent: Equatable {
     }
 
     private func makeItems(_ nodes: [WorkflowNode], parentPath: String?, prefix: String?,
-                           reusing existing: [String: OutlineItem]) -> [OutlineItem] {
-        nodes.map { node in
+                           reusing existing: [String: OutlineItem], through: [Bool?] = []) -> [OutlineItem] {
+        var previousDone: Bool?
+        return nodes.enumerated().map { index, node in
             let path = parentPath.map { "\($0)/\(node.id)" } ?? node.id
             let key = prefix.map { "\($0)/\(node.id)" } ?? node.id
             let item = existing[path] ?? OutlineItem(path: path, node: node)
@@ -298,11 +317,15 @@ struct OutlineRowContent: Equatable {
             item.key = key
             var childPrefix = key
             var content = baseContent(node)
+            var done = false
             if let run {
                 let execution = run.executions[key]
                 let state = execution?.state ?? .pending
+                done = state == .done || state == .skipped
                 content.glyph = WorkflowStyle.glyph(for: state)
                 content.glyphColor = WorkflowStyle.color(for: state)
+                content.badge = node.isContainer ? WorkflowStyle.containerBadge(node, state: state)
+                    : WorkflowStyle.badge(for: state)
                 if case .loop(let loop) = node {
                     let latest = WorkflowStyle.latestPass(ofRepeat: key, in: run)
                     let shown = latest.map { min(selectedPass[node.id] ?? $0, $0) }
@@ -336,9 +359,18 @@ struct OutlineRowContent: Equatable {
                     (content.glyph, content.glyphColor) = ("•", RV.dim)
                 }
                 content.tooltip = found.isEmpty ? nil : found.map(\.message).joined(separator: "\n")
+                let symbol = found.contains(where: { $0.severity == .error }) ? "exclamationmark"
+                    : found.isEmpty ? WorkflowStyle.symbol(for: node) : "exclamationmark.triangle.fill"
+                content.badge = StateBadge.Look(symbol: symbol, tint: found.isEmpty ? RV.secondary : content.glyphColor)
             }
+            content.depth = through.count
+            content.isContainer = node.isContainer
+            let below: Bool? = index < nodes.count - 1 ? done : nil
+            content.rail = TimelineRail(above: index > 0 ? previousDone : nil, below: below, through: through)
+            previousDone = done
             item.content = content
-            item.children = makeItems(node.children, parentPath: path, prefix: childPrefix, reusing: existing)
+            item.children = makeItems(node.children, parentPath: path, prefix: childPrefix, reusing: existing,
+                                      through: through + [below])
             return item
         }
     }
@@ -414,7 +446,7 @@ struct OutlineRowContent: Equatable {
 
     // MARK: NSOutlineViewDelegate
 
-    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { TimelineRowView() }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let item = item as? OutlineItem else { return nil }
@@ -424,9 +456,13 @@ struct OutlineRowContent: Equatable {
             c.identifier = id
             return c
         }()
-        cell.show(item.content)
+        cell.show(item.content, expanded: outlineView.isItemExpanded(item))
         let nodeID = item.node.id
         cell.onPass = { [weak self] pass in self?.choosePass(pass, forRepeat: nodeID) }
+        cell.onToggle = { [weak self, weak item] in
+            guard let self, let item else { return }
+            if self.outline.isItemExpanded(item) { self.outline.collapseItem(item) } else { self.outline.expandItem(item) }
+        }
         return cell
     }
 
@@ -444,6 +480,12 @@ struct OutlineRowContent: Equatable {
     func outlineViewItemDidCollapse(_ notification: Notification) { remember(notification, expanded: false) }
 
     private func remember(_ notification: Notification, expanded: Bool) {
+        if let item = notification.userInfo?["NSObject"] as? OutlineItem {
+            let row = outline.row(forItem: item)
+            if row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? OutlineRowCell {
+                cell.show(item.content, expanded: expanded)
+            }
+        }
         guard !updating, let item = notification.userInfo?["NSObject"] as? OutlineItem else { return }
         updating = true
         defer { updating = false }
@@ -466,9 +508,10 @@ struct OutlineRowContent: Equatable {
         outline.style = .plain
         outline.backgroundColor = .clear
         outline.rowSizeStyle = .custom
-        outline.rowHeight = 26
-        outline.indentationPerLevel = 16
-        outline.intercellSpacing = NSSize(width: 0, height: 1)
+        outline.rowHeight = OutlineRowCell.height
+        // The cell indents itself and draws the timeline in the room; the disclosure triangle gives way to a chevron.
+        outline.indentationPerLevel = 0
+        outline.intercellSpacing = NSSize(width: 0, height: 0)
         outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outline.focusRingType = .none
         outline.dataSource = self
@@ -480,6 +523,8 @@ struct OutlineRowContent: Equatable {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: 6, left: 0, bottom: 10, right: 0)
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
         NSLayoutConstraint.activate([
@@ -492,6 +537,13 @@ struct OutlineRowContent: Equatable {
 /// The outline that hands key presses (⌘D included, before the menu sees it) to its owner first.
 private final class KeyedOutlineView: NSOutlineView {
     weak var owner: RecipeOutlineView?
+
+    /// The rows' cells take the whole width: they indent themselves to draw the timeline.
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        let frame = super.frameOfCell(atColumn: column, row: row)
+        return NSRect(x: 0, y: frame.minY, width: bounds.width, height: frame.height)
+    }
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect { .zero }
 
     override func keyDown(with event: NSEvent) {
         if owner?.handleKey(event) != true { super.keyDown(with: event) }
@@ -507,18 +559,44 @@ private final class KeyedOutlineView: NSOutlineView {
 
 // MARK: - Row
 
-/// glyph · **title** · role · badges · progress or pass popup · note ········ verdict · duration
+/// The selected row: a rounded, softly filled highlight with a hairline rim.
+@MainActor final class TimelineRowView: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let r = bounds.insetBy(dx: 8, dy: 2)
+        let path = NSBezierPath(roundedRect: r, xRadius: WF.controlRadius + 2, yRadius: WF.controlRadius + 2)
+        WF.resolve(WF.selection, for: self).setFill()
+        path.fill()
+        WF.resolve(WF.rim, for: self).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}
+
+/// A node on the timeline: its badge on the line, then **title** · badges · pass, and under it role · verdict ·
+/// duration · note. A container has a chevron that folds its children.
 @MainActor final class OutlineRowCell: NSTableCellView {
+    static let height: CGFloat = 52
+    /// Where the first level's badge sits, and how far each level steps in.
+    static let inset: CGFloat = 18
+    static let step: CGFloat = 28
+    static let badgeSize: CGFloat = 26
+
     var onPass: ((Int) -> Void)?
-    private let glyph = lineLabel(font: RV.mono(11), color: RV.dim)
-    private let title = lineLabel(font: RV.sans(UI.Font.body, .semibold), color: RV.text)
-    private let role = lineLabel(font: RV.sans(UI.Font.body), color: RV.secondary)
+    var onToggle: (() -> Void)?
+    private let badge = StateBadge(diameter: OutlineRowCell.badgeSize)
+    private let title = lineLabel(font: WF.text(14, .semibold), color: RV.text)
+    private let chevron = NSButton()
     private let badges = NSStackView()
-    private let progress = lineLabel(font: RV.mono(10.5), color: RV.secondary)
+    private let progress = lineLabel(font: WF.text(12, .medium), color: RV.secondary)
     private let passPopup = FlatPopUpButton()
-    private let note = lineLabel(font: RV.sans(UI.Font.body), color: RV.secondary)
-    private let verdict = lineLabel(font: RV.sans(UI.Font.body, .medium), color: RV.dim)
-    private let duration = lineLabel(font: RV.mono(10.5), color: RV.dim)
+    private let role = lineLabel(font: WF.text(12.5), color: RV.secondary)
+    private let note = lineLabel(font: WF.text(12.5), color: RV.secondary)
+    private let verdict = lineLabel(font: WF.text(12.5, .semibold), color: RV.dim)
+    private let duration = lineLabel(font: WF.mono(11.5), color: RV.dim)
+    private var leading: NSLayoutConstraint!
+    private var content = OutlineRowContent()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -526,31 +604,64 @@ private final class KeyedOutlineView: NSOutlineView {
         badges.spacing = 4
         passPopup.target = self
         passPopup.action = #selector(passChosen)
-        for v in [glyph, title, verdict, duration] { v.setContentCompressionResistancePriority(.init(700), for: .horizontal) }
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [glyph, title, role, badges, progress, passPopup, note, spacer, verdict, duration])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        chevron.isBordered = false
+        chevron.imagePosition = .imageOnly
+        chevron.target = self
+        chevron.action = #selector(toggleTapped)
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        for v in [verdict, duration] { v.setContentCompressionResistancePriority(.init(700), for: .horizontal) }
+        // The title gives way last: the badges and the pass popup shorten before it.
+        title.setContentCompressionResistancePriority(.init(760), for: .horizontal)
+        passPopup.setContentCompressionResistancePriority(.init(600), for: .horizontal)
+        title.setContentHuggingPriority(.required, for: .horizontal)
+        let topSpacer = NSView()
+        topSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let top = NSStackView(views: [title, chevron, badges, progress, passPopup, topSpacer])
+        top.orientation = .horizontal
+        top.alignment = .centerY
+        top.spacing = 6
+        top.setCustomSpacing(2, after: title)
+        let bottomSpacer = NSView()
+        bottomSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let bottom = NSStackView(views: [role, verdict, note, bottomSpacer, duration])
+        bottom.orientation = .horizontal
+        bottom.alignment = .firstBaseline
+        bottom.spacing = 8
+        let text = NSStackView(views: [top, bottom])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 1
+        text.translatesAutoresizingMaskIntoConstraints = false
+        for v in [top, bottom] { v.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true }
+        addSubview(badge)
+        addSubview(text)
         textField = title
+        leading = badge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            leading, badge.centerYAnchor.constraint(equalTo: centerYAnchor),
+            text.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 11),
+            text.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            text.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ c: OutlineRowContent) {
-        glyph.stringValue = c.glyph
-        glyph.textColor = c.glyphColor
+    /// The x of the timeline at `depth`: the centre of that level's badges.
+    static func railX(_ depth: Int) -> CGFloat { inset + badgeSize / 2 + CGFloat(depth) * step }
+
+    func show(_ c: OutlineRowContent, expanded: Bool = true) {
+        content = c
+        leading.constant = Self.inset + CGFloat(c.depth) * Self.step
+        badge.look = c.badge
         title.stringValue = c.title
-        role.stringValue = c.role
-        role.isHidden = c.role.isEmpty
-        badges.setViews(c.badges.map { TagView($0, color: RV.secondary, filled: false, font: RV.mono(10)) }, in: .leading)
+        chevron.isHidden = !c.isContainer
+        chevron.image = WF.symbol(expanded ? "chevron.down" : "chevron.right", size: 9.5, weight: .bold, color: RV.secondary, for: self)
+        badges.setViews(c.badges.map {
+            let tag = TagView($0, color: RV.secondary, filled: true, font: WF.text(11, .medium))
+            tag.setContentCompressionResistancePriority(.init(650), for: .horizontal)
+            return tag
+        }, in: .leading)
         badges.isHidden = c.badges.isEmpty
         progress.stringValue = c.progress
         progress.isHidden = c.progress.isEmpty || !c.passTitles.isEmpty
@@ -561,6 +672,8 @@ private final class KeyedOutlineView: NSOutlineView {
         }
         passPopup.selectItem(withTag: c.pass)
         passPopup.isHidden = c.passTitles.isEmpty
+        role.stringValue = c.role
+        role.isHidden = c.role.isEmpty
         note.stringValue = c.note
         note.isHidden = c.note.isEmpty
         verdict.stringValue = c.verdict
@@ -569,7 +682,26 @@ private final class KeyedOutlineView: NSOutlineView {
         duration.stringValue = c.duration
         duration.isHidden = c.duration.isEmpty
         toolTip = c.tooltip
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rail = content.rail
+        func line(_ depth: Int, from y0: CGFloat, to y1: CGFloat, done: Bool) {
+            WF.resolve(done ? WF.railDone : WF.rail, for: self).setFill()
+            NSRect(x: Self.railX(depth) - 1, y: min(y0, y1), width: 2, height: abs(y1 - y0)).fill()
+        }
+        for (depth, through) in rail.through.enumerated() {
+            if let done = through { line(depth, from: 0, to: bounds.height, done: done) }
+        }
+        let mid = bounds.midY, half = Self.badgeSize / 2 + 3
+        // Not flipped: the top of the row is maxY.
+        let top = isFlipped ? bounds.minY : bounds.maxY, bottom = isFlipped ? bounds.maxY : bounds.minY
+        let towardTop: CGFloat = isFlipped ? -half : half
+        if let done = rail.above { line(content.depth, from: top, to: mid + towardTop, done: done) }
+        if let done = rail.below { line(content.depth, from: mid - towardTop, to: bottom, done: done) }
     }
 
     @objc private func passChosen() { onPass?(passPopup.selectedTag()) }
+    @objc private func toggleTapped() { onToggle?() }
 }

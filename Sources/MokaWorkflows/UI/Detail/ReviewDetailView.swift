@@ -15,16 +15,16 @@ import MokaCore
     let key: String
     private let runID: UUID
     private let runner: WorkflowRunner
-    private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let captionLabel = detailTitle()
     private let stateLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
     private let overview = ReviewOverviewView(frame: .zero)
     private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
     private let messageLabel = WrapLabel("There are no reviewable changes yet. Ask the coder to make the change, then "
                                          + "review again, or skip.",
                                          font: RV.sans(UI.Font.base), color: RV.text)
-    private let askButton = FlatButton(title: "Ask the coder", style: .secondary, size: .small, target: nil, action: nil)
-    private let againButton = FlatButton(title: "Review Again", style: .secondary, size: .small, target: nil, action: nil)
-    private let skipButton = FlatButton(title: "Skip", style: .primary, size: .small, target: nil, action: nil)
+    private let askButton = WorkflowButton(title: "Ask the coder", style: .secondary, size: .small, target: nil, action: nil)
+    private let againButton = WorkflowButton(title: "Review Again", style: .secondary, size: .small, target: nil, action: nil)
+    private let skipButton = WorkflowButton(title: "Skip", style: .primary, size: .small, target: nil, action: nil)
     private let noteLabel = WrapLabel(waitingForBranchesNote, font: RV.sans(UI.Font.body), color: RV.secondary)
     private lazy var nothingIsland = ReviewIsland([messageLabel,
                                                    detailBar([noteLabel], [askButton, againButton, skipButton])],
@@ -89,7 +89,7 @@ import MokaCore
     var showsReview: Bool { !overview.isHidden }
     /// The titles of the buttons in the brief (the finding cards' included).
     var briefButtonTitles: [String] {
-        func buttons(_ v: NSView) -> [FlatButton] { ((v as? FlatButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons) }
+        func buttons(_ v: NSView) -> [WorkflowButton] { ((v as? WorkflowButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons) }
         return buttons(overview).map(\.title)
     }
     func tapAskCoder() { askTapped() }

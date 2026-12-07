@@ -40,18 +40,18 @@ public struct LaunchCarry: Equatable, Sendable {
     private let verifiedProfiles: Set<String>
     private let reviewingRoles: [String]
     private let writingRoles: [String]
-    private var hints: [String: (row: NSGridRow, label: NSTextField, button: FlatButton)] = [:]
+    private var hints: [String: (row: NSGridRow, label: NSTextField, button: WorkflowButton)] = [:]
     private var suggestions: [String: ResolvedAgent] = [:]
 
     private let panel: NSPanel
-    private let titleField = NSTextField()
+    private let titleField = WorkflowField()
     private var inputFields: [String: InputField] = [:]
     private(set) var popups: [String: FlatPopUpButton] = [:]
     private(set) var models: [String: NSComboBox] = [:]
     private let baseLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
     private let warning = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.orange)
     private let issuesStack = NSStackView()
-    private let startButton = FlatButton(title: "Start", style: .primary, target: nil, action: nil)
+    private let startButton = WorkflowButton(title: "Start", style: .primary, target: nil, action: nil)
     private static var presented: [LaunchSheet] = []
 
     /// Another recipe was chosen in the heading's menu: the host opens its sheet and applies the carry.
@@ -327,8 +327,7 @@ public struct LaunchCarry: Equatable, Sendable {
         }
 
         titleField.placeholderString = "Title (optional)"
-        titleField.font = RV.sans(UI.Font.base)
-        titleField.bezelStyle = .roundedBezel
+        titleField.font = WF.text(13.5)
         titleField.delegate = self
         views.append(titleField)
 
@@ -350,7 +349,7 @@ public struct LaunchCarry: Equatable, Sendable {
         issuesStack.spacing = 4
         views.append(issuesStack)
 
-        let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
+        let cancel = WorkflowButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
         cancel.keyEquivalent = "\u{1b}"
         startButton.target = self
         startButton.action = #selector(startTapped)
@@ -412,7 +411,7 @@ public struct LaunchCarry: Equatable, Sendable {
                                lineLabel(access, font: RV.sans(UI.Font.body), color: RV.secondary), popup, combo])
             if suggestReviewers, reviewingRoles.contains(id) {
                 let label = lineLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
-                let use = FlatButton(title: "", style: .secondary, size: .small, target: self, action: #selector(useTapped(_:)))
+                let use = WorkflowButton(title: "", style: .secondary, size: .small, target: self, action: #selector(useTapped(_:)))
                 use.tag = i
                 let line = NSStackView(views: [label, use])
                 line.spacing = 8
@@ -537,7 +536,7 @@ extension LaunchSheet: NSTextViewDelegate, NSTextFieldDelegate, NSComboBoxDelega
 
     init(_ input: WorkflowInput, delegate: NSTextViewDelegate & NSTextFieldDelegate, choose: @escaping (InputField) -> Void) {
         self.choose = choose
-        let button = FlatButton(title: "Choose…", style: .secondary, target: nil, action: nil)
+        let button = WorkflowButton(title: "Choose…", style: .secondary, target: nil, action: nil)
         switch input.kind {
         case .prompt:
             let t = NSTextView()
@@ -562,9 +561,8 @@ extension LaunchSheet: NSTextViewDelegate, NSTextFieldDelegate, NSComboBoxDelega
             scroll.heightAnchor.constraint(equalToConstant: 110).isActive = true
             text = t; field = nil; view = scroll; firstResponder = t
         case .string, .file:
-            let f = NSTextField()
-            f.font = RV.sans(UI.Font.base)
-            f.bezelStyle = .roundedBezel
+            let f = WorkflowField()
+            f.font = WF.text(13.5)
             f.placeholderString = input.defaultValue
             f.delegate = delegate
             text = nil; field = f; firstResponder = f
