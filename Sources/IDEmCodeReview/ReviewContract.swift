@@ -158,7 +158,9 @@ public enum ReviewContract {
     static func sourceInstructions(tools: Bool) -> String {
         let base = "The repository is checked out in the working directory at the head revision; read callers, tests, configuration and surrounding code where a finding depends on them."
         return tools
-            ? base + " Use the review tools to read files, search and inspect git history. Do not run builds, tests or installs."
+            ? base + " Read it with the \(ReviewTools.serverName) tools (\(ReviewToolServer.toolNames.joined(separator: ", "))): "
+                + "they are IDEm's tools for this review. If your tools are loaded on demand, load them first. Do not use "
+                + "shell commands or a terminal. Do not run builds, tests or installs."
             : base + " Use only read-only means of reading the repository. Do not run builds, tests, installs or anything that writes."
     }
 

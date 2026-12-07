@@ -128,11 +128,15 @@ final class ContractTests: XCTestCase {
         let p = ReviewContract.prompt(diffBatch: "d", manifest: "m", brief: nil, level: .balanced, base: "b", head: "h",
                                       tools: true)
         XCTAssertFalse(p.contains("glob"), "no agent's own tool names")
-        XCTAssertTrue(p.contains("Use the review tools to read files, search and inspect git history. Do not run builds, tests or installs."))
+        // Agents such as Claude Code load MCP tools on demand: the prompt names the server and each tool.
+        XCTAssertTrue(p.contains("the idem-review tools"), p)
+        for tool in ReviewToolServer.toolNames { XCTAssertTrue(p.contains(tool), tool) }
+        XCTAssertTrue(p.contains("Do not use shell commands or a terminal"), p)
+        XCTAssertTrue(p.contains("Do not run builds, tests or installs."), p)
         let fallback = ReviewContract.prompt(diffBatch: "d", manifest: "m", brief: nil, level: .balanced, base: "b",
                                              head: "h", tools: false)
         XCTAssertTrue(fallback.contains("Use only read-only means of reading the repository."))
-        XCTAssertFalse(fallback.contains("Use the review tools"))
+        XCTAssertFalse(fallback.contains("idem-review"))
     }
 
     func testLevelInPrompt() {

@@ -5,13 +5,15 @@ import IDEmReview
 
 /// Runs a real agent profile through the engine against a temporary repository with a deliberate defect.
 /// Opt in with `IDEM_LIVE_REVIEW=1` (and optionally `IDEM_LIVE_REVIEW_PROFILE=codex`): it spends agent quota and
-/// needs the agent to be installed and logged in. Nothing is posted anywhere.
+/// needs the agent to be installed and logged in. Nothing is posted anywhere. `IDEM_LIVE_REVIEW_TOOLS=<path to a built
+/// IDEm executable>` attaches IDEm's review tools, and the test then checks the agent read the repository through them.
 final class LiveReviewTests: XCTestCase {
     func testRealAgentProducesAnAnchoredReview() async throws {
         guard ProcessInfo.processInfo.environment["IDEM_LIVE_REVIEW"] == "1" else {
             throw XCTSkip("Set IDEM_LIVE_REVIEW=1 to run a review with a real agent.")
         }
         let profileID = ProcessInfo.processInfo.environment["IDEM_LIVE_REVIEW_PROFILE"] ?? "claude"
+        let tools = ProcessInfo.processInfo.environment["IDEM_LIVE_REVIEW_TOOLS"]
         guard let profile = AgentProfile.builtIns.first(where: { $0.id == profileID }) else {
             return XCTFail("unknown agent profile \(profileID)")
         }
@@ -28,6 +30,7 @@ final class LiveReviewTests: XCTestCase {
             _ = try await Shell.run("git", args, cwd: repo)
         }
         try "<?php\n".write(toFile: repo + "/index.php", atomically: true, encoding: .utf8)
+        try "<?php\n$pdo = new PDO(getenv('DSN'));\n".write(toFile: repo + "/db.php", atomically: true, encoding: .utf8)
         _ = try await Shell.run("git", ["add", "-A"], cwd: repo)
         _ = try await Shell.run("git", ["commit", "-m", "init"], cwd: repo)
         _ = try await Shell.run("git", ["push", "-u", "origin", "main"], cwd: repo)
@@ -35,6 +38,7 @@ final class LiveReviewTests: XCTestCase {
         // An obvious defect: a request parameter concatenated into a query.
         try """
         <?php
+        require __DIR__ . '/db.php';
         $id = $_GET['id'];
         $rows = $pdo->query("SELECT * FROM invoices WHERE id = " . $id)->fetchAll();
         echo json_encode($rows);
@@ -49,7 +53,8 @@ final class LiveReviewTests: XCTestCase {
         let engine = ReviewEngine(backend: StubBackend(head: head), projectRoot: repo, projectID: "live",
                                   profile: profile,
                                   store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")),
-                                  guidelines: "", worktreeRoot: URL(fileURLWithPath: root + "/worktrees"))
+                                  guidelines: "", worktreeRoot: URL(fileURLWithPath: root + "/worktrees"),
+                                  toolsExecutable: tools)
         let request = PullRequestSummary(number: 1, title: "Invoice lookup", author: "dev", sourceBranch: "feature",
                                          targetBranch: "main", state: "open", isDraft: false, url: "",
                                          checksStatus: "success")
@@ -63,6 +68,13 @@ final class LiveReviewTests: XCTestCase {
                   + "anchored=\(f.anchored) — \(f.title)")
         }
         for limitation in stored.summary.limitations { print("[live:\(profileID)]   limitation: \(limitation)") }
+        print("[live:\(profileID)] repositoryAccess=\(stored.run.repositoryAccess.map(String.init) ?? "nil") "
+              + "toolCalls=\(stored.run.toolCalls ?? [:])")
+        if tools != nil {
+            XCTAssertEqual(stored.run.repositoryAccess, true, "the reviewer read nothing beyond the diff")
+            XCTAssertFalse((stored.run.toolCalls ?? [:]).filter { $0.key != ReviewRunMetadata.agentReadKey }.isEmpty,
+                           "the reviewer never used IDEm's review tools")
+        }
 
         XCTAssertEqual(stored.headSHA, head)
         XCTAssertTrue(stored.coverage.failedBatches.isEmpty,
