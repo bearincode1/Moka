@@ -59,6 +59,8 @@ extension PullRequestStatus {
     }
 }
 
+final class CallCount { var n = 0 }
+
 @MainActor
 final class FinishingTests: XCTestCase {
     private var tempRoot = ""
@@ -372,6 +374,71 @@ final class FinishingTests: XCTestCase {
         XCTAssertFalse(sheet.requestFieldsVisible)
         XCTAssertFalse(sheet.removeOptionVisible)
         XCTAssertEqual(sheet.selectedAction.map { "\($0)" }, "pushToOpenRequest")
+    }
+
+    // MARK: Generated description
+
+    private func describingSheet(_ m: SessionManager, _ id: UUID, agent: FakeWriterAgent,
+                                 calls: CallCount? = nil) -> FinishSessionSheet {
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: MockBackend(), defaultAction: "mr")
+        sheet.describe = { _ in
+            calls?.n += 1
+            return (PRContext(request: "Add a file", agentName: "Fake"), agent)
+        }
+        return sheet
+    }
+
+    func testSheetWritesDescription() async throws {
+        let m = try manager(); let id = try await session(m)
+        let sheet = describingSheet(m, id, agent: FakeWriterAgent(reply: "TITLE: Add a.php\n---\n## Summary\nAdds a file."))
+        try await waitFor("draft") { !sheet.writing && sheet.titleText == "Add a.php" }
+        XCTAssertTrue(sheet.bodyText.hasPrefix("## Summary\nAdds a file."))
+        XCTAssertEqual(sheet.writerNote, "")
+        XCTAssertEqual(sheet.selectedAction.map { "\($0)" }?.contains("Add a.php"), true)
+    }
+
+    func testUserEditsAreKept() async throws {
+        let m = try manager(); let id = try await session(m)
+        let sheet = describingSheet(m, id, agent: FakeWriterAgent(reply: "TITLE: Drafted\n---\nDrafted body", delay: 0.5))
+        XCTAssertTrue(sheet.writing)
+        sheet.typeBodyForTesting("My own words")
+        try await waitFor("draft") { !sheet.writing }
+        XCTAssertEqual(sheet.bodyText, "My own words")
+        XCTAssertEqual(sheet.titleText, "Drafted")
+        sheet.regenerateForTesting()
+        try await waitFor("regenerated") { !sheet.writing && sheet.bodyText.hasPrefix("Drafted body") }
+    }
+
+    func testFallbackNoteShown() async throws {
+        struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
+        let m = try manager(); let id = try await session(m)
+        let sheet = describingSheet(m, id, agent: FakeWriterAgent(error: Boom()))
+        try await waitFor("fallback") { !sheet.writing }
+        XCTAssertTrue(sheet.writerNote.hasPrefix("Written without an agent"), sheet.writerNote)
+        XCTAssertTrue(sheet.bodyText.contains("## Summary"))
+    }
+
+    func testNoWriterWhileInReview() async throws {
+        let m = try manager(); let id = try await session(m)
+        m.markFinished(id, .mrOpened("https://github.com/o/r/pull/7"))
+        let calls = CallCount()
+        let sheet = describingSheet(m, id, agent: FakeWriterAgent(reply: "TITLE: x\n---\ny"), calls: calls)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertFalse(sheet.writing)
+        XCTAssertEqual(calls.n, 0)
+    }
+
+    func testCloseStopsWriter() async throws {
+        let m = try manager(); let id = try await session(m)
+        let agent = FakeWriterAgent(reply: "TITLE: Late\n---\nLate body", delay: 2)
+        let sheet = describingSheet(m, id, agent: agent)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let before = sheet.titleText
+        sheet.cancelForTesting()
+        try await waitFor("stopped") { agent.stopped >= 1 }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(sheet.titleText, before)
+        XCTAssertEqual(rec(m, id)?.finish, FinishState.none)
     }
 
     func testMergeRefusesDetachedProjectRoot() async throws {
