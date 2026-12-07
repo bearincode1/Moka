@@ -1,0 +1,361 @@
+import AppKit
+import MokaCore
+import MokaGit
+
+/// Graph dot cell.
+final class GraphCell: NSView {
+    var isHead = false, isMerge = false
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        let r = NSRect(x: bounds.midX - 4, y: bounds.midY - 4, width: 8, height: 8)
+        let p = NSBezierPath(ovalIn: isMerge ? r.insetBy(dx: 0.75, dy: 0.75) : r)
+        let c = isHead ? t.accent : t.secondaryText
+        if isMerge { c.setStroke(); p.lineWidth = 1.5; p.stroke() } else { c.setFill(); p.fill() }
+    }
+}
+
+/// Ref pills followed by the commit subject, drawn directly for speed.
+final class SubjectCell: NSView {
+    var subject = "" { didSet { needsDisplay = true } }
+    var labels: [RefLabel] = [] { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        let dark = GitStyle.isDark(self)
+        var x: CGFloat = 2
+        let pillFont = UI.Font.ui(10.5, .medium)
+        let limit = bounds.width * 0.6
+        for l in labels {
+            let attrs: [NSAttributedString.Key: Any] = [.font: pillFont, .foregroundColor: l.color(dark: dark)]
+            let w = ceil((l.name as NSString).size(withAttributes: attrs).width) + 12
+            if x + w > limit { break }
+            let rect = NSRect(x: x, y: bounds.midY - 8, width: w, height: 16)
+            l.color(dark: dark).withAlphaComponent(dark ? 0.22 : 0.16).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: UI.Radius.large, yRadius: UI.Radius.large).fill()
+            (l.name as NSString).draw(at: NSPoint(x: rect.minX + 6, y: rect.midY - (pillFont.ascender - pillFont.descender) / 2), withAttributes: attrs)
+            x += w + 4
+        }
+        let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
+        let font = UI.Font.ui(UI.Font.base)
+        let h = ceil(font.ascender - font.descender)
+        (subject as NSString).draw(in: NSRect(x: x + 2, y: bounds.midY - h / 2, width: max(0, bounds.width - x - 4), height: h),
+                                   withAttributes: [.font: font, .foregroundColor: t.text, .paragraphStyle: para])
+    }
+}
+
+final class FileRowCell: NSTableCellView {
+    let icon = NSImageView()
+    let label = NSTextField(labelWithString: "")
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        identifier = NSUserInterfaceItemIdentifier("fileRow")
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        label.lineBreakMode = .byTruncatingMiddle
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(icon); addSubview(label)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor), icon.widthAnchor.constraint(equalToConstant: 16),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+@MainActor final class LogPanel: ThemedView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    private let ctx: GitContext
+    private let table = NSTableView()
+    private let filesTable = NSTableView()
+    private let filter = NSSearchField()
+    private let branchPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
+    private let subjectLabel = ThemedLabel("", size: 13, weight: .semibold, role: .primary)
+    private let metaLabel = ThemedLabel("", size: 12, role: .secondary)
+    private let bodyLabel = ThemedLabel("", size: 12, role: .primary)
+    private let hashLabel = ThemedLabel("", size: 11, role: .secondary)
+    private var copyButton: FlatButton!
+    private let filesHeader = ThemedLabel("", size: 11, role: .secondary)
+    private let detailPane = ThemedView()
+    private let emptyDetail = ThemedLabel("Select a commit to see its details", size: 12, role: .secondary)
+    private var all: [CommitInfo] = []
+    private var shown: [CommitInfo] = []
+    private var files: [ChangedFile] = []
+    private var remoteNames: Set<String> = ["origin", "upstream"]
+    private var hasMore = true
+    private var loading = false
+    private var generation = 0
+    private var detailToken = 0
+    private let pageSize = 300
+    private var selectedRef: String? { branchPopup.selectedItem?.representedObject as? String }
+    private lazy var dateFormatter: DateFormatter = {
+        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short; return f
+    }()
+
+    init(ctx: GitContext) {
+        self.ctx = ctx
+        super.init(frame: .zero)
+        build()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func build() {
+        filter.placeholderString = "Text or hash"
+        filter.delegate = self
+        filter.controlSize = .small
+        filter.translatesAutoresizingMaskIntoConstraints = false
+        filter.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
+        branchPopup.isBordered = false
+        branchPopup.font = UI.Font.ui(UI.Font.body)
+        branchPopup.target = self
+        branchPopup.action = #selector(branchChanged)
+        let refresh = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshClicked))
+        let bar = ToolbarRow(left: [filter, branchPopup], right: [refresh])
+
+        for (id, title, w) in [("graph", "", 26.0), ("subject", "Subject", 380.0), ("author", "Author", 130.0), ("date", "Date", 100.0), ("sha", "Hash", 64.0)] {
+            let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+            c.title = title; c.width = w; c.minWidth = id == "graph" ? 26 : 50
+            c.resizingMask = id == "subject" ? [.autoresizingMask, .userResizingMask] : .userResizingMask
+            table.addTableColumn(c)
+        }
+        table.headerView = nil
+        table.dataSource = self; table.delegate = self
+        GitKit.themeTable(table)
+        table.intercellSpacing = NSSize(width: 4, height: 0)
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+
+        let fc = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("file"))
+        filesTable.addTableColumn(fc)
+        filesTable.headerView = nil
+        filesTable.dataSource = self; filesTable.delegate = self
+        GitKit.themeTable(filesTable)
+        filesTable.target = self
+        filesTable.doubleAction = #selector(fileDoubleClicked)
+
+        // Details pane
+        subjectLabel.lineBreakMode = .byWordWrapping; subjectLabel.maximumNumberOfLines = 0
+        subjectLabel.isSelectable = true
+        bodyLabel.lineBreakMode = .byWordWrapping; bodyLabel.maximumNumberOfLines = 0
+        bodyLabel.isSelectable = true
+        hashLabel.font = UI.Font.monoUI(UI.Font.caption)
+        hashLabel.lineBreakMode = .byTruncatingMiddle
+        hashLabel.isSelectable = true
+        copyButton = FlatButton(title: "Copy", style: .secondary, target: self, action: #selector(copyHash))
+        copyButton.setContentHuggingPriority(.required, for: .horizontal)
+        let hashRow = NSStackView(views: [hashLabel, copyButton])
+        hashRow.spacing = 8; hashRow.alignment = .centerY
+        let head = NSStackView(views: [subjectLabel, metaLabel, hashRow, bodyLabel])
+        head.orientation = .vertical; head.alignment = .leading; head.spacing = 6
+        head.translatesAutoresizingMaskIntoConstraints = false
+        for v in [subjectLabel, metaLabel, hashRow, bodyLabel] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; v.widthAnchor.constraint(equalTo: head.widthAnchor).isActive = true }
+        let filesScroll = GitKit.scroll(filesTable)
+        filesHeader.translatesAutoresizingMaskIntoConstraints = false
+        emptyDetail.translatesAutoresizingMaskIntoConstraints = false
+        for v in [head, filesHeader, filesScroll, emptyDetail] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; detailPane.addSubview(v) }
+        NSLayoutConstraint.activate([
+            head.topAnchor.constraint(equalTo: detailPane.topAnchor, constant: 10),
+            head.leadingAnchor.constraint(equalTo: detailPane.leadingAnchor, constant: 12),
+            head.trailingAnchor.constraint(equalTo: detailPane.trailingAnchor, constant: -12),
+            filesHeader.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 10),
+            filesHeader.leadingAnchor.constraint(equalTo: detailPane.leadingAnchor, constant: 12),
+            filesHeader.trailingAnchor.constraint(equalTo: detailPane.trailingAnchor, constant: -12),
+            filesScroll.topAnchor.constraint(equalTo: filesHeader.bottomAnchor, constant: 4),
+            filesScroll.leadingAnchor.constraint(equalTo: detailPane.leadingAnchor),
+            filesScroll.trailingAnchor.constraint(equalTo: detailPane.trailingAnchor),
+            filesScroll.bottomAnchor.constraint(equalTo: detailPane.bottomAnchor),
+            emptyDetail.centerXAnchor.constraint(equalTo: detailPane.centerXAnchor),
+            emptyDetail.centerYAnchor.constraint(equalTo: detailPane.centerYAnchor),
+            detailPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
+        ])
+
+        let listPane = ThemedView()
+        GitKit.fill(GitKit.scroll(table), in: listPane)
+        let main = ThemedSplitView()
+        main.isVertical = true
+        main.addArrangedSubview(listPane)
+        main.addArrangedSubview(detailPane)
+        main.setHoldingPriority(.defaultLow, forSubviewAt: 0)
+        main.setHoldingPriority(.defaultHigh, forSubviewAt: 1)
+
+        for v in [bar, main] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: topAnchor),
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor), bar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            main.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            main.leadingAnchor.constraint(equalTo: leadingAnchor), main.trailingAnchor.constraint(equalTo: trailingAnchor),
+            main.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        showDetails(nil)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        table.reloadData()
+        filesTable.reloadData()
+    }
+
+    // MARK: loading
+
+    @objc private func refreshClicked() { reload() }
+
+    func reload() {
+        let ops = ctx.ops
+        let previous = selectedRef
+        Task {
+            let branches = (try? await ops.branches()) ?? []
+            remoteNames = Set(branches.filter(\.isRemote).compactMap { $0.name.split(separator: "/").first.map(String.init) }).union(["origin", "upstream"])
+            populatePopup(branches: branches, keep: previous)
+            resetAndLoad()
+        }
+    }
+
+    private func populatePopup(branches: [BranchInfo], keep: String?) {
+        branchPopup.removeAllItems()
+        func add(_ title: String, _ ref: String) {
+            branchPopup.addItem(withTitle: title)
+            branchPopup.lastItem?.representedObject = ref
+        }
+        add("Current (HEAD)", "HEAD")
+        add("All branches", "--all")
+        for b in branches { add(b.name, b.name) }
+        if let keep, let i = branchPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == keep }) {
+            branchPopup.selectItem(at: i)
+        }
+    }
+
+    @objc private func branchChanged() { resetAndLoad() }
+
+    private func resetAndLoad() {
+        generation += 1
+        all = []; hasMore = true; loading = false
+        applyFilter()
+        loadMore()
+    }
+
+    private func loadMore() {
+        guard hasMore, !loading else { return }
+        loading = true
+        let gen = generation, skip = all.count, ops = ctx.ops, ref = selectedRef, size = pageSize
+        Task {
+            let page = (try? await ops.log(limit: size, skip: skip, ref: ref)) ?? []
+            guard gen == generation else { return }
+            loading = false
+            hasMore = page.count == size
+            all += page
+            applyFilter()
+        }
+    }
+
+    private func applyFilter() {
+        let selectedSha = table.selectedRow >= 0 && table.selectedRow < shown.count ? shown[table.selectedRow].sha : nil
+        let q = filter.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
+        shown = q.isEmpty ? all : all.filter {
+            $0.subject.lowercased().contains(q) || $0.author.lowercased().contains(q) || $0.sha.hasPrefix(q)
+        }
+        table.reloadData()
+        if let s = selectedSha, let i = shown.firstIndex(where: { $0.sha == s }) {
+            table.selectRowIndexes([i], byExtendingSelection: false)
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) { applyFilter() }
+
+    // MARK: table
+
+    func numberOfRows(in tableView: NSTableView) -> Int { tableView === table ? shown.count : files.count }
+
+    func tableView(_ tv: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { GitKit.rowView(tv) }
+
+    private func textCell(_ tv: NSTableView, id: String, mono: Bool = false) -> NSTextField {
+        let uid = NSUserInterfaceItemIdentifier(id)
+        if let c = tv.makeView(withIdentifier: uid, owner: self) as? NSTextField { return c }
+        let c = ThemedLabel("", size: mono ? 11 : 12, role: .secondary)
+        if mono { c.font = UI.Font.monoUI(UI.Font.caption) }
+        c.identifier = uid
+        return c
+    }
+
+    func tableView(_ tv: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
+        if tv === filesTable {
+            let uid = NSUserInterfaceItemIdentifier("fileRow")
+            let cell = (tv.makeView(withIdentifier: uid, owner: self) as? FileRowCell) ?? FileRowCell()
+            let f = files[row]
+            cell.icon.image = FileIcon.image(for: f.path, dark: GitStyle.isDark(tv))
+            cell.label.attributedStringValue = GitStyle.fileString(path: f.path, code: GitStyle.statusCode(f.kind), in: tv)
+            return cell
+        }
+        if row >= shown.count - 30 { loadMore() }
+        let c = shown[row]
+        switch col?.identifier.rawValue {
+        case "graph":
+            let uid = NSUserInterfaceItemIdentifier("graph")
+            let g = (tv.makeView(withIdentifier: uid, owner: self) as? GraphCell) ?? { let g = GraphCell(); g.identifier = uid; return g }()
+            g.isHead = c.refs.contains { $0.hasPrefix("HEAD") }
+            g.isMerge = c.parents.count > 1
+            g.needsDisplay = true
+            return g
+        case "subject":
+            let uid = NSUserInterfaceItemIdentifier("subject")
+            let s = (tv.makeView(withIdentifier: uid, owner: self) as? SubjectCell) ?? { let s = SubjectCell(); s.identifier = uid; return s }()
+            s.labels = RefLabel.parse(c.refs, remotes: remoteNames)
+            s.subject = c.subject
+            return s
+        case "author":
+            let l = textCell(tv, id: "author"); l.stringValue = c.author; return l
+        case "date":
+            let l = textCell(tv, id: "date"); l.stringValue = RelativeDate.string(from: c.date)
+            l.toolTip = dateFormatter.string(from: c.date); return l
+        default:
+            let l = textCell(tv, id: "sha", mono: true); l.stringValue = c.shortSha; return l
+        }
+    }
+
+    func tableViewSelectionDidChange(_ n: Notification) {
+        guard (n.object as? NSTableView) === table else { return }
+        guard table.selectedRow >= 0, table.selectedRow < shown.count else { showDetails(nil); return }
+        let c = shown[table.selectedRow]
+        showDetails(c)
+        detailToken += 1
+        let token = detailToken, ops = ctx.ops
+        Task {
+            let f = (try? await ops.show(commit: c.sha)) ?? []
+            guard token == detailToken else { return }
+            files = f
+            filesHeader.stringValue = "\(f.count) file\(f.count == 1 ? "" : "s") changed"
+            filesTable.reloadData()
+        }
+    }
+
+    private func showDetails(_ c: CommitInfo?) {
+        for v in [subjectLabel, metaLabel, bodyLabel, hashLabel, filesHeader, copyButton] as [NSView] { v.isHidden = c == nil }
+        emptyDetail.isHidden = c != nil
+        files = []; filesTable.reloadData()
+        guard let c else { return }
+        subjectLabel.stringValue = c.subject
+        metaLabel.stringValue = "\(c.author)  ·  \(dateFormatter.string(from: c.date))"
+        hashLabel.stringValue = c.sha
+        bodyLabel.stringValue = c.body
+        bodyLabel.isHidden = c.body.isEmpty
+        filesHeader.stringValue = ""
+    }
+
+    @objc private func copyHash() {
+        guard table.selectedRow >= 0, table.selectedRow < shown.count else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(shown[table.selectedRow].sha, forType: .string)
+    }
+
+    @objc private func fileDoubleClicked() {
+        let row = filesTable.clickedRow
+        guard row >= 0, row < files.count, table.selectedRow >= 0, table.selectedRow < shown.count else { return }
+        let f = files[row], c = shown[table.selectedRow], ops = ctx.ops, root = ctx.root
+        let ctx = self.ctx
+        Task {
+            let parent = await ops.parent(of: c.sha)
+            var left = ""
+            if let parent { left = await ops.fileAt(ref: parent, path: f.oldPath ?? f.path) ?? "" }
+            let right = await ops.fileAt(ref: c.sha, path: f.path) ?? ""
+            ctx.showDiff(path: root + "/" + f.path, leftTitle: parent.map { String($0.prefix(7)) } ?? "(none)",
+                         left: left, rightTitle: c.shortSha, right: right)
+        }
+    }
+}
