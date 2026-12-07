@@ -4,7 +4,7 @@ import MokaSyntax
 
 /// Converts the Markdown agents emit to an attributed string: headings, **bold**, *italic*, ~~strike~~, `inline code` (rounded
 /// pill), fenced code blocks (highlighted with MokaSyntax by fence language), bullet / numbered lists with hanging indents and
-/// nesting, block quotes, links, and file paths / `file:line` as links (scheme `moka-file`, see `fileTarget`).
+/// nesting, block quotes, tables (`NSTextTable`, cells keep their inline Markdown), links, and file paths / `file:line` as links (scheme `moka-file`, see `fileTarget`).
 /// All colours are dynamic theme colours; blocks are separated by "\n" with paragraph spacing before.
 public enum MarkdownRenderer {
     public static let fileScheme = "moka-file"
@@ -68,6 +68,15 @@ public enum MarkdownRenderer {
                 else { before = 10 }
             }
             if out.length > 0 { out.append(NSAttributedString(string: "\n", attributes: [.font: font])) }
+            if kind == .table {
+                // Spacing before only the first cell would misalign the header row: space the whole table instead.
+                if let cell = (s.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.textBlocks.first as? NSTextTableBlock {
+                    cell.table.setWidth(before, type: .absoluteValueType, for: .margin, edge: .minY)
+                }
+                out.append(s)
+                prev = kind
+                return
+            }
             let ns = s.string as NSString
             let first = ns.paragraphRange(for: NSRange(location: 0, length: 0))
             let style = ((s.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
@@ -146,6 +155,30 @@ public enum MarkdownRenderer {
         return out
     }
 
+    /// A table row's cells: split on `|` outside inline code, `\|` kept as a literal pipe, outer pipes dropped.
+    static func tableCells(_ row: String) -> [String] {
+        var cells: [String] = []
+        var cur = ""
+        var inCode = false
+        var chars = Array(row.trimmingCharacters(in: .whitespaces))[...]
+        if chars.first == "|" { chars = chars.dropFirst() }
+        var i = chars.startIndex
+        while i < chars.endIndex {
+            let c = chars[i]
+            if c == "\\", i + 1 < chars.endIndex, chars[i + 1] == "|" { cur.append(inCode ? "\\|" : "|"); i += 2; continue }
+            if c == "`" { inCode.toggle() }
+            if c == "|", !inCode { cells.append(cur); cur = "" } else { cur.append(c) }
+            i += 1
+        }
+        if !cur.trimmingCharacters(in: .whitespaces).isEmpty || cells.isEmpty { cells.append(cur) }
+        return cells.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// `|---|:--:|`: every cell is dashes with optional alignment colons.
+    static func isDelimiterRow(_ cells: [String]) -> Bool {
+        !cells.isEmpty && cells.allSatisfy { c in c.contains("-") && c.allSatisfy { "-: ".contains($0) } }
+    }
+
     private static func heading(_ t: String) -> (level: Int, text: String)? {
         let hashes = t.prefix { $0 == "#" }
         guard (1...6).contains(hashes.count), t.dropFirst(hashes.count).first == " " else { return nil }
@@ -217,19 +250,54 @@ public enum MarkdownRenderer {
             return s
         }
 
+        /// A real text table: one paragraph per cell, each in an `NSTextTableBlock`, so long cells wrap inside their
+        /// column and cells keep their inline Markdown. The first row is the header (bold, on a tinted panel); the
+        /// delimiter row (`|---|:--:|`) sets each column's alignment.
         func table(_ rows: [String]) -> NSMutableAttributedString {
-            let cells = rows.compactMap { row -> [String]? in
-                var parts = row.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-                if parts.first == "" { parts.removeFirst() }
-                if parts.last == "" { parts.removeLast() }
-                return parts.allSatisfy { $0.allSatisfy { "-: ".contains($0) } && !$0.isEmpty } ? nil : parts
+            var parsed = rows.map(MarkdownRenderer.tableCells)
+            var alignments: [NSTextAlignment] = []
+            if let d = parsed.firstIndex(where: MarkdownRenderer.isDelimiterRow) {
+                alignments = parsed[d].map { c in
+                    let l = c.hasPrefix(":"), r = c.hasSuffix(":")
+                    return l && r ? .center : r ? .right : .left
+                }
+                parsed.remove(at: d)
             }
-            let cols = cells.map(\.count).max() ?? 0
-            var widths = [Int](repeating: 0, count: cols)
-            for r in cells { for (i, c) in r.enumerated() { widths[i] = max(widths[i], c.count) } }
-            let lines = cells.map { r in r.enumerated().map { $1.padding(toLength: widths[$0], withPad: " ", startingAt: 0) }.joined(separator: "   ") }
-            return NSMutableAttributedString(string: lines.joined(separator: "\n"), attributes: [
-                .font: codeFont, .foregroundColor: TX.text, .paragraphStyle: style()])
+            let cols = parsed.map(\.count).max() ?? 0
+            let out = NSMutableAttributedString()
+            guard cols > 0 else { return out }
+            let table = NSTextTable()
+            table.numberOfColumns = cols
+            table.layoutAlgorithm = .automaticLayoutAlgorithm
+            table.collapsesBorders = true
+            table.hidesEmptyCells = false
+            // A full-width table's right border would sit on the view's edge and be clipped.
+            table.setWidth(1, type: .absoluteValueType, for: .margin, edge: .maxX)
+            for (row, cells) in parsed.enumerated() {
+                for col in 0..<cols {
+                    let cell = NSTextTableBlock(table: table, startingRow: row, rowSpan: 1, startingColumn: col, columnSpan: 1)
+                    cell.setWidth(1, type: .absoluteValueType, for: .border)
+                    cell.setBorderColor(TX.border)
+                    cell.setWidth(UI.Space.s, type: .absoluteValueType, for: .padding, edge: .minX)
+                    cell.setWidth(UI.Space.s, type: .absoluteValueType, for: .padding, edge: .maxX)
+                    cell.setWidth(UI.Space.xs, type: .absoluteValueType, for: .padding, edge: .minY)
+                    cell.setWidth(UI.Space.xs, type: .absoluteValueType, for: .padding, edge: .maxY)
+                    cell.verticalAlignment = .topAlignment
+                    if row == 0 { cell.backgroundColor = TX.codeBlock }
+                    var st = Style(); st.bold = row == 0
+                    let text = col < cells.count ? cells[col] : ""
+                    let s = text.isEmpty ? NSMutableAttributedString(string: " ", attributes: attrs(st)) : inline(text, base: st)
+                    let last = row == parsed.count - 1 && col == cols - 1
+                    // The last cell's paragraph is ended by the "\n" that separates the next block.
+                    if !last { s.append(NSAttributedString(string: "\n", attributes: attrs(st))) }
+                    s.addAttribute(.paragraphStyle, value: style { p in
+                        p.textBlocks = [cell]
+                        p.alignment = col < alignments.count ? alignments[col] : .left
+                    }, range: NSRange(location: 0, length: s.length))
+                    out.append(s)
+                }
+            }
+            return out
         }
 
         func codeBlock(_ code: String, tag: String) -> NSMutableAttributedString {

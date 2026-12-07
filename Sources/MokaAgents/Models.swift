@@ -6,8 +6,11 @@ import MokaTasks
 public enum SessionStatus: String, Codable, Sendable {
     case starting, working, needsApproval, needsInput, idle, doneUnreviewed, done, failed
 
+    /// `needsInput`: the turn ended on a question for the user (see `replyAsksUser`), so it waits for a reply.
     public var needsUser: Bool { self == .needsApproval || self == .needsInput }
-    public var isActive: Bool { self == .starting || self == .working || needsUser }
+    /// A turn is running (or about to): it can be stopped and new messages queue behind it. A session that
+    /// asked a question has no turn running, so `needsInput` is not active.
+    public var isActive: Bool { self == .starting || self == .working || self == .needsApproval }
 }
 
 /// Which part of Moka started a session: the Agents tool itself, or a stage of a flow, or a step of a workflow.
