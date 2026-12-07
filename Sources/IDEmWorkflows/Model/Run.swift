@@ -11,6 +11,8 @@ public enum RunStatus: Codable, Equatable, Sendable {
     case needsUser(NeedsUserReason)
     case paused(String?)
     case completed
+    /// Finish pushed the work and opened a pull/merge request (its URL): the run waits for it to be merged or closed.
+    case inReview(String)
     case failed(String)
     case stopped
     case finished(String)
@@ -24,6 +26,7 @@ public enum RunStatus: Codable, Equatable, Sendable {
         case "needsUser": self = .needsUser(try c.decode(NeedsUserReason.self, forKey: .value))
         case "paused": self = .paused(try c.decodeIfPresent(String.self, forKey: .value))
         case "completed": self = .completed
+        case "inReview": self = .inReview(try c.decode(String.self, forKey: .value))
         case "failed": self = .failed(try c.decode(String.self, forKey: .value))
         case "stopped": self = .stopped
         case "finished": self = .finished(try c.decode(String.self, forKey: .value))
@@ -39,6 +42,7 @@ public enum RunStatus: Codable, Equatable, Sendable {
         case .needsUser(let n): try c.encode("needsUser", forKey: .kind); try c.encode(n, forKey: .value)
         case .paused(let s): try c.encode("paused", forKey: .kind); try c.encodeIfPresent(s, forKey: .value)
         case .completed: try c.encode("completed", forKey: .kind)
+        case .inReview(let url): try c.encode("inReview", forKey: .kind); try c.encode(url, forKey: .value)
         case .failed(let s): try c.encode("failed", forKey: .kind); try c.encode(s, forKey: .value)
         case .stopped: try c.encode("stopped", forKey: .kind)
         case .finished(let s): try c.encode("finished", forKey: .kind); try c.encode(s, forKey: .value)

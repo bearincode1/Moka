@@ -45,7 +45,7 @@ struct TaskActivity: Equatable, Identifiable {
     }
 
     /// A run's state on the board and whether it needs the user; nil for runs the board does not list (completed,
-    /// finished, stopped, failed).
+    /// finished, stopped, failed). A run in review stays listed until its pull/merge request is merged or closed.
     static func runState(_ status: RunStatus) -> (String, Bool)? {
         switch status {
         case .running: return ("Running", false)
@@ -53,6 +53,7 @@ struct TaskActivity: Equatable, Identifiable {
         case .needsUser(.approval): return ("Needs approval", true)
         case .needsUser(.questions): return ("Needs answers", true)
         case .needsUser: return ("Needs attention", true)
+        case .inReview: return ("In review", false)
         case .completed, .finished, .stopped, .failed: return nil
         }
     }

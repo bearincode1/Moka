@@ -136,6 +136,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var prWatcher: PRWatcher?
     /// Tests: the forge the watcher asks instead of detecting one from the project's remote.
     var prBackendOverride: ReviewBackend?
+    /// Answers alerts the app would show for the workflow tool (tests).
+    var alertResponder: ((NSAlert) -> NSApplication.ModalResponse)?
     var prObservers: [NSObjectProtocol] = []
     var notifiedAgentPermissions: [UUID: Set<UUID>] = [:]
     /// Each run's status when last seen, to notify on a change only (seeded when the window starts observing the runner,

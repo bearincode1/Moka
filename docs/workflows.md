@@ -108,6 +108,12 @@ squash), or discard. The spec documents are committed together with the code, so
 requirements and design. **Delete Run…** offers **Delete Run and Worktree** or **Delete Run Only**. Both delete the
 run's step sessions.
 
+After a pull or merge request is opened the run is **In review**, not finished: IDEm follows the request, and the
+header offers **Open PR**. The run becomes **Finished · Merged** or **Finished · Closed** when the request is merged or
+closed; the session's details then offer **Clean Up…** to remove the worktree and branches. Deleting the run and its
+worktree while the request is open asks whether to **Close the PR too** or **Leave it open**. A run never merges on its
+own, and never pushes unless you opted in for that run.
+
 ## Built-in recipes
 
 | Recipe | What it does | Shape |
