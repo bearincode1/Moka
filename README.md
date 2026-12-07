@@ -223,9 +223,13 @@ Enable it in Settings › Plugins. See **[docs/workflows.md](docs/workflows.md)*
 ## Task Manager and Jira
 
 Open **Task Manager** from the left tool stripe. The Local board stores tasks under
-`~/Library/Application Support/Moka/projects/` and supports create, edit, delete, status changes across To Do, In Progress,
-Review and Done, and links to agent sessions started from a task. Start Agent Session opens a new-session draft in the Agents
+`~/Library/Application Support/Moka/projects/` and supports create, edit, delete, status changes across Beans, Brewing,
+Tasting and Served, and links to agent sessions started from a task. Start Agent Session opens a new-session draft in the Agents
 panel with the task title, description and source prefilled; Where defaults to a new isolated worktree.
+
+Local tasks follow their agent work: starting a session or workflow moves the task to Brewing, a completed workflow or an
+opened merge request to Tasting, and a merge through Finish to Served. A finished agent turn, discarded work or a failed
+run leaves it where it is, and you can still drag cards by hand. Jira issues are never moved automatically.
 
 To use Jira, enable **Jira Integration** in Settings › Plugins, then open Settings › Tasks & Jira. Enter your Jira Cloud
 site, account email and project key, add an API token and save it to macOS Keychain, then load and select a Scrum board

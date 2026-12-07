@@ -184,6 +184,7 @@ extension ProjectWindowController {
         if let runner = workflowRunner, let run = runner.run(id) {
             let previous = workflowStatuses.updateValue(run.status, forKey: id)
             if previous != run.status {
+                advanceTask(run.taskOrigin, previous == nil ? .started : Self.taskMilestone(run.status))
                 notifyWorkflowTransition(run)
                 workflowAnnouncedWaits = workflowAnnouncedWaits.filter { runner.runAndKey(forSession: $0)?.0 != id }
             }
