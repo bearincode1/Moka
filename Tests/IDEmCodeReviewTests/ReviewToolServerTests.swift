@@ -147,3 +147,16 @@ final class ReviewToolServerTests: XCTestCase {
         XCTAssertTrue(replies[1].contains("1: one"), text)
     }
 }
+
+/// How a review session launches the tools: the IDEm executable in its `--review-tools` mode.
+final class ReviewToolsSpecTests: XCTestCase {
+    func testSpecArguments() {
+        let log = URL(fileURLWithPath: "/tmp/l")
+        let spec = ReviewTools.spec(root: "/r", logURL: log, executable: "/A/IDEm")
+        XCTAssertEqual(spec?.command, "/A/IDEm")
+        XCTAssertEqual(spec?.args, ["--review-tools", "/r", "--log", "/tmp/l"])
+        XCTAssertEqual(spec?.logURL, log)
+        XCTAssertNil(ReviewTools.spec(root: "/r", logURL: log, executable: "/x/xctest"), "not an IDEm executable")
+        XCTAssertNil(ReviewTools.spec(root: "/r", logURL: log, executable: nil) , "the test runner's own executable is xctest")
+    }
+}
