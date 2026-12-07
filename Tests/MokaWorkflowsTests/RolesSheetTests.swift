@@ -308,3 +308,19 @@ final class RolesSheetTests: XCTestCase {
         XCTAssertEqual(opened, 2, "Roles… under Recipes opens it too")
     }
 }
+
+extension RolesSheetTests {
+    /// Under a Roast theme the sheet's own buttons and headings follow the shared kit.
+    func testRoastButtonsAndHeadings() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            let s = sheet()
+            XCTAssertTrue(s.dialogButtonsForTesting.allSatisfy { $0 is RoastButton })
+            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName == "Fraunces" })
+        }
+        RoastTestTheme.with(dark: true, roast: false) {
+            let s = sheet()
+            XCTAssertTrue(s.dialogButtonsForTesting.allSatisfy { !($0 is RoastButton) })
+            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName != "Fraunces" })
+        }
+    }
+}
