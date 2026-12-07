@@ -1,0 +1,213 @@
+import XCTest
+import AppKit
+import MokaCore
+import MokaTasks
+@testable import MokaWorkflows
+
+@MainActor
+final class LaunchSheetTests: XCTestCase {
+    private static let profiles = [
+        AgentProfile(id: "claude", name: "Claude Code", icon: "sparkles", command: "claude"),
+        AgentProfile(id: "codex", name: "Codex", icon: "terminal", command: "codex"),
+    ]
+
+    func testSheetStartDisabledUntilValidAndBuildsRequest() async throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r, isDirty: { true })
+        var started: LaunchRequest?
+        sheet.onStart = { started = $0 }
+
+        XCTAssertFalse(sheet.isStartEnabled)
+        XCTAssertEqual(sheet.issueTexts, ["✗ Input “brief” is required"])
+        XCTAssertEqual(sheet.inputNames, ["brief"])
+        XCTAssertEqual(sheet.roleRows, ["researcher · read-only · claude · Agent default"])
+        XCTAssertEqual(sheet.baseText, "Starts from abc1234")
+        try await waitFor { sheet.warningVisible }
+        XCTAssertEqual(sheet.warningText, LaunchSheet.dirtyWarning)
+
+        sheet.tapStart()
+        XCTAssertNil(started, "Start does nothing while the plan has errors")
+
+        sheet.setInput("brief", "  Why is indexing slow?\nSee the profile.  ")
+        XCTAssertTrue(sheet.isStartEnabled)
+        XCTAssertEqual(sheet.issueTexts, [])
+
+        // Overrides the researcher for this run.
+        let popup = try XCTUnwrap(sheet.popups["researcher"])
+        popup.selectItem(at: 1)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        XCTAssertEqual(sheet.modelChoices(for: "researcher"), ["gpt-5", "o3"])
+        sheet.models["researcher"]?.stringValue = "o3"
+
+        sheet.tapStart()
+        let req = try XCTUnwrap(started)
+        XCTAssertEqual(req.title, "Why is indexing slow?")
+        XCTAssertEqual(req.inputs, ["brief": "Why is indexing slow?\nSee the profile."])
+        XCTAssertEqual(req.agents, ["researcher": ResolvedAgent(profileID: "codex", model: "o3", warning: nil)])
+        XCTAssertEqual(req.recipe, r)
+        XCTAssertEqual(req.recipeText, entry.text)
+        XCTAssertEqual(req.scope, .builtIn)
+    }
+
+    func testSheetRefitsWhenIssueLinesComeAndGo() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r)
+        let withIssue = sheet.contentHeight
+        XCTAssertEqual(withIssue, sheet.fittingHeight, accuracy: 0.5)
+
+        sheet.setInput("brief", "Q")
+        XCTAssertEqual(sheet.issueTexts, [])
+        XCTAssertEqual(sheet.contentHeight, sheet.fittingHeight, accuracy: 0.5,
+                       "leftover height must not be spread into the role rows")
+        XCTAssertLessThan(sheet.contentHeight, withIssue)
+
+        sheet.setInput("brief", "")
+        XCTAssertEqual(sheet.contentHeight, withIssue, accuracy: 0.5)
+    }
+
+    func testTitleDefaultsToTheFirstPromptLineCappedAt60() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r)
+        sheet.setInput("brief", String(repeating: "a", count: 80) + "\nmore")
+        XCTAssertEqual(sheet.request?.title, String(repeating: "a", count: 59) + "…")
+        sheet.titleText = "  Indexing  "
+        XCTAssertEqual(sheet.request?.title, "Indexing")
+    }
+
+    func testProjectWarningsShowAndUntouchedRolesKeepThePlannedAgent() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r, projectSettings: ["researcher": FlowStageChoice(profileID: "gemini", model: "g")])
+        XCTAssertEqual(sheet.issueTexts, ["✗ Input “brief” is required",
+                                          "▲ researcher: profile `gemini` not installed, using Claude Code"])
+        sheet.setInput("brief", "Q")
+        XCTAssertEqual(sheet.request?.agents["researcher"],
+                       ResolvedAgent(profileID: "claude", model: nil, warning: "researcher: profile `gemini` not installed, using Claude Code"))
+    }
+
+    func testOptionalAndDefaultedInputsAreLeftOutWhenBlank() throws {
+        var r = recipe(step("a", role: "researcher", prompt: "{{task}} {{mode}} {{spec}}"))
+        r.inputs = ["task": WorkflowInput(kind: .prompt, required: true),
+                    "mode": WorkflowInput(kind: .string, required: true, defaultValue: "fast"),
+                    "spec": WorkflowInput(kind: .file)]
+        let text = String(decoding: try RecipeCoding.encode(r), as: UTF8.self)
+        let entry = RecipeEntry(name: "test", scope: .project, url: nil, text: text, recipe: r, error: nil)
+        let sheet = makeSheet(entry, r)
+        XCTAssertEqual(sheet.inputNames, ["mode", "spec", "task"])
+        sheet.setInput("task", "Do it")
+        XCTAssertTrue(sheet.isStartEnabled)
+        XCTAssertEqual(sheet.request?.inputs, ["task": "Do it"])
+        sheet.setInput("spec", "/tmp/spec.md")
+        XCTAssertEqual(sheet.request?.inputs, ["task": "Do it", "spec": "/tmp/spec.md"])
+    }
+
+    /// The quick start: a recipe menu in the heading. Choosing another recipe hands the host what was typed (title,
+    /// task text, the task it came from) so the other recipe's sheet starts from it.
+    func testRecipeMenuSwitchesAndCarriesWhatWasTyped() throws {
+        let (inv, r) = try investigate()
+        let qfText = try XCTUnwrap(try BuiltInResources.recipes().first { $0.name == "quick-fix" }).text
+        let qf = RecipeEntry(name: "quick-fix", scope: .builtIn, url: nil, text: qfText, recipe: try builtInRecipe("quick-fix"), error: nil)
+        let broken = RecipeEntry(name: "broken", scope: .project, url: nil, text: "{", recipe: nil, error: "bad")
+        let sheet = makeSheet(qf, try builtInRecipe("quick-fix"), recipes: [qf, inv, broken])
+        XCTAssertEqual(sheet.recipeTitles, ["quick-fix", "investigate"], "recipes that cannot run are left out")
+        XCTAssertEqual(sheet.selectedRecipeID, "builtIn/quick-fix")
+        let origin = TaskOrigin(source: .jira, key: "P-7", title: "Cart")
+        sheet.apply(LaunchCarry(title: "Cart", task: "Fix the cart", taskOrigin: origin))
+        XCTAssertEqual(sheet.inputValue("task"), "Fix the cart")
+
+        var switched: (RecipeEntry, LaunchCarry)?
+        sheet.onSwitchRecipe = { switched = ($0, $1) }
+        sheet.chooseRecipeForTesting("builtIn/investigate")
+        XCTAssertEqual(switched?.0.id, "builtIn/investigate")
+        XCTAssertEqual(switched?.1, LaunchCarry(title: "Cart", task: "Fix the cart", taskOrigin: origin))
+
+        let next = makeSheet(inv, r, recipes: [qf, inv])
+        next.apply(try XCTUnwrap(switched?.1))
+        XCTAssertEqual(next.inputValue("brief"), "Fix the cart", "the task text goes in the other recipe's prompt")
+        XCTAssertEqual(next.titleText, "Cart")
+        XCTAssertEqual(next.taskOrigin, origin)
+        XCTAssertEqual(next.selectedRecipeID, "builtIn/investigate")
+
+        // One recipe: no menu.
+        XCTAssertTrue(makeSheet(inv, r).recipeTitles.isEmpty)
+    }
+
+    // MARK: Helpers
+
+    private func investigate() throws -> (RecipeEntry, WorkflowRecipe) {
+        let text = try XCTUnwrap(try BuiltInResources.recipes().first { $0.name == "investigate" }).text
+        let r = try builtInRecipe("investigate")
+        return (RecipeEntry(name: "investigate", scope: .builtIn, url: nil, text: text, recipe: r, error: nil), r)
+    }
+
+    private func makeSheet(_ entry: RecipeEntry, _ r: WorkflowRecipe, projectSettings: [String: FlowStageChoice] = [:],
+                           recipes: [RecipeEntry] = [], isDirty: @escaping () async -> Bool = { false }) -> LaunchSheet {
+        LaunchSheet(entry: entry, recipes: recipes, planner: { inputs, choices in
+            LaunchPlanner.plan(recipe: r, inputs: inputs, role: builtInRole,
+                               projectSettings: projectSettings.merging(choices) { $1 }, defaultProfile: "claude",
+                               profileExists: { ["claude", "codex"].contains($0) },
+                               profileName: { id in Self.profiles.first { $0.id == id }?.name ?? id })
+        }, role: builtInRole, profiles: Self.profiles,
+           advertisedModels: { $0 == "codex" ? ["gpt-5", "o3"] : [] }, isDirty: isDirty, baseCommit: "abc1234def567")
+    }
+
+    private func waitFor(_ cond: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(2)
+        while !cond() {
+            if Date() > deadline { return XCTFail("timed out") }
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+    }
+
+    // MARK: Reviewer hint
+
+    private func reviewSheet(suggest: Bool, verified: Set<String>, models: @escaping (String) -> [String] = { _ in [] })
+        -> LaunchSheet {
+        let r = recipe(step("code", role: "coder"), .review(ReviewNode(id: "rev", role: "reviewer")))
+        let entry = RecipeEntry(name: "cr", scope: .project, url: nil, text: "", recipe: r, error: nil)
+        let same = FlowStageChoice(profileID: "claude", model: "opus")
+        return LaunchSheet(entry: entry, planner: { inputs, choices in
+            LaunchPlanner.plan(recipe: r, inputs: inputs, role: builtInRole,
+                               projectSettings: ["coder": same, "reviewer": same].merging(choices) { $1 }, defaultProfile: "claude",
+                               profileExists: { ["claude", "codex"].contains($0) },
+                               profileName: { id in Self.profiles.first { $0.id == id }?.name ?? id })
+        }, role: builtInRole, profiles: Self.profiles, advertisedModels: models, isDirty: { false }, baseCommit: "abc1234",
+           suggestReviewers: suggest, verifiedProfiles: verified)
+    }
+
+    func testHintShowsForReviewerSharingCodersModelAndUseSwitchesIt() throws {
+        let sheet = reviewSheet(suggest: true, verified: ["claude", "codex"])
+        XCTAssertEqual(sheet.hintText(for: "reviewer"), "Same agent and model as coder. A different model often catches more.")
+        XCTAssertEqual(sheet.suggestionTitle(for: "reviewer"), "Use Codex")
+        XCTAssertNil(sheet.hintText(for: "coder"), "writers get no hint")
+        sheet.tapUseSuggestion(for: "reviewer")
+        XCTAssertEqual(sheet.roleChoices["reviewer"]?.profileID, "codex")
+        XCTAssertNil(sheet.roleChoices["reviewer"]?.model)
+        XCTAssertNil(sheet.hintText(for: "reviewer"))
+    }
+
+    func testSuggestionOfAnotherModelOfTheSameAgent() throws {
+        let sheet = reviewSheet(suggest: true, verified: ["claude"], models: { $0 == "claude" ? ["opus", "sonnet"] : [] })
+        XCTAssertEqual(sheet.suggestionTitle(for: "reviewer"), "Use sonnet")
+        sheet.tapUseSuggestion(for: "reviewer")
+        XCTAssertEqual(sheet.roleChoices["reviewer"], FlowStageChoice(profileID: "claude", model: "sonnet"))
+        XCTAssertNil(sheet.hintText(for: "reviewer"))
+    }
+
+    func testHintGoesWhenTheUserChangesTheModel() throws {
+        let sheet = reviewSheet(suggest: true, verified: [])
+        XCTAssertNotNil(sheet.hintText(for: "reviewer"))
+        sheet.models["reviewer"]?.stringValue = "haiku"
+        sheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: sheet.models["reviewer"]))
+        XCTAssertNil(sheet.hintText(for: "reviewer"))
+    }
+
+    func testNoHintWhenSettingIsOff() throws {
+        XCTAssertNil(reviewSheet(suggest: false, verified: ["codex"]).hintText(for: "reviewer"))
+    }
+
+    func testHintWithoutButtonWhenNothingToSuggest() throws {
+        let sheet = reviewSheet(suggest: true, verified: [])
+        XCTAssertNotNil(sheet.hintText(for: "reviewer"))
+        XCTAssertNil(sheet.suggestionTitle(for: "reviewer"))
+    }
+}

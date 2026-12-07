@@ -1,0 +1,85 @@
+import XCTest
+@testable import MokaDatabase
+
+final class ResultTests: XCTestCase {
+    let result = QueryResult(columns: ["id", "name", "note"], columnTypes: ["int", "varchar(20)", "text"],
+                             rows: [["1", "Ann, \"A\"", nil], ["2", "Bob", "line1\nline2"], ["3", "O'Neil", ""]])
+
+    func testCSV() {
+        XCTAssertEqual(ResultExport.csv(result), "id,name,note\n1,\"Ann, \"\"A\"\"\",\n2,Bob,\"line1\nline2\"\n3,O'Neil,")
+        XCTAssertEqual(ResultExport.csv(result, rows: [1], header: false), "2,Bob,\"line1\nline2\"")
+    }
+
+    func testTSV() {
+        XCTAssertEqual(ResultExport.tsv(result, rows: [0, 1], header: true), "id\tname\tnote\n1\tAnn, \"A\"\t\n2\tBob\tline1 line2")
+    }
+
+    func testJSON() throws {
+        let json = ResultExport.json(result)
+        let obj = try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [[String: Any]]
+        XCTAssertEqual(obj.count, 3)
+        XCTAssertEqual(obj[0]["id"] as? Int, 1)
+        XCTAssertEqual(obj[0]["name"] as? String, "Ann, \"A\"")
+        XCTAssertTrue(obj[0]["note"] is NSNull)
+        XCTAssertEqual(obj[1]["note"] as? String, "line1\nline2")
+        XCTAssertEqual(ResultExport.json(QueryResult()), "[]")
+    }
+
+    func testInsert() {
+        XCTAssertEqual(ResultExport.insertSQL(result, table: "people", rows: [0, 2]),
+                       "INSERT INTO `people` (`id`, `name`, `note`) VALUES (1, 'Ann, \"A\"', NULL);\nINSERT INTO `people` (`id`, `name`, `note`) VALUES (3, 'O\\'Neil', '');")
+    }
+
+    func testTableNameHint() {
+        XCTAssertEqual(SQLText.tableName(in: "SELECT * FROM `shop`.`orders` LIMIT 5"), "orders")
+        XCTAssertEqual(SQLText.tableName(in: "select 1"), nil)
+    }
+
+    // MARK: ClickHouse parsing
+
+    func testClickHouseParse() throws {
+        let body = """
+        ["big", "s", "n", "d", "arr", "dt"]
+        ["UInt64", "String", "Nullable(Nothing)", "Decimal(18, 2)", "Array(UInt8)", "Date"]
+        [18446744073709551615, "a\\"b\\nc", null, 1.10, [1,2], "2024-01-02"]
+        [1, "\\u00e9\\ud83d\\ude00", null, 2, [], "2024-01-03"]
+
+        """
+        let p = try ClickHouseDriver.parseResult(Data(body.utf8), maxRows: 100)
+        XCTAssertEqual(p.columns, ["big", "s", "n", "d", "arr", "dt"])
+        XCTAssertEqual(p.types[2], "Nullable(Nothing)")
+        XCTAssertEqual(p.rows.count, 2)
+        XCTAssertEqual(p.rows[0][0], "18446744073709551615")
+        XCTAssertEqual(p.rows[0][1], "a\"b\nc")
+        XCTAssertNil(p.rows[0][2])
+        XCTAssertEqual(p.rows[0][3], "1.10")
+        XCTAssertEqual(p.rows[0][4], "[1,2]")
+        XCTAssertEqual(p.rows[1][1], "é😀")
+        XCTAssertFalse(p.truncated)
+    }
+
+    func testClickHouseTruncationAndEmpty() throws {
+        let body = "[\"x\"]\n[\"UInt8\"]\n[1]\n[2]\n[3]\n"
+        let p = try ClickHouseDriver.parseResult(Data(body.utf8), maxRows: 2)
+        XCTAssertEqual(p.rows.count, 2)
+        XCTAssertTrue(p.truncated)
+        let e = try ClickHouseDriver.parseResult(Data("[\"x\"]\n[\"UInt8\"]\n".utf8), maxRows: 5)
+        XCTAssertEqual(e.columns, ["x"])
+        XCTAssertTrue(e.rows.isEmpty)
+        XCTAssertTrue(try ClickHouseDriver.parseResult(Data(), maxRows: 5).columns.isEmpty)
+    }
+
+    func testClickHouseErrorParsing() {
+        let body = "Code: 62. DB::Exception: Syntax error: failed at position 1 ('SELEC'). (SYNTAX_ERROR) (version 24.8.1.1 (official build))\n"
+        guard case .message(let m) = ClickHouseDriver.parseError(Data(body.utf8), status: 400) else { return XCTFail() }
+        XCTAssertTrue(m.hasPrefix("Syntax error"), m)
+        XCTAssertFalse(m.contains("version"))
+        if case .cancelled = ClickHouseDriver.parseError(Data("Code: 394. DB::Exception: Query was cancelled. (QUERY_WAS_CANCELLED)".utf8), status: 500) {} else { XCTFail() }
+    }
+
+    func testJSONLiteRoundTrip() throws {
+        let v = try JSONLite.parse(#"{"a":[1,2.50,"x"],"b":null,"c":{"d":true}}"#)
+        XCTAssertEqual(v.render(), #"{"a":[1,2.50,"x"],"b":null,"c":{"d":true}}"#)
+    }
+}
+
