@@ -274,8 +274,11 @@ final class EditorArea: ThemedView {
         }
         let next: NSView? = documents.indices.contains(active) ? editorFor(documents[active]) : nil
         if next !== current {
+            // An overlay hides the active view; a view leaving must not stay hidden, one arriving stays under it.
+            current?.isHidden = false
             current?.removeFromSuperview()
             if let next {
+                next.isHidden = overlay != nil
                 next.translatesAutoresizingMaskIntoConstraints = false
                 container.addSubview(next)
                 NSLayoutConstraint.activate([

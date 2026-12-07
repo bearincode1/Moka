@@ -12,6 +12,7 @@ extension ProjectWindowController {
             return current.documents.firstIndex { $0 === docs[i] }
         }
         area.onSelect = { [weak self] i in
+            self?.closeGitDiff()
             if let g = global(i) {
                 self?.activateTab(g)
                 self?.syncReviewCompare()

@@ -11,6 +11,8 @@ import MokaGit
     /// Called when an operation changed the repository; panels reload themselves.
     var onChanged: (() -> Void)?
     var onBusy: ((Bool, String) -> Void)?
+    /// Set when the host shows diffs in place (the project window's editor area). Without it a diff opens a window.
+    var onShowDiff: ((GitDiffRequest) -> Void)?
     private var busyCount = 0
 
     init(root: String, settings: AppSettings) { self.root = root; self.settings = settings }
@@ -72,6 +74,11 @@ import MokaGit
     }
 
     func showDiff(path: String, leftTitle: String, left: String, rightTitle: String, right: String) {
+        if let onShowDiff {
+            let title = path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : path
+            onShowDiff(GitDiffRequest(path: path, title: title, leftTitle: leftTitle, left: left, rightTitle: rightTitle, right: right))
+            return
+        }
         let name = (path as NSString).lastPathComponent
         DiffWindow.show(title: name, leftTitle: leftTitle, left: left, rightTitle: rightTitle, right: right,
                         language: Language.detect(path: path), settings: settings)
