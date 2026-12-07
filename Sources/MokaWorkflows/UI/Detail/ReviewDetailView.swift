@@ -18,7 +18,7 @@ import MokaCore
     private let captionLabel = detailTitle()
     private let stateLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
     private let overview = ReviewOverviewView(frame: .zero)
-    private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
+    let placeholder = DetailPlaceholder(font: RV.sans(UI.Font.base))
     private let messageLabel = WrapLabel("There are no reviewable changes yet. Ask the coder to make the change, then "
                                          + "review again, or skip.",
                                          font: RV.sans(UI.Font.base), color: RV.text)
@@ -102,6 +102,7 @@ import MokaCore
         let stored = execution?.state == .done ? execution?.reviewKey.flatMap(runner.storedReview) : nil
         overview.isHidden = stored == nil
         placeholder.isHidden = stored != nil
+        placeholder.working = stored == nil && execution?.state == .running
         if let stored {
             let card = ReviewScorecardBuilder.build(findings: stored.findings, summary: stored.summary,
                                                     coverage: stored.coverage, stats: stored.stats,

@@ -30,6 +30,9 @@ import MokaCore
     /// Folded sections the reviewer opened or closed.
     private var folds: [String: Bool] = [:]
     private weak var progressLabel: NSTextField?
+    /// The pot heating inside the empty score ring while a first review runs; nil otherwise.
+    private(set) weak var ringPot: MokaLoadingView?
+    static let ringPotSide: CGFloat = 44
     /// Whether the Diff only warning is shown (tests).
     private(set) var diffOnlyBannerVisible = false
 
@@ -113,6 +116,8 @@ import MokaCore
         let origin = scroll.contentView.bounds.origin
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         progressLabel = nil
+        ringPot?.stopAnimation(nil)
+        ringPot = nil
         put(hero())
         diffOnlyBannerVisible = review?.isDiffOnly == true
         if diffOnlyBannerVisible {
@@ -207,6 +212,18 @@ import MokaCore
         wordRow.alignment = .centerY
         text.insertArrangedSubview(wordRow, at: 0)
         wordRow.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
+        if busy, review == nil {
+            // The ring is empty until there is a score: the wait shows there. A re-run keeps the old score instead.
+            let pot = MokaLoadingView()
+            pot.translatesAutoresizingMaskIntoConstraints = false
+            ring.addSubview(pot)
+            NSLayoutConstraint.activate([
+                pot.widthAnchor.constraint(equalToConstant: Self.ringPotSide), pot.heightAnchor.constraint(equalToConstant: Self.ringPotSide),
+                pot.centerXAnchor.constraint(equalTo: ring.centerXAnchor), pot.centerYAnchor.constraint(equalTo: ring.centerYAnchor),
+            ])
+            pot.startAnimation(nil)
+            ringPot = pot
+        }
         let top = NSStackView(views: [ring, text])
         top.orientation = .horizontal
         top.alignment = .top

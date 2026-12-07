@@ -475,4 +475,65 @@ final class CommandReviewTests: XCTestCase {
         XCTAssertEqual(detail.shownOutput, "(timed out after 5 s)\ncompiling…")
         XCTAssertEqual(detail.outputFont?.isFixedPitch, true)
     }
+
+    func testRunningReviewAndCommandShowTheHeatingPot() async throws {
+        let (runner, _, _, reviewer, commands, _) = makeRunner()
+        reviewer.results = [.success([])]
+        commands.enqueue(CommandResult(exitCode: 0, output: "ok", timedOut: false))
+        let id = try await runner.launch(request(recipe(command("tests"), review())))
+        try await waitFor("the run to complete") { runner.run(id)?.status == .completed }
+        runner.update(id) { r in
+            r.status = .running
+            r.executions["tests"]?.state = .running
+            r.executions["rev"]?.state = .running
+        }
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.select(node: "tests")
+        let command = try XCTUnwrap(view.detailView as? CommandDetailView)
+        XCTAssertEqual(command.placeholder.stringValue, "The command is running…")
+        XCTAssertTrue(command.placeholder.working)
+        XCTAssertTrue(command.placeholder.pot.isAnimating)
+        view.select(node: "rev")
+        let review = try XCTUnwrap(view.detailView as? ReviewDetailView)
+        XCTAssertEqual(review.placeholder.stringValue, "The review is running.")
+        XCTAssertTrue(review.placeholder.working)
+        XCTAssertTrue(review.placeholder.pot.isAnimating)
+
+        // Once they end, the pot goes.
+        runner.update(id) { r in
+            r.executions["tests"]?.state = .failed
+            r.executions["rev"]?.state = .failed
+        }
+        XCTAssertFalse(review.placeholder.working)
+        XCTAssertFalse(review.placeholder.pot.isAnimating)
+        view.select(node: "tests")
+        let ended = try XCTUnwrap(view.detailView as? CommandDetailView)
+        XCTAssertFalse(ended.placeholder.working)
+    }
+
+    /// The note's pot is the 24 to under 48 pt drawing (the pot heating), and leaves no gap when it is not shown.
+    func testDetailPlaceholderPotSizeAndLayout() {
+        let note = DetailPlaceholder(font: WF.text(13.5))
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.addSubview(note)
+        NSLayoutConstraint.activate([note.topAnchor.constraint(equalTo: host.topAnchor), note.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                                     note.trailingAnchor.constraint(equalTo: host.trailingAnchor)])
+        note.stringValue = "Working"
+        note.working = true
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(note.pot.frame.width, 40)
+        XCTAssertEqual(MokaLoadingVariant.forSide(note.pot.frame.width), .pot)
+        XCTAssertEqual(note.pot.variant, .pot)
+        XCTAssertGreaterThan(note.label.frame.minX, note.pot.frame.maxX)
+        XCTAssertEqual(note.label.frame.midY, note.pot.frame.midY, accuracy: 1, "the text is centred on the pot")
+
+        note.working = false
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(note.pot.isAnimating)
+        XCTAssertEqual(note.label.alignmentRect(forFrame: note.label.frame).minX, 0, "plain notes start at the leading edge")
+        XCTAssertLessThan(note.frame.height, 40)
+    }
 }

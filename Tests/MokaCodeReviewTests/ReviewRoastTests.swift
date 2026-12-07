@@ -61,6 +61,37 @@ final class ReviewRoastTests: XCTestCase {
         }
     }
 
+    /// A first AI review heats the pot inside the empty score ring; a re-run keeps the old score there instead.
+    func testFirstReviewHeatsThePotInTheScoreRing() {
+        func hosted(_ v: ReviewOverviewView) {
+            let host = NSWindow(contentRect: v.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            host.isReleasedWhenClosed = false
+            host.contentView = v
+            for _ in 0..<3 { v.needsLayout = true; v.layoutSubtreeIfNeeded() }
+        }
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let v = ReviewOverviewView(frame: NSRect(x: 0, y: 0, width: 760, height: 260))
+                v.update(review: nil, scorecard: nil, stale: false, busy: true, postable: 0)
+                v.setProgress("Reading 4 of 7 files…")
+                hosted(v)
+                let pot = v.ringPot
+                XCTAssertNotNil(pot)
+                XCTAssertEqual(pot?.isAnimating, true)
+                XCTAssertEqual(pot?.variant, .pot)
+                XCTAssertEqual(pot?.frame.width, 44)
+                XCTAssertTrue(pot?.superview is ScoreRingView)
+                ViewSnapshot.write(v, size: v.bounds.size, dark: dark, name: "review-overview-busy-\(dark ? "dark" : "light")-roast")
+
+                v.update(review: nil, scorecard: nil, stale: false, busy: false, postable: 0)
+                XCTAssertNil(v.ringPot, "not while idle")
+                let (review, card) = sample()
+                v.update(review: review, scorecard: card, stale: false, busy: true, postable: 0)
+                XCTAssertNil(v.ringPot, "a re-run keeps the score in the ring")
+            }
+        }
+    }
+
     func testNonRoastKeepsTheTerminalLook() {
         RoastTestTheme.with(dark: true, roast: false) {
             XCTAssertEqual(RV.label(12).fontName, RV.mono(12).fontName)
