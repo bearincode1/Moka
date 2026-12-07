@@ -11,7 +11,7 @@ import MokaCore
     private let runID: UUID
     private let runner: WorkflowRunner
     private let node: CommandNode
-    private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let captionLabel = detailTitle()
     private let exitLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
     private let timedOutTag = TagView("timed out", color: RV.orange)
     private let commandLabel = WrapLabel("", font: RV.mono(UI.Font.body), color: RV.text)

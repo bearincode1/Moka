@@ -777,7 +777,12 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
 
     override func layout() {
         super.layout()
-        if pinned { scrollToBottom() }
+        guard pinned else { return }
+        // This view is being laid out, so it must not lay itself out again (AppKit's layout recursion, which can leave
+        // the views around a hosted transcript, such as a workflow step's Transcript tab, with wrong frames). The
+        // scroll view is not laid out yet: laying it out here gives the document its height before scrolling.
+        scroll.layoutSubtreeIfNeeded()
+        scrollToBottom(layoutFirst: false)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -794,8 +799,8 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         return clip.bounds.maxY >= doc.frame.height - 24 || doc.frame.height <= clip.bounds.height
     }
 
-    func scrollToBottom() {
-        layoutSubtreeIfNeeded()
+    func scrollToBottom(layoutFirst: Bool = true) {
+        if layoutFirst { layoutSubtreeIfNeeded() }
         let clip = scroll.contentView
         let y = max(0, doc.frame.height - clip.bounds.height)
         programmatic = true

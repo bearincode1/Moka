@@ -35,7 +35,7 @@ import MokaCore
     /// The id the node shown is being renamed to: showing it is showing the same node.
     private var renamedTo: String?
     private var sections: [InspectorSection] = []
-    private let titleLabel = lineLabel(font: RV.sans(UI.Font.body, .semibold), color: RV.text)
+    private let titleLabel = lineLabel(font: WF.heading(18), color: RV.text)
     private let issuesStack = NSStackView()
     private let body = NSStackView()
 
@@ -58,7 +58,7 @@ import MokaCore
         titleLabel.stringValue = node.map { "\($0.typeName) · \($0.id)" } ?? "Recipe"
         issuesStack.setViews(issues.map { issue in
             let error = issue.severity == .error
-            return WrapLabel("\(error ? "✗" : "▲") \(issue.message)", font: RV.sans(UI.Font.body),
+            return WrapLabel("\(error ? "✗" : "▲") \(issue.message)", font: WF.text(12.5),
                              color: error ? RV.red : RV.orange)
         }, in: .top)
         for v in issuesStack.arrangedSubviews { v.widthAnchor.constraint(equalTo: issuesStack.widthAnchor).isActive = true }
@@ -127,20 +127,20 @@ import MokaCore
     }
 
     private func build() {
-        fill = { $0.editor }
+        fill = { $0.panel }
         issuesStack.orientation = .vertical
         issuesStack.alignment = .leading
         issuesStack.spacing = 4
         issuesStack.isHidden = true
         body.orientation = .vertical
         body.alignment = .leading
-        body.spacing = 12
-        body.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 16, right: 12)
+        body.spacing = 16
+        body.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 20, right: 18)
         let top = NSStackView(views: [titleLabel, issuesStack])
         top.orientation = .vertical
         top.alignment = .leading
         top.spacing = 6
-        top.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 0, right: 12)
+        top.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 0, right: 18)
         let column = NSStackView(views: [top, body])
         column.orientation = .vertical
         column.alignment = .leading
@@ -235,7 +235,7 @@ import MokaCore
     }
 
     func toggleNames(prefix: String) -> [String] {
-        controlNames.filter { $0.hasPrefix(prefix) && form.controls[$0] is FlatToggleButton }
+        controlNames.filter { $0.hasPrefix(prefix) && form.controls[$0] is WorkflowSwitch }
     }
 
     func tap(_ name: String) {

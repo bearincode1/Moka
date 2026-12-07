@@ -73,9 +73,9 @@ import MokaCore
             if row.changed {
                 left.append(lineLabel("passage changed", font: RV.sans(UI.Font.caption, .semibold), color: RV.orange))
             }
-            let edit = FlatButton(title: "Edit", style: .secondary, size: .small, target: self, action: #selector(editTapped))
+            let edit = WorkflowButton(title: "Edit", style: .secondary, size: .small, target: self, action: #selector(editTapped))
             edit.tag = i
-            let delete = FlatButton(title: "Delete", style: .secondary, size: .small, target: self, action: #selector(deleteTapped))
+            let delete = WorkflowButton(title: "Delete", style: .secondary, size: .small, target: self, action: #selector(deleteTapped))
             delete.tag = i
             let bar = detailBar(left, [edit, delete])
             bar.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)

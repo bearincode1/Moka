@@ -11,9 +11,14 @@ import MokaCore
     bar.orientation = .horizontal
     bar.alignment = .centerY
     bar.spacing = 8
-    bar.edgeInsets = NSEdgeInsets(top: 6, left: 16, bottom: 6, right: 12)
+    bar.edgeInsets = NSEdgeInsets(top: 12, left: 18, bottom: 8, right: 12)
     bar.translatesAutoresizingMaskIntoConstraints = false
     return bar
+}
+
+/// The title of a detail card: the node and its pass ("design-review · pass 2").
+@MainActor func detailTitle() -> NSTextField {
+    lineLabel(font: WF.text(15, .semibold), color: RV.text)
 }
 
 @MainActor func pin(_ v: NSView, to host: NSView) {
@@ -39,7 +44,7 @@ let waitingForBranchesNote = "Waiting for the other branches to finish."
 /// Until their own detail views exist: a container's or gate's state and error.
 @MainActor final class NodeStateView: NSView {
     let key: String
-    private let captionLabel = lineLabel(font: RV.mono(11), color: RV.secondary)
+    private let captionLabel = detailTitle()
     private let stateLabel = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.text)
 
     init(key: String, title: String) {

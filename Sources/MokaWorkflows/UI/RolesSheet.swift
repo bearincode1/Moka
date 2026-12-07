@@ -47,14 +47,14 @@ import MokaCore
     private let idLabel = lineLabel(font: RV.mono(UI.Font.body), color: RV.secondary)
     private let note = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
     private let saveError = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.red)
-    private let customizeButton = FlatButton(title: "Customize for project", style: .secondary, size: .small, target: nil, action: nil)
-    private let revertButton = FlatButton(title: "Revert to built-in", style: .secondary, size: .small, target: nil, action: nil)
-    private let deleteButton = FlatButton(title: "Delete", style: .secondary, size: .small, target: nil, action: nil)
-    private let newButton = FlatButton(title: "+ New role", style: .secondary, size: .small, target: nil, action: nil)
-    private let doneButton = FlatButton(title: "Done", style: .primary, target: nil, action: nil)
+    private let customizeButton = WorkflowButton(title: "Customize for project", style: .secondary, size: .small, target: nil, action: nil)
+    private let revertButton = WorkflowButton(title: "Revert to built-in", style: .secondary, size: .small, target: nil, action: nil)
+    private let deleteButton = WorkflowButton(title: "Delete", style: .secondary, size: .small, target: nil, action: nil)
+    private let newButton = WorkflowButton(title: "+ New role", style: .secondary, size: .small, target: nil, action: nil)
+    private let doneButton = WorkflowButton(title: "Done", style: .primary, target: nil, action: nil)
     private let detail = NSStackView()
     private let draft = NSStackView()
-    private let idField = NSTextField()
+    private let idField = WorkflowField()
     private let idError = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.red)
 
     /// `advertisedModels`: a profile's models; `roleSetting`: the project's Workflows setting for a role, if any.
@@ -465,8 +465,7 @@ import MokaCore
             button.target = self
             button.action = action
         }
-        idField.font = RV.mono(UI.Font.body)
-        idField.bezelStyle = .roundedBezel
+        idField.font = WF.mono(12.5)
         idField.placeholderString = "role-id"
         idField.target = self
         idField.action = #selector(createTapped)
@@ -525,8 +524,8 @@ import MokaCore
         detail.orientation = .vertical
         fields.widthAnchor.constraint(equalTo: detail.widthAnchor).isActive = true
 
-        let cancel = FlatButton(title: "Cancel", style: .secondary, size: .small, target: self, action: #selector(cancelTapped))
-        let create = FlatButton(title: "Create", style: .primary, size: .small, target: self, action: #selector(createTapped))
+        let cancel = WorkflowButton(title: "Cancel", style: .secondary, size: .small, target: self, action: #selector(cancelTapped))
+        let create = WorkflowButton(title: "Create", style: .primary, size: .small, target: self, action: #selector(createTapped))
         let draftSpacer = NSView()
         let draftFields = inspectorColumn([
             lineLabel("New role", font: RV.sans(UI.Font.title, .semibold), color: RV.text),

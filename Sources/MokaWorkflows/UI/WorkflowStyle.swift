@@ -30,8 +30,8 @@ import MokaTasks
     static func color(for state: NodeState) -> NSColor {
         switch state {
         case .pending, .skipped, .cancelled: return RV.dim
-        case .running: return RV.accent
-        case .needsUser: return RV.orange
+        case .running: return RV.orange
+        case .needsUser: return RV.accent
         case .done: return RV.green
         case .failed: return RV.red
         case .interrupted: return RV.yellow
@@ -51,13 +51,76 @@ import MokaTasks
 
     static func color(for status: RunStatus) -> NSColor {
         switch status {
-        case .running: return RV.accent
-        case .needsUser: return RV.orange
+        case .running: return RV.orange
+        case .needsUser: return RV.accent
         case .paused: return RV.yellow
         case .completed, .finished: return RV.green
         case .failed: return RV.red
         case .stopped: return RV.dim
         }
+    }
+
+    // MARK: Badges
+
+    /// The badge of a node execution's state: a turning arc while it runs, a ring before it starts.
+    static func badge(for state: NodeState) -> StateBadge.Look {
+        let tint = color(for: state)
+        switch state {
+        case .pending: return StateBadge.Look(symbol: nil, tint: tint, ring: true)
+        case .skipped: return StateBadge.Look(symbol: "arrow.uturn.forward", tint: tint)
+        case .running: return StateBadge.Look(symbol: nil, tint: tint, spinning: true)
+        case .needsUser: return StateBadge.Look(symbol: "hand.raised.fill", tint: tint)
+        case .done: return StateBadge.Look(symbol: "checkmark", tint: tint)
+        case .failed: return StateBadge.Look(symbol: "xmark", tint: tint)
+        case .cancelled: return StateBadge.Look(symbol: "stop.fill", tint: tint)
+        case .interrupted: return StateBadge.Look(symbol: "pause.fill", tint: tint)
+        }
+    }
+
+    /// The badge of a run's status.
+    static func badge(for status: RunStatus) -> StateBadge.Look {
+        let tint = color(for: status)
+        switch status {
+        case .running: return StateBadge.Look(symbol: nil, tint: tint, spinning: true)
+        case .needsUser: return StateBadge.Look(symbol: "hand.raised.fill", tint: tint)
+        case .paused: return StateBadge.Look(symbol: "pause.fill", tint: tint)
+        case .completed, .finished: return StateBadge.Look(symbol: "checkmark", tint: tint)
+        case .failed: return StateBadge.Look(symbol: "xmark", tint: tint)
+        case .stopped: return StateBadge.Look(symbol: "stop.fill", tint: tint)
+        }
+    }
+
+    /// The symbol of a kind of node: what a container's badge shows, and every badge in the recipe editor.
+    static func symbol(for node: WorkflowNode) -> String {
+        switch node {
+        case .step: return "sparkles"
+        case .review: return "eye"
+        case .approval: return "checkmark.seal"
+        case .command: return "terminal"
+        case .loop: return "arrow.triangle.2.circlepath"
+        case .parallel: return "arrow.triangle.branch"
+        case .sequence: return "list.bullet"
+        }
+    }
+
+    /// A container's badge in a run: its kind's symbol in its state's colour (a ring before it starts).
+    static func containerBadge(_ node: WorkflowNode, state: NodeState) -> StateBadge.Look {
+        state == .pending ? StateBadge.Look(symbol: symbol(for: node), tint: RV.dim)
+            : StateBadge.Look(symbol: state == .failed ? "xmark" : symbol(for: node), tint: color(for: state))
+    }
+
+    /// The symbol of a recipe, from words in its name: bug fixes, tests, features, investigations, plans, goals, specs.
+    static func recipeSymbol(_ name: String) -> (symbol: String, tint: NSColor) {
+        let n = name.lowercased()
+        func has(_ words: String...) -> Bool { words.contains { n.contains($0) } }
+        if has("bug", "fix") { return ("ladybug", RV.red) }
+        if has("tdd", "test") { return ("flask", RV.green) }
+        if has("investigat", "explore", "research") { return ("magnifyingglass", RV.blue) }
+        if has("spec", "openspec") { return ("doc.text", RV.yellow) }
+        if has("plan", "build") { return ("hammer", RV.orange) }
+        if has("goal") { return ("flag", RV.accent) }
+        if has("feature", "pipeline") { return ("sparkles", RV.orange) }
+        return ("square.stack.3d.up", RV.accent)
     }
 
     /// Where a run came from, as text: its task, its branch and base commit. Shared by the run header and the sidebar.
