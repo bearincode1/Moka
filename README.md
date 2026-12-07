@@ -301,8 +301,8 @@ It is off unless that variable is set. See `Sources/IDEmApp/AutomationHarness.sw
     instruction files, `.idem/steering/`, and the team's `.idem/review-guidelines.md`), all read from the base
     revision so a request can't rewrite the rules it's reviewed by. What IDEm couldn't fetch is listed, not fatal.
   - **The same tools on every agent.** Claude Code, Codex and OpenCode read the repository through IDEm's own review
-    tools (read, search, list, git log, blame and show), with no shell. The reviewer runs no builds or tests: that's
-    CI's job. A review whose reviewer read nothing beyond the diff is marked **Diff only**, and posting it asks first.
+    tools (read, search, list, git log, blame and show), and IDEm refuses their requests to run anything else. The
+    reviewer runs no builds or tests: that's CI's job. A review whose reviewer read nothing beyond the diff is marked **Diff only**, and posting it asks first.
   - **Pickiness.** Essential, Balanced (the default) or Thorough, per project in Settings › Review and saved in
     `.idem/project.json`; the run form can change it for one review. Findings need evidence; hedged doubts go to the
     review's limitations instead of becoming comments. A final pass over the whole change writes the summary.
@@ -323,6 +323,9 @@ Your compose volumes are turned into path mappings automatically, and symlinked 
 
 - Merge-request line comments and some `glab` flags have only been checked against recorded CLI output, not a live GitLab server.
 - AI review posts single-line comments on head-side lines only; a finding about a deleted line stays unanchored.
+- Codex reviews in its read-only mode, whose sandbox runs read-only shell commands without asking IDEm: they can't
+  write or reach the network, but they can read files outside the review worktree. Findings are never posted without
+  you, so read what you post.
 - An AI review has been run end to end with a real agent (Copilot) against a local repository. It has not been run
   against a live GitHub or GitLab request: listing, revisions and posting are covered by unit tests only.
 - The review list shows `gh`'s own error in projects whose `origin` is an SSH host alias or whose repository the

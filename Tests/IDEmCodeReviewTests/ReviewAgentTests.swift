@@ -48,6 +48,19 @@ final class ReviewAgentTests: XCTestCase {
         XCTAssertEqual(servers.first?["args"] as? [String], ["--review-tools", dir, "--log", dir + "/log"])
     }
 
+    /// Agents that ask to approve each MCP call (Codex) get IDEm's own review tools approved, and only when attached.
+    func testReviewSessionApprovesItsOwnToolServer() async throws {
+        let spec = ReviewToolsSpec(command: "/A/IDEm", args: [], logURL: URL(fileURLWithPath: dir + "/log"))
+        for (tools, expected) in [(spec as ReviewToolsSpec?, "allow_once"), (nil, "cancel")] {
+            let rec = dir + "/approval-\(expected).jsonl"
+            let session = try await agent("mcp-approval", record: rec).open(cwd: dir, tools: tools) { _ in }
+            _ = try await session.ask("review")
+            session.close()
+            let answers = try recorded(rec).filter { $0.method == "permission" }.map { $0.params["answer"] as? String }
+            XCTAssertEqual(answers, [expected])
+        }
+    }
+
     func testReviewSessionPicksReadOnlyMode() async throws {
         let ro = dir + "/ro.jsonl"
         try await agent("modes-ro", record: ro).open(cwd: dir, tools: nil) { _ in }.close()

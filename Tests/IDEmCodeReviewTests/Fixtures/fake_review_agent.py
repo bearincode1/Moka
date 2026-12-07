@@ -107,6 +107,16 @@ while True:
                                      ("t4", "read", "mcp__idem-review__read_file")]:
                 update({"sessionUpdate": "tool_call", "toolCallId": tid, "title": title, "kind": kind,
                         "status": "completed"})
+        if scenario == "mcp-approval":
+            # Codex's shape: an MCP call announced with its server, then an approval naming only the call id.
+            update({"sessionUpdate": "tool_call", "toolCallId": "m1", "title": "idem-review: read_file",
+                    "kind": "execute", "status": "in_progress", "rawInput": {"server": "idem-review", "tool": "read_file"}})
+            resp = call_client("session/request_permission", {
+                "sessionId": "s1", "toolCall": {"toolCallId": "m1", "kind": "execute", "status": "pending"},
+                "options": [{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
+                            {"optionId": "cancel", "name": "Cancel", "kind": "reject_once"}]})
+            outcome = (resp.get("result") or {}).get("outcome", {})
+            record("permission", {"answer": outcome.get("optionId") or outcome.get("outcome")})
         if scenario == "write":
             resp = call_client("fs/write_text_file", {"sessionId": "s1",
                                                       "path": os.path.join(cwd, "written.txt"), "content": "x"})

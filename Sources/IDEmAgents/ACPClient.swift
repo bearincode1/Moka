@@ -158,6 +158,29 @@ public final class ACPClient: @unchecked Sendable {
 
     // MARK: Internals
 
+    /// MCP servers whose tool calls a read-only session approves: IDEm's own review tools. Agents such as Codex ask
+    /// to approve every MCP call; calls to other servers, and every other kind of call, keep the read-only policy.
+    public var approvedMCPServers: Set<String> {
+        get { lock.lock(); defer { lock.unlock() }; return approved }
+        set { lock.lock(); approved = newValue; lock.unlock() }
+    }
+    private var approved: Set<String> = []
+    /// The MCP server each announced tool call targets, by call id (an approval request names only the id).
+    private var mcpCallServers: [String: String] = [:]
+
+    /// Remembers the server of an MCP tool call the agent announces (`rawInput.server`, as Codex reports it).
+    private func noteMCPServer(_ update: [String: Any]) {
+        guard let kind = update["sessionUpdate"] as? String, kind == "tool_call" || kind == "tool_call_update",
+              let id = update["toolCallId"] as? String,
+              let server = (update["rawInput"] as? [String: Any])?["server"] as? String else { return }
+        lock.lock(); mcpCallServers[id] = server; lock.unlock()
+    }
+
+    private func mcpServer(of callID: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return mcpCallServers[callID]
+    }
+
     private func setConnection(_ c: JSONRPCConnection) { lock.lock(); connection = c; lock.unlock() }
     private func setSession(_ id: String) { lock.lock(); sessionId = id; lock.unlock() }
 
@@ -174,6 +197,7 @@ public final class ACPClient: @unchecked Sendable {
 
     private func handleNotification(_ method: String, _ params: [String: Any]) {
         guard method == "session/update", let u = params["update"] as? [String: Any] else { return }
+        noteMCPServer(u)
         let update = SessionUpdate.parse(u)
         DispatchQueue.main.async { [weak self] in
             if case .configOptions(let options) = update {
@@ -189,7 +213,10 @@ public final class ACPClient: @unchecked Sendable {
         switch method {
         case "session/request_permission":
             let req = PermissionRequest.parse(params)
-            if readOnly { return Self.autoAnswer(req) }
+            if readOnly {
+                let approved = mcpServer(of: req.toolCall.id).map { approvedMCPServers.contains($0) } ?? false
+                return Self.autoAnswer(req, approvedMCPCall: approved)
+            }
             let handler = onPermission
             let rawHook = onRawPermission
             let choice: String? = await MainActor.run { () -> Task<String?, Never> in
@@ -242,9 +269,12 @@ public final class ACPClient: @unchecked Sendable {
     /// Read-only policy for review runs: allow reading, searching and thinking, reject everything else. Network fetches
     /// are rejected too: the reviewed diff is untrusted input, and an injected instruction must not be able to send the
     /// repository to an outside host.
-    static func autoAnswer(_ request: PermissionRequest) -> Result<Any, JSONRPCError> {
+    /// A read-only session's answer: reads, searches and thinking are allowed, and so is a call to an approved MCP
+    /// server (`approvedMCPCall`); anything else is refused.
+    static func autoAnswer(_ request: PermissionRequest, approvedMCPCall: Bool = false) -> Result<Any, JSONRPCError> {
         let allowed: Set<ToolKind> = [.read, .search, .think]
-        let option = PermissionOption.preferred(in: request.options, allow: allowed.contains(request.toolCall.kind))
+        let allow = approvedMCPCall || allowed.contains(request.toolCall.kind)
+        let option = PermissionOption.preferred(in: request.options, allow: allow)
         if let option { return .success(["outcome": ["outcome": "selected", "optionId": option]]) }
         return .success(["outcome": ["outcome": "cancelled"]])
     }

@@ -64,6 +64,8 @@ public struct ACPReviewAgent: ReviewAgentRunner {
                      onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
         let client = ACPClient(profile: profile, cwd: cwd)
         client.readOnly = true
+        // Codex asks to approve every MCP call, even in its read-only mode: IDEm's own tools are approved.
+        if tools != nil { client.approvedMCPServers = [ReviewTools.serverName] }
         let session = ACPReviewSession(client: client, timeout: timeout, onProgress: onProgress)
         try await session.start(model: model, tools: tools)
         return session

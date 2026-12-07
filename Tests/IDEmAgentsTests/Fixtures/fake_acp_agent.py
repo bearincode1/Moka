@@ -110,6 +110,24 @@ def prompt_readonly_permission(rid):
     respond(rid, {"stopReason": "end_turn"})
 
 
+def prompt_readonly_mcp(rid):
+    # Codex's shape: the call is announced with its MCP server, then its approval names only the call id.
+    for tool_id, raw in (("m1", {"server": "idem-review", "tool": "read_file"}),
+                         ("m2", {"server": "other-server", "tool": "read_file"}),
+                         ("x1", {"command": "ls ~"})):
+        update({"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": tool_id, "kind": "execute",
+                "status": "in_progress", "rawInput": raw})
+    for tool_id in ("m1", "m2", "x1"):
+        resp = call_client("session/request_permission", {
+            "sessionId": "s1", "_meta": {"is_mcp_tool_approval": True},
+            "toolCall": {"toolCallId": tool_id, "kind": "execute", "status": "pending"},
+            "options": [{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "cancel", "name": "Cancel", "kind": "reject_once"}]})
+        outcome = (resp.get("result") or {}).get("outcome", {})
+        chunk(tool_id + " " + (outcome.get("optionId") or outcome.get("outcome", "none")) + ";")
+    respond(rid, {"stopReason": "end_turn"})
+
+
 usage_calls = 0
 usage_state = sys.argv[2] if scenario == "usage" and len(sys.argv) > 2 else None
 
@@ -211,7 +229,8 @@ def main():
             respond(rid, {"stopReason": "end_turn"})
         elif method == "session/prompt":
             {"permission": prompt_permission, "escape": prompt_escape, "flood": prompt_flood, "usage": prompt_usage,
-             "readonly-write": prompt_readonly_write, "readonly-permission": prompt_readonly_permission}.get(
+             "readonly-write": prompt_readonly_write, "readonly-permission": prompt_readonly_permission,
+             "readonly-mcp": prompt_readonly_mcp}.get(
                 scenario, prompt_basic)(rid)
         elif method == "session/cancel":
             pass
