@@ -12,7 +12,7 @@ enum RoastWording {
         switch status {
         case .starting: return "Grinding…"
         case .working: return "Brewing…"
-        case .doneUnreviewed: return "Ready to taste"
+        case .doneUnreviewed: return "Reviewing"
         case .done: return "Served"
         case .idle: return "Resting"
         default: return today

@@ -9,7 +9,7 @@ def emit(event):
     print(json.dumps(event), flush=True)
 
 emit({"type": "session_started", "provider": "fake", "model": "fake-model", "thinking": "low"})
-emit({"type": "assistant_message", "text": "hello from Xal"})
+emit({"type": "assistant_message", "text": sys.argv[-1] if scenario == "echo" else "hello from Xal"})
 # What a provider reported for the turn (cache reads included in the input total) and what its last request held in
 # context.
 USAGE = {"totalInputTokens": 120, "cacheReadInputTokens": 80, "cacheWriteInputTokens": 0, "outputTokens": 15}

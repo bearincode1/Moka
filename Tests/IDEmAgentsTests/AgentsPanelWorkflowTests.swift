@@ -68,7 +68,7 @@ final class AgentsPanelWorkflowTests: XCTestCase {
         let step = record("Run · Code", origin: .workflow)
         let direct = record("Started here", origin: .agents)
         let panel = AgentsPanel(manager: manager([step, direct]), settings: AppSettings(), externalScanner: nil)
-        panel.showsWorkflowSessions = true
+        panel.sources = [.mine, .workflows]
         host(panel)
 
         XCTAssertEqual(panel.contextMenuTitles(for: direct.id).filter { ["Finish…", "Delete"].contains($0) }, ["Finish…", "Delete"])
@@ -101,7 +101,7 @@ final class AgentsPanelWorkflowTests: XCTestCase {
         let step = record("Run · Code", origin: .workflow)
         let direct = record("Started here", origin: .agents)
         let panel = AgentsPanel(manager: manager([step, direct]), settings: AppSettings(), externalScanner: nil)
-        panel.showsWorkflowSessions = true
+        panel.sources = [.mine, .workflows]
         host(panel)
 
         panel.select(direct.id)
@@ -123,7 +123,7 @@ final class AgentsPanelWorkflowTests: XCTestCase {
         let step = record("Run · Code", origin: .workflow)
         let orphan = record("Deleted run", origin: .workflow)
         let panel = AgentsPanel(manager: manager([step, orphan]), settings: AppSettings(), externalScanner: nil)
-        panel.showsWorkflowSessions = true
+        panel.sources = [.mine, .workflows]
         host(panel)
         panel.workflowSessionOwned = { $0 == step.id }
 
@@ -148,7 +148,7 @@ final class AgentsPanelWorkflowTests: XCTestCase {
         let step = record("Run · Code", origin: .workflow)
         let direct = record("Started here", origin: .agents)
         let panel = AgentsPanel(manager: manager([step, direct]), settings: AppSettings(), externalScanner: nil)
-        panel.showsWorkflowSessions = true
+        panel.sources = [.mine, .workflows]
         host(panel)
         for action in ["menuDelete:", "menuFinish:"] {
             let item = NSMenuItem(title: action, action: NSSelectorFromString(action), keyEquivalent: "")
@@ -183,18 +183,16 @@ final class AgentsPanelWorkflowTests: XCTestCase {
         XCTAssertTrue(managers[0].sessions.contains { $0.id == direct.id }, "cancelled")
     }
 
-    func testWorkflowSessionsSectionTitle() throws {
+    func testWorkflowSessionsListedWithTheirSource() throws {
         let step = record("Run · Code", origin: .workflow, ago: 10)
         let direct = record("Started here", origin: .agents, ago: 30)
         let panel = AgentsPanel(manager: manager([step, direct]), settings: AppSettings(), externalScanner: nil)
         host(panel)
-        XCTAssertEqual(panel.originTitles, ["Direct sessions"], "listed only while the Workflows plugin is on")
-        XCTAssertEqual(panel.rowTitles, ["Started here"])
+        XCTAssertEqual(panel.rowTitles, ["Started here"], "listed only when the Workflows source is on")
 
-        panel.showsWorkflowSessions = true
+        panel.sources = [.mine, .workflows]
         settle(panel)
-        XCTAssertEqual(panel.originTitles, ["Direct sessions", "Workflow sessions"], "after the direct sessions")
-        XCTAssertEqual(panel.rowTitles, ["Started here", "Run · Code"])
+        XCTAssertEqual(panel.rowTitles, ["Run · Code", "Started here"], "in the same groups, newest first")
         XCTAssertEqual(SessionOrigin.workflow.sectionHint, "Started by a workflow in the Workflows tool")
         XCTAssertEqual(SessionOrigin.workflow.sectionSymbol, "point.3.connected.trianglepath.dotted",
                        "the Workflows tool's stripe symbol")
@@ -203,7 +201,7 @@ final class AgentsPanelWorkflowTests: XCTestCase {
     func testComposerLockDisablesTheComposerAndFollowsTheHost() throws {
         let step = record("Run · Review", origin: .workflow)
         let panel = AgentsPanel(manager: manager([step]), settings: AppSettings(), externalScanner: nil)
-        panel.showsWorkflowSessions = true
+        panel.sources = [.mine, .workflows]
         var locked = true
         panel.composerLock = { id in locked && id == step.id ? "This run is active. Pause it to talk to this step." : nil }
         var sent: [UUID] = []

@@ -172,6 +172,24 @@ final class AdapterTests: XCTestCase {
         host.close(id)
     }
 
+    /// A step's tokens are its session's, as the Agents tool keeps them; nil for one whose agent reported none.
+    func testTokensAreTheSessionsReportedCounts() throws {
+        let (a, b) = (UUID(), UUID())
+        let store = SessionStore(directory: URL(fileURLWithPath: tempRoot + "/sessions-tokens"))
+        store.save([a, b].map { id in
+            var r = AgentSessionRecord(id: id, title: "s", profileID: "none", worktreePath: tempRoot + "/wt", branch: "wf/s",
+                                       baseBranch: "main", status: .idle)
+            if id == a { r.tokenUsage = TokenUsage(input: 1200, output: 300) }
+            return r
+        })
+        let m = SessionManager(projectRoot: tempRoot + "/tokens", store: store, settings: AppSettings(),
+                               projectSettings: ProjectSettings(), profiles: [])
+        managers.append(m)
+        let h = host(m)
+        XCTAssertEqual(h.tokens(a), TokenUsage(input: 1200, output: 300))
+        XCTAssertNil(h.tokens(b))
+    }
+
     func testWasInterruptedReportsATurnAQuitCutShort() async throws {
         let m = manager([try acpProfile("silent")])
         let host = host(m)
@@ -369,9 +387,12 @@ final class AdapterTests: XCTestCase {
         let reviewer = EngineWorkflowReviewer(projectRoot: repo, projectID: "proj", store: store, profiles: { [reviewProfile] })
         let run = UUID()
         let key = "workflow|\(run.uuidString)|1"
+        var reported: [TokenUsage] = []
         let result = try await reviewer.review(key: key, title: "W", base: base, worktree: repo,
                                                agent: ResolvedAgent(profileID: "rev", model: nil, warning: nil),
-                                               excludedPaths: ["spec.md"], onProgress: { _ in })
+                                               excludedPaths: ["spec.md"], onUsage: { reported.append($0) }, onProgress: { _ in })
+        for _ in 0..<20 where reported.isEmpty { await Task.yield() }
+        XCTAssertEqual(reported.last?.input, 500, "the review agent's tokens reach the run")
         XCTAssertEqual(result.key, key)
         XCTAssertEqual(result.stats.files, 1, "spec.md is left out")
         XCTAssertNotNil(store.review(key: key))
@@ -382,7 +403,7 @@ final class AdapterTests: XCTestCase {
         do {
             _ = try await reviewer.review(key: "k", title: "W", base: base, worktree: repo,
                                           agent: ResolvedAgent(profileID: "gone", model: nil, warning: nil),
-                                          excludedPaths: [], onProgress: { _ in })
+                                          excludedPaths: [], onUsage: { _ in }, onProgress: { _ in })
             XCTFail("expected an error for an unknown profile")
         } catch {}
     }

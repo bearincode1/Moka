@@ -5,6 +5,17 @@ import IDEmTasks
 
 /// "Run <recipe>": the recipe's inputs, an optional title, the base commit, the agent for every role (overridable for
 /// this run), and the plan's issues. Start is disabled while the plan has errors.
+/// What a launch sheet hands the next one when the user picks another recipe in it.
+public struct LaunchCarry: Equatable, Sendable {
+    public var title: String
+    /// The text of the recipe's task input (`task`, else its first prompt).
+    public var task: String?
+    public var taskOrigin: TaskOrigin?
+    public init(title: String, task: String?, taskOrigin: TaskOrigin?) {
+        self.title = title; self.task = task; self.taskOrigin = taskOrigin
+    }
+}
+
 @MainActor public final class LaunchSheet: NSObject {
     /// Plans the launch for the entered inputs and this run's role choices (role id → profile and model).
     public typealias Planner = (_ inputs: [String: String], _ roleChoices: [String: FlowStageChoice]) -> LaunchPlan
@@ -24,6 +35,13 @@ import IDEmTasks
     /// Each role's agent before this run's choices.
     private let plannedAgents: [String: ResolvedAgent]
     private static let agentDefault = "Agent default"
+    /// The reviewer hint (Settings › Workflows): off, or the roles that judge and the roles that write.
+    private let suggestReviewers: Bool
+    private let verifiedProfiles: Set<String>
+    private let reviewingRoles: [String]
+    private let writingRoles: [String]
+    private var hints: [String: (row: NSGridRow, label: NSTextField, button: FlatButton)] = [:]
+    private var suggestions: [String: ResolvedAgent] = [:]
 
     private let panel: NSPanel
     private let titleField = NSTextField()
@@ -36,10 +54,24 @@ import IDEmTasks
     private let startButton = FlatButton(title: "Start", style: .primary, target: nil, action: nil)
     private static var presented: [LaunchSheet] = []
 
-    public init(entry: RecipeEntry, planner: @escaping Planner, role: @escaping (String) -> WorkflowRole?,
+    /// Another recipe was chosen in the heading's menu: the host opens its sheet and applies the carry.
+    public var onSwitchRecipe: ((RecipeEntry, LaunchCarry) -> Void)?
+    public var entryID: String { entry.id }
+    /// The recipes the heading's menu offers (those that can run); empty when there is no choice to make.
+    private let recipes: [RecipeEntry]
+    private let recipeMenu = FlatPopUpButton()
+
+    public init(entry: RecipeEntry, recipes: [RecipeEntry] = [], planner: @escaping Planner, role: @escaping (String) -> WorkflowRole?,
                 profiles: [AgentProfile], advertisedModels: @escaping (String) -> [String],
-                isDirty: @escaping () async -> Bool, baseCommit: String) {
+                isDirty: @escaping () async -> Bool, baseCommit: String,
+                suggestReviewers: Bool = false, verifiedProfiles: Set<String> = []) {
         self.entry = entry
+        let runnable = recipes.filter { $0.recipe != nil && !$0.isShadowed }
+        self.recipes = runnable.count > 1 ? runnable : []
+        self.suggestReviewers = suggestReviewers
+        self.verifiedProfiles = verifiedProfiles
+        reviewingRoles = entry.recipe.map { ReviewerHint.reviewingRoles($0, role: role) } ?? []
+        writingRoles = entry.recipe.map { ReviewerHint.writingRoles($0, role: role) } ?? []
         self.planner = planner
         self.role = role
         self.profiles = profiles
@@ -90,7 +122,7 @@ import IDEmTasks
     }
 
     /// The roles whose row differs from the planned agent: this run's choices.
-    private var roleChoices: [String: FlowStageChoice] {
+    var roleChoices: [String: FlowStageChoice] {
         var choices: [String: FlowStageChoice] = [:]
         for id in roleIDs {
             guard let profile = selectedProfileID(id) else { continue }
@@ -141,7 +173,36 @@ import IDEmTasks
         return first.count > 60 ? String(first.prefix(59)) + "…" : first
     }
 
+    /// Puts what another sheet carried into this one.
+    public func apply(_ carry: LaunchCarry) {
+        taskOrigin = carry.taskOrigin
+        titleField.stringValue = carry.title
+        if let task = carry.task, let name = Self.taskInputName(entry.recipe) { inputFields[name]?.value = task }
+        updateStart()
+    }
+
+    private var carry: LaunchCarry {
+        LaunchCarry(title: titleField.stringValue, task: Self.taskInputName(entry.recipe).flatMap { inputFields[$0]?.value },
+                    taskOrigin: taskOrigin)
+    }
+
+    @objc private func recipeChosen(_ sender: NSPopUpButton) {
+        guard let id = sender.selectedItem?.representedObject as? String, id != entry.id,
+              let next = recipes.first(where: { $0.id == id }) else { return }
+        let carried = carry
+        close()
+        onSwitchRecipe?(next, carried)
+    }
+
     // MARK: Test hooks
+
+    var recipeTitles: [String] { recipes.isEmpty ? [] : recipeMenu.itemArray.map(\.title) }
+    var selectedRecipeID: String? { recipes.isEmpty ? nil : recipeMenu.selectedItem?.representedObject as? String }
+    func chooseRecipeForTesting(_ id: String) {
+        guard let i = recipeMenu.itemArray.firstIndex(where: { $0.representedObject as? String == id }) else { return }
+        recipeMenu.selectItem(at: i)
+        recipeChosen(recipeMenu)
+    }
 
     var titleText: String { get { titleField.stringValue } set { titleField.stringValue = newValue; updateStart() } }
     var isStartEnabled: Bool { startButton.isEnabled }
@@ -172,6 +233,69 @@ import IDEmTasks
     }
 
     func tapStart() { startTapped() }
+    func hintText(for role: String) -> String? {
+        guard let h = hints[role], !h.row.isHidden else { return nil }
+        return h.label.stringValue
+    }
+    func suggestionTitle(for role: String) -> String? {
+        guard let h = hints[role], !h.row.isHidden, !h.button.isHidden else { return nil }
+        return h.button.title
+    }
+    func tapUseSuggestion(for role: String) { useSuggestion(role) }
+
+    // MARK: Reviewer hint
+
+    static func hintText(writer: String) -> String { "Same agent and model as \(writer). A different model often catches more." }
+
+    /// The agent a row shows now.
+    private func currentAgent(_ role: String) -> ResolvedAgent? {
+        guard let profile = selectedProfileID(role) else { return nil }
+        let model = modelText(for: role)
+        return ResolvedAgent(profileID: profile, model: model.isEmpty ? nil : model, warning: nil)
+    }
+
+    /// Shows the hint under each reviewing role that runs on a writer's agent and model, with a suggestion when there is one.
+    private func refreshHints() {
+        guard suggestReviewers else { return }
+        var agents: [String: ResolvedAgent] = [:]
+        for id in roleIDs { agents[id] = currentAgent(id) }
+        for (id, h) in hints {
+            guard let writer = ReviewerHint.clash(reviewer: id, agents: agents, writers: writingRoles), let current = agents[id] else {
+                h.row.isHidden = true
+                suggestions[id] = nil
+                continue
+            }
+            h.label.stringValue = Self.hintText(writer: writer)
+            let suggestion = ReviewerHint.suggestion(for: current, profiles: profiles, verified: verifiedProfiles,
+                                                     models: advertisedModels)
+            suggestions[id] = suggestion
+            if let suggestion {
+                h.button.title = suggestion.profileID != current.profileID
+                    ? "Use \(profiles.first { $0.id == suggestion.profileID }?.name ?? suggestion.profileID)"
+                    : "Use \(suggestion.model ?? Self.agentDefault)"
+            }
+            h.button.isHidden = suggestion == nil
+            h.row.isHidden = false
+        }
+    }
+
+    /// Sets the row's agent and model to the suggestion, exactly as choosing them by hand does.
+    private func useSuggestion(_ role: String) {
+        guard let s = suggestions[role], let popup = popups[role],
+              let index = profiles.firstIndex(where: { $0.id == s.profileID }) else { return }
+        if selectedProfileID(role) != s.profileID {
+            popup.selectItem(at: index)
+            models[role]?.stringValue = ""
+            reloadModels(role)
+        }
+        models[role]?.stringValue = s.model ?? ""
+        updateStart()
+    }
+
+    @objc private func useTapped(_ sender: NSButton) {
+        guard roleIDs.indices.contains(sender.tag) else { return }
+        useSuggestion(roleIDs[sender.tag])
+    }
 
     // MARK: UI
 
@@ -182,6 +306,22 @@ import IDEmTasks
 
         let heading = lineLabel("Run \(entry.name)", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
         var views: [NSView] = [heading]
+        if !recipes.isEmpty {
+            // The quick start's recipe menu: "Run [quick-fix ▾]".
+            heading.stringValue = "Run"
+            for r in recipes {
+                recipeMenu.addItem(withTitle: r.name)
+                recipeMenu.lastItem?.representedObject = r.id
+                recipeMenu.lastItem?.toolTip = r.recipe?.description
+            }
+            recipeMenu.selectItem(at: recipes.firstIndex { $0.id == entry.id } ?? 0)
+            recipeMenu.size = .regular
+            recipeMenu.target = self; recipeMenu.action = #selector(recipeChosen(_:))
+            recipeMenu.setAccessibilityLabel("Recipe")
+            let row = NSStackView(views: [heading, recipeMenu])
+            row.spacing = 8
+            views = [row]
+        }
         if let d = entry.recipe?.description, !d.isEmpty {
             views.append(WrapLabel(d, font: RV.sans(UI.Font.body), color: RV.secondary))
         }
@@ -270,6 +410,17 @@ import IDEmTasks
             let access = role(id)?.access == .write ? "write" : "read-only"
             grid.addRow(with: [lineLabel(id, font: RV.sans(UI.Font.base, .medium), color: RV.text),
                                lineLabel(access, font: RV.sans(UI.Font.body), color: RV.secondary), popup, combo])
+            if suggestReviewers, reviewingRoles.contains(id) {
+                let label = lineLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
+                let use = FlatButton(title: "", style: .secondary, size: .small, target: self, action: #selector(useTapped(_:)))
+                use.tag = i
+                let line = NSStackView(views: [label, use])
+                line.spacing = 8
+                let row = grid.addRow(with: [NSGridCell.emptyContentView, line])
+                row.mergeCells(in: NSRange(location: 1, length: 3))
+                row.isHidden = true
+                hints[id] = (row, label, use)
+            }
         }
         grid.column(at: 0).width = 140
         grid.column(at: 1).width = 70
@@ -302,6 +453,7 @@ import IDEmTasks
 
     /// Refreshes Start and the issues list from a fresh plan.
     private func updateStart() {
+        refreshHints()
         let plan = self.plan
         var lines: [(String, NSColor)] = []
         if entry.recipe == nil { lines.append(("✗ " + (entry.error ?? "The recipe could not be loaded"), RV.red)) }

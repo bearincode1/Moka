@@ -223,6 +223,64 @@ func stripCodeFences(_ text: String) -> String {
     }
 }
 
+/// The project-instructions block IDEm put before the first prompt: one collapsed line, the block in mono when opened.
+@MainActor final class InstructionsItemView: NSView, TranscriptItemView {
+    private let head = ClickRow()
+    private let title = oneLineLabel(size: 12, color: TX.dim)
+    private let chevron = oneLineLabel(size: 10, color: TX.dim)
+    private let glyph = gutterGlyph("§", color: TX.dim, size: 13)
+    private let text = wrappingLabel(12)
+    private let textRow = NSView()
+    private let stack = NSStackView()
+    private var expanded = false
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        title.font = UI.Font.ui(UI.Font.body)
+        chevron.setContentHuggingPriority(.required, for: .horizontal)
+        chevron.font = UI.Font.ui(UI.Font.caption); chevron.alignment = .center
+        chevron.widthAnchor.constraint(equalToConstant: 12).isActive = true
+        let row = NSStackView(views: [glyph, title, chevron])
+        row.orientation = .horizontal; row.spacing = 0; row.alignment = .firstBaseline
+        row.translatesAutoresizingMaskIntoConstraints = false
+        head.addSubview(row)
+        NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: head.leadingAnchor), row.trailingAnchor.constraint(equalTo: head.trailingAnchor),
+                                     row.topAnchor.constraint(equalTo: head.topAnchor), row.bottomAnchor.constraint(equalTo: head.bottomAnchor)])
+        head.onClick = { [weak self] in self?.toggle() }
+        text.font = UI.Font.monoUI(11.5)
+        text.textColor = TX.secondary
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = TX.s2
+        textRow.translatesAutoresizingMaskIntoConstraints = false
+        installGutter(NSView(), content: text, in: textRow)
+        stack.addArrangedSubview(head); stack.addArrangedSubview(textRow)
+        pin(stack, in: self, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0))
+        head.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        textRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        update()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    private func update() {
+        chevron.stringValue = expanded ? "▾" : "▸"
+        textRow.isHidden = !expanded
+    }
+    func toggle() { expanded.toggle(); update() }
+    var titleText: String { title.stringValue }
+    var isExpanded: Bool { expanded }
+    var bodyText: String { text.stringValue }
+    func configure(_ item: TranscriptItem, context: TranscriptContext) {
+        guard case .instructions(_, let t, let files) = item else { return }
+        if context.style.roast != nil {
+            let st = context.style
+            title.font = UI.Font.monoUI(12); title.textColor = st.chrome.secondaryText
+            chevron.textColor = st.chrome.secondaryText
+            text.textColor = st.chrome.secondaryText
+            glyph.textColor = st.chrome.secondaryText; glyph.font = UI.Font.monoUI(12)
+        }
+        title.stringValue = "Project instructions · \(files.count) \(files.count == 1 ? "file" : "files")"
+        text.stringValue = t
+    }
+}
+
 /// One compact line per tool call: `● Name  title … ✓ ▸`, a dim `⎿ summary` line, and an optional inline body.
 @MainActor final class ToolItemView: NSView, TranscriptItemView {
     static let previewLines = 15
@@ -231,7 +289,7 @@ func stripCodeFences(_ text: String) -> String {
     private let name = oneLineLabel(size: 12, weight: .semibold, color: TX.text)
     private let title = oneLineLabel(size: 12, color: TX.secondary)
     private let state = oneLineLabel(size: 12, color: TX.secondary)
-    private let spinner = NSProgressIndicator()
+    private let spinner = MokaLoadingView()
     private let chevron = oneLineLabel(size: 10, color: TX.dim)
     private let summary = oneLineLabel(size: 11, color: TX.dim)
     private let summaryRow = NSView()
@@ -247,7 +305,6 @@ func stripCodeFences(_ text: String) -> String {
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        spinner.style = .spinning; spinner.controlSize = .small; spinner.isIndeterminate = true
         spinner.isDisplayedWhenStopped = false
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.widthAnchor.constraint(equalToConstant: 12).isActive = true
@@ -875,6 +932,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         case .plan: return "plan"
         case .permission: return "permission"
         case .error: return "error"
+        case .instructions: return "instructions"
         }
     }
 
@@ -887,6 +945,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         case .plan: return PlanItemView()
         case .permission: return PermissionItemView()
         case .error: return ErrorItemView()
+        case .instructions: return InstructionsItemView()
         }
     }
 
@@ -901,6 +960,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
             for l in t.locations { h.combine(l.path); h.combine(l.line) }
         case .plan(_, let e): for x in e { h.combine(x.content); h.combine(x.status) }
         case .permission(_, let r, let a): h.combine(r.toolCall.title); h.combine(r.options.map(\.id)); h.combine(a)
+        case .instructions(_, let t, let f): h.combine(t.count); h.combine(f)
         }
         return h.finalize()
     }

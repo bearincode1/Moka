@@ -19,10 +19,9 @@ extension ProjectWindowController {
         Self.workflowsEnabled(settings: settings, projectSettings: projectSettings, isRepository: repository != nil)
     }
 
-    /// `<AppSupport>/IDEm/projects/<project-id>-workflows/`, beside the flows' store: the runs and `reviews.json` for
-    /// the runs' review nodes.
+    /// `<AppSupport>/IDEm/projects/<project-id>-workflows/`: the runs and `reviews.json` for the runs' review nodes.
     var workflowStoreDirectory: URL {
-        flowStoreDirectory.deletingLastPathComponent()
+        reviewStoreDirectory.deletingLastPathComponent()
             .appendingPathComponent("\(project.id.uuidString)-workflows", isDirectory: true)
     }
 
@@ -33,7 +32,29 @@ extension ProjectWindowController {
 
     /// nil = not a workflows action; otherwise whether the menu item is enabled.
     func workflowsMenuEnabled(_ action: Selector?) -> Bool? {
-        action == #selector(showWorkflowsTool(_:)) ? workflowRunner != nil : nil
+        action == #selector(showWorkflowsTool(_:)) || action == #selector(quickStartWorkflow(_:)) ? workflowRunner != nil : nil
+    }
+
+    /// The recipe the quick start opens with: the one last started in this project.
+    var workflowLastRecipeKey: String { "IDEmWorkflows.lastRecipe:\(project.id.uuidString)" }
+
+    /// Code › Start Workflow…: the quick start without a task.
+    @objc func quickStartWorkflow(_ sender: Any?) { quickStart(task: nil) }
+
+    /// The recipe the quick start opens: the last one started, else `quick-fix` (Flows' plan → code → review), else
+    /// the first that can run.
+    func quickStartEntry() -> RecipeEntry? {
+        guard let library = workflowLibrary else { return nil }
+        let runnable = library.recipes.filter { $0.recipe != nil && !$0.isShadowed }
+        let last = UserDefaults.standard.string(forKey: workflowLastRecipeKey)
+        return runnable.first { $0.id == last } ?? runnable.first { $0.name == "quick-fix" } ?? runnable.first
+    }
+
+    /// The Workflows tool, where the run will show, and the quick start's launch sheet.
+    private func quickStart(task: TaskRecord?) {
+        guard workflowRunner != nil, let entry = quickStartEntry() else { return }
+        showTool(.workflows)
+        presentWorkflowLaunch(entry, task: task)
     }
 
     @objc func showWorkflowsTool(_ sender: Any?) {
@@ -91,6 +112,20 @@ extension ProjectWindowController {
                 guard let self, !self.didShutdown else { throw WorkflowRoleSettingsModel.ProjectClosed() }
                 try self.saveWorkflowRoleAgents(choices)
             })
+    }
+
+    /// Settings › Agents › Project instructions for this project.
+    func projectInstructionsSettings() -> ProjectInstructionsSettingsModel {
+        ProjectInstructionsSettingsModel(projectName: project.name, root: project.rootPath,
+                                         enabled: projectSettings.projectInstructions, save: { [weak self] on in
+            guard let self, !self.didShutdown else { throw ProjectInstructionsSettingsModel.ProjectClosed() }
+            guard self.projectSettings.projectInstructions != on else { return }
+            var next = self.projectSettings
+            next.projectInstructions = on
+            try AppEnvironment.shared.store.saveProjectSettings(next, root: self.project.rootPath)
+            self.projectSettings = next
+            self.agentManager?.setProjectInstructions(on)
+        })
     }
 
     /// Writes `.idem/project.json`; the in-memory settings change only once the file is written.
@@ -166,9 +201,19 @@ extension ProjectWindowController {
         Self.mirrorFinish(of: id, finish: record.finish, into: runner)
     }
 
+    /// The run's outcome for its anchor session's finish; nil while it is not finished.
+    static func workflowOutcome(_ finish: FinishState) -> String? {
+        switch finish {
+        case .none: return nil
+        case .merged: return "Merged"
+        case .mrOpened: return "Merge request opened"
+        case .discarded: return "Discarded"
+        }
+    }
+
     /// Finishes the runs anchored by `session` once that session is finished (merged, merge request, discarded).
     static func mirrorFinish(of session: UUID, finish: FinishState, into runner: WorkflowRunner) {
-        guard let outcome = flowOutcome(finish) else { return }
+        guard let outcome = workflowOutcome(finish) else { return }
         for run in runner.runs where run.anchorSession == session {
             if case .finished = run.status { continue }
             runner.markFinished(run.id, outcome: outcome)
@@ -262,12 +307,12 @@ extension ProjectWindowController {
             return Self.isWorkflowRunSession(id, runner: runner)
         }
         panel.onSendMessage = { [weak self] id in self?.workflowRunner?.markContinuedByUser(session: id) }
-        panel.showsWorkflowSessions = workflowRunner != nil
+        panel.workflowsAvailable = workflowRunner != nil
     }
 
-    /// The plugin came or went: the Agents tab lists the workflows' sessions or not, and re-reads their locks.
+    /// The plugin came or went: the Agents filter offers the workflows' sessions or not, and re-reads their locks.
     private func updateWorkflowSessions() {
-        agentsPanel?.showsWorkflowSessions = workflowRunner != nil
+        agentsPanel?.workflowsAvailable = workflowRunner != nil
         refreshWorkflowLocks()
     }
 
@@ -352,7 +397,7 @@ extension ProjectWindowController {
 
     /// ▶ on a recipe: the launch sheet, planned with this project's role settings; Start launches the run and selects it.
     /// From a task, the sheet is prefilled from it and the run keeps its origin.
-    private func presentWorkflowLaunch(_ entry: RecipeEntry, task: TaskRecord? = nil) {
+    private func presentWorkflowLaunch(_ entry: RecipeEntry, task: TaskRecord? = nil, carry: LaunchCarry? = nil) {
         guard let recipe = entry.recipe, let library = workflowLibrary, let git = workflowGit else { return }
         let profiles = settings.effectiveAgentProfiles
         let defaultProfile = Self.workflowDefaultProfile(settings)
@@ -364,15 +409,22 @@ extension ProjectWindowController {
         Task { @MainActor [weak self] in
             let base = (try? await git.headCommit()) ?? ""
             guard let self, let window = self.window else { return }
-            let sheet = LaunchSheet(entry: entry, planner: { inputs, choices in
+            let sheet = LaunchSheet(entry: entry, recipes: library.recipes, planner: { inputs, choices in
                 LaunchPlanner.plan(recipe: recipe, inputs: inputs, role: role,
                                    projectSettings: roleSettings.merging(choices) { $1 }, defaultProfile: defaultProfile,
                                    profileExists: { id in profiles.contains { $0.id == id } },
                                    profileName: { id in profiles.first { $0.id == id }?.name ?? id })
             }, role: role, profiles: profiles, advertisedModels: advertisedModels, isDirty: { await git.isDirty() },
-               baseCommit: base)
+               baseCommit: base, suggestReviewers: AppEnvironment.shared.settings.suggestReviewerModel,
+               verifiedProfiles: AppEnvironment.shared.settings.verifiedAgentProfiles)
             if let task { sheet.prefill(from: task) }
-            sheet.onStart = { [weak self] request in self?.launchWorkflow(request) }
+            if let carry { sheet.apply(carry) }
+            sheet.onSwitchRecipe = { [weak self] next, carried in self?.presentWorkflowLaunch(next, carry: carried) }
+            sheet.onStart = { [weak self] request in
+                guard let self else { return }
+                UserDefaults.standard.set(entry.id, forKey: self.workflowLastRecipeKey)
+                self.launchWorkflow(request)
+            }
             if let present = self.workflowLaunchPresenter { present(sheet) } else { sheet.present(in: window) }
         }
     }
@@ -401,13 +453,8 @@ extension ProjectWindowController {
         workflowsPanel?.select(run: id)
     }
 
-    /// "Start Workflow…" from a Task Manager task: the Workflows tool with the recipe chooser; the chosen recipe's launch
-    /// sheet is prefilled from the task.
-    func startWorkflow(from task: TaskRecord) {
-        guard workflowRunner != nil else { return }
-        showTool(.workflows)
-        workflowsPanel?.chooseRecipe { [weak self] entry in self?.presentWorkflowLaunch(entry, task: task) }
-    }
+    /// "Start Workflow…" from a Task Manager task: the quick start's launch sheet, prefilled from the task.
+    func startWorkflow(from task: TaskRecord) { quickStart(task: task) }
 
     // MARK: Notifications
 
@@ -426,10 +473,10 @@ extension ProjectWindowController {
         }
     }
 
-    /// Flows' rule: notifications on (Settings), unless the user is looking at the run (the app and this window active,
-    /// the Workflows tool showing it).
+    /// Notifications on (Settings), unless the user is looking at the run (the app and this window active, the
+    /// Workflows tool showing it).
     static func shouldNotifyWorkflow(enabled: Bool, appActive: Bool, windowActive: Bool, selected: UUID?, run: UUID) -> Bool {
-        shouldNotifyFlow(enabled: enabled, appActive: appActive, windowActive: windowActive, selected: selected, flow: run)
+        enabled && !(appActive && windowActive && selected == run)
     }
 
     /// Settings › notifications (or the tests' override).

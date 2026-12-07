@@ -258,6 +258,35 @@ final class TranscriptRoastTests: XCTestCase {
         v.layoutSubtreeIfNeeded()
     }
 
+    /// In the right dock the conversation is ~400pt wide: the header's buttons must fit it without overlapping, and
+    /// Finish moves into the ⋯ menu.
+    func testHeaderControlsFitThePanelWidth() {
+        for roast in [true, false] {
+            RoastTestTheme.with(dark: false, roast: roast) {
+                let (d, _) = detail(status: .doneUnreviewed)
+                d.makeDetails = { _ in NSView() }
+                d.window?.setContentSize(NSSize(width: 400, height: 700))
+                d.frame = NSRect(x: 0, y: 0, width: 400, height: 700)
+                settle(d)
+                let frames = d.headerFramesForTesting
+                for (i, a) in frames.enumerated() {
+                    XCTAssertLessThanOrEqual(a.1.maxX, d.bounds.width, "\(a.0) fits the view (roast \(roast))")
+                    for b in frames[(i + 1)...] {
+                        XCTAssertFalse(a.1.insetBy(dx: 1, dy: 1).intersects(b.1), "\(a.0) overlaps \(b.0) (roast \(roast)): \(a.1) \(b.1)")
+                    }
+                }
+                XCTAssertFalse(frames.contains { $0.0.hasPrefix("Finish") }, "no Finish button in a narrow header")
+                XCTAssertTrue(d.moreMenuTitlesForTesting.contains("Finish…"), "Finish is in the ⋯ menu")
+
+                // Wide again: Finish is back in the header.
+                d.window?.setContentSize(NSSize(width: 900, height: 700))
+                d.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+                settle(d)
+                XCTAssertTrue(d.headerFramesForTesting.contains { $0.0.hasPrefix("Finish") })
+            }
+        }
+    }
+
     func testHeaderAndComposerFlipBothWays() {
         RoastTestTheme.with(dark: true, roast: true) {
             let (d, _) = detail()
@@ -267,7 +296,7 @@ final class TranscriptRoastTests: XCTestCase {
             XCTAssertEqual(d.headerTitleFont.fontName, UI.Font.heading(19).fontName)
             XCTAssertEqual(d.headerSubtitleFont.pointSize, 11)
             XCTAssertEqual(d.headerSubtitleFont.fontName, UI.Font.monoUI(11).fontName)
-            XCTAssertEqual(d.headerNote, "Claude Code · agent/login-validation · 12m")
+            XCTAssertEqual(d.headerNote, "Claude Code · Current checkout", "agent, where it works (this record works in the project folder)")
             XCTAssertEqual(d.roastBadgeDiameter, 32)
             XCTAssertFalse(d.glowHidden, "the glow sits behind the composer under a roast")
             XCTAssertTrue(d.roastButtonsShown)
@@ -288,7 +317,7 @@ final class TranscriptRoastTests: XCTestCase {
             XCTAssertFalse(d.isRoastLayout)
             XCTAssertEqual(d.headerTitleFont, NSFont.systemFont(ofSize: UI.Font.base, weight: .semibold))
             XCTAssertEqual(d.headerSubtitleFont, NSFont.systemFont(ofSize: UI.Font.caption))
-            XCTAssertEqual(d.headerNote, "Claude Code · Idle · agent/login-validation")
+            XCTAssertEqual(d.headerNote, "Claude Code · Current checkout", "the same subtitle in every theme")
             XCTAssertTrue(d.glowHidden, "no glow outside the roasts")
             XCTAssertFalse(d.roastButtonsShown)
             XCTAssertEqual(d.composerRadius, UI.Radius.large)
@@ -448,5 +477,19 @@ final class TranscriptRoastTests: XCTestCase {
                 ViewSnapshot.write(d, size: NSSize(width: 760, height: 700), dark: dark, name: dark ? "detail-dark-roast" : "detail-light-roast")
             }
         }
+    }
+
+    // MARK: Project instructions item
+
+    func testInstructionsItemIsCollapsedWithFileCount() {
+        let ctx = TranscriptContext(font: .systemFont(ofSize: 14), codeFont: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                                    worktree: "/wt", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in })
+        let v = InstructionsItemView()
+        v.configure(.instructions(id: UUID(), text: "BLOCK", files: ["AGENTS.md", ".idem/steering/a.md"]), context: ctx)
+        XCTAssertEqual(v.titleText, "Project instructions · 2 files")
+        XCTAssertFalse(v.isExpanded)
+        v.toggle(); XCTAssertTrue(v.isExpanded); XCTAssertEqual(v.bodyText, "BLOCK")
+        v.configure(.instructions(id: UUID(), text: "B", files: ["AGENTS.md"]), context: ctx)
+        XCTAssertEqual(v.titleText, "Project instructions · 1 file")
     }
 }

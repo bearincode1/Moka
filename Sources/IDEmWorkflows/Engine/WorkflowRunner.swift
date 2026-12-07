@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import IDEmAgents
 import IDEmCodeReview
+import IDEmCore
 import os
 
 public enum RunnerError: Error, LocalizedError, Equatable {
@@ -184,6 +185,23 @@ public final class WorkflowRunner {
     /// The prompt an execution's session was started with.
     public func prompt(_ id: UUID, key: String) -> String? { store.prompt(run: id, key: key) }
 
+    /// The project-instructions block the execution's session got before its first prompt.
+    public func instructions(_ id: UUID, key: String) -> InjectedInstructions? {
+        run(id)?.executions[key]?.sessionID.flatMap { sessions.instructions($0) }
+    }
+
+    /// What decides a step's file-specific steering rules: the run's changed files, then the step's artifact paths
+    /// (`artifacts` when given, else those the run recorded for the step's artifact names).
+    func contextPaths(_ run: WorkflowRun, step: StepNode, artifacts: [String]? = nil) async -> [String] {
+        var paths: [String] = []
+        if let worktree = run.worktree {
+            paths = await git.changedFiles(base: run.baseCommit, worktree: worktree).map(\.path)
+        }
+        let declared = artifacts ?? step.artifacts.keys.sorted().compactMap { run.artifacts[$0] }
+        for p in declared where !paths.contains(p) { paths.append(p) }
+        return paths
+    }
+
     // MARK: - Controls
 
     /// Pauses an active run at its walker's next node boundary; a running step finishes its turn first.
@@ -328,6 +346,7 @@ public final class WorkflowRunner {
         }
         update(id, event: ("✓ \(node.id) approved", "ok")) { r in
             r.approvals += records
+            r.executions[key]?.draftComments = nil // approved as is: the drafts are discarded
             r.executions[key]?.state = .done
             r.executions[key]?.needs = nil
             r.executions[key]?.endedAt = t
@@ -347,6 +366,7 @@ public final class WorkflowRunner {
         guard !feedback.isEmpty, let node = waitingGate(id, key: key) else { return false }
         update(id, event: ("↻ \(node.id) changes requested", "info")) { r in
             r.executions[key]?.pendingFeedback = feedback
+            r.executions[key]?.draftComments = nil // sent with the feedback
             r.executions[key]?.asked = false // the revision will be new
             r.executions[key]?.state = .running
             r.executions[key]?.needs = nil
@@ -362,6 +382,12 @@ public final class WorkflowRunner {
 
     /// The approval gate whose execution this is, when it waits for the user and the run's walker has ended (in a
     /// parallel branch the user answers once the other branches settle).
+    /// Saves the passage comments the user is drafting at a waiting approval gate; ignored anywhere else.
+    public func setDraftComments(_ id: UUID, key: String, _ comments: [GateComment]) {
+        guard waitingGate(id, key: key) != nil, run(id)?.executions[key]?.draftComments ?? [] != comments else { return }
+        update(id) { r in r.executions[key]?.draftComments = comments.isEmpty ? nil : comments }
+    }
+
     private func waitingGate(_ id: UUID, key: String) -> ApprovalNode? {
         guard walkers[id] == nil, let run = run(id), let e = run.executions[key], e.state == .needsUser,
               e.needs == .approval, case .approval(let node)? = run.recipe.node(e.nodeID) else { return nil }
@@ -565,6 +591,37 @@ public final class WorkflowRunner {
         // The anchor holds the worktree and usually never runs a turn: its missing cost does not make the total partial.
         let stepCosts = ownedSessions(run).map { sessions.cost($0) }
         return WorkflowRunCost(usd: known.reduce(0, +), complete: !stepCosts.contains(nil))
+    }
+
+    /// The run's tokens per step and in all; nil before any agent step or review has run.
+    /// Agent steps add up their sessions (Xal follow-ups included, the anchor not); reviews what their agent reported.
+    /// Nil until some of the run's work reports counts.
+    public func usage(_ id: UUID) -> WorkflowRunUsage? {
+        guard let run = run(id) else { return nil }
+        var counted = Set([run.anchorSession].compactMap { $0 })
+        var steps: [WorkflowStepUsage] = []
+        var total = WorkflowUsage()
+        for node in run.recipe.allNodes {
+            let executions = run.executions.values.filter { $0.nodeID == node.id }
+            var usage = WorkflowUsage()
+            switch node {
+            case .step:
+                let logical = Set(executions.compactMap(\.sessionID) + [run.stepSessions[node.id]].compactMap { $0 })
+                let all = logical.union(logical.flatMap { sessions.followUps(of: $0) })
+                for s in all.sorted(by: { $0.uuidString < $1.uuidString }) where counted.insert(s).inserted {
+                    usage.add(sessions.tokens(s))
+                }
+            case .review:
+                // A review counts once it reported or ended; one still under way that reported nothing yet does not.
+                for e in executions where e.tokens != nil || [.done, .failed].contains(e.state) { usage.add(e.tokens) }
+            default:
+                continue
+            }
+            guard !usage.isEmpty else { continue }
+            steps.append(WorkflowStepUsage(nodeID: node.id, title: node.title ?? node.id, usage: usage))
+            total.add(usage)
+        }
+        return total.reported == 0 ? nil : WorkflowRunUsage(steps: steps, total: total)
     }
 
     /// Before the finish sheet opens: makes the run's worktree writable again, always asking the host, so committing,

@@ -4,7 +4,7 @@ import AppKit
 
 final class IconCatalogTests: XCTestCase {
     @MainActor func testEveryIconExistsInBothRoasts() {
-        let added: [ToolIcon] = [.review, .structure, .tests, .find, .portafilter]
+        let added: [ToolIcon] = [.review, .structure, .tests, .find, .newSession, .beans]
         for i in added { XCTAssertTrue(ToolIcon.allCases.contains(i), "\(i)") }
         for t in [BuiltInThemes.darkRoast, BuiltInThemes.lightRoast] {
             for i in ToolIcon.allCases {
@@ -49,12 +49,12 @@ final class IconCatalogTests: XCTestCase {
     }
 
     @MainActor func testImageIsACopy() throws {
-        let a = try XCTUnwrap(IconCatalog.image(.portafilter, for: BuiltInThemes.darkRoast))
-        let b = try XCTUnwrap(IconCatalog.image(.portafilter, for: BuiltInThemes.darkRoast))
+        let a = try XCTUnwrap(IconCatalog.image(.newSession, for: BuiltInThemes.darkRoast))
+        let b = try XCTUnwrap(IconCatalog.image(.newSession, for: BuiltInThemes.darkRoast))
         XCTAssertFalse(a === b)
         a.size = NSSize(width: 13, height: 13)
         a.isTemplate = true
-        let c = try XCTUnwrap(IconCatalog.image(.portafilter, for: BuiltInThemes.darkRoast))
+        let c = try XCTUnwrap(IconCatalog.image(.newSession, for: BuiltInThemes.darkRoast))
         XCTAssertEqual(c.size, NSSize(width: 20, height: 20))
         XCTAssertEqual(c.isTemplate, false)
     }

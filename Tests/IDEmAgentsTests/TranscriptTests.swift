@@ -152,6 +152,7 @@ final class TranscriptTests: XCTestCase {
             case .plan(_, let e): return "plan:\(e.map { "\($0.content)/\($0.status)" })"
             case .permission(let id, let r, let a): return "perm:\(id):\(r.options.count):\(a ?? "nil")"
             case .error(_, let x): return "error:\(x)"
+            case .instructions(_, let x, let f): return "instructions:\(x):\(f)"
             }
         }
     }
@@ -184,5 +185,15 @@ final class TranscriptTests: XCTestCase {
         XCTAssertTrue(kinds(a)[4].hasSuffix(":o1"))
         XCTAssertEqual(a.items[4].id, permID.uuidString)
         XCTAssertNil(TranscriptEvent(line: Data("garbage".utf8)))
+    }
+
+    func testInstructionsEventRoundTrips() {
+        let e = TranscriptEvent.instructions(text: "T", files: ["AGENTS.md"])
+        guard case .instructions(let t, let f)? = TranscriptEvent(line: e.data()) else { return XCTFail() }
+        XCTAssertEqual(t, "T"); XCTAssertEqual(f, ["AGENTS.md"])
+        var tr = Transcript()
+        tr.apply(e)
+        guard case .instructions(_, let text, let files)? = tr.items.first else { return XCTFail() }
+        XCTAssertEqual(text, "T"); XCTAssertEqual(files, ["AGENTS.md"])
     }
 }

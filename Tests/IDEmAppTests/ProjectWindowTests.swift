@@ -134,13 +134,12 @@ final class ProjectWindowTests: XCTestCase {
         controller.showTool(.taskManager)
         XCTAssertEqual(try XCTUnwrap(controller.taskManagerController?.panel).cornerRadius, radius)
 
-        // The conversation pane is styled as the panel is created, not only on the next theme change.
+        // The Agents panel sits in the right dock, which carries the island radius checked above.
         try XCTSkipUnless(controller.agentsEnabled, "the agents plugin is switched off in Settings")
-        let panel = try XCTUnwrap(controller.makeAgentsPanel())
-        let pane = try XCTUnwrap(panel.detailPane as? ThemedView)
-        XCTAssertEqual(pane.cornerRadius, radius)
+        controller.showTool(.agents)
+        XCTAssertTrue(try XCTUnwrap(controller.agentsPanel).isDescendant(of: controller.rightDock))
 
-        // The review opens beside the conversation and is created on demand too.
+        // The review opens in place of the editor and is created on demand.
         let manager = try XCTUnwrap(controller.agentManager)
         let review = ReviewChangesView(manager: manager, sessionID: UUID(), settings: controller.settings)
         controller.agentReview = review

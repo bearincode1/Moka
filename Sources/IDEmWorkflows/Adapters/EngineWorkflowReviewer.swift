@@ -33,6 +33,7 @@ public final class EngineWorkflowReviewer: WorkflowReviewer {
     }
 
     public func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent, excludedPaths: [String],
+                       onUsage: @escaping @MainActor (TokenUsage) -> Void,
                        onProgress: @escaping @MainActor (String) -> Void) async throws -> StoredReview {
         guard let profile = profiles().first(where: { $0.id == agent.profileID }) else {
             throw SessionManagerError.unknownProfile(agent.profileID)
@@ -45,9 +46,11 @@ public final class EngineWorkflowReviewer: WorkflowReviewer {
         let engine = ReviewEngine(backend: nil, projectRoot: projectRoot, projectID: projectID, profile: profile,
                                   runner: runner, store: store)
         return try await engine.runLocal(key: key, title: title, base: base, worktree: worktree,
-                                         excluding: excluding(worktree).adding(paths: excludedPaths)) { progress in
+                                         excluding: excluding(worktree).adding(paths: excludedPaths), onProgress: { progress in
             let text = progress.displayMessage
             Task { @MainActor in onProgress(text) }
-        }
+        }, onUsage: { tokens in
+            Task { @MainActor in onUsage(tokens) }
+        })
     }
 }

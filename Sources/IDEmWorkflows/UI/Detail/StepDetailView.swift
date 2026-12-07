@@ -28,6 +28,10 @@ import IDEmCore
     private let errorLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.red)
     private let continuedLabel = WrapLabel(StepDetailView.continuedText, font: RV.sans(UI.Font.body), color: RV.secondary)
     private let openButton = FlatButton(title: "Open in Agents ↗", style: .secondary, size: .small, target: nil, action: nil)
+    /// "+ project instructions (N files)": shows the block the session got before the prompt.
+    private let instructionsButton = FlatButton(title: "", style: .secondary, size: .small, target: nil, action: nil)
+    private var instructions: InjectedInstructions?
+    private var instructionsShown = false
     private let body = NSView()
     private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
     private let outputText = StepDetailView.textView()
@@ -63,10 +67,12 @@ import IDEmCore
         if changed {
             output = execution?.hasOutput == true ? runner.output(runID, key: key) : nil
             prompt = runner.prompt(runID, key: key)
+            instructions = runner.instructions(runID, key: key)
+            instructionsShown = false
             outputText.textStorage?.setAttributedString(output.map {
                 MarkdownRenderer.render($0, font: RV.sans(UI.Font.base), codeFont: RV.mono(UI.Font.body))
             } ?? NSAttributedString())
-            promptText.string = prompt ?? ""
+            showPrompt()
             errorLabel.stringValue = execution?.error ?? ""
             errorLabel.isHidden = execution?.error == nil
             continuedLabel.isHidden = execution?.continuedByUser != true
@@ -87,6 +93,27 @@ import IDEmCore
     var promptFont: NSFont? { promptText.font }
     var continuedNote: String? { continuedLabel.isHidden ? nil : continuedLabel.stringValue }
     func tapOpenInAgents() { openTapped() }
+    var promptInstructionsLine: String? {
+        instructionsButton.isHidden ? nil : Self.instructionsLine(instructions?.files.count ?? 0, open: false)
+    }
+    func toggleInstructions() { instructionsTapped() }
+
+    // MARK: Project instructions
+
+    static func instructionsLine(_ files: Int, open: Bool) -> String {
+        "\(open ? "−" : "+") project instructions (\(files) \(files == 1 ? "file" : "files"))"
+    }
+
+    private func showPrompt() {
+        let block = instructionsShown ? instructions.map { $0.text + "\n\n" } ?? "" : ""
+        promptText.string = block + (prompt ?? "")
+        instructionsButton.title = Self.instructionsLine(instructions?.files.count ?? 0, open: instructionsShown)
+    }
+
+    @objc private func instructionsTapped() {
+        instructionsShown.toggle()
+        showPrompt()
+    }
 
     // MARK: Tabs
 
@@ -94,6 +121,7 @@ import IDEmCore
         let tab = Tab(rawValue: tabBar.selectedIndex) ?? .output
         outputScroll.isHidden = tab != .output || output == nil
         promptScroll.isHidden = tab != .prompt || prompt == nil
+        instructionsButton.isHidden = tab != .prompt || prompt == nil || instructions == nil
         changesView.isHidden = tab != .files
         if tab == .transcript { showSession() }
         shownSessionView?.isHidden = tab != .transcript
@@ -204,7 +232,10 @@ import IDEmCore
         errorLabel.isHidden = true
         continuedLabel.isHidden = true
         tabBar.onSelect = { [weak self] _ in self?.applyTab() }
-        let bar = detailBar([captionLabel], [openButton])
+        instructionsButton.target = self
+        instructionsButton.action = #selector(instructionsTapped)
+        instructionsButton.isHidden = true
+        let bar = detailBar([captionLabel, instructionsButton], [openButton])
         let column = NSStackView(views: [tabBar, bar, continuedLabel, errorLabel])
         column.orientation = .vertical
         column.alignment = .leading

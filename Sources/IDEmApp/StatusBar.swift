@@ -10,7 +10,7 @@ final class StatusBar: ThemedView {
     enum Tool: String, CaseIterable {
         case project = "Project", git = "Commit", review = "Review"
         case terminal = "Terminal", find = "Find", problems = "Problems", tests = "Run", debug = "Debug"
-        case database = "Database", agents = "Agents", taskManager = "Task Manager", flows = "Flows"
+        case database = "Database", agents = "Agents", taskManager = "Task Manager"
         case workflows = "Workflows"
     }
 
@@ -31,16 +31,16 @@ final class StatusBar: ThemedView {
     let encoding = NSTextField(labelWithString: "UTF-8")
     let language = NSTextField(labelWithString: "")
     let indent = NSTextField(labelWithString: "")
-    private let spinner = NSProgressIndicator()
+    private let spinner = MokaLoadingView()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         topBorder = true
         infoStack.orientation = .horizontal
         infoStack.spacing = 16
-        spinner.style = .spinning
-        spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
+        spinner.widthAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
+        spinner.heightAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
         server.isBordered = false
         server.font = UI.Font.ui(UI.Font.body)
         server.target = self; server.action = #selector(serverTapped)
