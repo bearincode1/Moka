@@ -127,8 +127,13 @@ enum SettingsDestination: String, CaseIterable {
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var appearance: AppearanceModel
-    @State private var destination = SettingsDestination.appearance
+    @State private var destination: SettingsDestination
     @Environment(\.colorScheme) private var scheme
+
+    init(model: SettingsModel, appearance: AppearanceModel, destination: SettingsDestination = .appearance) {
+        self.model = model; self.appearance = appearance
+        _destination = State(initialValue: destination)
+    }
 
     var body: some View {
         let chrome = ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark)
