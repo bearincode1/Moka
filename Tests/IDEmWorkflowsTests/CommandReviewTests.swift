@@ -153,6 +153,37 @@ final class CommandReviewTests: XCTestCase {
         XCTAssertNotNil(runner.storedReview("workflow|\(id.uuidString)|r1"))
     }
 
+    /// A review runs in the review engine, not a session: the tokens its agent reports are kept on its execution.
+    func testReviewRecordsTheTokensItsAgentReported() async throws {
+        let (runner, _, _, reviewer, _, _) = makeRunner()
+        let report = [TokenUsage(input: 300, output: 40), TokenUsage(input: 800, output: 120, cachedInput: 500)]
+        reviewer.usage = [report, report]
+        let id = try await runner.launch(request(recipe(review("r1"), review("r2"))))
+        await settle()
+
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.executions["r1"]?.tokens, TokenUsage(input: 800, output: 120, cachedInput: 500), "the last report")
+        let usage = try XCTUnwrap(runner.usage(id))
+        XCTAssertEqual(usage.steps.map(\.nodeID), ["r1", "r2"])
+        XCTAssertEqual(usage.steps.first?.usage.tokens.total, 920)
+        XCTAssertEqual(usage.total.tokens.total, 1840)
+        XCTAssertFalse(usage.total.isPartial)
+
+        // A review whose agent reports nothing: its step reads unavailable and the total partial.
+        reviewer.usage = [[TokenUsage(input: 10, output: 1)]]
+        let other = try await runner.launch(request(recipe(review("r1"), review("r2"))))
+        await settle()
+        let partial = try XCTUnwrap(runner.usage(other))
+        XCTAssertEqual(partial.steps.last?.usage.isUnavailable, true)
+        XCTAssertTrue(partial.total.isPartial)
+
+        // Nothing reported at all: no usage to show.
+        reviewer.usage = []
+        let none = try await runner.launch(request(recipe(review("r1"))))
+        await settle()
+        XCTAssertNil(runner.usage(none))
+    }
+
     func testReviewChangesRequestedListsFindings() async throws {
         let (runner, _, _, reviewer, _, store) = makeRunner()
         reviewer.results = [.success([finding("a.swift", 12, .high, "Null deref"), finding("b.swift", 3, .low, "Naming")])]

@@ -1,6 +1,6 @@
 import AppKit
 
-/// The sidebar list look shared by the Agents, Review and Flows tools.
+/// The sidebar list look shared by the Agents, Review and Workflows tools.
 /// Under a Roast theme a row is a card: radius 16, a quiet fill on hover, and the fill plus a 1-px rim when selected.
 /// Other themes keep today's rounded pill with the accent stripe on the selected row.
 public enum SidebarCard {

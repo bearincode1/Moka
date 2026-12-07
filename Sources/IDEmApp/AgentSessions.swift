@@ -2,7 +2,6 @@ import AppKit
 import UserNotifications
 import IDEmCore
 import IDEmAgents
-import IDEmFlows
 import IDEmGit
 import IDEmGitUI
 import IDEmIndex
@@ -113,16 +112,6 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         else { whenAuthorized { UNUserNotificationCenter.current().add(request) } }
     }
 
-    func notify(project: ProjectWindowController, flow: Flow, body: String, session: UUID?) {
-        let content = UNMutableNotificationContent()
-        content.title = flow.title
-        content.body = body
-        var info = ["project": project.project.id.uuidString, "flow": flow.id.uuidString]
-        if let session { info["session"] = session.uuidString }
-        content.userInfo = info
-        deliver(content, identifier: UUID().uuidString)
-    }
-
     /// A workflow run came to need the user, completed or failed; a click shows the run.
     func notify(project: ProjectWindowController, run: WorkflowRun, body: String) {
         let content = UNMutableNotificationContent()
@@ -134,13 +123,12 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
 
     typealias Approval = (id: UUID, allow: String?, reject: String?, title: String)
 
-    func notify(project: ProjectWindowController, session: AgentSessionRecord, approval: Approval?, flow: Flow? = nil,
+    func notify(project: ProjectWindowController, session: AgentSessionRecord, approval: Approval?,
                 run: WorkflowRun? = nil) {
         let content = UNMutableNotificationContent()
-        content.title = flow?.title ?? run?.title ?? session.title
+        content.title = run?.title ?? session.title
         content.body = Self.notificationBody(status: session.status, permissionTitle: approval?.title)
         var info = ["project": project.project.id.uuidString, "session": session.id.uuidString]
-        if let flow { info["flow"] = flow.id.uuidString }
         if let run { info["workflowRun"] = run.id.uuidString }
         if session.status == .needsApproval, let a = approval {
             content.categoryIdentifier = Self.approvalCategory
@@ -179,11 +167,6 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
             }) == true else { return }
         }
         if action == Self.allowAction || action == Self.denyAction {
-            if let rawFlow = info["flow"] {
-                guard let id = UUID(uuidString: rawFlow),
-                      let flow = c.flowOrchestrator?.flows.first(where: { $0.id == id }),
-                      let sid, c.requestingSession(in: flow) == sid else { return }
-            }
             if let rawRun = info["workflowRun"] {
                 guard let id = UUID(uuidString: rawRun), let sid, c.workflowRun(forSession: sid)?.id == id else { return }
             }
@@ -194,9 +177,7 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         guard action == UNNotificationDefaultActionIdentifier else { return }
-        if let flow = info["flow"].flatMap(UUID.init(uuidString:)) {
-            c.focusFlow(flow, session: sid)
-        } else if let run = info["workflowRun"].flatMap(UUID.init(uuidString:)) {
+        if let run = info["workflowRun"].flatMap(UUID.init(uuidString:)) {
             c.revealWorkflowRun(run)
         } else if let sid, c.agentManager?.sessions.contains(where: { $0.id == sid }) == true {
             c.focusAgentSession(sid)
@@ -332,7 +313,6 @@ extension ProjectWindowController {
             self.draftOnCreated = nil
             self.startAgentSession(req, onCreated: created)
         }
-        p.flowSessionIDs = { [weak self] in Set((self?.flowSessionIDs ?? [:]).values.flatMap { $0 }) }
         p.onResumeExternal = { [weak self] session in self?.resumeInTerminal(session) }
         p.onReview = { [weak self] id in self?.showAgentReview(id) }
         p.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
@@ -348,7 +328,6 @@ extension ProjectWindowController {
         p.onFocusModeChange = { [weak self] on in guard let self else { return }; d.set(on, forKey: self.agentsFocusKey) }
         p.onListHeightChange = { [weak self] h in guard let self else { return }; d.set(Double(h), forKey: self.agentsListHeightKey) }
         configureWorkflowSessions(p)
-        p.flowsAvailable = flowOrchestrator != nil
         agentsPanel = p
         applyIslands()   // the conversation pane is created with the panel, so it is styled now, not on the next theme change
         return p
@@ -552,19 +531,15 @@ extension ProjectWindowController {
         if let i = sessionInspector, i.superview != nil, i.sessionID == id { i.update() }
         let previous = agentStatuses.updateValue(rec.status, forKey: id)
         guard previous != rec.status || rec.status == .needsApproval else { return }
-        let flow = flowOrchestrator?.flows.first(where: { requestingSession(in: $0) == id })
-        // A completed stage advances the Flow. Its decision or outcome has its own banner.
-        if flow != nil && rec.status == .doneUnreviewed { return }
-        // So does a step's turn ending, or failing, while its run drives the session (the run's own banner tells how it
-        // goes on). A turn the user runs in the session of a run that is not working keeps its banner.
+        // No banner for a step's turn ending, or failing, while its run drives the session (the run's own banner tells
+        // how it goes on). A turn the user runs in the session of a run that is not working keeps its banner.
         let run = workflowRun(forSession: id)
         noteWorkflowSessionWait(id, status: rec.status, run: run)
         if let run, rec.status == .doneUnreviewed || rec.status == .failed, isDrivenByWorkflow(id, run: run) { return }
         let showingAgent = rightTool == .agents && !mainSplit.isHidden
             && window?.isKeyWindow == true && agentsPanel?.selectedSessionID == id
-        let showingFlow = flow.map { window?.isKeyWindow == true && displayedFlowID == $0.id } ?? false
         let showingRun = run.map { window?.isKeyWindow == true && displayedWorkflowRunID == $0.id } ?? false
-        let showing = showingAgent || showingFlow || showingRun
+        let showing = showingAgent || showingRun
         let deliver = AgentCenter.shouldNotify(rec.status, appActive: NSApp.isActive, showingSession: showing,
                                                enabled: agentNotificationsEnabled)
         if rec.status == .needsApproval {
@@ -576,13 +551,13 @@ extension ProjectWindowController {
                     pid, AgentCenter.option(in: req.options, allow: true),
                     AgentCenter.option(in: req.options, allow: false), req.toolCall.title
                 )
-                agentCenter.notify(project: self, session: rec, approval: approval, flow: flow, run: run)
+                agentCenter.notify(project: self, session: rec, approval: approval, run: run)
             }
             notifiedAgentPermissions[id] = pending
         } else {
             notifiedAgentPermissions[id] = nil
             if deliver {
-                agentCenter.notify(project: self, session: rec, approval: nil, flow: rec.status.needsUser ? flow : nil,
+                agentCenter.notify(project: self, session: rec, approval: nil,
                                    run: rec.status.needsUser ? run : nil)
             }
         }

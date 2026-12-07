@@ -7,7 +7,7 @@ public struct SessionSources: OptionSet, Hashable, Codable, Sendable {
     public let rawValue: Int
     public init(rawValue: Int) { self.rawValue = rawValue }
     public static let mine = SessionSources(rawValue: 1 << 0)
-    public static let flows = SessionSources(rawValue: 1 << 1)
+    // 1 << 1 was Flows (removed); a saved set may still carry the bit, which no session matches.
     public static let workflows = SessionSources(rawValue: 1 << 2)
     /// Claude Code sessions that ran outside IDEm.
     public static let outside = SessionSources(rawValue: 1 << 3)
@@ -15,11 +15,11 @@ public struct SessionSources: OptionSet, Hashable, Codable, Sendable {
 }
 
 public extension SessionOrigin {
-    /// The filter source a session of this origin belongs to.
-    var source: SessionSources {
+    /// The filter source a session of this origin belongs to; nil for a flow's (Flows were removed: not listed).
+    var source: SessionSources? {
         switch self {
         case .agents: return .mine
-        case .flow: return .flows
+        case .flow: return nil
         case .workflow: return .workflows
         }
     }
@@ -57,7 +57,7 @@ public struct AgentListModel {
     }
 
     private func visible(_ r: AgentSessionRecord) -> Bool {
-        guard sources.contains(source(r).source) else { return false }
+        guard let s = source(r).source, sources.contains(s) else { return false }
         let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return q.isEmpty || r.title.localizedCaseInsensitiveContains(q)
     }
@@ -81,7 +81,7 @@ public struct AgentListModel {
     }
 
     /// The filter with `r`'s source turned on, so a selected session is always listed.
-    public func sourcesRevealing(_ r: AgentSessionRecord) -> SessionSources { sources.union(source(r).source) }
+    public func sourcesRevealing(_ r: AgentSessionRecord) -> SessionSources { sources.union(source(r).source ?? []) }
 
     /// Where a new session should work by default: the current checkout, unless another session there is busy
     /// (working or waiting for the user), whose title is returned so the draft can say why.

@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import CryptoKit
+import IDEmAgents
 import IDEmCodeReview
 @testable import IDEmWorkflows
 
@@ -459,6 +460,41 @@ final class RunViewTests: XCTestCase {
         XCTAssertEqual(runner.cost(run.id)?.complete, true)
         view = RunView(runner: runner, runID: run.id, git: FakeGit())
         XCTAssertTrue(view.headerDetail.hasSuffix(" · $0.50"), view.headerDetail)
+    }
+
+    /// Tokens per step, as Flows showed per stage: a step's sessions (follow-ups included) add up; a session that
+    /// reports no counts makes its step unavailable and the total partial.
+    func testRunTokensPerStepAndInTheHeader() throws {
+        let (s1, s2, s3, followUp) = (UUID(), UUID(), UUID(), UUID())
+        var run = designRun()
+        run.executions["requirements"]?.sessionID = s1
+        run.executions["design-loop[1]/design-draft"]?.sessionID = s2
+        run.executions["design-loop[2]/design-draft"]?.sessionID = s2
+        run.stepSessions = ["design-review": s3]
+        try store.save(run)
+        let host = FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws"))
+        host.logicalIDs[followUp] = s1
+        let runner = makeRunner(store: store, host: host)
+        var view = RunView(runner: runner, runID: run.id, git: FakeGit())
+        XCTAssertFalse(view.headerDetail.contains("tokens"), "no session reports tokens yet")
+        XCTAssertTrue(view.usageText.isEmpty)
+
+        host.tokens = [s1: TokenUsage(input: 1000, output: 200), followUp: TokenUsage(input: 100, output: 50),
+                       s2: TokenUsage(input: 5000, output: 1000), anchor: TokenUsage(input: 9, output: 9)]
+        let usage = try XCTUnwrap(runner.usage(run.id))
+        XCTAssertEqual(usage.steps.map(\.nodeID), ["requirements", "design-draft", "design-review"])
+        XCTAssertEqual(usage.steps.map { $0.usage.tokens.total }, [1350, 6000, 0])
+        XCTAssertTrue(usage.steps[2].usage.isUnavailable)
+        XCTAssertEqual(usage.total.tokens.total, 7350, "the anchor is not counted")
+        XCTAssertTrue(usage.total.isPartial)
+        view = RunView(runner: runner, runID: run.id, git: FakeGit())
+        XCTAssertTrue(view.headerDetail.hasSuffix(" · ≥ 7,350 tokens"), view.headerDetail)
+        XCTAssertEqual(view.usageText, "requirements 1,350  ·  design-draft 6,000  ·  design-review Unavailable  ·  Total 7,350 (partial)")
+
+        host.tokens[s3] = TokenUsage(input: 400, output: 100)
+        view = RunView(runner: runner, runID: run.id, git: FakeGit())
+        XCTAssertTrue(view.headerDetail.hasSuffix(" · 7,850 tokens"), view.headerDetail)
+        XCTAssertTrue(view.usageText.hasSuffix("Total 7,850"), view.usageText)
     }
 
     func testDeleteRunsOnceWhileItIsUnderWay() async throws {

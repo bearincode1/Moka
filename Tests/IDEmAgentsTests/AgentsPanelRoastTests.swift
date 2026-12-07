@@ -226,9 +226,9 @@ final class AgentsPanelRoastTests: XCTestCase {
     func testFlipBothWaysSwapsChromeAndKeepsSources() throws {
         try RoastTestTheme.with(dark: true, roast: true) {
             let panel = makePanel(seed() + [doneRecord()])
-            panel.sources = [.mine, .flows]
+            panel.sources = [.mine, .workflows]
             setTheme(roast: false, panel)
-            XCTAssertEqual(panel.sources, [.mine, .flows])
+            XCTAssertEqual(panel.sources, [.mine, .workflows])
             XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "2 sources ▾")
             XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton)
             XCTAssertTrue(panel.bottomBarForTesting.isHidden)

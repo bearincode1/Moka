@@ -12,7 +12,6 @@ import IDEmReview
 import IDEmAgents
 import IDEmCodeReview
 import IDEmTasks
-import IDEmFlows
 import IDEmWorkflows
 
 /// One window per project. A project is a folder; if it is a git repository, all of its worktrees
@@ -27,7 +26,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var projectSettings: ProjectSettings
     var repository: GitRepository?
     var worktrees: [Worktree] = []
-    /// Set by `shutdown`; the async bootstrap checks it so a closed window never starts flows or agents.
+    /// Set by `shutdown`; the async bootstrap checks it so a closed window never starts workflows or agents.
     private(set) var didShutdown = false
     var contexts: [String: WorktreeContext] = [:]
     var current: WorktreeContext!
@@ -59,7 +58,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let rightDock = ToolDock(anchor: .right)
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
-    let leftStripe = ToolStripe(top: [.flows, .workflows, .taskManager, .project, .git, .review], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
+    let leftStripe = ToolStripe(top: [.workflows, .taskManager, .project, .git, .review], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
     /// Agents sits on the right, beside the code, above Database.
     let rightStripe = ToolStripe(top: [.agents, .database], bottom: [], edge: .maxX)
     private var structureTask: Task<Void, Never>?
@@ -79,22 +78,18 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var draftOnCreated: ((UUID) -> Void)?
     var agentsPanel: AgentsPanel?
     private var boardVisible: Bool { mainSplit.isHidden && taskManagerController?.panel.superview != nil }
-    private let flowSplit = ThemedSplitView()
-    private let flowEditor = EditorArea()
-    private let flowEditorPane = NSView()
-    /// The Workflows tool's counterparts of the flow split, editor and pane.
+    /// The Workflows tool with an editor beside it: the split, the editor and its pane.
     private let workflowSplit = ThemedSplitView()
     private let workflowEditor = EditorArea()
     private let workflowEditorPane = NSView()
-    /// The files open beside Flows or Workflows (only one of them is shown at a time).
-    private var flowFiles: Set<String> = []
-    private var previousFlowContext: (worktree: String, document: String?)?
+    /// The files open beside Workflows.
+    private var sideFiles: Set<String> = []
+    private var previousSideContext: (worktree: String, document: String?)?
     /// The review panel while it takes the place of the whole split.
     private var reviewWorkspaceView: NSView?
     private var workspaceDockSizes: (left: CGFloat, right: CGFloat, bottom: CGFloat)?
     private var workspaceTool: StatusBar.Tool? {
         if reviewWorkspaceView != nil { return .review }
-        if flowSplit.superview != nil { return .flows }
         if workflowSplit.superview != nil { return .workflows }
         return boardVisible ? .taskManager : nil
     }
@@ -133,21 +128,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var httpWindows: [NSWindow] = []
     var testResultsPanel: TestResultsPanel?
     var reviewPanel: CodeReviewPanel?
-    /// Flows plugin: created at window setup while the plugin is on (so the stripe badge works before the tool is
-    /// opened), dropped when it is turned off.
-    var flowOrchestrator: FlowOrchestrator?
-    var flowHost: SessionManagerFlowHost?
-    var flowReviews: ReviewStore?
-    var flowsPanel: FlowsPanel?
-    var flowObserver: UUID?
-    var flowSessionObserver: SessionManager.ObserverToken?
-    /// The session ids of each flow, kept to forget their aliases once the flow is deleted.
-    var flowStatuses: [UUID: FlowStatus] = [:]
     var agentCenter = AgentCenter.shared
     var notifiedAgentPermissions: [UUID: Set<UUID>] = [:]
-    var flowSessionIDs: [UUID: [UUID]] = [:]
-    /// Replaces the finish sheet (tests).
-    var flowFinishPresenter: ((UUID) -> Void)?
     /// Each run's status when last seen, to notify on a change only (seeded when the window starts observing the runner,
     /// so runs restored by a relaunch or a reload do not notify again).
     var workflowStatuses: [UUID: RunStatus] = [:]
@@ -191,13 +173,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         buildLayout()
         updateAgentsStripe()
         codeReviewSettingsChanged()
-        flowsSettingsChanged()
         workflowsSettingsChanged()
         if let frame = state.windowFrame { window.setFrame(NSRectFromString(frame), display: false) } else { window.center() }
         window.setFrameAutosaveName("")
         installMonitors()
         installAutoSave()
-        Task { await self.bootstrap() }
+        bootstrapTask = Task { await self.bootstrap() }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -298,10 +279,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         ])
 
         islandLayout = IslandLayout(backdrop: content, chrome: [rightStripe, statusBar],
-                                    splits: [mainSplit, rightSplit, editorSplit, flowSplit,
-                                             workflowSplit],
+                                    splits: [mainSplit, rightSplit, editorSplit, workflowSplit],
                                     toolIslands: [rightDock, bottomDock],
-                                    editorIslands: [editorArea, editorArea2, flowEditor, workflowEditor],
+                                    editorIslands: [editorArea, editorArea2, workflowEditor],
                                     edges: [(splitTop, 1), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1)])
         vibrancy = WindowVibrancy(window: window, content: content,
                                   translucent: [content, rightStripe, statusBar])
@@ -310,10 +290,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             MainActor.assumeIsolated { self?.applyIslands() }
         }
 
-        for (split, editor, pane) in [(flowSplit, flowEditor, flowEditorPane), (workflowSplit, workflowEditor, workflowEditorPane)] {
+        for (split, editor, pane) in [(workflowSplit, workflowEditor, workflowEditorPane)] {
             split.isVertical = true
             split.dividerStyle = .thin
-            let close = NSButton(title: "Close Editor", target: self, action: #selector(closeFlowEditor))
+            let close = NSButton(title: "Close Editor", target: self, action: #selector(closeSideEditor))
             for view in [close, editor] {
                 view.translatesAutoresizingMaskIntoConstraints = false
                 pane.addSubview(view)
@@ -373,10 +353,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let radius = style.islands ? CGFloat(style.cornerRadius) : 0
         // The session review stands in for the editor and is created on demand, so it takes the island radius here too.
         agentReview?.cornerRadius = radius
-        // The task board and the flows tool take the place of the whole split, and the review banner is a surface of
+        // The task board and the workflows tool take the place of the whole split, and the review banner is a surface of
         // its own above the editor.
         taskManagerController?.panel.cornerRadius = radius
-        flowsPanel?.cornerRadius = radius
         workflowsPanel?.cornerRadius = radius
         reviewBanner.cornerRadius = radius
         reviewBanner.bottomBorder = !style.islands
@@ -397,12 +376,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     /// The left tool to show on open: the saved one, else the Project tree (never the agent conversation by default). nil = hidden.
     static func initialLeftTool(saved: String?, agentsAvailable: Bool, taskManagerAvailable: Bool = true,
-                                flowsAvailable: Bool = true, workflowsAvailable: Bool = true) -> StatusBar.Tool? {
+                                workflowsAvailable: Bool = true) -> StatusBar.Tool? {
         if saved == "" { return nil }
         let tool = saved.flatMap(StatusBar.Tool.init(rawValue:)) ?? .project
         if tool.anchor != .left { return .project }   // Agents moved to the right dock
         if tool == .taskManager && !taskManagerAvailable { return .project }
-        if tool == .flows && !flowsAvailable { return .project }
         if tool == .workflows && !workflowsAvailable { return .project }
         return tool
     }
@@ -575,18 +553,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                                        taskOrigin: task.origin, onCreated: created)
             }
             controller.onOpenSession = { [weak self] in self?.focusAgentSession($0) }
-            controller.onOpenFlow = { [weak self] in self?.focusFlow($0) }
             controller.activityForTask = { [weak self] task in
                 guard let self else { return [] }
-                let orchestrator = self.flowOrchestrator
                 let runner = self.workflowRunner
-                return TaskActivity.summary(for: task, flows: orchestrator?.flows ?? [], runs: runner?.runs ?? [],
+                return TaskActivity.summary(for: task, runs: runner?.runs ?? [],
                                             sessions: self.agentManager?.sessions ?? [],
-                                            currentSession: { orchestrator?.currentSession($0) ?? $0 },
                                             isRunSession: { id in runner.map { Self.isListedRunSession(id, runner: $0) } ?? false })
             }
-            controller.onStartFlow = { [weak self] task in self?.startFlow(from: task) }
-            controller.flowsAvailable = flowOrchestrator != nil
             controller.onOpenWorkflow = { [weak self] in self?.focusWorkflowRun($0) }
             controller.onStartWorkflow = { [weak self] task in self?.startWorkflow(from: task) }
             controller.workflowsAvailable = workflowRunner != nil
@@ -601,6 +574,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     // MARK: Bootstrap
 
+    /// The start-up work (finding the repository, then the plugins that need it); tests await it.
+    private(set) var bootstrapTask: Task<Void, Never>?
+
     private func bootstrap() async {
         let root = project.rootPath
         if settings.isEnabled(.gitIntegration), let repo = await GitRepository.discover(path: root) {
@@ -613,15 +589,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if repository != nil, !worktrees.contains(where: { $0.path == target }), target != root { target = root }
         switchToWorktree(path: target, restoring: true)
         taskManagerSettingsChanged()
-        flowsSettingsChanged()   // flows need the repository found above
-        workflowsSettingsChanged()   // so do workflows
+        workflowsSettingsChanged()   // workflows need the repository found above
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
         if saved == "Structure" { state.structureExpanded = true }
         fileTree.setStructureExpanded(state.structureExpanded ?? false)
         let restored = saved == "Pull Requests" ? StatusBar.Tool.review.rawValue : saved   // the tool was renamed
         if let tool = Self.initialLeftTool(saved: restored, agentsAvailable: agentsEnabled && repository != nil,
                                            taskManagerAvailable: taskManagerEnabled,
-                                           flowsAvailable: flowOrchestrator != nil,
                                            workflowsAvailable: workflowRunner != nil) { showTool(tool) }
         if let saved = UserDefaults.standard.string(forKey: rightToolKey), let tool = StatusBar.Tool(rawValue: saved),
            tool.anchor == .right, tool != .agents || (agentsEnabled && repository != nil) { showTool(tool) }
@@ -631,8 +605,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Worktrees with canonical paths (git reports /private/tmp, we use /tmp etc.).
     func loadWorktrees(_ repo: GitRepository) async -> [Worktree]? {
         guard let list = try? await repo.worktrees() else { return nil }
-        // Flow planner worktrees are the flows' own scratch checkouts, not worktrees to switch to.
-        let flowRoot = canonicalPath(flowWorktreeRoot.path) + "/"
+        // Planner worktrees left by Flows (removed) are scratch checkouts, not worktrees to switch to.
+        let flowRoot = canonicalPath(ReviewEngine.defaultWorktreeRoot.deletingLastPathComponent()
+            .appendingPathComponent("flow-worktrees", isDirectory: true).path) + "/"
         return list.compactMap {
             var w = $0
             w.path = canonicalPath(w.path)
@@ -741,8 +716,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         doc.editor.delegate = self
         doc.onDirtyChange = { [weak self] in
             guard let self else { return }
-            self.flowEditor.updateDirty(documents: self.flowDocuments)
-            self.workflowEditor.updateDirty(documents: self.flowDocuments)
+            self.workflowEditor.updateDirty(documents: self.sideDocuments)
             self.editorArea.updateDirty(documents: self.current.documents(inPane: 0))
             self.editorArea2.updateDirty(documents: self.current.documents(inPane: 1))
             for (p, area) in [(0, self.editorArea), (1, self.editorArea2)] {
@@ -769,7 +743,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
         if recordHistory { pushHistory() }
         guard let doc = openDocument(path, in: current) else { return }
-        if sideEditor != nil { flowFiles.insert(doc.path) }
+        if sideEditor != nil { sideFiles.insert(doc.path) }
         refreshEditorArea()
         if let line {
             let start = TextPosition(line: line, character: column)
@@ -786,7 +760,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             current.paneActive[current.focusedPane] = d.path
         }
         if sideEditor != nil {
-            refreshFlowEditor()
+            refreshSideEditor()
             updateWindowTitle()
             updateStatusBar()
             return
@@ -853,7 +827,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         guard current.documents.indices.contains(i) else { return }
         let doc = current.documents[i]
         guard confirmClose([doc]) else { return }
-        flowFiles.remove(doc.path)
+        sideFiles.remove(doc.path)
         current.documents.remove(at: i)
         current.closedTabs.append(doc.path)
         current.cursorOffsets[doc.path] = doc.editor.selectedRange.location
@@ -999,8 +973,6 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 reviewPanel = r
             }
             return reviewPanel ?? NSView()
-        case .flows:
-            return makeFlowsPanel() ?? NSView()
         case .workflows:
             return makeWorkflowsPanel() ?? NSView()
         }
@@ -1010,9 +982,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if tool == .agents && !agentsEnabled { return }
         if tool == .review && !codeReviewEnabled { return }
         if tool == .taskManager && !taskManagerEnabled { return }
-        if tool == .flows && flowOrchestrator == nil { return }
         if tool == .workflows && workflowRunner == nil { return }
-        if tool == .review || tool == .taskManager || tool == .flows || tool == .workflows {
+        if tool == .review || tool == .taskManager || tool == .workflows {
             guard let container = mainSplit.superview, tool != .review || current != nil else { return }
             if workspaceTool != tool {
                 if workspaceTool == nil {
@@ -1021,7 +992,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 dismissWorkspaceTool(restoreDocks: false)
                 let panel: NSView
                 if let split = sideEditorSplit(for: tool) {
-                    previousFlowContext = current.map { ($0.path, $0.activeDocument?.path) }
+                    previousSideContext = current.map { ($0.path, $0.activeDocument?.path) }
                     split.addArrangedSubview(view(for: tool))
                     panel = split
                 } else {
@@ -1076,14 +1047,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
     }
 
-    var flowDocuments: [Document] {
-        current.documents.filter { flowFiles.contains($0.path) }
+    var sideDocuments: [Document] {
+        current.documents.filter { sideFiles.contains($0.path) }
     }
 
-    /// The split that holds a workspace tool with an editor beside it (Flows, Workflows); nil for the others.
+    /// The split that holds a workspace tool with an editor beside it (Workflows); nil for the others.
     private func sideEditorSplit(for tool: StatusBar.Tool?) -> ThemedSplitView? {
         switch tool {
-        case .flows: return flowSplit
         case .workflows: return workflowSplit
         default: return nil
         }
@@ -1092,16 +1062,15 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// The split, editor and editor pane of the workspace tool shown, when it keeps an editor beside it.
     private var sideEditor: (split: ThemedSplitView, area: EditorArea, pane: NSView)? {
         switch workspaceTool {
-        case .flows: return (flowSplit, flowEditor, flowEditorPane)
         case .workflows: return (workflowSplit, workflowEditor, workflowEditorPane)
         default: return nil
         }
     }
 
-    private func refreshFlowEditor() {
+    private func refreshSideEditor() {
         guard let side = sideEditor else { return }
-        let docs = flowDocuments
-        guard !docs.isEmpty else { closeFlowEditor(); return }
+        let docs = sideDocuments
+        guard !docs.isEmpty else { closeSideEditor(); return }
         let active = docs.firstIndex { $0 === current.activeDocument } ?? 0
         let doc = docs[active]
         current.activeIndex = current.documents.firstIndex { $0 === doc }!
@@ -1120,30 +1089,30 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
     }
 
-    @objc private func closeFlowEditor() {
-        flowFiles.removeAll()
-        for (split, area, pane) in [(flowSplit, flowEditor, flowEditorPane), (workflowSplit, workflowEditor, workflowEditorPane)] {
+    @objc private func closeSideEditor() {
+        sideFiles.removeAll()
+        for (split, area, pane) in [(workflowSplit, workflowEditor, workflowEditorPane)] {
             area.show(documents: [], active: -1)
             pane.removeFromSuperview()
             split.adjustSubviews()
         }
     }
 
-    /// Removes the workspace tool (review, task board, flows, workflows) and shows the split again. The dock sizes are
+    /// Removes the workspace tool (review, task board, workflows) and shows the split again. The dock sizes are
     /// brought back unless `restoreDocks` is false, which is the case when another workspace tool takes its place.
     func dismissWorkspaceTool(restoreDocks: Bool = true) {
         guard let tool = workspaceTool else { return }
         if let split = sideEditorSplit(for: tool) {
-            closeFlowEditor()
-            (tool == .flows ? flowsPanel as NSView? : workflowsPanel)?.removeFromSuperview()
+            closeSideEditor()
+            workflowsPanel?.removeFromSuperview()
             split.removeFromSuperview()
-            if let previous = previousFlowContext {
+            if let previous = previousSideContext {
                 if previous.worktree != current?.path { switchToWorktree(path: previous.worktree) }
                 if let index = current.documents.firstIndex(where: { $0.path == previous.document }) {
                     current.activeIndex = index
                 }
             }
-            previousFlowContext = nil
+            previousSideContext = nil
             if current != nil { refreshEditorArea() }
         } else if tool == .review {
             reviewWorkspaceView?.removeFromSuperview()
@@ -1463,8 +1432,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         gitPanel?.apply(settings: s)
         databasePanel?.apply(settings: s)
         reviewPanel?.apply(settings: s)
-        flowsSettingsChanged()   // before the agents: turning Agents off must first release the flows' session manager
-        workflowsSettingsChanged()   // and the workflows' one
+        workflowsSettingsChanged()   // before the agents: turning Agents off must first release the workflows' session manager
         agentSettingsChanged()
         codeReviewSettingsChanged()
         taskManagerSettingsChanged()
@@ -1527,7 +1495,6 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let ctxs = Array(contexts.values)
         let db = databasePanel
         debugSession?.stopListening()
-        shutdownFlows()
         shutdownWorkflows()
         shutdownAgents()
         Task {
@@ -1558,7 +1525,6 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if let a = item.action, editorActions.contains(a) { return current?.activeDocument != nil }
         if let enabled = agentMenuEnabled(item.action) { return enabled }
         if let enabled = reviewMenuEnabled(item.action) { return enabled }
-        if let enabled = flowsMenuEnabled(item.action) { return enabled }
         if let enabled = workflowsMenuEnabled(item.action) { return enabled }
         if item.action == #selector(newWorktree(_:)) || item.action == #selector(showWorktreeSwitcher(_:)) { return repository != nil }
         if item.action == #selector(navigateBack(_:)) { return !(current?.backStack.isEmpty ?? true) }

@@ -281,7 +281,8 @@ final class AgentsUITests: XCTestCase {
         _ = (p1, p2)
     }
 
-    func testFlowSessionsStayHiddenUntilTheFilterShowsThem() throws {
+    /// Flows were removed: the sessions they started stay out of the list, whatever the filter.
+    func testFlowSessionsAreNotListed() throws {
         var flow = record("Flow coder", .idle, profile: "silent", ago: 60)
         flow.startedFrom = .flow
         let direct = record("Started here", .idle, profile: "silent", ago: 30)
@@ -291,20 +292,13 @@ final class AgentsUITests: XCTestCase {
         _ = host(panel, 400, 800)
         XCTAssertEqual(panel.rowTitles, ["Started here", "Stored before origins"], "flow sessions stay out of the list")
 
-        panel.sources = [.mine, .flows]
+        panel.sources = SessionSources(rawValue: ~0)
         settle(panel)
-        XCTAssertEqual(panel.rowTitles, ["Started here", "Flow coder", "Stored before origins"], "one list, newest first")
+        XCTAssertEqual(panel.rowTitles, ["Started here", "Stored before origins"])
         XCTAssertEqual(panel.sectionTitles, ["Idle"])
-
-        // A record stored before origins existed is placed by the flow's session ids when the host supplies them.
-        panel.flowSessionIDs = { [legacy.id] }
-        panel.sources = .default
-        settle(panel)
-        XCTAssertEqual(panel.rowTitles, ["Started here"], "hidden again, the legacy flow record with them")
         panel.select(flow.id)
         settle(panel)
-        XCTAssertTrue(panel.sources.contains(.flows), "selecting a flow session lists it")
-        XCTAssertEqual(panel.rowTitles, ["Started here", "Flow coder", "Stored before origins"])
+        XCTAssertEqual(panel.rowTitles, ["Started here", "Stored before origins"], "selecting one does not list it")
     }
 
     func testRowKeepsTheBranchUnderTheTitle() throws {

@@ -8,7 +8,7 @@ enum ToolAnchor { case left, bottom, right }
 extension StatusBar.Tool {
     var anchor: ToolAnchor {
         switch self {
-        case .project, .git, .review, .taskManager, .flows, .workflows: return .left
+        case .project, .git, .review, .taskManager, .workflows: return .left
         case .agents, .database: return .right
         default: return .bottom
         }
@@ -27,7 +27,6 @@ extension StatusBar.Tool {
         case .database: return "cylinder"
         case .agents: return "sparkles"
         case .taskManager: return "checklist"
-        case .flows: return "flowchart"
         case .workflows: return "point.3.connected.trianglepath.dotted"
         }
     }
@@ -45,7 +44,6 @@ extension StatusBar.Tool {
         case .debug: return .debug
         case .database: return .database
         case .taskManager: return .tasks
-        case .flows: return .flows
         case .workflows: return .workflows
         }
     }
@@ -63,7 +61,6 @@ extension StatusBar.Tool {
         case .database: return "⌘8"
         case .agents: return "⌘9"
         case .taskManager: return "⌃⌥T"
-        case .flows: return "⌃⌥F"
         case .workflows: return "⌃⌥W"
         }
     }
