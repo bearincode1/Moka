@@ -188,14 +188,14 @@ final class AgentsPanelWorkflowTests: XCTestCase {
         let direct = record("Started here", origin: .agents, ago: 30)
         let panel = AgentsPanel(manager: manager([step, direct]), settings: AppSettings(), externalScanner: nil)
         host(panel)
-        XCTAssertEqual(panel.rowTitles, ["Started here"], "listed only when the Workflows source is on")
+        XCTAssertEqual(panel.rowTitles, ["Started here"], "listed only when the Recipes source is on")
 
         panel.sources = [.mine, .workflows]
         settle(panel)
         XCTAssertEqual(panel.rowTitles, ["Run · Code", "Started here"], "in the same groups, newest first")
-        XCTAssertEqual(SessionOrigin.workflow.sectionHint, "Started by a workflow in the Workflows tool")
+        XCTAssertEqual(SessionOrigin.workflow.sectionHint, "Started by a recipe run in the Recipes tool")
         XCTAssertEqual(SessionOrigin.workflow.sectionSymbol, "point.3.connected.trianglepath.dotted",
-                       "the Workflows tool's stripe symbol")
+                       "the Recipes tool's stripe symbol")
     }
 
     func testComposerLockDisablesTheComposerAndFollowsTheHost() throws {

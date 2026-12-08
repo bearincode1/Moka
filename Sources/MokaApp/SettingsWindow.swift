@@ -137,10 +137,10 @@ enum SettingsDestination: String, CaseIterable {
     case servers = "Language Servers"
     case agents = "Agents"
     case review = "Review"
-    case workflows = "Workflows"
+    case workflows = "Recipes"
     case tasks = "Tasks & Jira"
 
-    /// The categories listed: Workflows only while its plugin is enabled.
+    /// The categories listed: Recipes only while its plugin is enabled.
     static func visible(_ settings: AppSettings) -> [SettingsDestination] {
         allCases.filter { $0 != .workflows || settings.isEnabled(.workflows) }
     }
@@ -375,7 +375,7 @@ struct AgentsSettingsView: View {
                     ForEach(model.settings.effectiveAgentProfiles) { Text($0.name).tag($0.id) }
                 }
                 Stepper("Run at most \(model.settings.maxConcurrentAgents) agents at once", value: $model.settings.maxConcurrentAgents, in: 1...32)
-                Toggle("Notify about agent sessions, Flows and Workflows", isOn: $model.settings.agentNotifications)
+                Toggle("Notify about agent sessions and recipe runs", isOn: $model.settings.agentNotifications)
                 Toggle("Resume interrupted sessions when a project opens", isOn: $model.settings.resumeAgentsOnOpen)
                 Picker("Default finish action", selection: $model.settings.defaultFinishAction) {
                     Text("Open merge request").tag("mr")
@@ -658,7 +658,7 @@ struct WorkflowsSettingsView: View {
                 WorkflowRoleRows(roles: roles)
             } else {
                 Section("Role agents") {
-                    Text("Open a project to choose which agent runs each workflow role.")
+                    Text("Open a project to choose which agent runs each recipe role.")
                         .foregroundStyle(.secondary)
                 }
             }

@@ -528,12 +528,12 @@ final class RecipeItem {
         rolesRow.orientation = .horizontal
         rolesRow.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 12, right: 8)
 
-        let heading = NSStackView(views: [lineLabel("Workflows", font: WF.heading(22), color: RV.text)])
+        let heading = NSStackView(views: [lineLabel("Recipes", font: WF.heading(22), color: RV.text)])
         heading.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 12)
         let searchRow = NSStackView(views: [searchField])
         searchRow.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 6, right: 12)
         layoutSection(runsSection, title: "Runs", accessory: NSView(), outline: runsOutline, above: [heading, searchRow])
-        layoutSection(recipesSection, title: "Recipes", accessory: plusButton, outline: recipesOutline, footer: rolesRow)
+        layoutSection(recipesSection, title: "All recipes", accessory: plusButton, outline: recipesOutline, footer: rolesRow)
         runsSection.addSubview(emptyRuns)
         NSLayoutConstraint.activate([
             emptyRuns.topAnchor.constraint(equalTo: searchRow.bottomAnchor, constant: 44),

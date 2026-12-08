@@ -233,7 +233,7 @@ import MokaGit
 
     /// "My brews" for the panel's own sessions, a single other source by its name, and "Blend" for a mix of sources.
     static func sourcesTitle(_ s: SessionSources) -> String {
-        let named: [(SessionSources, String)] = [(.mine, mineTitle), (.workflows, "Workflows"), (.outside, outsideTitle)]
+        let named: [(SessionSources, String)] = [(.mine, mineTitle), (.workflows, "Recipes"), (.outside, outsideTitle)]
         let on = named.filter { s.contains($0.0) }
         return (on.count == 1 ? on[0].1 : "Blend") + " ▾"
     }
@@ -248,7 +248,7 @@ import MokaGit
     func rebuildSourcesMenu() {
         sourcesMenu.removeAllItems()
         let items: [(String, SessionSources, Bool)] = [(Self.mineTitle, .mine, true),
-                                                       ("Workflows", .workflows, workflowsAvailable), (Self.outsideTitle, .outside, true)]
+                                                       ("Recipes", .workflows, workflowsAvailable), (Self.outsideTitle, .outside, true)]
         for (title, source, available) in items {
             let it = NSMenuItem(title: title, action: #selector(toggleSource(_:)), keyEquivalent: "")
             it.target = self
@@ -1113,7 +1113,7 @@ extension SessionOrigin {
         switch self {
         case .agents: return "Started from the Agents tool"
         case .flow: return "Started by a flow (Flows were removed)"
-        case .workflow: return "Started by a workflow in the Workflows tool"
+        case .workflow: return "Started by a recipe run in the Recipes tool"
         }
     }
 }

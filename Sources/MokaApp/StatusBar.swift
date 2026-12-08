@@ -11,7 +11,16 @@ final class StatusBar: ThemedView {
         case project = "Project", git = "Commit", review = "Review"
         case terminal = "Terminal", find = "Find", problems = "Problems", tests = "Run", debug = "Debug"
         case database = "Database", agents = "Agents", taskManager = "Task Manager"
-        case workflows = "Workflows"
+        case workflows = "Recipes"
+
+        /// The tool a saved title names. A title saved before its tool was renamed still finds the tool.
+        init?(savedTitle: String) {
+            switch savedTitle {
+            case "Pull Requests": self = .review
+            case "Workflows": self = .workflows
+            default: self.init(rawValue: savedTitle)
+            }
+        }
     }
 
     var onTool: ((Tool) -> Void)?

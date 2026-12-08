@@ -43,7 +43,7 @@ import MokaCore
                                         color: RV.secondary)
     private var selection: Selection?
     private var observerToken: ObserverToken?
-    /// The open "Start Workflow…" chooser, until a recipe is chosen.
+    /// The open "Run Recipe…" chooser, until a recipe is chosen.
     private(set) var recipeChooser: RecipeChooser?
 
     public init(runner: WorkflowRunner, library: WorkflowLibrary, git: WorkflowGit) {

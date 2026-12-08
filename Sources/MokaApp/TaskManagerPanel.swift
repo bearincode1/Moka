@@ -12,7 +12,7 @@ final class TaskManagerPanel: ThemedView {
     var onRequestMoves: ((TaskRecord) -> Void)?
     var onStartSession: ((TaskRecord) -> Void)?
     var onStartWorkflow: ((TaskRecord) -> Void)?
-    /// Offers "Start Workflow…" (the Workflows plugin is on).
+    /// Offers "Run Recipe…" (the Recipes plugin is on).
     var workflowsAvailable: Bool {
         get { model.workflowsAvailable }
         set { model.workflowsAvailable = newValue }
@@ -66,7 +66,7 @@ final class TaskManagerPanel: ThemedView {
         }
     }
 
-    /// The card's and detail's "Start Workflow…" action; ignored while the Workflows plugin is off.
+    /// The card's and detail's "Run Recipe…" action; ignored while the Recipes plugin is off.
     func startWorkflow(_ task: TaskRecord) {
         guard workflowsAvailable else { return }
         onStartWorkflow?(task)
@@ -435,7 +435,7 @@ private struct TaskWorkspace: View {
                 Button("Edit Task…") { model.panel?.onEdit?(task) }
             }
             if model.workflowsAvailable {
-                Button("Start Workflow…") { model.panel?.startWorkflow(task) }
+                Button("Run Recipe…") { model.panel?.startWorkflow(task) }
             }
         }
         .popover(isPresented: Binding(get: { selection == task.id }, set: { if !$0 && selection == task.id { selection = nil } })) {
@@ -515,7 +515,7 @@ private struct TaskWorkspace: View {
                 Spacer()
                 if model.workflowsAvailable {
                     Button { model.panel?.startWorkflow(task) } label: {
-                        Label("Start Workflow…", systemImage: "point.3.connected.trianglepath.dotted")
+                        Label("Run Recipe…", systemImage: "point.3.connected.trianglepath.dotted")
                     }
                     .buttonStyle(BoardButtonStyle(look: look))
                 }
