@@ -39,12 +39,9 @@ final class GitBlameTests: XCTestCase {
         try? FileManager.default.removeItem(at: storeDir)
     }
 
-    /// A window on the repository with its own settings store, so the user's real settings stay untouched. Agents is
-    /// off: with it on, a window on a git repository leaves xctest's main thread inside a finished task, and the next
-    /// window test in the process aborts ("freed pointer was not the last allocation"), on main too.
+    /// A window on the repository with its own settings store, so the user's real settings stay untouched.
     private func controller() async -> ProjectWindowController {
         let environment = AppEnvironment(store: ProjectStore(baseURL: storeDir.appendingPathComponent("app-data")))
-        environment.update { $0.enabledPlugins.remove(.agents) }
         let c = ProjectWindowController(project: ProjectRecord(name: "git-blame", rootPath: root), environment: environment)
         controllers.append(c)
         await c.bootstrapTask?.value
