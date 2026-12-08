@@ -87,8 +87,7 @@ final class AgentsListTests: XCTestCase {
         XCTAssertEqual(p.rowTitles, ["Fresh", "Stuck asking"], "live sessions stay in Recent however old")
         var told: SessionListMode?
         p.onListModeChange = { told = $0 }
-        p.listModeControlForTesting.selectedSegment = 1
-        p.listModeControlForTesting.sendAction(p.listModeControlForTesting.action, to: p.listModeControlForTesting.target)
+        p.listModeControlForTesting.select(1)
         settle(p)
         XCTAssertEqual(told, .history)
         XCTAssertEqual(p.rowTitles, ["Fresh", "Last week", "Stuck asking"])

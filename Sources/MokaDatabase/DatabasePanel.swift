@@ -33,7 +33,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     /// Width of the connections tree when the panel is laid out side by side.
     public var sidebarWidth: CGFloat = 240 { didSet { leftWidthPref?.constant = sidebarWidth } }
     private weak var leftPane: NSView?
-    private let treeSearch = NSSearchField()
+    private let treeSearch = ChromeSearchField()
 
     @objc private func treeSearchChanged() { tree.filterText = treeSearch.stringValue }
     @objc private func chooseSchemasTapped() {
@@ -95,7 +95,6 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         treeSearch.sendsSearchStringImmediately = true
         treeSearch.target = self
         treeSearch.action = #selector(treeSearchChanged)
-        treeSearch.controlSize = .small
         treeSearch.translatesAutoresizingMaskIntoConstraints = false
         let schemasButton = ToolbarIconButton(symbol: "line.3.horizontal.decrease.circle", tip: "Choose schemas to show…", target: self, action: #selector(chooseSchemasTapped))
         toolbar.insertArrangedSubview(schemasButton, at: 5)

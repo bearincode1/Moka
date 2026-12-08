@@ -18,7 +18,7 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     var onSearch: ((String, Bool, Bool) -> Void)?
 
     private let titleLabel = NSTextField(labelWithString: "")
-    private let search = NSSearchField()
+    private let search = ChromeSearchField()
     private let caseBox = FlatToggleButton(title: "Aa", target: nil, action: nil)
     private let regexBox = FlatToggleButton(title: ".*", target: nil, action: nil)
     private let outline = NSOutlineView()

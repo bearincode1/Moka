@@ -67,7 +67,7 @@ final class FileRowCell: NSTableCellView {
     private let ctx: GitContext
     private let table = NSTableView()
     private let filesTable = NSTableView()
-    private let filter = NSSearchField()
+    private let filter = ChromeSearchField()
     private let branchPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
     private let subjectLabel = ThemedLabel("", size: 13, weight: .semibold, role: .primary)
     private let metaLabel = ThemedLabel("", size: 12, role: .secondary)
@@ -101,7 +101,6 @@ final class FileRowCell: NSTableCellView {
     private func build() {
         filter.placeholderString = "Text or hash"
         filter.delegate = self
-        filter.controlSize = .small
         filter.translatesAutoresizingMaskIntoConstraints = false
         filter.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
         branchPopup.isBordered = false

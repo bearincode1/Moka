@@ -37,7 +37,7 @@ final class DebugRoastTests: XCTestCase {
             XCTAssertEqual(v.count, 3)
             XCTAssertTrue(v.allSatisfy { !($0 is RoastButton) })
             XCTAssertTrue(v.contains { $0 is FlatButton })
-            XCTAssertTrue(p.visibleContextControlForTesting is NSSegmentedControl)
+            XCTAssertTrue(p.visibleContextControlForTesting is QuietSegmentedControl, "one segmented control in every theme")
         }
     }
 

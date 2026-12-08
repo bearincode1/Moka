@@ -234,8 +234,8 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         let isRoast = IconCatalog.isRoast(for: self)
         for b in [resumeButton, stopButton, mappingsButton] as [NSView] { b.isHidden = isRoast }
         for b in [roastResumeButton, roastStopButton, roastMappingsButton] as [NSView] { b.isHidden = !isRoast }
-        contextControl.isHidden = isRoast
-        roastContextControl.isHidden = !isRoast
+        contextControl.isHidden = true   // kept only as the selection's store: every theme shows the quiet control
+        roastContextControl.isHidden = false
         roastContextControl.select(max(0, contextControl.selectedSegment), notify: false)
         syncRoastEnabled()
     }

@@ -171,8 +171,7 @@ final class AgentsLeftDockTests: XCTestCase {
         let p1 = try XCTUnwrap(c1.makeAgentsPanel())
         let menu = p1.sourcesMenuForTesting
         menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == "Workflows" }))
-        p1.listModeControlForTesting.selectedSegment = 1
-        p1.listModeControlForTesting.sendAction(p1.listModeControlForTesting.action, to: p1.listModeControlForTesting.target)
+        p1.listModeControlForTesting.select(1)
         let c2 = try controller()
         let p2 = try XCTUnwrap(c2.makeAgentsPanel())
         XCTAssertEqual(p2.sources, [.mine, .workflows])

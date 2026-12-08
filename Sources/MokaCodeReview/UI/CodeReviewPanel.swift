@@ -89,7 +89,7 @@ import MokaReview
     private(set) var sidebarIsRoast = false
     /// The look the list rows were built for: Roast cards carry their theme's colours, so a light/dark flip rebuilds them.
     private var sidebarLook: (roast: Bool, dark: Bool)?
-    private let searchField = NSSearchField()
+    private let searchField = ChromeSearchField()
     private var searchText = ""
     private let split = ThemedSplitView()
     private var listPane: NSView!
@@ -198,6 +198,7 @@ import MokaReview
     /// Shows the Roast sidebar (heading, quiet tabs, rounded search, cards) under a Roast theme and today's otherwise.
     func applySidebarLook() {
         let roast = IconCatalog.isRoast(for: self)
+        titleLabel.font = roast ? UI.Font.heading(19) : RV.sans(15, .semibold)
         roastTop.isHidden = !roast
         plainTop.forEach { $0.isHidden = roast }
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -349,7 +350,6 @@ import MokaReview
         searchField.placeholderString = "Search or #number"
         searchField.target = self
         searchField.action = #selector(searchChanged)
-        searchField.controlSize = .small
 
         spinner.isDisplayedWhenStopped = false
         spinner.widthAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
@@ -384,7 +384,7 @@ import MokaReview
         listRows.setContentHuggingPriority(.init(1), for: .vertical)
         left.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).withPriority(.init(300)).isActive = true
 
-        titleLabel.font = RV.sans(15, .semibold)
+        titleLabel.font = RV.isRoast ? UI.Font.heading(19) : RV.sans(15, .semibold)
         titleLabel.textColor = RV.text
         titleLabel.maximumNumberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail

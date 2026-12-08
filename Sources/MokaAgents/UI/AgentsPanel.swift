@@ -50,7 +50,7 @@ import MokaGit
     public var listMode: SessionListMode = .recent {
         didSet {
             guard listMode != oldValue else { return }
-            listModeControl.selectedSegment = listMode == .recent ? 0 : 1
+            listModeControl.select(listMode == .recent ? 0 : 1, notify: false)
             refreshRows(force: true)
         }
     }
@@ -95,13 +95,13 @@ import MokaGit
     /// The sources filter: today's flat button, or a roast text button (see `AgentsPanel+Roast.swift`).
     var sourcesButton: FlatButton!
     let sourcesMenu = NSMenu()
-    let searchField = NSSearchField()
+    let searchField = ChromeSearchField()
     let table = NSTableView()
     let tableScroll = NSScrollView()
     let emptyLabel = NSTextField(wrappingLabelWithString: "")
     private let detail: SessionDetailView
     /// Recent / History, beside the search field.
-    let listModeControl = NSSegmentedControl(labels: ["Recent", "History"], trackingMode: .selectOne, target: nil, action: nil)
+    let listModeControl = QuietSegmentedControl(titles: ["Recent", "History"])
     private var expandedIDs: Set<UUID> = []
     private let split = ThemedSplitView()
     let leftPane = ThemedView()
@@ -184,7 +184,7 @@ import MokaGit
     public var listPane: NSView { leftPane }
     public var detailPane: NSView { rightPane }
     var isSideBySide: Bool { split.isVertical }
-    var listModeControlForTesting: NSSegmentedControl { listModeControl }
+    var listModeControlForTesting: QuietSegmentedControl { listModeControl }
     var headerText: String { countsLabel.stringValue }
     /// The section headers in display order (only the outside sessions have one).
     var sectionTitles: [String] { rows.compactMap { if case .header(let t, _) = $0 { return t }; return nil } }
@@ -289,7 +289,6 @@ import MokaGit
         for v in [titleLabel, countsLabel, plus] as [NSView] { headerBox.addSubview(v) }
         roast.plus = plus
         searchField.placeholderString = "Search sessions"
-        searchField.controlSize = .small
         searchField.font = UI.Font.ui(UI.Font.base)
         searchField.sendsSearchStringImmediately = true
         searchField.target = self
@@ -353,11 +352,8 @@ import MokaGit
         ])
         listModeControl.target = self
         listModeControl.action = #selector(listModeChanged)
-        listModeControl.selectedSegment = 0
-        listModeControl.controlSize = .small
-        listModeControl.segmentStyle = .rounded
-        listModeControl.setToolTip("The last 3 days, and anything running or waiting for you", forSegment: 0)
-        listModeControl.setToolTip("Every session", forSegment: 1)
+        listModeControl.select(0, notify: false)
+        listModeControl.toolTip = "Recent: the last 3 days, and anything running or waiting for you. History: every session."
         detail.onOpenFile = onOpenFile
         detail.onOpenInWindow = { [weak self] id in self?.openInWindow(id) }
         applyHostRules()
