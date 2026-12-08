@@ -62,6 +62,20 @@ def prompt_basic(rid):
     respond(rid, {"stopReason": "end_turn"})
 
 
+fix_count = 0
+
+
+def prompt_fixer(rid):
+    """A review-round agent: appends a line to a.php on every prompt and drafts a reply to comment c2."""
+    global fix_count
+    fix_count += 1
+    path = os.path.join(cwd, "a.php")
+    with open(path, "a") as f:
+        f.write("\n// fix %d" % fix_count)
+    chunk("Fixed.\n```reply c2\nI'd keep it.\n```")
+    respond(rid, {"stopReason": "end_turn"})
+
+
 def prompt_permission(rid):
     resp = call_client("session/request_permission", {
         "sessionId": "s1",
@@ -228,7 +242,7 @@ def main():
             chunk(first)
             respond(rid, {"stopReason": "end_turn"})
         elif method == "session/prompt":
-            {"permission": prompt_permission, "escape": prompt_escape, "flood": prompt_flood, "usage": prompt_usage,
+            {"permission": prompt_permission, "escape": prompt_escape, "fixer": prompt_fixer, "flood": prompt_flood, "usage": prompt_usage,
              "readonly-write": prompt_readonly_write, "readonly-permission": prompt_readonly_permission,
              "readonly-mcp": prompt_readonly_mcp}.get(
                 scenario, prompt_basic)(rid)

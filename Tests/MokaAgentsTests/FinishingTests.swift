@@ -14,7 +14,22 @@ final class MockBackend: ReviewBackend, @unchecked Sendable {
     var provider: ReviewProvider { .github }
     func list(state: ReviewListFilter) async throws -> [PullRequestSummary] { [] }
     func summary(number: Int) async throws -> PullRequestSummary { throw ReviewError.failed("unused") }
-    func details(number: Int) async throws -> PullRequestDetails { throw ReviewError.failed("unused") }
+    /// What `details` returns: the request's comments, by `requestAuthor`. Throws while nil.
+    var comments: [ReviewComment]?
+    var requestAuthor = "me"
+    func details(number: Int) async throws -> PullRequestDetails {
+        guard let comments = lock.withLock({ self.comments }) else { throw ReviewError.failed("unused") }
+        return (PullRequestSummary(number: number, title: "T", author: requestAuthor, sourceBranch: "s", targetBranch: "main",
+                                   state: "open", isDraft: false, url: "u"), "", comments, [])
+    }
+    /// What `checks` returns.
+    var checkList: [ReviewCheck] = []
+    func checks(number: Int) async throws -> [ReviewCheck] { checkList }
+    private var _replies: [(id: String, body: String)] = []
+    var replies: [(id: String, body: String)] { lock.withLock { _replies } }
+    func postReply(number: Int, to comment: ReviewComment, body: String) async throws {
+        lock.withLock { _replies.append((comment.id, body)) }
+    }
     func diff(number: Int) async throws -> String { "" }
     func revisions(number: Int) async throws -> (base: String?, head: String) { (nil, "head") }
     func comment(number: Int, body: String) async throws {}

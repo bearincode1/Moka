@@ -138,6 +138,12 @@ public final class SessionManager {
                 loaded[i].interrupted = true
                 repaired = true
             }
+            if let round = loaded[i].pr?.round, round.phase == .running {
+                // Moka quit while a review round waited for the agent: nothing will finish it now.
+                loaded[i].pr?.round?.phase = .stopped
+                loaded[i].pr?.attention = "Moka quit during review round \(round.number)."
+                repaired = true
+            }
             runtimes[loaded[i].id] = rt
         }
         sessions = loaded
@@ -1158,6 +1164,20 @@ public final class SessionManager {
     /// The commit Moka last pushed (or saved) for the session's branch.
     public func recordTip(_ id: UUID, _ sha: String) {
         mutate(id, save: true, touch: false) { $0.tipCommit = sha }
+    }
+
+    /// Waits for the turn a message just started (queued or running) to end; returns the session's status then. nil
+    /// when the session goes away, or no turn started or ended within `timeout`.
+    public func awaitTurnEnd(_ id: UUID, timeout: TimeInterval = 3600) async -> SessionStatus? {
+        let deadline = Date().addingTimeInterval(timeout)
+        var started = false
+        while Date() < deadline {
+            guard let s = status(id) else { return nil }
+            let busy = s.isActive || runtimes[id]?.turnActive == true || queuedCount(id) > 0
+            if busy { started = true } else if started { return s }
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+        return nil
     }
 
     /// How review feedback is fixed for the session's request. Counts as the user acting: the automatic-round count
