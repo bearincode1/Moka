@@ -299,6 +299,12 @@ final class AgentsLeftDockTests: XCTestCase {
         return (c, try XCTUnwrap((item.view as? NSStackView)?.arrangedSubviews.first as? NSButton))
     }
 
+    /// A popover closes with an animation and reports `isShown` until it ends: wait for it (2 s at most).
+    private func waitUntilClosed(_ popover: NSPopover, file: StaticString = #filePath, line: UInt = #line) async throws {
+        for _ in 0..<40 where popover.isShown { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertFalse(popover.isShown, "the popover closed", file: file, line: line)
+    }
+
     /// An agent that is not the default one, so a preselected choice cannot be the default by accident.
     private func otherAgent(_ c: ProjectWindowController) throws -> AgentProfile {
         let profiles = c.settings.effectiveAgentProfiles
@@ -350,7 +356,7 @@ final class AgentsLeftDockTests: XCTestCase {
         let popover = try XCTUnwrap(c.toolbarSessionPopover)
         let draft = try XCTUnwrap(popover.contentViewController?.view as? NewSessionDraftView)
         draft.pressEscape()
-        XCTAssertFalse(popover.isShown)
+        try await waitUntilClosed(popover)
         XCTAssertEqual(c.startRequestsForTesting?.count, 0)
     }
 
@@ -368,7 +374,7 @@ final class AgentsLeftDockTests: XCTestCase {
         XCTAssertEqual(c.startRequestsForTesting?.count, 1)
         XCTAssertEqual(c.startRequestsForTesting?.first?.prompt, "Fix the rounding")
         XCTAssertEqual(c.startRequestsForTesting?.first?.profileID, agent.id)
-        XCTAssertFalse(popover.isShown)
+        try await waitUntilClosed(popover)
     }
 
     /// Writes window snapshots under Dark Roast when MOKA_SNAPSHOT_DIR is set: the list with a conversation and its
