@@ -56,6 +56,10 @@ import MokaCore
         scroll.frame = bounds
         scroll.autoresizingMask = [.width, .height]
         addSubview(scroll)
+        // The blocks' places for assistive clients are in this view's space: they move as the picture scrolls.
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
+                                               object: scroll.contentView)
         // The height the picture wants is a hint for its host (a divider, a height constraint): it never pushes or
         // pulls the layout around it.
         setContentHuggingPriority(.init(1), for: .vertical)
@@ -92,6 +96,11 @@ import MokaCore
     }
     var emptyText: String { recipe.steps.isEmpty ? "No steps yet." : "" }
     func content(of id: String) -> RecipeMapNode? { content[id] }
+    /// Scrolls the picture down by `dy`, as the wheel does.
+    func scrollForTesting(by dy: CGFloat) {
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.contentView.bounds.minY + dy))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
 
     /// A box fits its text, between 96 and 160 pt wide.
     static func boxSize(title: String, detail: String, gate: Bool = false) -> CGSize {
@@ -185,6 +194,8 @@ import MokaCore
               let i = layoutResult.blocks.firstIndex(where: { $0.id == block.id }), elements.indices.contains(i) else { return self }
         return elements[i]
     }
+
+    @objc private func scrolled() { rebuildAccessibility() }
 
     private func rebuildAccessibility() {
         elements = layoutResult.blocks.map { block in

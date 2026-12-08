@@ -151,4 +151,19 @@ final class RecipeMapViewTests: XCTestCase {
         hit.mouseDown(with: event)
         XCTAssertEqual(chosen, ["gate"])
     }
+
+    /// VoiceOver's cursor follows a block when the picture scrolls.
+    func testAccessibilityFramesFollowTheScroll() throws {
+        let view = RecipeMapView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))
+        view.update(recipe: WorkflowRecipe(version: 1, name: "r", description: nil, inputs: [:],
+                                           steps: (1...30).map { step("s\($0)") }))
+        view.layoutSubtreeIfNeeded()
+        func top() throws -> CGFloat {
+            let first = try XCTUnwrap((view.accessibilityChildren() as? [NSAccessibilityElement])?.first)
+            return first.accessibilityFrameInParentSpace().minY
+        }
+        let before = try top()
+        view.scrollForTesting(by: 60)
+        XCTAssertEqual(abs(try top() - before), 60, accuracy: 0.5)
+    }
 }
