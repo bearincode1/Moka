@@ -23,6 +23,9 @@ public struct DraftPrefill {
 public final class NewSessionDraftView: ThemedView {
     public var onStart: ((NewSessionRequest) -> Void)?
     public var onCancel: (() -> Void)?
+    /// True while dictation waits on macOS's permission prompt, false once it listens or ends: the toolbar's
+    /// popover holds itself open meanwhile.
+    public var onDictationStarting: ((Bool) -> Void)?
     /// The checkout the user is viewing: where a "Current checkout" session works.
     public var projectRoot: String?
     /// Overridable for tests; defaults to a PATH lookup.
@@ -61,13 +64,18 @@ public final class NewSessionDraftView: ThemedView {
     private let chips = ContextChipsView()
     private let composer = ComposerTextView()
     private let composerFrame = ComposerFrame()
+    private let dictation: DictationController
+    private var dictationButton: DictationButton?
+    private var dictationObserver: NSObjectProtocol?
+    private var dictationWasStarting = false
     private(set) lazy var dialogButtons = DialogButtonRow(confirm: "Start", shortcut: "⌘↩", modifiers: [.command], cancelKey: "",
                                                           target: self, confirmAction: #selector(sendTapped),
                                                           cancelAction: #selector(cancelTapped))
     let heading = SheetTitleLabel(NewSessionDraftView.title)
 
     public init(profiles: [AgentProfile], defaultProfileID: String, isolationDefault: (isolate: Bool, busyTitle: String?),
-                prefill: DraftPrefill) {
+                prefill: DraftPrefill, dictation: DictationController? = nil) {
+        self.dictation = dictation ?? .shared
         self.profiles = profiles
         attachments = prefill.attachments
         initialTitle = prefill.initialTitle
@@ -90,6 +98,7 @@ public final class NewSessionDraftView: ThemedView {
         refreshAttachments()
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let dictationObserver { NotificationCenter.default.removeObserver(dictationObserver) } }
 
     // MARK: Request
 
@@ -185,6 +194,8 @@ public final class NewSessionDraftView: ThemedView {
             composerFrame.heightAnchor.constraint(greaterThanOrEqualToConstant: 96),
         ])
 
+        buildDictation()
+
         let buttons = NSStackView(views: [NSView(), dialogButtons])
         buttons.spacing = 8
 
@@ -204,6 +215,31 @@ public final class NewSessionDraftView: ThemedView {
         ])
         for v in [pickers, warning, whereColumn, busyLabel, chips, composerFrame, buttons] as [NSView] {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+    }
+
+    /// The microphone in the message box's bottom trailing corner, where dictation can be offered.
+    private func buildDictation() {
+        guard dictation.isAvailable else { return }
+        let button = DictationButton(controller: dictation)
+        button.editor = { [weak self] in
+            guard let self, let window = self.window else { return nil }
+            if window.firstResponder !== self.composer, !window.makeFirstResponder(self.composer) { return nil }
+            return self.composer
+        }
+        composerFrame.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -6),
+            button.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -6),
+        ])
+        dictationButton = button
+        dictationObserver = NotificationCenter.default.addObserver(forName: DictationController.stateDidChange, object: dictation,
+                                                                   queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let button = self.dictationButton else { return }
+                let starting = self.dictation.state(for: button) == .starting
+                if starting != self.dictationWasStarting { self.dictationWasStarting = starting; self.onDictationStarting?(starting) }
+            }
         }
     }
 
@@ -293,10 +329,11 @@ public final class NewSessionDraftView: ThemedView {
 
     @objc private func agentChanged() { refreshAgent() }
     @objc private func sendTapped() {
+        dictation.stop()   // what is sent is what is shown
         guard !composer.hasMarkedText(), dialogButtons.confirm.isEnabled, let r = request else { return }
         onStart?(r)
     }
-    @objc private func cancelTapped() { onCancel?() }
+    @objc private func cancelTapped() { dictation.stop(); onCancel?() }
 
     // MARK: Test hooks
 
@@ -323,6 +360,7 @@ public final class NewSessionDraftView: ThemedView {
     var agentPopUpForTesting: FieldPopUpButton { agentPopUp }
     var chipsForTesting: ContextChipsView { chips }
     var composerForTesting: ComposerTextView { composer }
+    var dictationButtonForTesting: DictationButton? { dictationButton }
     var composerFrameForTesting: ComposerFrame { composerFrame }
     func clickSend() { sendTapped() }
     func pressEscape() { composer.onEscape?() }

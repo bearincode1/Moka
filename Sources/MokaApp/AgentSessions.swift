@@ -714,6 +714,8 @@ extension ProjectWindowController {
         popover.contentViewController = host
         var started = false
         draft.onCancel = { [weak popover] in popover?.close() }
+        // macOS's permission prompt takes the focus; a transient popover would close under it.
+        draft.onDictationStarting = { [weak popover] starting in popover?.behavior = starting ? .applicationDefined : .transient }
         draft.onStart = { [weak self, weak popover] request in
             guard !started else { return }
             started = true
