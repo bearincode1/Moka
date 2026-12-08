@@ -102,7 +102,7 @@ public enum RV {
 
     public static func mono(_ size: CGFloat = UI.Font.body, bold: Bool = false) -> NSFont {
         NSFont(name: bold ? "JetBrainsMono-Bold" : "JetBrainsMono-Regular", size: size)
-            ?? .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular) // font-sweep: allow diff/code body font
+            ?? UI.Font.monoUI(size, bold ? .bold : .regular)
     }
     public static func sans(_ size: CGFloat = UI.Font.base, _ weight: NSFont.Weight = .regular) -> NSFont {
         UI.Font.ui(size, weight)

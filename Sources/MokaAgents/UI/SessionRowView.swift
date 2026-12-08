@@ -488,7 +488,7 @@ final class BadgeView: NSView {
 
     /// `+1,076 −330` with the added count green and the removed count red.
     static func diffString(_ d: DiffStat) -> NSAttributedString {
-        let f = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let f = UI.Font.monoUI(12)
         let s = NSMutableAttributedString(string: "+" + SessionFormat.grouped(d.added), attributes: [.font: f, .foregroundColor: TX.added])
         s.append(NSAttributedString(string: " ", attributes: [.font: f]))
         s.append(NSAttributedString(string: "−" + SessionFormat.grouped(d.removed), attributes: [.font: f, .foregroundColor: TX.deleted]))

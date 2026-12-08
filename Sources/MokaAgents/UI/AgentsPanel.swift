@@ -850,7 +850,7 @@ import MokaGit
     private func groupCell(title: String, count: Int) -> NSView {
         let l = oneLineLabel(size: UI.Font.caption)
         let s = NSMutableAttributedString(string: title, attributes: [.font: UI.Font.ui(UI.Font.caption, .medium), .foregroundColor: TX.dim])
-        s.append(NSAttributedString(string: "  \(count)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: UI.Font.caption, weight: .regular), .foregroundColor: TX.dim]))
+        s.append(NSAttributedString(string: "  \(count)", attributes: [.font: UI.Font.monoUI(UI.Font.caption), .foregroundColor: TX.dim]))
         if IconCatalog.isRoast(for: table) { s.setAttributedString(roastHeader(title, count: count)) }
         l.attributedStringValue = s
         let v = NSView()

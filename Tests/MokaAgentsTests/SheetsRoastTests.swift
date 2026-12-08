@@ -43,7 +43,7 @@ final class SheetsRoastTests: XCTestCase {
                 XCTAssertEqual(s.escapeOwnersForTesting, 1)
                 XCTAssertTrue(s.finishTwinForTesting.native.isHidden)
                 XCTAssertEqual(s.finishTwinForTesting.native.keyEquivalent, "")
-                XCTAssertEqual(s.headingFontForTesting.familyName, "Fraunces")
+                XCTAssertEqual(s.headingFontForTesting.familyName, "JetBrains Mono")
                 XCTAssertEqual(s.headingFontForTesting.pointSize, 20)
             }
         }
@@ -68,7 +68,7 @@ final class SheetsRoastTests: XCTestCase {
             s.refreshRoast()
             XCTAssertTrue(s.visibleButtonsForTesting.allSatisfy { $0 is RoastButton })
             XCTAssertEqual(s.escapeOwnersForTesting, 1)
-            XCTAssertEqual(s.headingFontForTesting.familyName, "Fraunces")
+            XCTAssertEqual(s.headingFontForTesting.familyName, "JetBrains Mono")
             s.finishTwinForTesting.title = "Discard"
             s.finishTwinForTesting.isEnabled = false
             XCTAssertEqual((s.visibleButtonsForTesting[1] as? RoastButton)?.title, "Discard")

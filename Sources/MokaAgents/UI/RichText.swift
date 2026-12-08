@@ -91,7 +91,7 @@ final class RichLayoutManager: NSLayoutManager {
 
         storage.enumerateAttribute(.mokaPill, in: chars, options: []) { v, r, _ in
             guard v != nil else { return }
-            let font = (storage.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular) // font-sweep: allow code block fallback font
+            let font = (storage.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont) ?? UI.Font.monoUI(UI.Font.body)
             let g = glyphRange(forCharacterRange: r, actualCharacterRange: nil)
             enumerateLineFragments(forGlyphRange: g) { frag, _, _, fragGlyphs, _ in
                 let sub = NSIntersectionRange(g, fragGlyphs)

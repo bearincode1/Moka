@@ -13,7 +13,7 @@ import AppKit
             XCTAssertEqual(row.visibleButtons.map(\.title), ["Cancel", "OK"])
             row.confirm.isEnabled = false
             XCTAssertFalse(row.confirm.visible.isEnabled)
-            XCTAssertEqual(UI.Font.sheetTitle(for: row).familyName, "Fraunces")
+            XCTAssertEqual(UI.Font.sheetTitle(for: row).familyName, "JetBrains Mono")
         }
     }
 
@@ -22,7 +22,7 @@ import AppKit
             let row = DialogButtonRow(confirm: "OK", target: self, confirmAction: #selector(noop), cancelAction: #selector(noop))
             XCTAssertTrue(row.visibleButtons.allSatisfy { $0 is FlatButton })
             XCTAssertEqual(row.visibleButtons.map(\.keyEquivalent), ["\u{1b}", "\r"])
-            XCTAssertNotEqual(UI.Font.sheetTitle(for: row).familyName, "Fraunces")
+            XCTAssertEqual(UI.Font.sheetTitle(for: row).familyName, "JetBrains Mono")
         }
     }
 }

@@ -324,7 +324,7 @@ final class ChangeCell: NSTableCellView {
     func applySettings() {
         let t = ChromeTheme.current(for: self)
         message.font = monospaced
-            ? (NSFont(name: ctx.settings.fontName, size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)) // font-sweep: allow commit message editor font
+            ? (NSFont(name: ctx.settings.fontName, size: 12) ?? UI.Font.monoUI(UI.Font.body))
             : UI.Font.ui(UI.Font.base)
         message.textColor = t.text
         message.insertionPointColor = t.text

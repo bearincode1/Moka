@@ -16,17 +16,17 @@ final class ScreensRoastTests: XCTestCase {
         return (tree, dir)
     }
 
-    func testProjectHeaderIsFrauncesUnderRoastAndTodaysFontOtherwise() {
+    func testProjectHeaderIsJetBrainsMonoInEveryTheme() {
         let (tree, dir) = makeTree()
         defer { try? FileManager.default.removeItem(atPath: dir) }
         RoastTestTheme.with(dark: true, roast: true) {
             tree.refreshRoastHeader()
-            XCTAssertEqual(tree.headerFontForTesting.familyName, "Fraunces")
+            XCTAssertEqual(tree.headerFontForTesting.familyName, "JetBrains Mono")
             XCTAssertEqual(tree.headerFontForTesting.pointSize, 17)
         }
         RoastTestTheme.with(dark: true, roast: false) {
             tree.refreshRoastHeader()   // runtime flip back
-            XCTAssertNotEqual(tree.headerFontForTesting.familyName, "Fraunces")
+            XCTAssertEqual(tree.headerFontForTesting.familyName, "JetBrains Mono")
             XCTAssertEqual(tree.headerFontForTesting, UI.Font.ui(UI.Font.base, .semibold))
         }
     }

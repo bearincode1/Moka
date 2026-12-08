@@ -66,12 +66,10 @@ public enum RoastTestTheme {
         s.darkThemeID = roast ? BuiltInThemes.darkRoastID : BuiltInThemes.darkID
         ThemeRegistry.shared.apply(settings: s)
         app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        if roast {
-            registerRepoFonts()
-            let want = UITokens.current.uiFamily
-            if UI.Font.ui(12).familyName != want {
-                ViewSnapshot.warn("WARNING: Roast font family '\(want ?? "nil")' is not available; snapshots will use the system font")
-            }
+        registerRepoFonts()
+        let want = UITokens.current.uiFamily
+        if UI.Font.ui(12).familyName != want {
+            ViewSnapshot.warn("WARNING: font family '\(want ?? "nil")' is not available; snapshots will use the system font")
         }
         try body()
     }

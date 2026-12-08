@@ -82,7 +82,7 @@ private struct ProjectInstructionsRows: View {
             }
             ForEach(model.found, id: \.path) { f in
                 HStack {
-                    Text(f.path).font(.system(size: UI.Font.body, design: .monospaced))
+                    Text(f.path).font(Font(UI.Font.monoUI(UI.Font.body)))
                     Spacer()
                     Text(f.mode).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
                 }

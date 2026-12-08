@@ -53,7 +53,7 @@ import MokaCore
     }
 
     private static var emptyContext: TranscriptContext {
-        TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), // font-sweep: allow transcript code font
+        TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: UI.Font.monoUI(UI.Font.body),
                           worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in })
     }
 

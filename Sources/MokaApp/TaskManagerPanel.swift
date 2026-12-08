@@ -37,7 +37,7 @@ final class TaskManagerPanel: ThemedView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         model.panel = self
-        let host = NSHostingView(rootView: TaskWorkspace(model: model))
+        let host = NSHostingView(rootView: TaskWorkspace(model: model).font(Font(UI.Font.ui(UI.Font.base))))
         host.frame = bounds
         host.autoresizingMask = [.width, .height]
         addSubview(host)
@@ -133,7 +133,7 @@ final class TaskManagerPanel: ThemedView {
     func ink(_ s: ChromeTheme.Stripe) -> Color { color(EnamelDisc.symbolColour(chrome.enamel(s))) }
 
     func heading(_ size: CGFloat) -> Font {
-        roast ? Font(UI.Font.heading(size) as CTFont) : .system(size: size - 2, weight: .semibold)
+        roast ? Font(UI.Font.heading(size) as CTFont) : Font(UI.Font.ui(size - 2, .semibold) as CTFont)
     }
     func ui(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> Font { Font(UI.Font.ui(size, weight) as CTFont) }
     func mono(_ size: CGFloat) -> Font { Font(UI.Font.monoUI(size) as CTFont) }

@@ -182,7 +182,7 @@ struct SettingsView: View {
                 .padding(UI.Space.s)
             }
             .accessibilityLabel("Settings categories")
-            .frame(width: 188)
+            .frame(width: 216)   // fits "Language Servers" in the app's monospaced face
             .background(Color(nsColor: chrome.panel))
             Rectangle().fill(Color(nsColor: chrome.border)).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
@@ -315,11 +315,11 @@ struct SettingsView: View {
         HStack(spacing: UI.Space.s) {
             Image(systemName: model.installed[exe] == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(model.installed[exe] == true ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.warning))
-            Text(exe).font(.system(size: UI.Font.base, design: .monospaced))
+            Text(exe).font(Font(UI.Font.monoUI(UI.Font.base)))
                 .fixedSize(horizontal: false, vertical: true)
             if model.installed[exe] != true {
                 Spacer(minLength: UI.Space.s)
-                Text(install).font(.system(size: UI.Font.caption, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(install).font(Font(UI.Font.monoUI(UI.Font.caption))).foregroundStyle(.secondary).textSelection(.enabled)
                 KitButton("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(install, forType: .string)
@@ -366,7 +366,7 @@ struct LinesEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(Font(UI.Font.ui(12, .medium))).foregroundStyle(Color(nsColor: chrome.secondaryText))
             TextEditor(text: $text)
-                .font(.system(.body, design: .monospaced))
+                .font(Font(UI.Font.monoUI(UI.Font.base)))
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 6).padding(.vertical, 6)
                 .frame(height: 62)
@@ -536,7 +536,7 @@ struct ReviewSettingsView: View {
             SettingsSection("Review guidelines") {
                 Text(ReviewGuidelines.fileURL.path)
                     .fixedSize(horizontal: false, vertical: true)
-                    .font(.system(size: UI.Font.caption, design: .monospaced))
+                    .font(Font(UI.Font.monoUI(UI.Font.caption)))
                     .textSelection(.enabled)
                 HStack(spacing: UI.Space.s) {
                     KitButton("Open in Editor") { NSWorkspace.shared.open(ReviewGuidelines.fileURL) }

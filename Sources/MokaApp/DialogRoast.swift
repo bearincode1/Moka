@@ -98,7 +98,7 @@ struct DialogHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 20).map { Font($0) } ?? .system(size: 16, weight: .semibold))
+                .font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 20).map { Font($0) } ?? Font(UI.Font.ui(16, .semibold)))
                 .foregroundStyle(Color(nsColor: chrome.text))
             if !message.isEmpty {
                 Text(message).font(Font(UI.Font.ui(13))).foregroundStyle(Color(nsColor: chrome.secondaryText))

@@ -16,7 +16,7 @@ import AppKit
             XCTAssertEqual(sheet.buttons.visibleButtons.map(\.title), ["Cancel", "OK"])
             XCTAssertTrue(all(NSSearchField.self, in: sheet.rootForTesting).isEmpty)
             XCTAssertEqual(all(FieldTextBox.self, in: sheet.rootForTesting).count, 1)
-            XCTAssertEqual(sheet.headingFontForTesting.familyName, "Fraunces")
+            XCTAssertEqual(sheet.headingFontForTesting.familyName, "JetBrains Mono")
         }
     }
 

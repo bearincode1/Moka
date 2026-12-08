@@ -458,5 +458,5 @@ private struct ThemeEditorSheet: View {
         self.onDone = onDone
     }
 
-    var body: some View { ThemeEditorView(model: model, onDone: onDone).onDisappear { model.flush() } }
+    var body: some View { ThemeEditorView(model: model, onDone: onDone).font(Font(UI.Font.ui(UI.Font.base))).onDisappear { model.flush() } }
 }
