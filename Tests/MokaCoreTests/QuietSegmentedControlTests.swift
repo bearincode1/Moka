@@ -94,7 +94,11 @@ import AppKit
         XCTAssertEqual(kids.map { $0.accessibilityLabel() ?? "" }, ["Editor only", "Editor and Preview", "Preview only"])
         c.frame = NSRect(origin: .zero, size: c.intrinsicContentSize)
         XCTAssertEqual(c.toolTip(at: NSPoint(x: 50, y: 15)), "Editor and Preview")
-        // Draws without trapping, in both appearances.
-        _ = c.bitmapImageRepForCachingDisplay(in: c.bounds).map { c.cacheDisplay(in: c.bounds, to: $0) }
+        c.select(1, notify: false)
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                ViewSnapshot.write(c, size: c.bounds.size, dark: dark, name: "quiet-segments-icons-\(dark ? "dark" : "light")")
+            }
+        }
     }
 }
