@@ -38,6 +38,29 @@ final class WorkflowsPanelTests: XCTestCase {
 
     private func frame(_ view: NSView, in panel: NSView) -> NSRect { panel.convert(view.bounds, from: view) }
 
+    private var projectRecipes: URL { projectRoot.appendingPathComponent(".moka/workflows") }
+    private var userRecipes: URL { projectRoot.appendingPathComponent("user") }
+
+    /// Writes the recipe `name` to `dir` and returns its file.
+    @discardableResult
+    private func write(recipeNamed name: String, steps: [WorkflowNode] = [], to dir: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("\(name).workflow.json")
+        try RecipeCoding.encode(WorkflowRecipe(version: 1, name: name, description: nil, inputs: [:], steps: steps))
+            .write(to: url)
+        return url
+    }
+
+    /// Chooses a menu item as the user does.
+    private func choose(_ item: NSMenuItem) { _ = item.target?.perform(item.action, with: item) }
+
+    /// The context menu of a right-click on the recipe's row.
+    private func menu(for id: String, in panel: WorkflowsPanel) throws -> NSMenu {
+        let row = panel.sidebar.recipeRow(id)
+        XCTAssertGreaterThanOrEqual(row, 0, "\(id) is listed")
+        return panel.sidebar.recipeMenu(forRow: row)
+    }
+
     func testSidebarRowsShowTaskKeyAndTooltipListsProvenance() throws {
         var jira = run("Login fix", minutesAgo: 5)
         jira.taskOrigin = TaskOrigin(source: .jira, key: "ABC-12", url: nil, title: "Fix login")
@@ -160,6 +183,85 @@ final class WorkflowsPanelTests: XCTestCase {
         XCTAssertEqual(panel.sidebar.recipeGroups.first?.names, ["broken", "investigate", "new-recipe", "new-recipe-2"])
         XCTAssertEqual(panel.contentTitle, "investigate", "the new recipe is selected")
         XCTAssertNotNil(lib.recipes.first { $0.id == "project/investigate" }?.recipe)
+    }
+
+    func testDeletingARecipeAsksFirstAndRemovesOnlyTheClickedScopesFile() throws {
+        let project = try write(recipeNamed: "mine", to: projectRecipes)
+        let user = try write(recipeNamed: "mine", to: userRecipes) // shadowed by the project one
+        try "{ not json".write(to: projectRecipes.appendingPathComponent("broken.workflow.json"), atomically: true,
+                               encoding: .utf8)
+        let lib = library()
+        let panel = WorkflowsPanel(runner: try runner([]), library: lib, git: FakeGit())
+        panel.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        panel.layoutSubtreeIfNeeded()
+        var asked: [String] = []
+        var answer = false
+        panel.confirm = { message, informative, button, done in
+            asked.append("\(message) | \(informative) | \(button)")
+            done(answer)
+        }
+        panel.report = { title, message in XCTFail("no error expected: \(title): \(message)") }
+
+        // Every project and user recipe can be deleted, shadowed and invalid ones included; built-in ones cannot.
+        for id in ["project/mine", "user/mine", "project/broken"] {
+            XCTAssertEqual(try menu(for: id, in: panel).items.map(\.title), ["Delete Recipe…"], id)
+        }
+        XCTAssertEqual(try menu(for: "builtIn/investigate", in: panel).items.map(\.title), [])
+
+        // The menu belongs to the row that was clicked, not to the selection.
+        panel.select(recipe: "project/mine")
+        let clicked = try menu(for: "user/mine", in: panel)
+        choose(clicked.items[0])
+        XCTAssertEqual(asked, ["Delete recipe “mine”? | The user copy of this recipe is deleted from disk. "
+                               + "This cannot be undone. | Delete"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: user.path), "cancelled: nothing is deleted")
+        XCTAssertTrue(panel.sidebar.recipeGroups.contains { $0.group == "User" && $0.names == ["mine"] })
+
+        answer = true
+        choose(clicked.items[0])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: user.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project.path), "the project copy stays")
+        XCTAssertTrue(panel.sidebar.recipeGroups.contains { $0.group == "Project" && $0.names == ["broken", "mine"] })
+        XCTAssertFalse(panel.sidebar.recipeGroups.contains { $0.group == "User" })
+        XCTAssertEqual(panel.contentTitle, "mine", "the selected recipe is still there")
+    }
+
+    func testDeletingTheSelectedRecipeDropsItsEditsNotSavedYet() throws {
+        let url = try write(recipeNamed: "mine", steps: [step("a")], to: projectRecipes)
+        let lib = library()
+        let panel = WorkflowsPanel(runner: try runner([]), library: lib, git: FakeGit())
+        panel.select(recipe: "project/mine")
+        let editor = try XCTUnwrap(panel.editor)
+        editor.tap("+ Step")
+        XCTAssertTrue(editor.hasUnsavedEdits, "an edit waiting for its save")
+        panel.confirm = { _, _, _, done in done(true) }
+        panel.report = { title, message in XCTFail("no error expected: \(title): \(message)") }
+
+        choose(try menu(for: "project/mine", in: panel).items[0])
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5)) // the debounced save goes by
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "the file stays deleted: the pending save found it gone")
+        XCTAssertNil(panel.editor)
+        XCTAssertEqual(panel.contentTitle, "")
+        XCTAssertFalse(panel.sidebar.recipeGroups.contains { $0.names.contains("mine") })
+    }
+
+    func testARecipeThatCannotBeDeletedShowsWhyAndStaysListed() throws {
+        let url = try write(recipeNamed: "mine", to: projectRecipes)
+        let lib = library()
+        let panel = WorkflowsPanel(runner: try runner([]), library: lib, git: FakeGit())
+        try FileManager.default.removeItem(at: url) // gone behind the library's back
+        var failures: [String] = []
+        panel.confirm = { _, _, _, done in done(true) }
+        panel.report = { failures.append("\($0): \($1)") }
+
+        choose(try menu(for: "project/mine", in: panel).items[0])
+
+        XCTAssertEqual(failures.count, 1)
+        XCTAssertTrue(failures[0].hasPrefix("Could not delete the recipe: "), failures[0])
+        XCTAssertTrue(panel.sidebar.recipeGroups.contains { $0.group == "Project" && $0.names == ["mine"] },
+                      "the recipe is still listed")
     }
 
     func testSearchFiltersRuns() throws {
