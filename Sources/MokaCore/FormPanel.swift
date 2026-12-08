@@ -335,6 +335,7 @@ public final class FieldTextArea: NSView {
     public let textView: NSTextView
     private let scroll = NSScrollView()
     private var observer: NSObjectProtocol?
+    private var viewportObserver: NSObjectProtocol?
 
     /// - Parameter textView: a text view of the caller's own (e.g. one with a placeholder); a plain one by default.
     public init(editable: Bool, mono: Bool, height: CGFloat, textView custom: NSTextView? = nil) {
@@ -347,13 +348,18 @@ public final class FieldTextArea: NSView {
         textView.drawsBackground = false
         textView.font = mono ? UI.Font.monoUI(12) : UI.Font.ui(13)
         textView.textContainerInset = NSSize(width: 8, height: 8)
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        // The text view is the scroll view's document: it grows downwards only, and its lines wrap at its own width,
+        // which `fitTextViewToViewport` keeps at the viewport's.
         textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.textContainer?.lineBreakMode = .byWordWrapping
         scroll.documentView = textView
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -363,13 +369,38 @@ public final class FieldTextArea: NSView {
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4), scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             scroll.topAnchor.constraint(equalTo: topAnchor, constant: 4), scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
+        // The viewport's width is what the text view follows, whichever way the box is resized.
+        scroll.contentView.postsFrameChangedNotifications = true
+        viewportObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification,
+                                                                  object: scroll.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fitTextViewToViewport() }
+        }
         observer = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshColours() }
         }
         refreshColours()
     }
     @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+    deinit {
+        for observer in [observer, viewportObserver].compactMap({ $0 }) { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    public override func layout() {
+        super.layout()
+        fitTextViewToViewport()
+    }
+
+    /// Keeps the text view exactly as wide as the scroll view's viewport (and at least as tall), so its lines wrap at
+    /// what is shown and the box scrolls only vertically.
+    private func fitTextViewToViewport() {
+        let viewport = scroll.contentView.bounds.size
+        guard viewport.width > 0 else { return }
+        var size = textView.frame.size
+        guard abs(size.width - viewport.width) > 0.5 || size.height < viewport.height else { return }
+        size.width = viewport.width
+        size.height = max(size.height, viewport.height)
+        textView.setFrameSize(size)
+    }
 
     private func refreshColours() {
         let t = ChromeTheme.current(for: self)

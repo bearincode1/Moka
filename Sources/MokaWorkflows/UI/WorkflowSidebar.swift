@@ -84,12 +84,14 @@ final class RecipeItem {
 
 /// The Workflows sidebar: Runs (an outline of runs and their node trees, needing the user first, then newest first)
 /// above Recipes (grouped Project / User / Built-in, with ▶ to launch and `+` to create a project recipe).
-@MainActor final class WorkflowSidebar: ThemedView, NSOutlineViewDataSource, NSOutlineViewDelegate {
+@MainActor final class WorkflowSidebar: ThemedView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     var onSelectRun: ((UUID) -> Void)?
     var onSelectRecipe: ((String) -> Void)?
     var onLaunch: ((RecipeEntry) -> Void)?
     var onNewBlank: (() -> Void)?
     var onNewFromBuiltIn: ((RecipeEntry) -> Void)?
+    /// Delete Recipe… in a recipe row's menu: the scoped id of the recipe clicked.
+    var onDeleteRecipe: ((String) -> Void)?
     /// Roles… under the recipes.
     var onEditRoles: (() -> Void)?
 
@@ -235,6 +237,19 @@ final class RecipeItem {
         return recipesOutline.view(atColumn: 0, row: row, makeIfNecessary: true) as? RecipeCell
     }
 
+    /// The row of the recipe with the scoped id `id` in the recipes outline (-1 when it is not listed).
+    func recipeRow(_ id: String) -> Int {
+        guard let item = groups.lazy.flatMap(\.entries).first(where: { $0.entry.id == id }) else { return -1 }
+        return recipesOutline.row(forItem: item)
+    }
+
+    /// The context menu a right-click on `row` of the recipes outline shows.
+    func recipeMenu(forRow row: Int) -> NSMenu {
+        let menu = NSMenu()
+        fill(menu, forRow: row)
+        return menu
+    }
+
     /// The `+` menu: a blank project recipe, or a copy of a built-in one.
     func newRecipeMenu() -> NSMenu {
         let menu = NSMenu()
@@ -376,6 +391,28 @@ final class RecipeItem {
         onNewFromBuiltIn?(entry)
     }
 
+    // MARK: Context menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        fill(menu, forRow: recipesOutline.clickedRow)
+    }
+
+    /// The menu of a right-click on `row` of the recipes outline: a project or user recipe (shadowed or invalid ones
+    /// included) can be deleted; nothing else has a menu.
+    private func fill(_ menu: NSMenu, forRow row: Int) {
+        guard row >= 0, let item = recipesOutline.item(atRow: row) as? RecipeItem, item.entry.scope != .builtIn else { return }
+        let delete = NSMenuItem(title: "Delete Recipe…", action: #selector(deleteRecipeTapped(_:)), keyEquivalent: "")
+        delete.target = self
+        delete.representedObject = item.entry.id
+        menu.addItem(delete)
+    }
+
+    @objc private func deleteRecipeTapped(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        onDeleteRecipe?(id)
+    }
+
     // MARK: NSOutlineViewDataSource
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
@@ -513,6 +550,9 @@ final class RecipeItem {
             outline.dataSource = self
             outline.delegate = self
         }
+        let recipeMenu = NSMenu()
+        recipeMenu.delegate = self
+        recipesOutline.menu = recipeMenu
         searchField.placeholderString = "Search runs"
         searchField.font = WF.text(13)
         searchField.sendsSearchStringImmediately = true

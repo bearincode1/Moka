@@ -160,6 +160,53 @@ final class WorkflowLibraryTests: XCTestCase {
         XCTAssertThrowsError(try lib.newProjectRecipe(name: "fresh"))
     }
 
+    func testDeleteRemovesOnlyTheScopedFileAndTheLowerScopeApplies() throws {
+        let (lib, project, user) = try makeLibrary()
+        try write(recipeNamed: "investigate", description: "user", to: user)
+        try write(recipeNamed: "investigate", description: "project", to: project)
+        lib.reload()
+
+        try lib.deleteRecipe(id: "project/investigate")
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project.appendingPathComponent("investigate.workflow.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: user.appendingPathComponent("investigate.workflow.json").path),
+                      "only the scope that was asked for loses its file")
+        lib.reload()
+        XCTAssertEqual(lib.effective(named: "investigate")?.scope, .user, "the user copy applies once the project one is gone")
+        XCTAssertEqual(lib.recipes.filter { $0.name == "investigate" }.map(\.isShadowed), [false, true])
+    }
+
+    func testDeleteRemovesAMalformedRecipeFile() throws {
+        let (lib, project, _) = try makeLibrary()
+        let url = project.appendingPathComponent("broken.workflow.json")
+        try Data("{ not json".utf8).write(to: url)
+        lib.reload()
+        XCTAssertNotNil(lib.recipes.first { $0.id == "project/broken" }?.error, "a file that does not parse")
+
+        try lib.deleteRecipe(id: "project/broken")
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        lib.reload()
+        XCTAssertNil(lib.recipes.first { $0.id == "project/broken" })
+    }
+
+    func testDeleteRefusesBuiltInAndMissingRecipes() throws {
+        let (lib, project, user) = try makeLibrary()
+        try write(recipeNamed: "mine", to: project)
+        lib.reload()
+
+        for id in ["builtIn/investigate", "project/gone", "user/mine", "mine"] {
+            XCTAssertThrowsError(try lib.deleteRecipe(id: id), id) { error in
+                guard case WorkflowLibraryError.notDeletable? = error as? WorkflowLibraryError else {
+                    return XCTFail("\(id): \(error)")
+                }
+            }
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project.appendingPathComponent("mine.workflow.json").path),
+                      "nothing is deleted")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: user.path), [])
+    }
+
     func testProjectRecipeNamesMustBeValidIDs() throws {
         let (lib, project, _) = try makeLibrary()
         let investigate = try XCTUnwrap(lib.effective(named: "investigate"))

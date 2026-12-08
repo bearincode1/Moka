@@ -243,6 +243,44 @@ extension LaunchSheetTests {
         view.subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + all(type, in: $0) }
     }
 
+    /// The line fragments the text view's text is laid out in.
+    private func lineCount(_ textView: NSTextView) -> Int {
+        guard let manager = textView.layoutManager else { return 0 }
+        var count = 0, index = 0
+        while index < manager.numberOfGlyphs {
+            var range = NSRange()
+            manager.lineFragmentRect(forGlyphAt: index, effectiveRange: &range)
+            count += 1
+            index = NSMaxRange(range)
+        }
+        return count
+    }
+
+    /// The Task prompt is as wide as its scroll viewport and wraps there: long lines are read by scrolling down, and
+    /// what is submitted is what was typed.
+    func testTaskPromptWrapsAtTheViewportWidth() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r)
+        let root = sheet.rootForTesting
+        root.layoutSubtreeIfNeeded()
+        let area = try XCTUnwrap(all(FieldTextArea.self, in: root).first)
+        let scroll = try XCTUnwrap(area.textView.enclosingScrollView)
+        let viewport = scroll.contentView.bounds.width
+        XCTAssertGreaterThan(viewport, 300, "the prompt fills the sheet's width")
+
+        let long = String(repeating: "wrap this long line ", count: 40).trimmingCharacters(in: .whitespaces)
+        sheet.setInput("brief", long)
+        root.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(area.textView.frame.width, viewport, accuracy: 0.5, "the text view is the viewport's width")
+        XCTAssertLessThanOrEqual(scroll.contentView.documentRect.width, viewport + 0.5, "nothing to scroll sideways")
+        XCTAssertFalse(scroll.hasHorizontalScroller, "the box scrolls vertically only")
+        let container = try XCTUnwrap(area.textView.textContainer)
+        area.textView.layoutManager?.ensureLayout(for: container)
+        XCTAssertGreaterThan(lineCount(area.textView), 1, "the long line wraps")
+        XCTAssertEqual(sheet.request?.inputs["brief"], long, "the text is submitted as it was typed")
+    }
+
     func testSheetUsesTheSharedKit() throws {
         let (entry, r) = try investigate()
         RoastTestTheme.with(dark: true, roast: true) {
