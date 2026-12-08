@@ -82,6 +82,8 @@ public final class WorkflowRunner {
     let log = Logger(subsystem: "Moka", category: "WorkflowRunner")
     /// The project's review level, for review nodes that set none (Settings › Code Review).
     public var reviewLevel: () -> ReviewLevel = { .balanced }
+    /// Opens the draft PR of a run launched with `specReviewInPR`. Without one, its gates wait locally with a warning.
+    public var specPublisher: WorkflowSpecPublisher?
 
     private var observers: [ObjectIdentifier: (UUID) -> Void] = [:]
     /// The walker of each run that is executing (or waiting at a pause).
@@ -152,11 +154,12 @@ public final class WorkflowRunner {
         for node in r.recipe.allNodes {
             if let id = LaunchPlanner.roleID(node), snapshot[id] == nil, let role = roles(id) { snapshot[id] = role }
         }
-        let run = WorkflowRun(
+        var run = WorkflowRun(
             title: r.title, slug: uniqueSlug(StepText.slug(r.title)), recipe: r.recipe, recipeText: r.recipeText,
             recipeScope: r.scope, inputs: r.inputs, agents: r.agents, baseCommit: base, branch: workspace.branch,
             worktree: workspace.worktree, anchorSession: workspace.anchorSession, taskOrigin: r.taskOrigin,
             createdAt: t, updatedAt: t, status: .running, roles: snapshot, worktreeProtected: false)
+        if r.specReviewInPR { run.specReviewInPR = true }
         let runDir = URL(fileURLWithPath: workspace.worktree).appendingPathComponent(Self.runDir(run.slug))
         do { try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true) } catch {
             log.error("Could not create the run's folder: \(error.localizedDescription)")
@@ -368,6 +371,7 @@ public final class WorkflowRunner {
         guard !feedback.isEmpty, let node = waitingGate(id, key: key) else { return false }
         update(id, event: ("↻ \(node.id) changes requested", "info")) { r in
             r.executions[key]?.pendingFeedback = feedback
+            if r.executions[key]?.specPR != nil { r.executions[key]?.specAnsweredAt = now() }
             r.executions[key]?.draftComments = nil // sent with the feedback
             r.executions[key]?.asked = false // the revision will be new
             r.executions[key]?.state = .running
@@ -388,6 +392,18 @@ public final class WorkflowRunner {
     public func setDraftComments(_ id: UUID, key: String, _ comments: [GateComment]) {
         guard waitingGate(id, key: key) != nil, run(id)?.executions[key]?.draftComments ?? [] != comments else { return }
         update(id) { r in r.executions[key]?.draftComments = comments.isEmpty ? nil : comments }
+    }
+
+    /// The approval gate of the run anchored by session `anchor` that waits for the user (and can be answered) with its
+    /// spec in a draft pull/merge request; nil when there is none.
+    public func waitingSpecGate(anchor: UUID) -> SpecGate? {
+        guard let run = runs.first(where: { $0.anchorSession == anchor }) else { return nil }
+        for (key, e) in run.executions.sorted(by: { $0.key < $1.key }) {
+            guard let url = e.specPR, let node = waitingGate(run.id, key: key) else { continue }
+            return SpecGate(runID: run.id, key: key, url: url, seen: Set(e.specSeenReviews ?? []),
+                            since: e.specRoundStart ?? .distantPast, artifacts: node.artifacts)
+        }
+        return nil
     }
 
     private func waitingGate(_ id: UUID, key: String) -> ApprovalNode? {

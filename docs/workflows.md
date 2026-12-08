@@ -1,11 +1,12 @@
-# Workflows
+# Recipes
 
-Workflows run **recipes**: trees of agent steps, loops, parallel reviews, shell commands and approval gates. Moka runs
+**Recipes** are trees of agent steps, loops, parallel reviews, shell commands and approval gates. Moka runs
 them in the background in one git worktree per run, and each agent step gets its own session. You edit a recipe as an
 outline, and the run view shows the same outline with live state. That lets you go from a task to an approved spec to
 reviewed code without holding the agent's hand at every step, and stop only where you asked to.
 
-Workflows is a plugin (Settings › Plugins › Workflows, which needs the Agents plugin). It replaced **Flows**: the
+Recipes is a plugin (Settings › Plugins › Recipes, which needs the Agents plugin). It was called Workflows until
+December 2026, and its files and folders keep that name (`.moka/workflows/`). It replaced **Flows**: the
 built-in `quick-fix` recipe is Flows' Plan → Code → Review written as a recipe, and a project's Flows agent choices
 (plan, code, review) became the default agents of the planner, coder and reviewer roles unless those were already
 set. Old flow runs and the sessions they started are no longer shown.
@@ -29,10 +30,10 @@ set. Old flow runs and the sessions they started are no longer shown.
 
 ## Running a recipe
 
-1. Open the **Workflows** tool on the left stripe. The top half lists **Runs** and the bottom half lists **Recipes**
+1. Open the **Recipes** tool on the left stripe. The top half lists **Runs** and the bottom half lists **All recipes**
    (Project, User, Built-in). The tool's badge counts runs that need you. A run started from a task shows the task's
    key in dim text after its title; hovering the row shows the status, the task, the branch and the base commit.
-2. Press **▶** on a recipe, or **Run…** in the recipe editor. Or use **Start Workflow…** (Code menu, or on a Task
+2. Press **▶** on a recipe, or **Run…** in the recipe editor. Or use **Run Recipe…** (Code menu, or on a Task
    Manager task, which fills in the task and links the run to it): it opens the launch sheet at once with the recipe
    you last started in the project, else `quick-fix`. The **Run** menu at the top of the sheet switches recipe and
    keeps the title and task you typed.
@@ -44,7 +45,9 @@ set. Old flow runs and the sessions they started are no longer shown.
      run only). When a role that reviews (a review block, a step whose verdict a repeat waits for, or a read-only role
      that ends with a verdict) runs on the same agent and model as a role that writes, a line under it says so and,
      when it can, offers **Use ‹another agent or model›**: an agent you've seen work on this Mac, else another model of
-     the same agent. Turn it off in Settings › Workflows ("Suggest a different model for reviewers");
+     the same agent. Turn it off in Settings › Recipes ("Suggest a different model for reviewers");
+   - for a recipe with an approval gate, **Review the spec in a draft PR** (off unless a gate of the recipe sets
+     `"reviewIn": "draftPR"`). See "Spec review in a draft PR" below;
    - any validation problems. **Start** stays disabled until there are none.
 4. Moka creates a worktree and branch (`agent/<title>`) from the base commit and starts the first step.
 5. Each step's session gets the project's instructions before its prompt, like any Agents session (see "Project
@@ -100,6 +103,36 @@ set. Old flow runs and the sessions they started are no longer shown.
 You get a macOS notification when a run needs you, completes or fails, unless you're already looking at it. This
 follows the agent notification setting.
 
+### Spec review in a draft PR
+
+With **Review the spec in a draft PR** on, every approval gate of the run also asks your team. Each time a gate asks
+for approval on a new revision, Moka commits the worktree's changes (`Spec: <change id>`, then
+`Spec: <change id> (revision N)`), pushes the run's branch and opens a **draft** pull or merge request titled
+`Spec: <run title>`, whose description is the gate's first document. Later revisions are pushed to the same draft. The
+run's main session shows **Spec in review** meanwhile, and the gate shows **In review in draft PR #N** with
+**Open PR**. Pushing goes through the same secret checks as Finish.
+
+Moka reads the draft's reviews each time it checks the request (every 90 seconds while Moka is active, 5 minutes
+otherwise, and on focus or wake). Only reviews this round has not seen count: those made since the revision was
+pushed, and those made while the step was revising the last one:
+
+- the forge's own decision wins when it has one: approved approves the gate once someone approved this round (an
+  approval kept from an earlier revision or gate is not enough), "review required" (branch protection wants more
+  approvals) waits;
+- otherwise each reviewer's latest review counts: any request for changes sends the gate back, else any approval
+  approves it;
+- a request for changes sends the reviewers' words to the step that revises the documents: the bodies of the round's
+  reviews, and its comments. A comment on a line of a gate document is sent as a comment on that passage.
+
+You can still answer the gate in Moka at any time; whichever answer comes first wins. If the draft is closed or merged,
+the run says "Draft PR #N was closed. Answer ‹gate› here.", the gate waits for you in Moka, and later revisions stay in
+Moka. If the draft can't be opened (no GitHub or GitLab remote, the CLI is signed out, a secret check fails…), the run
+logs "Could not open the draft PR: ‹reason›" and the gate waits for you in Moka as usual.
+
+On GitLab, Moka sees each reviewer's current state only, with no time: a reviewer who asks for changes, sees the
+revision and asks for changes again looks unchanged, so the gate keeps waiting. Answer that round in Moka (or have
+them approve first).
+
 ### Talking to step sessions
 
 Step sessions appear in the Agents tab, labelled with the run and step. You can message the **running** step at any
@@ -122,6 +155,10 @@ was checked, Notes for reviewers, Left out / follow-ups. When the repository has
 replaced; **Regenerate** asks again and replaces both. If no agent is set up, it fails, or it takes longer than 60
 seconds, Moka fills the outline itself from the same material and says why under the description ("Written without an
 agent: …"). Nothing is written while the request is already open.
+
+When the run's spec was reviewed in a draft PR, Finish offers **Push and mark ready #N** instead of opening a new
+request: it pushes the code to the same request, replaces its title and description with the ones in the sheet
+(written as above), and marks it ready for review.
 
 **Delete Run…** offers **Delete Run and Worktree** or **Delete Run Only**. Both delete the
 run's step sessions.
@@ -163,7 +200,7 @@ the same name takes precedence over the built-in.
 | **Sequence** | Runs its children in order. The recipe itself is a sequence. |
 | **Loop** (`repeat`) | Runs its body 1–50 times until a stop condition holds: a step's verdict (`approved` / `passed`), text in a step's output, or a value in a JSON file. At the limit it **pauses** (the default), **aborts** or **continues**. |
 | **Parallel** | Runs branches at the same time. The join policy is `all` (the first failure cancels the rest), `allSettled` (wait for all of them) or `any` (the first success wins). Only read-only work may run in parallel. |
-| **Approval** | Stops for you on named spec documents, and names the step that revises them. |
+| **Approval** | Stops for you on named spec documents, and names the step that revises them. `"reviewIn": "draftPR"` turns on **Review the spec in a draft PR** by default at launch (`"local"`, or nothing, leaves it off). |
 | **Command** | Runs a shell command in the worktree (600 s timeout by default). Exit 0 means `passed`, anything else `failed`. A failure is a verdict for a loop to act on, not a run failure. |
 | **Review** | Runs Moka's code review engine on the run's diff against its base. No blocking findings means `approved`, otherwise `changesRequested`. The default blocking severities are critical, high and medium. Optional `checks` names earlier steps or commands whose latest result the reviewer sees, and `level` (`essential`, `balanced`, `thorough`) overrides the project's pickiness. |
 
@@ -204,12 +241,12 @@ agent profile and model.
 | change-writer | write | Writes an OpenSpec change's files in `openspec/changes/<id>/` |
 | pr-writer | read-only | Writes a pull or merge request's title and description at Finish |
 
-**Roles…** at the bottom of the Workflows tool manages them. Built-in roles are read-only; **Customize for project**
+**Roles…** at the bottom of the Recipes tool manages them. Built-in roles are read-only; **Customize for project**
 makes a project copy that takes precedence, and **Revert to built-in** removes it. You can also create your own roles.
 
 **Which agent runs a step** is decided in this order:
 1. the step's own override;
-2. **Settings › Workflows** (role → agent and model, per project);
+2. **Settings › Recipes** (role → agent and model, per project);
 3. the role file;
 4. your default agent.
 
@@ -270,7 +307,7 @@ role and state.
 | Your own recipes and roles | `~/Library/Application Support/Moka/workflows/` |
 | A run's spec documents | `.moka/specs/<run>/` in the run's worktree and branch |
 | Run records, outputs, prompts, approval revisions | `~/Library/Application Support/Moka/projects/<project-id>-workflows/runs/<run-id>/` |
-| Per-role agent choices | `.moka/project.json`, edited in Settings › Workflows |
+| Per-role agent choices | `.moka/project.json`, edited in Settings › Recipes |
 
 When the same name exists in several places, the project wins over your user folder, which wins over the built-ins.
 

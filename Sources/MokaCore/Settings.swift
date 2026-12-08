@@ -35,7 +35,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .codeReview: return "Code Review"
         case .taskManager: return "Task Manager"
         case .jiraIntegration: return "Jira Integration"
-        case .workflows: return "Workflows"
+        case .workflows: return "Recipes"
         case .gitBlame: return "Git Blame"
         }
     }

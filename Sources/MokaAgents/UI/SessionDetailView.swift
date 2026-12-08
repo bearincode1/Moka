@@ -47,6 +47,8 @@ import MokaTasks
 /// The composer's single rounded box; the border turns accent-coloured while the text has focus.
 @MainActor final class ComposerFrame: NSView {
     var focused = false { didSet { refresh() } }
+    /// Draws as a form field (raised fill, field radius, input rim) instead of the chat composer's own surface.
+    var isField = false { didSet { refresh() } }
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -58,6 +60,14 @@ import MokaTasks
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
     func refresh() {
         let t = ChromeTheme.current(for: self)
+        if isField {
+            layer?.cornerRadius = FieldStyle.radius
+            layer?.cornerCurve = .continuous
+            layer?.backgroundColor = t.inputFill.cgColor
+            layer?.borderWidth = focused ? 1.5 : 1
+            layer?.borderColor = (focused ? t.accent : t.inputRim).cgColor
+            return
+        }
         if IconCatalog.isRoast(for: self) {
             // Roast: radius 16 on the composer colour, a hairline rim that turns plum (the accent) with focus.
             layer?.cornerRadius = 16

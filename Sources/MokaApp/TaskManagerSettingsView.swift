@@ -13,54 +13,50 @@ struct TaskManagerSettingsView: View {
     @State private var boardMessage = ""
 
     var body: some View {
-        Form {
-            Section("Jira connection") {
-                Toggle(isOn: model.binding(.jiraIntegration)) {
-                    VStack(alignment: .leading) {
-                        Text("Enable Jira board")
-                        Text("Choose a Scrum board; Task Manager shows its active sprint issues.").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
-                    }
-                }
-                TextField("Site URL", text: $model.settings.jiraSiteURL, prompt: Text("https://company.atlassian.net"))
-                TextField("Project key", text: $model.settings.jiraProjectKey, prompt: Text("APP"))
+        SettingsPage {
+            SettingsSection("Jira connection") {
+                SettingsSwitch("Enable Jira board", caption: "Choose a Scrum board; Task Manager shows its active sprint issues.",
+                               isOn: model.binding(.jiraIntegration))
+                SettingsRow("Site URL") { FieldText("https://company.atlassian.net", text: $model.settings.jiraSiteURL, label: "Site URL") }
+                SettingsRow("Project key") { FieldText("APP", text: $model.settings.jiraProjectKey, label: "Project key") }
             }
-            Section("Credentials") {
-                TextField("Account email", text: $model.settings.jiraAccountEmail)
-                SecureField(tokenConfigured ? "API token saved (enter to replace)" : "API token", text: $token)
-                HStack {
-                    Button("Save Token to Keychain") { saveToken() }
+            SettingsSection("Credentials") {
+                SettingsRow("Account email") { FieldText("Account email", text: $model.settings.jiraAccountEmail) }
+                SettingsRow("API token", caption: tokenConfigured ? "A token is saved in Keychain. Enter one to replace it." : nil) {
+                    FieldText(tokenConfigured ? "Saved (enter to replace)" : "API token", text: $token, label: "API token", secure: true)
+                        .id(tokenConfigured)   // the placeholder is set when the box is built
+                }
+                HStack(spacing: UI.Space.s) {
+                    KitButton("Save Token to Keychain") { saveToken() }
                         .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Test Connection") { testConnection() }
+                    KitButton("Test Connection") { testConnection() }
                         .disabled(working)
-                    Button("Disconnect") { disconnect() }
+                    KitButton("Disconnect") { disconnect() }
                         .disabled(!tokenConfigured)
                 }
-                if !message.isEmpty { Text(message).fixedSize(horizontal: false, vertical: true).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(message == "Connected to Jira." ? .green : .secondary) }
+                if !message.isEmpty { SettingsNote(message, color: message == "Connected to Jira." ? UI.Status.success : nil) }
             }
-            Section("Board selection") {
-                HStack {
-                    Picker("Scrum board", selection: $model.settings.jiraBoardID) {
-                        Text("Select a board").tag(nil as Int?)
-                        ForEach(boards) { board in
-                            Text(board.name).tag(Optional(board.id))
-                        }
+            SettingsSection("Board selection") {
+                SettingsRow("Scrum board", controlWidth: nil) {
+                    HStack(spacing: UI.Space.s) {
+                        SettingsChoice(options: [(nil as Int?, "Select a board")] + boards.map { (Optional($0.id), $0.name) },
+                                       selection: $model.settings.jiraBoardID, label: "Scrum board")
+                            .frame(width: 220)
+                        KitButton(loadingBoards ? "Loading…" : "Load Boards") { loadBoards() }
+                            .disabled(loadingBoards || working)
                     }
-                    .frame(maxWidth: .infinity)
-                    Button(loadingBoards ? "Loading…" : "Load Boards") { loadBoards() }
-                        .disabled(loadingBoards || working)
                 }
-                if !boardMessage.isEmpty { Text(boardMessage).fixedSize(horizontal: false, vertical: true).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary) }
-
+                if !boardMessage.isEmpty { SettingsNote(boardMessage) }
             }
-            Section("Map Jira statuses") {
-                Text("Enter the Jira status names or IDs used by this project. Separate multiple values with commas.")
-                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+            SettingsSection("Map Jira statuses") {
+                SettingsNote("Enter the Jira status names or IDs used by this project. Separate multiple values with commas.")
                 ForEach(TaskStatus.allCases) { status in
-                    TextField(status.title, text: mappingBinding(for: status), prompt: Text(defaultMapping(status)))
+                    SettingsRow(status.title) {
+                        FieldText(defaultMapping(status), text: mappingBinding(for: status), label: status.title, commitsOnEnd: true)
+                    }
                 }
             }
         }
-        .formStyle(.grouped)
         .task { refreshTokenState() }
         .onChange(of: model.settings.jiraSiteURL) { _, _ in clearBoardSelection() }
         .onChange(of: model.settings.jiraAccountEmail) { _, _ in clearBoardSelection() }

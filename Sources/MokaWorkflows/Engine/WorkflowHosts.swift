@@ -136,6 +136,32 @@ public protocol WorkflowReviewer: AnyObject {
     func removeReviews(runID: UUID)
 }
 
+/// Publishes a run's spec for review in a draft pull/merge request, for a gate of a run launched with
+/// `specReviewInPR`.
+@MainActor
+public protocol WorkflowSpecPublisher: AnyObject {
+    /// Commits the worktree's changes as `message`, pushes the run's branch and opens a draft request, or pushes to
+    /// the one already open. Returns its URL and the ids of the reviews it has now (read before pushing), only those
+    /// submitted by `seenBefore` when given (the time the gate was answered: later ones were not acted on yet).
+    func publishSpec(run: WorkflowRun, title: String, body: String, message: String,
+                     seenBefore: Date?) async throws -> (url: String, seen: [String])
+}
+
+/// An approval gate waiting on its draft pull/merge request: the reviews in `seen` and comments before `since` belong
+/// to earlier rounds.
+public struct SpecGate: Equatable, Sendable {
+    public var runID: UUID
+    public var key: String
+    public var url: String
+    public var seen: Set<String>
+    public var since: Date
+    public var artifacts: [String]
+
+    public init(runID: UUID, key: String, url: String, seen: Set<String>, since: Date, artifacts: [String]) {
+        self.runID = runID; self.key = key; self.url = url; self.seen = seen; self.since = since; self.artifacts = artifacts
+    }
+}
+
 public struct CommandResult: Equatable, Sendable {
     public var exitCode: Int32
     public var output: String

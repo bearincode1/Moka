@@ -153,6 +153,7 @@ public final class NewSessionDraftView: ThemedView {
             self.addAttachments([self.shownSuggestions[i]])
         }
 
+        composerFrame.isField = true
         composer.isRichText = false
         composer.font = UI.Font.ui(UI.Font.base)
         composer.placeholder = "Describe the change… (↩ to start)"
@@ -322,6 +323,7 @@ public final class NewSessionDraftView: ThemedView {
     var agentPopUpForTesting: FieldPopUpButton { agentPopUp }
     var chipsForTesting: ContextChipsView { chips }
     var composerForTesting: ComposerTextView { composer }
+    var composerFrameForTesting: ComposerFrame { composerFrame }
     func clickSend() { sendTapped() }
     func pressEscape() { composer.onEscape?() }
 }

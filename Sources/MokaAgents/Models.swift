@@ -35,11 +35,14 @@ public struct SessionPullRequest: Codable, Hashable, Sendable {
     public var lastError: String?
     /// False once the PR is merged or closed, or the user stopped watching it.
     public var watching: Bool
+    /// True while the request is the draft holding a workflow run's spec for review; Finish marks it ready (and clears
+    /// this) once the code is in.
+    public var specDraft: Bool?
 
     public init(url: String, number: Int, status: PullRequestStatus? = nil, lastPolled: Date? = nil,
-                lastError: String? = nil, watching: Bool = true) {
+                lastError: String? = nil, watching: Bool = true, specDraft: Bool? = nil) {
         self.url = url; self.number = number; self.status = status; self.lastPolled = lastPolled
-        self.lastError = lastError; self.watching = watching
+        self.lastError = lastError; self.watching = watching; self.specDraft = specDraft
     }
 }
 

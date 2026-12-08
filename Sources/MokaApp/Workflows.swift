@@ -38,7 +38,7 @@ extension ProjectWindowController {
     /// The recipe the quick start opens with: the one last started in this project.
     var workflowLastRecipeKey: String { "MokaWorkflows.lastRecipe:\(project.id.uuidString)" }
 
-    /// Code › Start Workflow…: the quick start without a task.
+    /// Code › Run Recipe…: the quick start without a task.
     @objc func quickStartWorkflow(_ sender: Any?) { quickStart(task: nil) }
 
     /// The recipe the quick start opens: the last one started, else `quick-fix` (Flows' plan → code → review), else
@@ -161,6 +161,13 @@ extension ProjectWindowController {
     func installWorkflows(_ runner: WorkflowRunner, library: WorkflowLibrary, git: WorkflowGit) {
         if workflowRunner != nil { removeWorkflows() }
         workflowRunner = runner
+        // A run reviewed in a draft PR opens it on its anchor session, as Finish would (same forge detection).
+        if runner.specPublisher == nil {
+            runner.specPublisher = FinisherSpecPublisher { [weak self] in
+                guard let self, let m = self.agentManager else { return nil }
+                return Finisher(manager: m, mainWorktree: self.project.rootPath, backend: self.prBackendOverride)
+            }
+        }
         workflowLibrary = library
         workflowGit = git
         workflowStatuses = Dictionary(uniqueKeysWithValues: runner.runs.map { ($0.id, $0.status) })
@@ -487,7 +494,7 @@ extension ProjectWindowController {
         workflowsPanel?.select(run: id)
     }
 
-    /// "Start Workflow…" from a Task Manager task: the quick start's launch sheet, prefilled from the task.
+    /// "Run Recipe…" from a Task Manager task: the quick start's launch sheet, prefilled from the task.
     func startWorkflow(from task: TaskRecord) { quickStart(task: task) }
 
     // MARK: Notifications

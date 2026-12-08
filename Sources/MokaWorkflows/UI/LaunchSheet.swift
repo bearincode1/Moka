@@ -58,6 +58,10 @@ public struct LaunchCarry: Equatable, Sendable {
     private let warning = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.orange)
     private let issuesStack = NSStackView()
     private let startButton = WorkflowButton(title: "Start", style: .primary, target: nil, action: nil)
+    /// For a recipe with an approval gate: its specs are reviewed in a draft pull/merge request instead of only in Moka.
+    /// On by default when a gate of the recipe says `reviewIn: draftPR`.
+    private let specReviewSwitch = WorkflowSwitch(title: "Review the spec in a draft PR", target: nil, action: nil)
+    private let hasGate: Bool
     private static var presented: [LaunchSheet] = []
 
     /// Another recipe was chosen in the heading's menu: the host opens its sheet and applies the carry.
@@ -88,6 +92,10 @@ public struct LaunchCarry: Equatable, Sendable {
             if let id = LaunchPlanner.roleID(node), !ids.contains(id), role(id) != nil { ids.append(id) }
         }
         roleIDs = ids
+        var gates: [ApprovalNode] = []
+        for node in entry.recipe?.allNodes ?? [] { if case .approval(let a) = node { gates.append(a) } }
+        hasGate = !gates.isEmpty
+        specReviewSwitch.state = gates.contains { $0.reviewIn == .draftPR } ? .on : .off
         plannedAgents = planner([:], [:]).agents
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 520), styleMask: [.titled], backing: .buffered, defer: false)
         super.init()
@@ -149,7 +157,8 @@ public struct LaunchCarry: Equatable, Sendable {
         let plan = planner(inputs, roleChoices)
         guard plan.canStart else { return nil }
         return LaunchRequest(recipe: recipe, recipeText: entry.text, scope: entry.scope, title: title(recipe, inputs),
-                             inputs: inputs, agents: plan.agents, taskOrigin: taskOrigin)
+                             inputs: inputs, agents: plan.agents, taskOrigin: taskOrigin,
+                             specReviewInPR: hasGate && specReviewSwitch.state == .on)
     }
 
     /// Starting from a task: its title, its text in the input named `task` (else the first prompt input), its origin.
@@ -217,6 +226,12 @@ public struct LaunchCarry: Equatable, Sendable {
     var visibleButtonsForTesting: [NSButton] { [cancelTwin.visible, startTwin.visible] }
     var headingFontForTesting: NSFont { heading.font ?? RV.sans(12) }
     var rootForTesting: NSView { root }
+    var specReviewVisible: Bool { hasGate && !specReviewSwitch.isHidden }
+    var specReviewTitle: String { specReviewSwitch.title }
+    var specReviewOn: Bool {
+        get { specReviewSwitch.state == .on }
+        set { specReviewSwitch.state = newValue ? .on : .off }
+    }
     var warningVisible: Bool { !warning.isHidden }
     var warningText: String { warning.stringValue }
     var baseText: String { baseLabel.stringValue }
@@ -369,6 +384,11 @@ public struct LaunchCarry: Equatable, Sendable {
         views += [baseLabel, warning]
 
         if !roleIDs.isEmpty { views.append(roleGrid()) }
+        if hasGate {
+            specReviewSwitch.toolTip = "Commits the spec at each approval gate and opens a draft pull/merge request for it. " +
+                "Its reviews approve the gate or request changes; Finish marks it ready once the code is in."
+            views.append(specReviewSwitch)
+        }
 
         issuesStack.orientation = .vertical
         issuesStack.alignment = .leading

@@ -341,14 +341,17 @@ public struct ApprovalNode: Codable, Equatable, Sendable {
     public var artifacts: [String]
     public var reviseStep: String
     public var message: String?
+    /// Where the gate is reviewed by default: here (nil, `local`) or in a draft pull/merge request (`draftPR`). The
+    /// launch sheet's toggle starts from it; the run's choice is what counts.
+    public var reviewIn: ReviewIn?
 
     public init(id: String, title: String? = nil, description: String? = nil,
-                artifacts: [String], reviseStep: String, message: String? = nil) {
+                artifacts: [String], reviseStep: String, message: String? = nil, reviewIn: ReviewIn? = nil) {
         self.id = id; self.title = title; self.description = description
-        self.artifacts = artifacts; self.reviseStep = reviseStep; self.message = message
+        self.artifacts = artifacts; self.reviseStep = reviseStep; self.message = message; self.reviewIn = reviewIn
     }
 
-    private enum Keys: String, CodingKey { case id, title, description, artifacts, reviseStep, message }
+    private enum Keys: String, CodingKey { case id, title, description, artifacts, reviseStep, message, reviewIn }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -358,6 +361,7 @@ public struct ApprovalNode: Codable, Equatable, Sendable {
         artifacts = try NodeFields.required(c, .artifacts, id)
         reviseStep = try NodeFields.required(c, .reviseStep, id)
         message = try c.decodeIfPresent(String.self, forKey: .message)
+        reviewIn = try c.decodeIfPresent(ReviewIn.self, forKey: .reviewIn)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -368,8 +372,12 @@ public struct ApprovalNode: Codable, Equatable, Sendable {
         try c.encode(artifacts, forKey: .artifacts)
         try c.encode(reviseStep, forKey: .reviseStep)
         try c.encodeIfPresent(message, forKey: .message)
+        try c.encodeIfPresent(reviewIn, forKey: .reviewIn)
     }
 }
+
+/// Where an approval gate's documents are reviewed.
+public enum ReviewIn: String, Codable, Sendable { case local, draftPR }
 
 public struct CommandNode: Codable, Equatable, Sendable {
     public var id: String

@@ -116,6 +116,11 @@ public final class FinishSessionSheet: NSObject {
     }
     /// The session already has an open pull/merge request: Finish pushes to it, and merging locally is not offered.
     private var inReview: Bool { record?.reviewPhase == .inReview }
+    /// The open request is the draft holding a workflow run's spec: Finish pushes the code, gives the request the
+    /// title and description written here, and marks it ready.
+    private var specDraft: Bool { inReview && record?.pr?.specDraft == true }
+    /// The open request is a normal one: Finish only pushes to it.
+    private var pushOnly: Bool { inReview && !specDraft }
 
     // MARK: Pure helpers
 
@@ -148,9 +153,10 @@ public final class FinishSessionSheet: NSObject {
             let all = MergeStrategy.allCases
             return .mergeLocally(strategy: all.indices.contains(strategyPopup.indexOfSelectedItem) ? all[strategyPopup.indexOfSelectedItem] : .merge)
         }
-        if inReview { return .pushToOpenRequest }
+        if pushOnly { return .pushToOpenRequest }
         let t = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? nil : .pushAndOpenRequest(title: t, body: bodyView.string)
+        if t.isEmpty { return nil }
+        return specDraft ? .pushAndMarkReady(title: t, body: bodyView.string) : .pushAndOpenRequest(title: t, body: bodyView.string)
     }
 
     // MARK: UI
@@ -293,7 +299,7 @@ public final class FinishSessionSheet: NSObject {
         commitField.stringValue = rec.title
         select(inPlace ? nil : inReview ? .request : Self.defaultOption(setting: defaultAction, requestAvailable: true))
         if inReview, let pr = rec.pr {
-            requestRadio.title = "Push changes to #\(pr.number)"
+            requestRadio.title = specDraft ? "Push and mark ready #\(pr.number)" : "Push changes to #\(pr.number)"
             mergeRadio.isHidden = true; mergeRadio.isEnabled = false
         }
         commitLabel.isHidden = true; commitBox.isHidden = true
@@ -347,7 +353,7 @@ public final class FinishSessionSheet: NSObject {
 
     private func applyOption(resetRemove: Bool) {
         let req = requestRadio.state == .on
-        requestFields.isHidden = !req || inReview
+        requestFields.isHidden = !req || pushOnly
         strategyFields.isHidden = mergeRadio.state != .on
         // A push keeps the worktree: the request's review fixes happen there. Clean up comes after the merge.
         removeCheck.isHidden = req
@@ -358,7 +364,7 @@ public final class FinishSessionSheet: NSObject {
         removeCheck.isEnabled = discardRadio.state != .on && !inPlace
         if inPlace { removeCheck.state = .off }
         finishTwin.isEnabled = !(inPlace && discardRadio.state != .on)
-        finishTwin.title = discardRadio.state == .on ? "Discard" : (req ? (inReview ? "Push" : "Push & Open") : "Merge")
+        finishTwin.title = discardRadio.state == .on ? "Discard" : (req ? (pushOnly ? "Push" : specDraft ? "Push & Mark Ready" : "Push & Open") : "Merge")
     }
 
     // MARK: Actions
@@ -367,10 +373,11 @@ public final class FinishSessionSheet: NSObject {
 
     @objc private func regenerateTapped() { startWriter(force: true) }
 
-    /// Runs the description writer: not for a session in review (it pushes to its open request) or one working in the
-    /// project folder. `force` (Regenerate) replaces both fields; otherwise a field the user edited is kept.
+    /// Runs the description writer: not for a session in review (it pushes to its open request; a spec's draft does
+    /// get one, for the code) or one working in the project folder. `force` (Regenerate) replaces both fields;
+    /// otherwise a field the user edited is kept.
     private func startWriter(force: Bool) {
-        guard let describe, let rec = record, !inReview, !inPlace, writerTask == nil else { return }
+        guard let describe, let rec = record, !pushOnly, !inPlace, writerTask == nil else { return }
         regenerateButton.isHidden = false
         regenerateButton.isEnabled = false
         writerSpinner.startAnimation(nil); writerStatus.isHidden = false

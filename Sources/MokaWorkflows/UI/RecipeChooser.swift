@@ -2,7 +2,7 @@ import AppKit
 import MokaCodeReview
 import MokaCore
 
-/// "Start Workflow…" from a task: a popover listing the effective recipes (one per name, in the sidebar's order) with
+/// "Run Recipe…" from a task: a popover listing the effective recipes (one per name, in the sidebar's order) with
 /// their description and where they come from. An invalid recipe is listed disabled, with its error. Choosing a recipe
 /// closes the popover and calls `onChoose`.
 @MainActor public final class RecipeChooser: NSObject {
@@ -62,7 +62,7 @@ import MokaCore
     private func makeContent() -> NSView {
         let root = ThemedView()
         root.fill = { $0.panel }
-        let heading = lineLabel("Start Workflow", font: WF.roast ? UI.Font.heading(17) : RV.sans(UI.Font.base, .semibold), color: RV.text)
+        let heading = lineLabel("Run Recipe", font: WF.roast ? UI.Font.heading(17) : RV.sans(UI.Font.base, .semibold), color: RV.text)
         let list = NSStackView(views: rows.map { row in
             let view = RecipeChooserRow(row)
             view.onClick = { [weak self] in self?.choose(row.id) }
