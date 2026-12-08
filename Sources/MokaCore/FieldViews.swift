@@ -9,10 +9,14 @@ public struct FieldText: NSViewRepresentable {
     let label: String
     let secure: Bool
     let leadingSymbol: String?
+    let commitsOnEnd: Bool
 
+    /// `commitsOnEnd`: the binding is written once, on Return or when the field loses focus, and the field keeps its
+    /// own text meanwhile. For bindings that reformat what they are given (lists, trimmed values) or save on every write.
     public init(_ placeholder: String, text: Binding<String>, label: String? = nil, focusOnAppear: Bool = false, secure: Bool = false,
-                leadingSymbol: String? = nil) {
+                leadingSymbol: String? = nil, commitsOnEnd: Bool = false) {
         self.leadingSymbol = leadingSymbol
+        self.commitsOnEnd = commitsOnEnd
         self.placeholder = placeholder
         _text = text
         self.label = label ?? placeholder
@@ -33,16 +37,24 @@ public struct FieldText: NSViewRepresentable {
     }
     public func updateNSView(_ box: FieldTextBox, context: Context) {
         context.coordinator.text = $text
+        if commitsOnEnd, box.field.currentEditor() != nil { return }   // the draft is the user's until it is committed
         if box.field.stringValue != text { box.field.stringValue = text }
     }
-    public func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    public func makeCoordinator() -> Coordinator { Coordinator(text: $text, commitsOnEnd: commitsOnEnd) }
 
     public final class Coordinator: NSObject, NSTextFieldDelegate {
         var text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
+        let commitsOnEnd: Bool
+        init(text: Binding<String>, commitsOnEnd: Bool = false) { self.text = text; self.commitsOnEnd = commitsOnEnd }
         public func controlTextDidChange(_ note: Notification) {
-            guard let field = note.object as? NSTextField else { return }
+            guard !commitsOnEnd, let field = note.object as? NSTextField else { return }
             text.wrappedValue = field.stringValue
+        }
+        public func controlTextDidEndEditing(_ note: Notification) {
+            guard commitsOnEnd, let field = note.object as? NSTextField else { return }
+            if text.wrappedValue != field.stringValue { text.wrappedValue = field.stringValue }
+            // Show what was kept, which may be a tidied form of what was typed.
+            if field.stringValue != text.wrappedValue { field.stringValue = text.wrappedValue }
         }
     }
 }

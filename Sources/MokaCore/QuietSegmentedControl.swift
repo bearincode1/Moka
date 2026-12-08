@@ -3,13 +3,17 @@ import AppKit
 /// The quiet segmented control of the Roast themes: a `fill` track (radius 10) with the selected segment drawn on the
 /// selected fill plus a 1-px `rim`. Wired like `FlatTabBar` (`onSelect`, `select(_:notify:)`) and also sends its
 /// target/action. A radio group for accessibility; Left/Right arrows move the selection when it has keyboard focus.
-@MainActor public final class QuietSegmentedControl: NSControl {
+/// Built from `symbols`, the segments show an SF Symbol each; their labels become tooltips and accessibility names.
+@MainActor public final class QuietSegmentedControl: NSControl, NSViewToolTipOwner {
+    static let symbolSegmentWidth: CGFloat = 32
     public static let trackRadius: CGFloat = 10
     static let segmentRadius: CGFloat = 8
     static let inset: CGFloat = 3
     public static let height: CGFloat = 30
 
     public let titles: [String]
+    /// SF Symbol names, one per segment, when the control shows icons instead of its titles.
+    public let symbols: [String]?
     public private(set) var selectedSegment = 0
     public var onSelect: ((Int) -> Void)?
     // A cell-less NSControl keeps no target/action of its own.
@@ -21,8 +25,16 @@ import AppKit
     private var hoverSegment: Int? { didSet { if hoverSegment != oldValue { needsDisplay = true } } }
     private var observer: NSObjectProtocol?
 
-    public init(titles: [String]) {
+    public convenience init(titles: [String]) { self.init(titles: titles, symbols: nil) }
+
+    /// Icon segments: each shows `symbol`; `label` is its tooltip and accessibility name.
+    public convenience init(symbols: [(symbol: String, label: String)]) {
+        self.init(titles: symbols.map(\.label), symbols: symbols.map(\.symbol))
+    }
+
+    private init(titles: [String], symbols: [String]?) {
         self.titles = titles
+        self.symbols = symbols
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         focusRingType = .exterior
@@ -72,6 +84,7 @@ import AppKit
 
     private var segmentFont: NSFont { UI.Font.ui(13, .medium) }
     public override var intrinsicContentSize: NSSize {
+        if symbols != nil { return NSSize(width: Self.symbolSegmentWidth * CGFloat(titles.count) + Self.inset * 2, height: Self.height) }
         let widest = titles.map { ($0 as NSString).size(withAttributes: [.font: segmentFont]).width }.max() ?? 0
         return NSSize(width: (ceil(widest) + 20) * CGFloat(titles.count) + Self.inset * 2, height: Self.height)
     }
@@ -95,6 +108,20 @@ import AppKit
         for a in trackingAreas where a.owner === self { removeTrackingArea(a) }
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
     }
+    public override func layout() {
+        super.layout()
+        guard symbols != nil else { return }
+        removeAllToolTips()
+        addToolTip(bounds, owner: self, userData: nil)
+    }
+    /// The tooltip for the point `p`: the label of the icon segment under it.
+    public func toolTip(at p: NSPoint) -> String? {
+        guard symbols != nil, let i = segment(at: p) else { return nil }
+        return titles[i]
+    }
+    public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        toolTip(at: point) ?? ""
+    }
     public override func mouseMoved(with event: NSEvent) { hoverSegment = segment(at: convert(event.locationInWindow, from: nil)) }
     public override func mouseExited(with event: NSEvent) { hoverSegment = nil }
 
@@ -115,6 +142,15 @@ import AppKit
                 NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: Self.segmentRadius, yRadius: Self.segmentRadius).stroke()
             }
             let color = selected ? c.text : (hoverSegment == i ? c.text : c.secondaryText)
+            if let symbols {
+                let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium).applying(.init(paletteColors: [color]))
+                if let image = NSImage(systemSymbolName: symbols[i], accessibilityDescription: titles[i])?.withSymbolConfiguration(config) {
+                    let s = image.size
+                    image.draw(in: NSRect(x: r.midX - s.width / 2, y: r.midY - s.height / 2, width: s.width, height: s.height),
+                               from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                }
+                continue
+            }
             let attrs: [NSAttributedString.Key: Any] = [.font: segmentFont, .foregroundColor: color]
             let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail; para.alignment = .center
             var drawAttrs = attrs; drawAttrs[.paragraphStyle] = para
