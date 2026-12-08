@@ -49,6 +49,7 @@ final class SpecGateIntegrationTests: XCTestCase {
                                settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [])
         managers.append(m)
         c.installPRWatcher(for: m)
+        XCTAssertNotNil(c.prWatcher?.fixRounds, "review fix rounds follow every poll")
         let onPolled = try XCTUnwrap(c.prWatcher?.onPolled)
         let backend = CountingBackend()
         await onPolled(UUID(), PullRequestStatus(state: .open, title: "T", isDraft: true, reviewDecision: "approved",

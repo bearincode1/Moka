@@ -13,6 +13,15 @@ extension ProjectWindowController {
         let w = PRWatcher(manager: m, backend: { [weak self] in await self?.pullRequestBackend() })
         w.onEvent = { [weak self] id, e in self?.pullRequestEvent(id, e) }
         w.onPolled = { [weak self] id, status, backend in await self?.checkSpecGate(anchor: id, status: status, backend: backend) }
+        let fixes = FixRounds(manager: m, mainWorktree: project.rootPath)
+        fixes.onNotice = { [weak self] id, notice in
+            switch notice {
+            case .fixesReady(let s): self?.pullRequestEvent(id, .fixesReady(s))
+            case .pushed(let sha): self?.pullRequestEvent(id, .fixesPushed(sha))
+            case .needsYou(let why): self?.pullRequestEvent(id, .needsYou(why))
+            }
+        }
+        w.fixRounds = fixes
         prWatcher = w
         removePRObservers()
         let nc = NotificationCenter.default
@@ -81,6 +90,9 @@ extension AgentCenter {
         case .merged: return "#\(number) was merged"
         case .closed: return "#\(number) was closed"
         case .approved: return nil
+        case .fixesReady(let what): return "Fixes ready on #\(number) · \(what)"
+        case .fixesPushed(let sha): return "Pushed review fixes to #\(number) (\(sha))"
+        case .needsYou(let why): return "#\(number) needs you: \(why)"
         }
     }
 

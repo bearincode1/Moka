@@ -5,6 +5,9 @@ import MokaReview
 /// Something that changed on a watched pull/merge request since the last poll.
 public enum PREvent: Equatable, Sendable {
     case changesRequested, approved, checksFailed, conflict, newComments(Int), merged, closed
+    /// Review fix rounds: fixes wait for the user's push (with what they fix), were pushed (short sha), or a round
+    /// stopped and needs the user (why).
+    case fixesReady(String), fixesPushed(String), needsYou(String)
 }
 
 /// Polls the pull/merge requests of a project's sessions while the project is open, one after another, and records
@@ -21,6 +24,8 @@ public final class PRWatcher {
     /// After each successful poll of a session's request, with what it saw and the backend that saw it (a workflow
     /// run's spec gate is answered from the request's reviews). Awaited before the next request is polled.
     public var onPolled: ((UUID, PullRequestStatus, ReviewBackend) async -> Void)?
+    /// Told every successful poll after `onPolled`: collects review feedback and starts fix rounds.
+    public var fixRounds: FixRounds?
     /// Why polling is paused (the CLI is missing or signed out, or the project has no GitHub/GitLab remote); nil while
     /// polling. Cleared by `pollNow(force: true)` (Refresh).
     public private(set) var pausedReason: String?
@@ -48,6 +53,7 @@ public final class PRWatcher {
                 manager.updatePullRequest(rec.id, status: status, error: nil, at: now())
                 for e in Self.events(old: pr.status, new: status) { onEvent?(rec.id, e) }
                 await onPolled?(rec.id, status, backend)
+                await fixRounds?.polled(rec.id, status: status, backend: backend)
             } catch {
                 manager.updatePullRequest(rec.id, status: nil, error: error.localizedDescription, at: now())
                 if let e = error as? ReviewError {

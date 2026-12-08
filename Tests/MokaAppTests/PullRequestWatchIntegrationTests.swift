@@ -130,4 +130,11 @@ final class PullRequestWatchIntegrationTests: XCTestCase {
         XCTAssertEqual(AgentCenter.pullRequestBody(.closed, number: 4, base: "main"), "#4 was closed")
         XCTAssertNil(AgentCenter.pullRequestBody(.approved, number: 4, base: "main"))
     }
+
+    func testPullRequestBodiesForFixes() {
+        XCTAssertEqual(AgentCenter.pullRequestBody(.fixesReady("2 comments"), number: 4, base: "main"), "Fixes ready on #4 · 2 comments")
+        XCTAssertEqual(AgentCenter.pullRequestBody(.fixesPushed("a1b2c3d"), number: 4, base: "main"), "Pushed review fixes to #4 (a1b2c3d)")
+        XCTAssertEqual(AgentCenter.pullRequestBody(.needsYou("Conflict markers left in a.php."), number: 4, base: "main"),
+                       "#4 needs you: Conflict markers left in a.php.")
+    }
 }

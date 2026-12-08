@@ -45,6 +45,18 @@ final class PRWatcherTests: SessionGitTestCase {
         XCTAssertEqual(mock.statusCalls, 2)
     }
 
+    func testPollReachesFixRounds() async throws {
+        let m = try manager(); let id = try await inReview(m)
+        let mock = MockBackend(); mock.comments = []
+        let w = PRWatcher(manager: m, backend: { mock })
+        w.fixRounds = FixRounds(manager: m, mainWorktree: repo)
+        await w.pollNow()   // the first sighting
+        mock.comments = [ReviewComment(id: "c1", author: "ana", body: "Rename this.", reviewID: "r1")]
+        m.setFixMode(id, .manual)   // collect only
+        await w.pollNow()
+        XCTAssertEqual(rec(m, id)?.pr?.inbox?.map(\.id), ["c1"])
+    }
+
     func testOnPolledAfterEachSuccessfulPoll() async throws {
         let m = try manager(); let id = try await inReview(m)
         let mock = MockBackend()
