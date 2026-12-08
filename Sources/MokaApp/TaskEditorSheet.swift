@@ -66,8 +66,8 @@ private struct TaskForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
-            field("Title") { FieldText("Task title", text: $record.title, focusOnAppear: true) }
-            field("Description") { FieldLongText(text: $record.description, height: 120, label: "Description") }
+            field("Title") { FieldText("Task title", text: $record.title, focusOnAppear: true, dictation: true) }
+            field("Description") { FieldLongText(text: $record.description, height: 120, label: "Description", dictation: true) }
             HStack(alignment: .top, spacing: UI.Space.m) {
                 field("Status") { statusPicker }
                 field("Priority") { priorityPicker }
@@ -166,6 +166,7 @@ private struct TaskForm: View {
     // MARK: Actions
 
     private func save() {
+        DictationController.shared.stop()   // what is saved is what is shown
         guard canSave else { return }
         let hadError = errorText != nil
         isSaving = true
@@ -183,6 +184,7 @@ private struct TaskForm: View {
     }
 
     private func cancel() {
+        DictationController.shared.stop()
         Task { @MainActor in _ = try? await commit(nil) }
     }
 
