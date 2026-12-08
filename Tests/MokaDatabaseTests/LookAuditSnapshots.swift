@@ -48,7 +48,7 @@ final class LookAuditSnapshots: XCTestCase {
                 let config = ConnectionConfig(id: UUID(), name: "local", kind: .mysql, host: "127.0.0.1", port: 3306, user: "root",
                                               database: "shop", useTLS: false, tlsVerify: true, ssh: nil, readOnly: false, color: nil)
                 let editor = ConnectionEditorController(model: ConnectionEditorModel(config: config, password: nil), onSave: {}, onCancel: {})
-                shoot(editor.view, NSSize(width: 520, height: 640), dark: v.dark, "audit-db-connection-\(v.tag)")
+                shoot(editor.view, NSSize(width: 540, height: 700), dark: v.dark, "audit-db-connection-\(v.tag)")
 
                 let filter = SchemaFilterSheet(connectionName: "local", schemas: ["shop", "shop_test", "analytics", "mysql"], selected: ["shop"])
                 shootSheet(dark: v.dark, "audit-db-schemafilter-\(v.tag)") { filter.present(in: $0) }

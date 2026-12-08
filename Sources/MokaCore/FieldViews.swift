@@ -7,16 +7,21 @@ public struct FieldText: NSViewRepresentable {
     @Binding var text: String
     let focusOnAppear: Bool
     let label: String
+    let secure: Bool
+    let leadingSymbol: String?
 
-    public init(_ placeholder: String, text: Binding<String>, label: String? = nil, focusOnAppear: Bool = false) {
+    public init(_ placeholder: String, text: Binding<String>, label: String? = nil, focusOnAppear: Bool = false, secure: Bool = false,
+                leadingSymbol: String? = nil) {
+        self.leadingSymbol = leadingSymbol
         self.placeholder = placeholder
         _text = text
         self.label = label ?? placeholder
         self.focusOnAppear = focusOnAppear
+        self.secure = secure
     }
 
     public func makeNSView(context: Context) -> FieldTextBox {
-        let box = FieldTextBox(placeholder: placeholder)
+        let box = FieldTextBox(placeholder: placeholder, leadingSymbol: leadingSymbol, secure: secure)
         box.field.stringValue = text
         box.field.setAccessibilityLabel(label)
         box.field.delegate = context.coordinator

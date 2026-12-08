@@ -78,100 +78,100 @@ final class ConnectionEditorModel: ObservableObject {
     }
 }
 
-/// New UI style connection form: grouped sections, link-style "Test Connection", flat OK / Cancel.
+/// The connection form, built from the form kit: labels over `FieldText` boxes, sections under quiet headings.
 struct ConnectionEditorForm: View {
     @ObservedObject var model: ConnectionEditorModel
     @Environment(\.colorScheme) private var scheme
     @State private var themeTick = 0   // bumped when the active theme changes, to re-read `theme`
     private var theme: ChromeTheme { _ = themeTick; return ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
+    private var isRoast: Bool { _ = themeTick; return RoastStyle.for(ThemeRegistry.shared.resolvedTheme(dark: scheme == .dark)) != nil }
 
-    private func field(_ placeholder: String, _ text: Binding<String>, secure: Bool = false) -> some View {
-        Group {
-            if secure { SecureField(placeholder, text: text) } else { TextField(placeholder, text: text) }
-        }
-        .textFieldStyle(.plain)
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: UI.Radius.medium).fill(Color(nsColor: theme.inputFill)))
-        .overlay(RoundedRectangle(cornerRadius: UI.Radius.medium).stroke(Color(nsColor: theme.inputRim), lineWidth: 1))
-    }
-
-    private func row<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Text(label).foregroundColor(Color(nsColor: theme.secondaryText)).frame(width: 92, alignment: .leading)
+    /// A field of the form kit: its label over the control, which takes the column's width.
+    private func field<C: View>(_ label: String, width: CGFloat? = nil, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(Font(UI.Font.ui(12, .medium))).foregroundColor(Color(nsColor: theme.secondaryText))
             content()
         }
+        .frame(width: width)
+        .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
+    }
+
+    private func pair<A: View, B: View>(@ViewBuilder _ a: () -> A, @ViewBuilder _ b: () -> B) -> some View {
+        HStack(alignment: .top, spacing: UI.Space.m) { a(); b() }
     }
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(title).font(.system(size: 12, weight: .semibold))
-                Rectangle().fill(Color(nsColor: theme.border == theme.editor ? theme.selected : theme.border)).frame(height: 1)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text(title).font(Font(UI.Font.ui(12, .semibold))).foregroundColor(Color(nsColor: theme.text))
+                Rectangle().fill(Color(nsColor: theme.inputRim)).frame(height: 1)
             }
             content()
         }
+    }
+
+    private func check(_ title: String, _ isOn: Binding<Bool>) -> some View {
+        Toggle(title, isOn: isOn).toggleStyle(.checkbox).font(Font(UI.Font.ui(13)))
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 8) {
-                    Image(nsImage: (model.technology ?? DataSourceTechnology.forKind(model.kind)).icon(size: 20))
-                    Text(model.technology?.name ?? model.kind.displayName).font(.system(size: 15, weight: .semibold))
+                HStack(spacing: 10) {
+                    Image(nsImage: (model.technology ?? DataSourceTechnology.forKind(model.kind)).icon(size: 22))
+                    Text(model.technology?.name ?? model.kind.displayName)
+                        .font(Font(isRoast ? UI.Font.heading(20) : UI.Font.ui(16, .semibold)))
+                        .foregroundColor(Color(nsColor: theme.text))
                     Spacer()
                 }
                 section("General") {
-                    row("Name") { field("Name", $model.name) }
-                    row("Host") {
-                        field("Host", $model.host)
-                        Text("Port").foregroundColor(Color(nsColor: theme.secondaryText))
-                        field("Port", $model.port).frame(width: 72)
-                    }
-                    row("User") { field("User", $model.user) }
-                    row("Password") { field("Password", $model.password, secure: true) }
-                    row("Database") { field("Database (optional)", $model.database) }
-                    row("") {
-                        Toggle("Read-only (refuse writes)", isOn: $model.readOnly).toggleStyle(.checkbox)
-                        Spacer()
-                    }
-                    row("") { testRow }
+                    field("Name") { FieldText("Shown in the database tree", text: $model.name, label: "Name") }
+                    pair({ field("Host") { FieldText("Host", text: $model.host) } },
+                         { field("Port", width: 96) { FieldText("Port", text: $model.port) } })
+                    pair({ field("User") { FieldText("User", text: $model.user) } },
+                         { field("Password") { FieldText("Password", text: $model.password, secure: true) } })
+                    field("Database (optional)") { FieldText("All databases", text: $model.database, label: "Database") }
+                    check("Read-only (refuse writes)", $model.readOnly)
+                    testRow
                 }
                 section("SSH Tunnel") {
-                    row("") { Toggle("Connect through SSH tunnel", isOn: $model.useSSH).toggleStyle(.checkbox); Spacer() }
+                    check("Connect through SSH tunnel", $model.useSSH)
                     if model.useSSH {
-                        row("SSH host") {
-                            field("Host", $model.sshHost)
-                            Text("Port").foregroundColor(Color(nsColor: theme.secondaryText))
-                            field("Port", $model.sshPort).frame(width: 72)
-                        }
-                        row("SSH user") { field("User", $model.sshUser) }
-                        row("Key file") { field("Identity file (optional)", $model.sshKey) }
+                        pair({ field("SSH host") { FieldText("Host", text: $model.sshHost, label: "SSH host") } },
+                             { field("Port", width: 96) { FieldText("Port", text: $model.sshPort, label: "SSH port") } })
+                        pair({ field("SSH user") { FieldText("User", text: $model.sshUser, label: "SSH user") } },
+                             { field("Key file (optional)") { FieldText("Identity file", text: $model.sshKey, label: "Key file") } })
                     }
                 }
                 section("Options") {
-                    row("") { Toggle(model.kind == .mysql ? "Use TLS" : "Use HTTPS", isOn: $model.useTLS).toggleStyle(.checkbox); Spacer() }
-                    row("") { Toggle("Verify certificate", isOn: $model.tlsVerify).toggleStyle(.checkbox).disabled(!model.useTLS); Spacer() }
-                    row("Color") {
-                        Menu {
-                            ForEach(ConnectionEditorModel.colors, id: \.self) { c in Button(c.capitalized) { model.color = c } }
-                        } label: { Text(model.color.capitalized) }
-                        .menuStyle(.borderlessButton).fixedSize()
-                        Spacer()
+                    check(model.kind == .mysql ? "Use TLS" : "Use HTTPS", $model.useTLS)
+                    check("Verify certificate", $model.tlsVerify).disabled(!model.useTLS)
+                    field("Color", width: 180) {
+                        FieldChoice(titles: ConnectionEditorModel.colors.map(\.capitalized),
+                                    selection: ConnectionEditorModel.colors.firstIndex(of: model.color) ?? 0,
+                                    label: "Color") { model.color = ConnectionEditorModel.colors[$0] }
                     }
                 }
             }
-            .font(.system(size: 13))
-            .padding(20)
+            .padding(.horizontal, 24)
+            .padding(.top, 22)
+            .padding(.bottom, 20)
         }
         .background(Color(nsColor: theme.panel))
+        .tint(Color(nsColor: theme.accent))
         .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
     }
 
     private var testRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button { model.test() } label: { Text("Test Connection").foregroundColor(Color(nsColor: theme.accent)) }
-                    .buttonStyle(.plain).disabled(model.testing)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button { model.test() } label: {
+                    Text("Test Connection").font(Font(UI.Font.ui(13, .medium))).foregroundColor(Color(nsColor: theme.text))
+                        .padding(.horizontal, 14).frame(height: 32)
+                        .background(RoundedRectangle(cornerRadius: FieldStyle.radius, style: .continuous).fill(Color(nsColor: theme.inputFill)))
+                        .overlay(RoundedRectangle(cornerRadius: FieldStyle.radius, style: .continuous).stroke(Color(nsColor: theme.inputRim), lineWidth: 1))
+                }
+                .buttonStyle(.plain).disabled(model.testing)
                 if model.testing { ProgressView().controlSize(.small) }
                 Spacer()
             }
@@ -179,7 +179,7 @@ struct ConnectionEditorForm: View {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: model.testOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
                         .foregroundColor(model.testOK ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.danger))
-                    Text(r).font(.system(size: 12))
+                    Text(r).font(Font(UI.Font.ui(12)))
                         .foregroundColor(model.testOK ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.danger))
                         .lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 }
@@ -210,12 +210,12 @@ final class ConnectionEditorController: NSViewController {
         let okButton = buttons
         bar.addSubview(okButton)
         NSLayoutConstraint.activate([
-            root.widthAnchor.constraint(equalToConstant: 520), root.heightAnchor.constraint(equalToConstant: 640),
+            root.widthAnchor.constraint(equalToConstant: 540), root.heightAnchor.constraint(equalToConstant: 700),
             form.topAnchor.constraint(equalTo: root.topAnchor), form.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             form.trailingAnchor.constraint(equalTo: root.trailingAnchor), form.bottomAnchor.constraint(equalTo: bar.topAnchor),
             bar.leadingAnchor.constraint(equalTo: root.leadingAnchor), bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            bar.bottomAnchor.constraint(equalTo: root.bottomAnchor), bar.heightAnchor.constraint(equalToConstant: 52),
-            okButton.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -16), okButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            bar.bottomAnchor.constraint(equalTo: root.bottomAnchor), bar.heightAnchor.constraint(equalToConstant: 60),
+            okButton.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -24), okButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
         ])
         view = root
     }
