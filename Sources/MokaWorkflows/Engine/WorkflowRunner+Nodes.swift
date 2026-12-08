@@ -302,6 +302,7 @@ extension WorkflowRunner {
         guard let run = run(id) else { throw CancellationError() }
         let asked = run.executions[key]?.asked == true
         var stored: [(name: String, revision: Int)] = []
+        var firstText: String?
         if !asked {
             for name in node.artifacts {
                 guard let url = Self.artifactURL(run, name), let text = try? String(contentsOf: url, encoding: .utf8) else {
@@ -312,12 +313,38 @@ extension WorkflowRunner {
                     throw failNode(ref, nodeID: node.id, "Could not save \(name) r\(n): \(error.localizedDescription)")
                 }
                 stored.append((name, n))
+                if firstText == nil { firstText = text }
             }
         }
+        // A new revision of a run reviewed in a draft PR is published there; a gate asked before (a replay) is not.
+        var published: (url: String, seen: [String])?
+        var publishFailed = false
+        if run.specReviewInPR == true, let text = firstText, let revision = stored.first?.revision {
+            do {
+                guard let publisher = specPublisher else { throw SpecPublishUnavailable() }
+                published = try await publisher.publishSpec(
+                    run: run, title: SpecReview.requestTitle(run), body: SpecReview.requestBody(firstArtifact: text),
+                    message: SpecReview.commitMessage(run, revision: revision))
+            } catch {
+                if error is CancellationError { throw error }
+                publishFailed = true
+                update(id, event: ("Could not open the draft PR: \(error.localizedDescription)", "warn")) { _ in }
+            }
+            try Task.checkCancellation()
+        }
+        let roundStart = now()
         let detail = stored.isEmpty ? "" : " · " + stored.map { "\($0.name) r\($0.revision)" }.joined(separator: ", ")
         update(id, event: ("\(node.id) is waiting for approval\(detail)", "warn")) { r in
             for s in stored { r.revisions[s.name] = s.revision }
             var e = r.executions[key] ?? NodeExecution(key: key, nodeID: node.id)
+            if let published {
+                e.specPR = published.url
+                e.specSeenReviews = published.seen
+                e.specRoundStart = roundStart
+            } else if publishFailed {
+                // This revision is not in the PR: the gate waits locally.
+                e.specPR = nil; e.specSeenReviews = nil; e.specRoundStart = nil
+            }
             e.state = .needsUser
             e.needs = .approval
             e.asked = true
@@ -692,4 +719,9 @@ private enum JoinOutcome {
 /// Whether the current task runs a parallel branch.
 private enum ParallelBranch {
     @TaskLocal static var active = false
+}
+
+/// A gate of a run reviewed in a draft PR, with no publisher to open it.
+struct SpecPublishUnavailable: LocalizedError {
+    var errorDescription: String? { "pull requests are not available here" }
 }
