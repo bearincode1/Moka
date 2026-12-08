@@ -61,9 +61,8 @@ struct ProjectInstructionsSection: View {
         if let model {
             ProjectInstructionsRows(model: model)
         } else {
-            Section("Project instructions") {
-                Text("Open a project to see the instructions Moka gives its agents.")
-                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+            SettingsSection("Project instructions") {
+                SettingsNote("Open a project to see the instructions Moka gives its agents.")
             }
         }
     }
@@ -73,27 +72,26 @@ private struct ProjectInstructionsRows: View {
     @ObservedObject var model: ProjectInstructionsSettingsModel
 
     var body: some View {
-        Section("Project instructions · \(model.projectName)") {
-            Toggle("Give agents this project's instructions",
-                   isOn: Binding(get: { model.enabled }, set: { model.setEnabled($0) }))
-            Text("Agents that do not read a file by themselves get it before their first prompt: AGENTS.md, CLAUDE.md, "
-                 + "GEMINI.md, .github/copilot-instructions.md and the rules in .moka/steering/.")
-                .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        SettingsSection("Project instructions · \(model.projectName)") {
+            SettingsSwitch("Give agents this project's instructions",
+                           caption: "Agents that do not read a file by themselves get it before their first prompt: AGENTS.md, CLAUDE.md, "
+                               + "GEMINI.md, .github/copilot-instructions.md and the rules in .moka/steering/.",
+                           isOn: Binding(get: { model.enabled }, set: { model.setEnabled($0) }))
             if model.found.isEmpty {
-                Text("No instruction files found.").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+                SettingsNote("No instruction files found.")
             }
             ForEach(model.found, id: \.path) { f in
                 HStack {
-                    Text(f.path).font(.system(.body, design: .monospaced))
+                    Text(f.path).font(.system(size: UI.Font.body, design: .monospaced))
                     Spacer()
                     Text(f.mode).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
                 }
             }
             ForEach(model.warnings, id: \.self) { w in
-                Text(w).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.warning)).fixedSize(horizontal: false, vertical: true)
+                SettingsNote(w, color: UI.Status.warning)
             }
             if let e = model.saveError {
-                Text(e).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.danger)).fixedSize(horizontal: false, vertical: true)
+                SettingsNote(e, color: UI.Status.danger)
             }
         }
     }

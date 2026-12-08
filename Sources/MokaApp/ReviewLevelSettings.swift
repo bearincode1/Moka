@@ -59,9 +59,8 @@ struct ReviewLevelSection: View {
         if let model {
             ReviewLevelRows(model: model)
         } else {
-            Section("Pickiness") {
-                Text("Open a project to set how picky its reviews are.")
-                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+            SettingsSection("Pickiness") {
+                SettingsNote("Open a project to set how picky its reviews are.")
             }
         }
     }
@@ -71,16 +70,16 @@ private struct ReviewLevelRows: View {
     @ObservedObject var model: ReviewLevelSettingsModel
 
     var body: some View {
-        Section("Pickiness · \(model.projectName)") {
-            Picker("Review level", selection: Binding(get: { model.level }, set: { model.setLevel($0) })) {
-                ForEach(ReviewLevel.allCases, id: \.self) { Text($0.title).tag($0) }
+        SettingsSection("Pickiness · \(model.projectName)") {
+            SettingsRow("Review level") {
+                SettingsChoice(options: ReviewLevel.allCases.map { ($0, $0.title) },
+                               selection: Binding(get: { model.level }, set: { model.setLevel($0) }), label: "Review level")
             }
             .disabled(model.projectClosed)
-            Text(ReviewLevelSettingsModel.explanation(model.level) + " Saved in .moka/project.json, so everyone reviewing "
-                 + "this project gets the same bar. A review can pick another level when it starts.")
-                .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            SettingsNote(ReviewLevelSettingsModel.explanation(model.level) + " Saved in .moka/project.json, so everyone reviewing "
+                         + "this project gets the same bar. A review can pick another level when it starts.")
             if let e = model.saveError {
-                Text(e).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.danger)).fixedSize(horizontal: false, vertical: true)
+                SettingsNote(e, color: UI.Status.danger)
             }
         }
     }

@@ -23,6 +23,7 @@ public enum WorkflowLibraryError: Error, LocalizedError {
     case invalidRecipe(String)
     case invalidName(String)
     case notRenamable(String)
+    case notDeletable(String)
     case invalidRoleID(String)
     case readOnlyRole(String)
 
@@ -33,6 +34,7 @@ public enum WorkflowLibraryError: Error, LocalizedError {
         case .invalidName(let name):
             return "Recipe name “\(name)” is invalid; use lowercase letters and digits, with single hyphens between them."
         case .notRenamable(let name): return "Recipe “\(name)” cannot be renamed"
+        case .notDeletable(let name): return "Recipe “\(name)” cannot be deleted"
         case .invalidRoleID(let id):
             return "Role id “\(id)” is invalid; use lowercase letters and digits, with single hyphens between them."
         case .readOnlyRole(let id): return "Built-in role “\(id)” cannot be changed"
@@ -252,6 +254,18 @@ public final class WorkflowLibrary {
             }
             throw error
         }
+    }
+
+    /// Deletes the file of the recipe with the scoped id `<scope>/<name>`: only that scope's file, so a recipe of the
+    /// same name in a lower scope then applies. A built-in recipe, or an id that is no file-backed recipe of the
+    /// library as it stands, is refused; a file that does not parse is deleted like any other. The recipes are not
+    /// reloaded.
+    public func deleteRecipe(id: String) throws {
+        let entry = recipes.first { $0.id == id }
+        guard let entry, entry.scope != .builtIn, let url = entry.url else {
+            throw WorkflowLibraryError.notDeletable(entry?.name ?? id)
+        }
+        try FileManager.default.removeItem(at: url)
     }
 
     public func newProjectRecipe(name: String) throws -> URL {
