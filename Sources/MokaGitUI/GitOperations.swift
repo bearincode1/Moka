@@ -224,8 +224,11 @@ public struct GitOperations: Sendable {
         try await git(["diff"] + (staged ? ["--cached"] : []) + ["--", relative(path)])
     }
 
-    public func blame(path: String) async throws -> [BlameLine] {
-        GitParsers.parseBlamePorcelain(try await git(["blame", "--porcelain", "--", relative(path)]))
+    /// With `contents`, blames that text (the editor buffer) instead of the file on disk; its new lines come back
+    /// uncommitted.
+    public func blame(path: String, contents: String? = nil) async throws -> [BlameLine] {
+        let args = ["blame", "--porcelain"] + (contents == nil ? [] : ["--contents", "-"]) + ["--", relative(path)]
+        return GitParsers.parseBlamePorcelain(try await git(args, stdin: contents))
     }
 
     public func appendToGitignore(_ rel: String) throws {
@@ -238,7 +241,7 @@ public struct GitOperations: Sendable {
 }
 
 @MainActor public final class BlameController {
-    public static func blame(path: String) async throws -> [BlameLine] {
+    public static func blame(path: String, contents: String? = nil) async throws -> [BlameLine] {
         let dir = (path as NSString).deletingLastPathComponent
         let top = try await GitRunner.run(["rev-parse", "--show-toplevel"], cwd: dir)
         guard top.succeeded else { throw GitError.notARepository(dir) }
@@ -246,6 +249,6 @@ public struct GitOperations: Sendable {
         let resolvedRoot = (root as NSString).resolvingSymlinksInPath
         let resolvedPath = (path as NSString).resolvingSymlinksInPath
         let p = resolvedPath.hasPrefix(resolvedRoot + "/") ? String(resolvedPath.dropFirst(resolvedRoot.count + 1)) : path
-        return try await GitOperations(root: root).blame(path: p)
+        return try await GitOperations(root: root).blame(path: p, contents: contents)
     }
 }

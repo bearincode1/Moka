@@ -150,6 +150,18 @@ final class GitOperationsTests: XCTestCase {
         XCTAssertEqual(viaController.count, 3)
     }
 
+    func testBlameOfUnsavedContents() async throws {
+        try await commitFile("a.txt", "l1\nl2\n", "first")
+        let b = try await ops.blame(path: "a.txt", contents: "l1\nnew\nl2\n")
+        XCTAssertEqual(b.map(\.line), [0, 1, 2])
+        XCTAssertFalse(b[0].isUncommitted)
+        XCTAssertTrue(b[1].isUncommitted)
+        XCTAssertEqual(b[2].summary, "first")
+        XCTAssertEqual(b[0].fullSha.count, 40)
+        let viaController = try await BlameController.blame(path: dir + "/a.txt", contents: "l1\n")
+        XCTAssertEqual(viaController.count, 1)
+    }
+
     func testUpstreamAndPushPull() async throws {
         try await commitFile("a.txt", "1\n", "c1")
         let upstream = await ops.currentBranchUpstream()

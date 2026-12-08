@@ -6,9 +6,13 @@ public struct BlameLine: Sendable, Equatable {
     public var author: String
     public var date: Date
     public var summary: String
-    public init(line: Int, sha: String, author: String, date: Date, summary: String) {
+    public var fullSha: String    // 40-character sha
+    public init(line: Int, sha: String, author: String, date: Date, summary: String, fullSha: String = "") {
         self.line = line; self.sha = sha; self.author = author; self.date = date; self.summary = summary
+        self.fullSha = fullSha
     }
+    /// A line changed in the working copy or the editor buffer, not in any commit yet.
+    public var isUncommitted: Bool { sha.hasPrefix("0000000") }
 }
 
 public struct CommitInfo: Sendable, Equatable, Identifiable {
@@ -139,7 +143,7 @@ enum GitParsers {
                 if let sha = currentSha {
                     let m = metas[sha] ?? Meta()
                     result.append(BlameLine(line: currentLine, sha: String(sha.prefix(7)), author: m.author,
-                                            date: Date(timeIntervalSince1970: m.time), summary: m.summary))
+                                            date: Date(timeIntervalSince1970: m.time), summary: m.summary, fullSha: sha))
                 }
                 currentSha = nil
                 continue
