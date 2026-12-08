@@ -379,6 +379,7 @@ extension ProjectWindowController {
         p.onListModeChange = { [weak self] m in guard let self else { return }; d.set(m.rawValue, forKey: self.agentsListModeKey) }
         configureWorkflowSessions(p)
         agentsPanel = p
+        p.setEditorSuggestions(editorContextSuggestions())
         applyIslands()   // the conversation pane is created with the panel, so it is styled now, not on the next theme change
         return p
     }
@@ -470,6 +471,7 @@ extension ProjectWindowController {
 
     func updateAgentsStripe() {
         leftStripe.setHidden(.agents, !agentsEnabled)
+        syncNewSessionToolbarItem()
         fileTree.onAddToAgentContext = agentsEnabled ? { [weak self] paths in self?.addFilesToAgentContext(paths) } : nil
         let n = agentManager?.counts.needsUser ?? 0
         leftStripe.setBadge(.agents, n)
@@ -681,6 +683,34 @@ extension ProjectWindowController {
         return draft
     }
 
+    // MARK: Editor suggestions
+
+    /// What the composers offer from the editor: the selection (unless it is the whole file), then the open file.
+    func editorContextSuggestions() -> [Attachment] {
+        guard let ctx = current, let doc = ctx.activeDocument, !doc.path.isEmpty else { return [] }
+        let file = Attachment.file(path: doc.path, root: ctx.path)
+        let r = doc.editor.selectedRange
+        guard r.length > 0, r.length < (doc.text as NSString).length, let selection = selectionAttachment() else { return [file] }
+        return [selection, file]
+    }
+
+    /// Pushes the suggestions to the Agents composers: at once on a tab or worktree change, after a short pause on a
+    /// selection change (so dragging a selection does not rebuild the chips on every move).
+    func scheduleAgentSuggestions(immediate: Bool = false) {
+        agentSuggestionsWork?.cancel()
+        agentSuggestionsWork = nil
+        guard agentsPanel != nil else { return }
+        let push = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.agentSuggestionsWork = nil
+            self.agentsPanel?.setEditorSuggestions(self.editorContextSuggestions())
+        }
+        if immediate { push.perform() } else {
+            agentSuggestionsWork = push
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: push)
+        }
+    }
+
     /// The current editor selection as an attachment (nil when nothing is selected).
     func selectionAttachment() -> Attachment? {
         guard let doc = current?.activeDocument else { return nil }
@@ -688,7 +718,9 @@ extension ProjectWindowController {
         guard r.length > 0 else { return nil }
         let text = (doc.text as NSString).substring(with: r)
         let start = doc.text.position(ofUTF16Offset: r.location).line + 1
-        let end = doc.text.position(ofUTF16Offset: NSMaxRange(r)).line + 1
+        // A selection of whole lines ends at the start of the next one; that line is not part of it.
+        let last = doc.text.position(ofUTF16Offset: NSMaxRange(r))
+        let end = max(start, last.character == 0 ? last.line : last.line + 1)
         return .selection(path: doc.path, root: current.path, text: text, startLine: start, endLine: end)
     }
 

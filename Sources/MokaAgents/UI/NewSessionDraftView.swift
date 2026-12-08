@@ -42,6 +42,9 @@ public final class NewSessionDraftView: ThemedView {
 
     private let profiles: [AgentProfile]
     private var attachments: [Attachment]
+    /// The editor's selection and open file, offered as dashed chips; one joins the attachments once clicked.
+    public var suggestions: [Attachment] = [] { didSet { if suggestions != oldValue { refreshAttachments() } } }
+    private var shownSuggestions: [Attachment] = []
     private let initialTitle: String?
     private let branchTitle: String?
     private let taskOrigin: TaskOrigin?
@@ -144,6 +147,10 @@ public final class NewSessionDraftView: ThemedView {
             guard let self, self.attachments.indices.contains(i) else { return }
             self.attachments.remove(at: i)
             self.refreshAttachments()
+        }
+        chips.onAddSuggestion = { [weak self] i in
+            guard let self, self.shownSuggestions.indices.contains(i) else { return }
+            self.addAttachments([self.shownSuggestions[i]])
         }
 
         composer.isRichText = false
@@ -282,7 +289,8 @@ public final class NewSessionDraftView: ThemedView {
     }
 
     private func refreshAttachments() {
-        chips.show(attachments.map(\.chipName))
+        shownSuggestions = suggestions.filter { !attachments.contains($0) }
+        chips.show(attachments.map(\.chipName), suggested: shownSuggestions.map(\.chipName))
     }
 
     @objc private func agentChanged() { refreshAgent() }

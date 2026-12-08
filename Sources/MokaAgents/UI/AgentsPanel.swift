@@ -499,6 +499,7 @@ import MokaGit
     /// Shows a new-session draft first in the list and in the conversation's place. With one already open, that one
     /// stays (keeping what was typed) and takes the new draft's attachments.
     public func showDraft(_ d: NewSessionDraftView) {
+        d.suggestions = editorSuggestions
         if let open = draft {
             open.addAttachments(d.request?.attachments ?? [])
         } else {
@@ -516,6 +517,14 @@ import MokaGit
             ])
         }
         activateDraft()
+    }
+
+    /// The editor's selection and open file as the host sees them now; both composers offer them as dashed chips.
+    private var editorSuggestions: [Attachment] = []
+    public func setEditorSuggestions(_ items: [Attachment]) {
+        editorSuggestions = items
+        detail.suggestions = items
+        draft?.suggestions = items
     }
 
     private func activateDraft() {

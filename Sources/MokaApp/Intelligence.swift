@@ -178,6 +178,7 @@ extension ProjectWindowController: @MainActor CodeEditorDelegate {
             let pos = editor.cursorPosition
             statusBar.position.stringValue = "\(pos.line + 1):\(pos.character + 1)"
             updateBlame()
+            scheduleAgentSuggestions()
         }
     }
 
