@@ -47,8 +47,8 @@ final class FixRoundsTests: SessionGitTestCase {
         await f.idle()
     }
 
-    private func comment(_ id: String, review: String? = "r1", author: String = "ana") -> ReviewComment {
-        ReviewComment(id: id, author: author, body: "Rename this.", path: "a.php", line: 1, threadID: id, reviewID: review)
+    private func comment(_ id: String, review: String? = "r1", author: String = "ana", body: String = "Rename this.") -> ReviewComment {
+        ReviewComment(id: id, author: author, body: body, path: "a.php", line: 1, threadID: id, reviewID: review)
     }
 
     private func pr(_ m: SessionManager, _ id: UUID) -> SessionPullRequest? { rec(m, id)?.pr }
@@ -300,5 +300,129 @@ final class FixRoundsTests: SessionGitTestCase {
         await m.send(id, prompt: "again", attachments: [])
         let end = await m.awaitTurnEnd(id, timeout: 15)
         XCTAssertTrue(end == .doneUnreviewed || end == .idle)
+    }
+    // MARK: Final review fixes
+
+    func testStopDuringAutoRoundPushesNothing() async throws {
+        let m = try fixer(); let mock = MockBackend(); let id = try await inReview(m, mock)
+        m.setFixMode(id, .auto)
+        let f = rounds(m)
+        let pushed = try await originTip(m, id)
+        mock.comments = []
+        await poll(f, m, id, mock)
+        mock.comments = [comment("c1", body: "WAIT")]
+        await f.polled(id, status: status(m, id), backend: mock)
+        try await waitFor("working") { self.rec(m, id)?.status == .working }
+        m.stop(id)
+        await f.idle()
+        XCTAssertEqual(pr(m, id)?.round?.phase, .stopped)
+        XCTAssertEqual(pr(m, id)?.attention, "You stopped the agent.")
+        let now = try await originTip(m, id)
+        XCTAssertEqual(now, pushed)
+    }
+
+    func testSendingLastReplyClearsAttention() async throws {
+        let m = try fixer(); let mock = MockBackend(); let id = try await inReview(m, mock)
+        let f = rounds(m)
+        await comments(mock, f, m, id, [comment("c2", author: "bo", body: "Why? REPLYONLY")])
+        XCTAssertEqual(pr(m, id)?.round?.phase, .nothingToPush)
+        XCTAssertEqual(pr(m, id)?.attention, "1 drafted reply to send")
+        try await f.sendReply(id, commentID: "c2", body: "I'd keep it.", backend: mock)
+        XCTAssertNil(pr(m, id)?.attention)
+    }
+
+    func testPushFromFinishClearsWaitingRound() async throws {
+        let m = try fixer(); let mock = MockBackend(); let id = try await inReview(m, mock)
+        let f = rounds(m)
+        await comments(mock, f, m, id, [comment("c1")])
+        XCTAssertEqual(pr(m, id)?.round?.phase, .ready)
+        let fin = Finisher(manager: m, mainWorktree: repo, backend: mock)
+        try await fin.commitPending(id, message: "mine")
+        _ = try await fin.run(id, .pushToOpenRequest, removeWorktree: false)
+        XCTAssertEqual(pr(m, id)?.round?.phase, .pushed)
+        XCTAssertEqual(pr(m, id)?.round?.pushedSHA, rec(m, id)?.tipCommit)
+        m.updateFixes(id) { p in p.round?.phase = .stopped; p.attention = "The agent's turn failed." }
+        try "more\n".write(toFile: wt(m, id) + "/d.txt", atomically: true, encoding: .utf8)
+        try await fin.commitPending(id, message: "more")
+        _ = try await fin.run(id, .pushToOpenRequest, removeWorktree: false)
+        XCTAssertEqual(pr(m, id)?.round?.phase, .pushed)
+        XCTAssertNil(pr(m, id)?.attention)
+    }
+
+    func testPushFixesOnStoppedRound() async throws {
+        let m = try fixer(); let mock = MockBackend(); let id = try await inReview(m, mock)
+        let f = rounds(m)
+        await comments(mock, f, m, id, [comment("c1")])
+        m.updateFixes(id) { p in p.round?.phase = .stopped; p.attention = "The agent's turn failed." }
+        try await f.pushFixes(id)
+        XCTAssertEqual(pr(m, id)?.round?.phase, .pushed)
+        XCTAssertNil(pr(m, id)?.attention)
+        let origin = try await originTip(m, id)
+        XCTAssertEqual(origin, rec(m, id)?.tipCommit)
+    }
+
+    func testPushFixesMergesSomeoneElsesPush() async throws {
+        let m = try fixer(); let mock = MockBackend(); let id = try await inReview(m, mock)
+        let f = rounds(m)
+        await comments(mock, f, m, id, [comment("c1")])
+        let other = tempRoot + "/other"
+        let branch = rec(m, id)!.branch
+        _ = try await Shell.output("git", ["clone", "-q", "-b", branch, bare, other], cwd: tempRoot)
+        for args in [["config", "user.name", "O"], ["config", "user.email", "o@example.com"], ["config", "commit.gpgsign", "false"]] {
+            try await git(args, cwd: other)
+        }
+        try "theirs\n".write(toFile: other + "/c.txt", atomically: true, encoding: .utf8)
+        try await git(["add", "c.txt"], cwd: other); try await git(["commit", "-m", "theirs"], cwd: other)
+        try await git(["push", "-q", "origin", branch], cwd: other)
+        let theirs = try await git(["rev-parse", "HEAD"], cwd: other).trimmingCharacters(in: .whitespacesAndNewlines)
+        await poll(f, m, id, mock, status(m, id, head: theirs))
+        XCTAssertTrue(pr(m, id)?.attention?.hasPrefix("Someone else pushed") == true)
+        try await f.pushFixes(id)
+        let origin = try await originTip(m, id)
+        XCTAssertEqual(origin, rec(m, id)?.tipCommit)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wt(m, id) + "/c.txt"))
+        XCTAssertNil(pr(m, id)?.attention)
+    }
+
+    func testLeftoverMarkersNeverCommitted() async throws {
+        let m = try fixer(); let mock = MockBackend(); let id = try await inReview(m, mock)
+        let f = rounds(m)
+        mock.comments = []
+        await poll(f, m, id, mock)
+        try "<?php main();\n".write(toFile: repo + "/a.php", atomically: true, encoding: .utf8)
+        try await git(["add", "a.php"]); try await git(["commit", "-m", "main a.php"]); try await git(["push", "origin", "main"])
+        await poll(f, m, id, mock, status(m, id, conflicts: true))
+        XCTAssertEqual(pr(m, id)?.attention, "Conflict markers left in a.php.")
+        let pushed = try await originTip(m, id)
+        do { try await f.pushFixes(id); XCTFail("pushed conflict markers") } catch {}
+        f.setMode(id, .auto)
+        mock.comments = [comment("c1")]
+        await poll(f, m, id, mock, status(m, id, conflicts: true))
+        XCTAssertEqual(pr(m, id)?.round?.phase, .stopped)
+        XCTAssertEqual(pr(m, id)?.attention, "Conflict markers left in a.php.")
+        let now = try await originTip(m, id)
+        XCTAssertEqual(now, pushed)
+    }
+
+    func testAutoRoundChecksLiveStateBeforePush() async throws {
+        let m = try fixer(); let mock = MockBackend(); let id = try await inReview(m, mock)
+        m.setFixMode(id, .auto)
+        let f = rounds(m)
+        let pushed = try await originTip(m, id)
+        mock.comments = []
+        await poll(f, m, id, mock)
+        mock.statuses = [.success(.mock(.merged))]
+        mock.comments = [comment("c1")]
+        await poll(f, m, id, mock)
+        XCTAssertEqual(pr(m, id)?.round?.phase, .stopped)
+        let now = try await originTip(m, id)
+        XCTAssertEqual(now, pushed)
+    }
+
+    func testReplyBeforeToolCallKept() async throws {
+        let m = try fixer(); let mock = MockBackend(); let id = try await inReview(m, mock)
+        let f = rounds(m)
+        await comments(mock, f, m, id, [comment("c2", author: "bo", body: "Why? TOOLAFTER")])
+        XCTAssertEqual(pr(m, id)?.replies?.map(\.comment.id), ["c2"])
     }
 }

@@ -249,6 +249,25 @@ public final class SessionManager {
         return reply
     }
 
+    /// How many times the user (or the app) asked each session to stop; a review round compares it around its turn.
+    public private(set) var stops: [UUID: Int] = [:]
+
+    /// Text of the agent messages of the turn that starts at transcript item `start`: from the first prompt there to
+    /// the next one, oldest first.
+    public func agentReplies(_ id: UUID, from start: Int) -> [String] {
+        let items = transcript(id).items
+        var replies: [String] = []
+        var prompts = 0
+        for item in items.dropFirst(start) {
+            switch item {
+            case .user: prompts += 1; if prompts > 1 { return replies }
+            case .agent(_, let t): if prompts == 1 { replies.append(t) }
+            default: break
+            }
+        }
+        return replies
+    }
+
     /// Text of every agent message after the last user prompt, oldest first.
     public func agentReplies(_ id: UUID) -> [String] {
         var replies: [String] = []
@@ -1010,6 +1029,7 @@ public final class SessionManager {
     }
 
     public func stop(_ id: UUID) {
+        stops[id, default: 0] += 1
         guard let rt = runtimes[id] else { return }
         rt.stopRequested = true
         answerAllPending(id, rt)
@@ -1184,6 +1204,17 @@ public final class SessionManager {
     /// and any stop reason are cleared.
     public func setFixMode(_ id: UUID, _ mode: FixMode) {
         updateFixes(id) { p in p.fixMode = mode; p.autoRounds = 0; p.attention = nil }
+    }
+
+    /// The user pushed to the session's open request (Push Fixes, the Finish sheet): a round waiting to be pushed or
+    /// stopped is settled by it, and the automatic-round count and any stop reason are cleared.
+    public func userPushed(_ id: UUID, tip: String) {
+        updateFixes(id) { p in
+            if let phase = p.round?.phase, phase == .ready || phase == .stopped {
+                p.round?.phase = .pushed; p.round?.pushedSHA = tip
+            }
+            p.autoRounds = 0; p.attention = nil; p.lastAutoFailures = nil
+        }
     }
 
     /// Changes the review-fix state of the session's request (saved; observers told; not counted as activity).

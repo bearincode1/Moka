@@ -35,6 +35,13 @@ public struct GitHubBackend: ReviewBackend {
     }
     static func checkoutArguments(_ n: Int) -> [String] { ["pr", "checkout", String(n)] }
     static func reviewCommentsArguments(_ n: Int) -> [String] { ["api", "repos/{owner}/{repo}/pulls/\(n)/comments", "--paginate"] }
+    /// The logins of bots among the conversation's commenters and reviewers: `gh pr view` gives bots' logins without
+    /// the "[bot]" the REST API (and the inline comments) carry.
+    static func botsArguments(_ n: Int) -> [[String]] {
+        ["issues/\(n)/comments", "pulls/\(n)/reviews"].map {
+            ["api", "repos/{owner}/{repo}/\($0)", "--paginate", "--jq", ".[] | select(.user.type == \"Bot\") | .user.login"]
+        }
+    }
     static func headShaArguments(_ n: Int) -> [String] { ["pr", "view", String(n), "--json", "headRefOid", "-q", ".headRefOid"] }
     static func lineCommentArguments(_ n: Int, sha: String, path: String, line: Int, body: String) -> [String] {
         ["api", "-X", "POST", "repos/{owner}/{repo}/pulls/\(n)/comments",
@@ -157,6 +164,14 @@ public struct GitHubBackend: ReviewBackend {
 
     public func details(number: Int) async throws -> PullRequestDetails {
         var d = try Self.parseDetails(try await cli.run(Self.viewArguments(number)))
+        var bots = Set<String>()
+        for args in Self.botsArguments(number) {
+            guard let out = try? await cli.run(args) else { continue }
+            for login in out.split(separator: "\n") {
+                bots.insert(login.hasSuffix("[bot]") ? String(login.dropLast("[bot]".count)) : String(login))
+            }
+        }
+        for i in d.comments.indices where bots.contains(d.comments[i].author) { d.comments[i].author += "[bot]" }
         if let extra = try? await cli.run(Self.reviewCommentsArguments(number)) {
             var inline = Self.parseReviewComments(extra)
             if let threads = try? await cli.run(Self.threadsArguments(number)), Self.parseUnresolvedThreads(threads) != nil {

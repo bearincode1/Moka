@@ -24,6 +24,8 @@ public final class FixRounds {
     public var onNotice: ((UUID, FixNotice) -> Void)?
     /// Rounds run in the background so polling of other requests goes on; one per session.
     private var running: [UUID: Task<Void, Never>] = [:]
+    /// The backend of the last poll: a Full auto round reads the request's live state with it before pushing.
+    private var backend: ReviewBackend?
 
     public init(manager: SessionManager, mainWorktree: String, now: @escaping () -> Date = Date.init) {
         self.manager = manager; self.mainWorktree = mainWorktree; self.now = now
@@ -46,6 +48,7 @@ public final class FixRounds {
 
     public func polled(_ id: UUID, status: PullRequestStatus, backend: ReviewBackend) async {
         guard status.state == .open, let r = record(id), eligible(r), let pr = r.pr else { return }
+        self.backend = backend
         guard let details = try? await backend.details(number: pr.number) else { return }
         let checks = status.checksStatus == "failure" ? ((try? await backend.checks(number: pr.number)) ?? []) : []
         let u = FixInbox.update(pr: pr, status: status, comments: details.comments, checks: checks,
@@ -58,7 +61,7 @@ public final class FixRounds {
         guard let r = record(id), let pr = r.pr else { return }
 
         if pr.round?.phase == .ready, let tip = r.tipCommit, status.headSHA != tip {
-            let reason = "Someone else pushed to \(r.branch) while fixes wait. Push or drop the local fixes."
+            let reason = "Someone else pushed to \(r.branch) while fixes wait. Push Fixes merges their commits in first."
             if pr.attention != reason { needsYou(id, reason) }
             return
         }
@@ -93,10 +96,14 @@ public final class FixRounds {
         await running[id]?.value
     }
 
-    /// Commits the ready round's fixes (and whatever else the worktree holds) and pushes them.
+    /// Commits the waiting (or stopped) round's fixes, and whatever else the worktree holds, and pushes them.
     public func pushFixes(_ id: UUID) async throws {
-        guard let r = record(id), let round = r.pr?.round, round.phase == .ready else {
+        guard let r = record(id), running[id] == nil, let round = r.pr?.round, round.phase == .ready || round.phase == .stopped else {
             throw SessionManagerError.failed("There are no review fixes waiting to be pushed.")
+        }
+        let marked = await leftoverConflicts(r)
+        if !marked.isEmpty {
+            throw SessionManagerError.failed("Conflict markers left in \(marked.joined(separator: ", ")). Nothing was pushed.")
         }
         let f = Finisher(manager: manager, mainWorktree: mainWorktree)
         try await f.commitPending(id, message: FixRoundText.commitMessage(round.items))
@@ -120,9 +127,15 @@ public final class FixRounds {
         skipReply(id, commentID: commentID)
     }
 
+    /// Drops a drafted reply; once none is left, a "replies to send" stop reason goes too.
     public func skipReply(_ id: UUID, commentID: String) {
-        manager.updateFixes(id) { p in p.replies = p.replies?.filter { $0.comment.id != commentID } }
+        manager.updateFixes(id) { p in
+            p.replies = p.replies?.filter { $0.comment.id != commentID }
+            if p.replies?.isEmpty != false, p.attention?.hasSuffix(Self.repliesSuffix) == true { p.attention = nil }
+        }
     }
+
+    private static let repliesSuffix = " to send"
 
     // MARK: A round
 
@@ -152,24 +165,29 @@ public final class FixRounds {
                 catch { return stop(id, "Someone else pushed to \(r.branch) and it can't be fast-forwarded here.") }
                 manager.recordTip(id, head)
             }
-            var conflictFiles: [String] = []
+            // A merge an earlier round (or a quit) left unfinished: its files go to the agent with this round.
+            var conflictFiles = await leftoverConflicts(r)
             if items.contains(where: { $0.kind == .conflict }) {
                 do { _ = try await git.run(["merge", "--no-edit", "origin/\(base)"]) }
                 catch {
-                    conflictFiles = try await git.run(["diff", "--name-only", "--diff-filter=U"])
+                    let unmerged = try await git.run(["diff", "--name-only", "--diff-filter=U"])
                         .split(separator: "\n").map(String.init)
+                    conflictFiles = Array(Set(conflictFiles + unmerged)).sorted()
                     if conflictFiles.isEmpty { return stop(id, "Merging origin/\(base) failed: \(error.localizedDescription)") }
                 }
             }
             let needsAgent = items.contains { $0.kind != .conflict } || !conflictFiles.isEmpty
             if needsAgent {
+                let stops = manager.stops[id] ?? 0
+                let from = manager.transcript(id).items.count
                 await manager.send(id, prompt: FixRoundText.message(number: number, items: items, base: base, conflictFiles: conflictFiles),
                                    attachments: [])
                 let end = await manager.awaitTurnEnd(id)
+                if (manager.stops[id] ?? 0) != stops { return stop(id, "You stopped the agent.") }
                 if end == nil || end == .failed { return stop(id, "The agent's turn failed.") }
-                let marked = conflictFiles.filter { Self.hasMarkers(r.worktreePath + "/" + $0) }
+                let marked = await leftoverConflicts(r)
                 if !marked.isEmpty { return stop(id, "Conflict markers left in \(marked.joined(separator: ", ")).") }
-                let replies = FixRoundText.replies(in: manager.lastAgentReply(id) ?? "", items: items)
+                let replies = FixRoundText.replies(in: manager.agentReplies(id, from: from).joined(separator: "\n"), items: items)
                 if !replies.isEmpty { manager.updateFixes(id) { p in p.replies = (p.replies ?? []) + replies } }
             }
             guard let rec = record(id), rec.pr?.status?.state == .open || rec.pr?.status == nil else { return }
@@ -183,7 +201,7 @@ public final class FixRounds {
             if pending.isEmpty && !ahead {
                 manager.updateFixes(id) { p in p.round?.phase = .nothingToPush }
                 let n = record(id)?.pr?.replies?.count ?? 0
-                if n > 0 { needsYou(id, "\(n) drafted repl\(n == 1 ? "y" : "ies") to send") }
+                if n > 0 { needsYou(id, "\(n) drafted repl\(n == 1 ? "y" : "ies")" + Self.repliesSuffix) }
                 return
             }
             let summary = FixRoundText.summary(items)
@@ -193,9 +211,20 @@ public final class FixRounds {
                 onNotice?(id, .fixesReady(summary))
                 return
             }
+            // The last poll may be minutes old: a request merged or closed since then gets nothing pushed.
+            let request = rec.pr?.number ?? 0
+            guard let b = backend, let live = try? await b.status(number: request) else {
+                manager.updateFixes(id) { p in p.round?.phase = .ready }
+                return needsYou(id, "Couldn't check #\(request) before pushing the fixes.")
+            }
+            guard live.state == .open else {
+                return stop(id, "#\(request) was \(live.state == .merged ? "merged" : "closed") before the fixes were pushed.")
+            }
+            var auto = f
+            auto.automatic = true
             do {
-                try await f.commitPending(id, message: FixRoundText.commitMessage(items))
-                _ = try await f.run(id, .pushToOpenRequest, removeWorktree: false)
+                try await auto.commitPending(id, message: FixRoundText.commitMessage(items))
+                _ = try await auto.run(id, .pushToOpenRequest, removeWorktree: false)
             } catch {
                 manager.updateFixes(id) { p in p.round?.phase = .ready }
                 return needsYou(id, error.localizedDescription)
@@ -223,6 +252,15 @@ public final class FixRounds {
 
     private func target(_ r: AgentSessionRecord) -> String {
         r.baseBranch.hasPrefix("origin/") ? String(r.baseBranch.dropFirst("origin/".count)) : r.baseBranch
+    }
+
+    /// The files with conflict markers while a merge is unfinished in the session's worktree (none without one: a
+    /// changed file may hold marker-like lines on purpose).
+    private func leftoverConflicts(_ r: AgentSessionRecord) async -> [String] {
+        let git = GitOperations(root: r.worktreePath)
+        guard (try? await git.run(["rev-parse", "-q", "--verify", "MERGE_HEAD"])) != nil else { return [] }
+        let changed = ((try? await git.run(["diff", "--name-only", "HEAD"])) ?? "").split(separator: "\n").map(String.init)
+        return Array(Set(changed)).sorted().filter { Self.hasMarkers(r.worktreePath + "/" + $0) }
     }
 
     nonisolated static func hasMarkers(_ path: String) -> Bool {

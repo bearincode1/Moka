@@ -149,7 +149,7 @@ import MokaReview
             let text = Self.roundText(round)
             roundLineText = text
             var views: [NSView] = [caption(text, style)]
-            if round.phase == .ready {
+            if round.phase == .ready || round.phase == .stopped {
                 let b = link("Push Fixes", #selector(pushTapped), style)
                 pushButton = b; views.append(b)
             }

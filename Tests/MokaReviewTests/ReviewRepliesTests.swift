@@ -48,6 +48,23 @@ final class ReviewRepliesTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(d.comments.first { $0.id == "IC_1" }).isResolved)
     }
 
+    func testGitHubBotCommentsMarked() async throws {
+        let view = """
+        {"number":7,"title":"T","author":{"login":"me"},"headRefName":"s","baseRefName":"main","state":"OPEN","isDraft":false,
+         "url":"u","body":"B","files":[],
+         "comments":[{"id":"IC_1","author":{"login":"github-actions"},"body":"Preview ready"},
+                     {"id":"IC_2","author":{"login":"dee"},"body":"general"}],
+         "reviews":[{"id":"PRR_1","author":{"login":"vercel"},"state":"COMMENTED","body":"Deployed"},
+                    {"id":"PRR_2","author":{"login":"ana"},"state":"COMMENTED","body":"Fix it"}]}
+        """
+        let r = FakeRunner()
+        r.on(GitHubBackend.viewArguments(7), stdout: view)
+        r.on(GitHubBackend.botsArguments(7)[0], stdout: "github-actions[bot]\n")
+        r.on(GitHubBackend.botsArguments(7)[1], stdout: "vercel[bot]\n")
+        let d = try await GitHubBackend(worktree: "/w", runner: r).details(number: 7)
+        XCTAssertEqual(d.comments.map(\.author), ["github-actions[bot]", "dee", "vercel[bot]", "ana"])
+    }
+
     func testGitHubReplyGoesToThreadOrQuotes() async throws {
         let r = FakeRunner()
         let gh = GitHubBackend(worktree: "/w", runner: r)

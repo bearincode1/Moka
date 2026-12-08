@@ -58,6 +58,16 @@ final class FixRoundsUITests: XCTestCase {
         XCTAssertEqual(pushedRound.roundLineText, "Round 3 pushed a1b2c3d")
     }
 
+    func testStoppedRoundShowsPush() {
+        let s = section(record { p in
+            p.round = FixRound(number: 2, items: [self.c2], phase: .stopped, automatic: true, startedAt: Date())
+        })
+        var pushed = false
+        s.onPushFixes = { pushed = true }
+        s.tapPushFixes()
+        XCTAssertTrue(pushed)
+    }
+
     func testAttentionAndReplies() {
         let s = section(record { p in
             p.attention = "Conflict markers left in a.php."
