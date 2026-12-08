@@ -205,7 +205,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     private func buildLayout() {
         guard let window else { return }
-        let toolbar = NSToolbar(identifier: "MokaMainToolbar")
+        // One identifier per window: AppKit keeps toolbars that share an identifier in sync across windows, but these
+        // show per-project items (New Session ▾ only in a git repository with Agents on). Shared, inserting an item
+        // here also inserted it into another window that already had it, raising NSInternalInconsistencyException.
+        let toolbar = NSToolbar(identifier: "MokaMainToolbar-" + UUID().uuidString)
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
