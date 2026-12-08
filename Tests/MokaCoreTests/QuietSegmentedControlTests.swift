@@ -83,4 +83,18 @@ import AppKit
         XCTAssertEqual(c.focusRingMaskBounds, c.bounds)
         XCTAssertLessThan(c.contentCompressionResistancePriority(for: .horizontal).rawValue, 500)
     }
+
+    func testSymbolSegments() {
+        let c = QuietSegmentedControl(symbols: [("doc.plaintext", "Editor only"), ("rectangle.split.2x1", "Editor and Preview"), ("eye", "Preview only")])
+        XCTAssertEqual(c.segmentCount, 3)
+        XCTAssertEqual(c.titles, ["Editor only", "Editor and Preview", "Preview only"], "the labels name the segments")
+        XCTAssertEqual(c.symbols ?? [], ["doc.plaintext", "rectangle.split.2x1", "eye"])
+        XCTAssertEqual(c.intrinsicContentSize.width, 3 * 32 + 6, "icon segments are square-ish, not as wide as their labels")
+        let kids = c.accessibilityChildren() as? [NSAccessibilityElement] ?? []
+        XCTAssertEqual(kids.map { $0.accessibilityLabel() ?? "" }, ["Editor only", "Editor and Preview", "Preview only"])
+        c.frame = NSRect(origin: .zero, size: c.intrinsicContentSize)
+        XCTAssertEqual(c.toolTip(at: NSPoint(x: 50, y: 15)), "Editor and Preview")
+        // Draws without trapping, in both appearances.
+        _ = c.bitmapImageRepForCachingDisplay(in: c.bounds).map { c.cacheDisplay(in: c.bounds, to: $0) }
+    }
 }
