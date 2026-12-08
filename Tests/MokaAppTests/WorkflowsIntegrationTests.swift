@@ -105,12 +105,15 @@ final class WorkflowsIntegrationTests: XCTestCase {
                               commands: FakeCommands(), roles: { _ in nil })
     }
 
-    private func install(_ runner: WorkflowRunner, in c: ProjectWindowController) {
+    /// Installs `runner` once the controller's start-up is over: start-up re-checks the plugins, and with Workflows off
+    /// in these settings it would remove a runner installed before it, observer and all, part-way through a test.
+    private func install(_ runner: WorkflowRunner, in c: ProjectWindowController) async {
+        await c.bootstrapTask?.value
         let library = WorkflowLibrary(projectRoot: root, userDirectory: storeDir.appendingPathComponent("user"))
         c.installWorkflows(runner, library: library, git: FakeGit())
     }
 
-    func testToolHiddenUntilPluginEnabled() throws {
+    func testToolHiddenUntilPluginEnabled() async throws {
         var app = AppSettings()
         var project = ProjectSettings()
         let enabled = ProjectWindowController.workflowsEnabled
@@ -136,7 +139,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertNotEqual(c.visibleTool(at: .left), .workflows)
 
         // Plugin on: the tool is on the stripe, right after Agents.
-        install(try runner([]), in: c)
+        await install(try runner([]), in: c)
         XCTAssertFalse(c.leftStripe.isToolHidden(.workflows))
         let top = c.leftStripe.topTools
         XCTAssertEqual(Array(top.prefix(3)), [.agents, .workflows, .taskManager], "Workflows right after Agents; Flows were removed")
@@ -154,11 +157,11 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertFalse(c.validateMenuItem(menuItem))
     }
 
-    func testBadgeCountsRunsNeedingUser() throws {
+    func testBadgeCountsRunsNeedingUser() async throws {
         let c = controller()
         let waiting = run("Waiting")
         let r = try runner([waiting, run("Done")])
-        install(r, in: c)
+        await install(r, in: c)
         XCTAssertEqual(c.leftStripe.badge(.workflows), 0)
         r.update(waiting.id) { $0.status = .needsUser(.approval) }
         XCTAssertEqual(c.leftStripe.badge(.workflows), 1)
@@ -166,12 +169,12 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(c.leftStripe.badge(.workflows), 0)
     }
 
-    func testShowWorkflowsToolOpensPanelAsWorkspaceTool() throws {
+    func testShowWorkflowsToolOpensPanelAsWorkspaceTool() async throws {
         let c = controller()
         c.switchToWorktree(path: root)
         c.showTool(.project)
         let done = run("Done")
-        install(try runner([done]), in: c)
+        await install(try runner([done]), in: c)
         c.showWorkflowsTool(nil)
         XCTAssertEqual(c.visibleTool(at: .left), .workflows)
         let panel = try XCTUnwrap(c.workflowsPanel)
@@ -199,7 +202,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertNil(split.superview)
     }
 
-    func testFinishingTheAnchorSessionFinishesTheRun() throws {
+    func testFinishingTheAnchorSessionFinishesTheRun() async throws {
         let anchor = UUID()
         var done = run("Done")
         done.anchorSession = anchor
@@ -216,7 +219,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
 
         // The panel's Finish… and delete go through the app.
         let c = controller()
-        install(r, in: c)
+        await install(r, in: c)
         let panel = try XCTUnwrap(c.makeWorkflowsPanel())
         XCTAssertNotNil(panel.onFinish)
         XCTAssertNotNil(panel.onDeleted)
@@ -265,7 +268,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
     }
 
     func testDeleteRunWithOpenPRAsks() async throws {
-        let s = try stepSessions(.inReview("https://github.com/o/r/pull/3"))
+        let s = try await stepSessions(.inReview("https://github.com/o/r/pull/3"))
         s.manager.markFinished(s.anchor, .mrOpened("https://github.com/o/r/pull/3"))
         var asked: [[String]] = []
         s.controller.alertResponder = { alert in asked.append(alert.buttons.map(\.title)); return .alertThirdButtonReturn }
@@ -281,11 +284,11 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertFalse(s.manager.sessions.contains { $0.id == s.anchor }, "left open: the anchor is deleted")
     }
 
-    func testDisablingPluginSuspendsRuns() throws {
+    func testDisablingPluginSuspendsRuns() async throws {
         let c = controller()
         let active = run("Active")
         let r = try runner([active])
-        install(r, in: c)
+        await install(r, in: c)
         r.update(active.id) {
             $0.status = .running
             $0.executions["a"] = NodeExecution(key: "a", nodeID: "a", state: .running)
@@ -309,7 +312,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         // Closing the window suspends the runs too.
         let other = run("Other")
         let r2 = try runner([other])
-        install(r2, in: c)
+        await install(r2, in: c)
         r2.update(other.id) { $0.status = .running }
         c.shutdownWorkflows()
         XCTAssertEqual(r2.run(other.id)?.status, .paused("Interrupted by quit"))
@@ -331,7 +334,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
     }
 
     /// A run of steps `a` (done) and `b` (running) in `status`, its sessions in the project's Agents tab.
-    private func stepSessions(_ status: RunStatus) throws -> StepSessions {
+    private func stepSessions(_ status: RunStatus) async throws -> StepSessions {
         let c = controller()
         try XCTSkipUnless(c.agentsEnabled, "the agents plugin is switched off in Settings")
         func session(_ title: String, _ origin: SessionOrigin) -> AgentSessionRecord {
@@ -355,7 +358,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         ])
         seeded.anchorSession = anchor.id
         let r = try runner([seeded])
-        install(r, in: c)
+        await install(r, in: c)
         r.update(seeded.id) { run in
             run.status = status
             run.executions["a"] = NodeExecution(key: "a", nodeID: "a", state: .done, sessionID: a.id)
@@ -366,8 +369,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
                             a: a.id, b: b.id, direct: direct.id, orphan: orphan.id, manager: manager)
     }
 
-    func testWorkflowSessionNoRunOwnsCanBeFinishedAndDeleted() throws {
-        let s = try stepSessions(.completed)
+    func testWorkflowSessionNoRunOwnsCanBeFinishedAndDeleted() async throws {
+        let s = try await stepSessions(.completed)
         func actions(_ id: UUID) -> [String] { s.panel.contextMenuTitles(for: id).filter { ["Finish…", "Delete"].contains($0) } }
         XCTAssertEqual(actions(s.a), [], "a step's session belongs to its run")
         XCTAssertEqual(actions(s.anchor), [], "the run's anchor belongs to its run")
@@ -383,7 +386,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
     }
 
     func testDeletingARunDeletesItsSessions() async throws {
-        let s = try stepSessions(.completed)
+        let s = try await stepSessions(.completed)
         func exists(_ id: UUID) -> Bool { s.manager.sessions.contains { $0.id == id } }
 
         // Run only: the steps' sessions go, the anchor stays with the worktree.
@@ -402,8 +405,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertTrue(exists(s.orphan))
     }
 
-    func testComposerLockedForNonRunningStepWhileRunActive() throws {
-        let s = try stepSessions(.running)
+    func testComposerLockedForNonRunningStepWhileRunActive() async throws {
+        let s = try await stepSessions(.running)
         let lock = ProjectWindowController.workflowComposerLockMessage
         XCTAssertEqual(lock, "This run is active. Pause it to talk to this step.")
         XCTAssertEqual(s.panel.composerLock(s.a), lock)
@@ -429,8 +432,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         }
     }
 
-    func testRunningStepSessionIsNotLocked() throws {
-        let s = try stepSessions(.running)
+    func testRunningStepSessionIsNotLocked() async throws {
+        let s = try await stepSessions(.running)
         XCTAssertNil(s.panel.composerLock(s.b), "the user steers the running step")
         s.panel.select(s.b)
         XCTAssertTrue(s.panel.detailView.composerEnabledForTesting)
@@ -453,8 +456,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertNil(s.panel.composerLock(s.b))
     }
 
-    func testComposerLockFollowsTheRunLive() throws {
-        let s = try stepSessions(.running)
+    func testComposerLockFollowsTheRunLive() async throws {
+        let s = try await stepSessions(.running)
         s.panel.select(s.a)
         let detail = s.panel.detailView
         XCTAssertFalse(detail.composerEnabledForTesting)
@@ -465,8 +468,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(detail.composerPlaceholderForTesting, ProjectWindowController.workflowComposerLockMessage)
     }
 
-    func testMessagingAfterPauseMarksContinuedByUser() throws {
-        let s = try stepSessions(.paused(nil))
+    func testMessagingAfterPauseMarksContinuedByUser() async throws {
+        let s = try await stepSessions(.paused(nil))
         let detail = s.panel.detailView
         s.panel.select(s.a)
         detail.composerText = "One more thing"
@@ -491,7 +494,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
     }
 
     func testReviewFeedbackFollowsTheLockAndMarksContinued() async throws {
-        let s = try stepSessions(.running)
+        let s = try await stepSessions(.running)
         s.panel.onReview?(s.a)
         let review = try XCTUnwrap(s.controller.agentReview)
         XCTAssertEqual(review.sessionID, s.a)
@@ -508,8 +511,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(review.feedbackLockForTesting, ProjectWindowController.workflowComposerLockMessage)
     }
 
-    func testWorkflowSourceOfferedWhileThePluginIsOn() throws {
-        let s = try stepSessions(.completed)
+    func testWorkflowSourceOfferedWhileThePluginIsOn() async throws {
+        let s = try await stepSessions(.completed)
         XCTAssertTrue(s.panel.workflowsAvailable)
         XCTAssertEqual(s.panel.sourcesMenuForTesting.items.first { $0.title == "Workflows" }?.isHidden, false)
         XCTAssertNil(s.panel.contextMenuTitles(for: s.a).first { $0 == "Delete" || $0 == "Finish…" })
@@ -542,8 +545,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: recipes, withIntermediateDirectories: true)
         try "{".write(to: recipes.appendingPathComponent("broken.workflow.json"), atomically: true, encoding: .utf8)
         let c = controller()
-        await c.bootstrapTask?.value   // start-up re-checks the plugins; install after it
-        install(try runner([]), in: c)
+        await install(try runner([]), in: c)
         c.showTool(.project)
 
         let sheet = try await launchSheet(from: task, in: c)
@@ -571,8 +573,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
 
     func testQuickStartRemembersTheLastRecipeStarted() async throws {
         let c = controller()
-        await c.bootstrapTask?.value
-        install(try runner([]), in: c)
+        await install(try runner([]), in: c)
         defer { UserDefaults.standard.removeObject(forKey: c.workflowLastRecipeKey) }
         UserDefaults.standard.removeObject(forKey: c.workflowLastRecipeKey)
         let sheet = try await launchSheet(from: nil, recipe: "builtIn/investigate", in: c)
@@ -598,14 +599,13 @@ final class WorkflowsIntegrationTests: XCTestCase {
 
         // investigate's only input is the prompt `brief`; a task without a description gives its title alone.
         let c = controller()
-        await c.bootstrapTask?.value
-        install(try runner([]), in: c)
+        await install(try runner([]), in: c)
         let sheet = try await launchSheet(from: TaskRecord(title: "Why is checkout slow?"), recipe: "builtIn/investigate", in: c)
         XCTAssertEqual(sheet.entryID, "builtIn/investigate")
         XCTAssertEqual(sheet.inputValue("brief"), "Why is checkout slow?")
     }
 
-    func testStartWorkflowHiddenWhenPluginOff() throws {
+    func testStartWorkflowHiddenWhenPluginOff() async throws {
         // The board offers Start Workflow only while workflows are available.
         let board = TaskManagerPanel(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
         board.configure(tasks: [task], source: .local, jiraEnabled: false)
@@ -621,7 +621,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         c.showTool(.taskManager)
         let tasks = try XCTUnwrap(c.taskManagerController)
         XCTAssertFalse(tasks.workflowsAvailable, "no runner: no Start Workflow…")
-        install(try runner([]), in: c)
+        await install(try runner([]), in: c)
         XCTAssertTrue(tasks.workflowsAvailable)
         c.workflowsSettingsChanged(enabled: false)
         XCTAssertFalse(tasks.workflowsAvailable)
@@ -641,7 +641,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         let anchor = UUID()
         host.workspace = WorkflowWorkspaceInfo(anchorSession: anchor, worktree: root + "/wt", branch: "wf/fix-the-cart")
         let r = try runner([], host: host)
-        install(r, in: c)
+        await install(r, in: c)
         let recipe = WorkflowRecipe(version: 1, name: "empty", description: nil, inputs: [:], steps: [])
         let launched = expectation(description: "launched")
         c.onWorkflowLaunched = { _ in launched.fulfill() }
@@ -668,7 +668,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         let host = FakeHost()
         host.workspace = WorkflowWorkspaceInfo(anchorSession: UUID(), worktree: root + "/wt", branch: "wf/fix-the-cart")
         let r = try runner([], host: host)
-        install(r, in: c)
+        await install(r, in: c)
         func status() async throws -> TaskStatus? { try await board.localStore.listTasks().first?.status }
         let recipe = WorkflowRecipe(version: 1, name: "empty", description: nil, inputs: [:], steps: [])
         let launched = expectation(description: "launched")
@@ -697,7 +697,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         waiting.taskOrigin = stored.origin
         let other = run("Other")
         let r = try runner([other, waiting])
-        install(r, in: c)
+        await install(r, in: c)
         r.update(waiting.id) { $0.status = .needsUser(.approval) }
         await board.refresh()
 
@@ -731,13 +731,13 @@ final class WorkflowsIntegrationTests: XCTestCase {
         return { box.delivered }
     }
 
-    func testNotificationWhenRunNeedsUser() throws {
+    func testNotificationWhenRunNeedsUser() async throws {
         let c = controller()
         let delivered = capture(c)
         let active = run("Fix the cart", status: .running)
         let r = try runner([active])
         r.update(active.id) { $0.status = .running }
-        install(r, in: c)
+        await install(r, in: c)
         let reasons: [(NeedsUserReason, String)] = [
             (.approval, "Review and approve to continue"),
             (.questions, "Answer the step’s questions"),
@@ -755,13 +755,13 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertTrue(delivered().allSatisfy { $0.0 == "Fix the cart" && $0.2 == active.id.uuidString })
     }
 
-    func testCompletedAndFailedNotifyButPausedAndStoppedDoNot() throws {
+    func testCompletedAndFailedNotifyButPausedAndStoppedDoNot() async throws {
         let c = controller()
         let delivered = capture(c)
         let active = run("Fix the cart", status: .running)
         let r = try runner([active])
         r.update(active.id) { $0.status = .running }
-        install(r, in: c)
+        await install(r, in: c)
         r.update(active.id) { $0.status = .paused(nil) }
         r.update(active.id) { $0.status = .stopped }
         XCTAssertTrue(delivered().isEmpty, "the user paused or stopped the run")
@@ -773,7 +773,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(delivered().map(\.1), ["Completed. Ready to finish.", "Failed: The tests failed"])
     }
 
-    func testNoRenotifyOnRelaunchOfRunNeedingUser() throws {
+    func testNoRenotifyOnRelaunchOfRunNeedingUser() async throws {
         let c = controller()
         let delivered = capture(c)
         // Relaunch: the runs come back from the store; one was already waiting when the window starts observing.
@@ -781,7 +781,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         let waiting = run("Waiting", status: .running)
         let r = try runner([restored, waiting])
         r.update(waiting.id) { $0.status = .needsUser(.questions) }
-        install(r, in: c)
+        await install(r, in: c)
         r.notify(restored.id)
         r.notify(waiting.id)
         r.update(waiting.id) { $0.status = .needsUser(.questions) }
@@ -799,22 +799,22 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(delivered().count, 1)
     }
 
-    func testNothingPostedWhenNotificationsAreOff() throws {
+    func testNothingPostedWhenNotificationsAreOff() async throws {
         let c = controller()
         let delivered = capture(c)
         c.agentNotificationsOverride = false
         let active = run("Fix the cart", status: .running)
         let r = try runner([active])
         r.update(active.id) { $0.status = .running }
-        install(r, in: c)
+        await install(r, in: c)
         r.update(active.id) { $0.status = .needsUser(.approval) }
         r.update(active.id) { $0.status = .completed }
         r.update(active.id) { $0.status = .failed("x") }
         XCTAssertTrue(delivered().isEmpty)
     }
 
-    func testStepSessionBannersCarryTheRun() throws {
-        let s = try stepSessions(.running)
+    func testStepSessionBannersCarryTheRun() async throws {
+        let s = try await stepSessions(.running)
         let manager = try XCTUnwrap(s.controller.agentManager)
         let delivered = capture(s.controller)
         func set(_ id: UUID, _ status: SessionStatus) {
@@ -850,8 +850,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertNil(delivered().last?.2)
     }
 
-    func testRunWaitingBannerWhenItsSessionWaitedWhilePaused() throws {
-        let s = try stepSessions(.paused(nil))
+    func testRunWaitingBannerWhenItsSessionWaitedWhilePaused() async throws {
+        let s = try await stepSessions(.paused(nil))
         let manager = try XCTUnwrap(s.controller.agentManager)
         let delivered = capture(s.controller)
         // The step's session comes to need the user while the run is paused: its own banner, at that time.
@@ -869,8 +869,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(delivered().last?.2, s.run.uuidString)
     }
 
-    func testWorkflowSessionBannersAsUsualWhenThePluginIsOff() throws {
-        let s = try stepSessions(.running)
+    func testWorkflowSessionBannersAsUsualWhenThePluginIsOff() async throws {
+        let s = try await stepSessions(.running)
         let manager = try XCTUnwrap(s.controller.agentManager)
         let delivered = capture(s.controller)
         s.controller.workflowsSettingsChanged(enabled: false)
@@ -904,8 +904,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         }
     }
 
-    func testSessionsOfRunsNotListedStayInTheTaskActivity() throws {
-        let s = try stepSessions(.running)
+    func testSessionsOfRunsNotListedStayInTheTaskActivity() async throws {
+        let s = try await stepSessions(.running)
         let listed = ProjectWindowController.isListedRunSession
         XCTAssertTrue(listed(s.a, s.runner))
         XCTAssertTrue(listed(s.anchor, s.runner))
@@ -937,7 +937,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         let other = run("Other")
         let waiting = run("Waiting", status: .needsUser(.approval))
         let r = try runner([other, waiting])
-        install(r, in: c)
+        await install(r, in: c)
         c.showTool(.workflows)
         c.workflowsPanel?.select(run: other.id)
         c.showTool(.project)
