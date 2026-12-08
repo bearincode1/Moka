@@ -107,6 +107,30 @@ final class SpecDraftTests: XCTestCase {
         let again = try await f.publishSpec(id, title: "t", body: "b", message: "Spec: x (revision 2)")
         XCTAssertEqual(again.url, "https://github.com/o/r/pull/7")
         XCTAssertEqual(again.seen, ["r1", "r2"])
+
+        // Only what was there when the gate was answered is seen; reviews made while the step revised are not.
+        let answered = Date(timeIntervalSince1970: 1_000)
+        mock.reviewList = [PullRequestReview(id: "r1", author: "ana", state: .changesRequested, submittedAt: answered.addingTimeInterval(-60)),
+                           PullRequestReview(id: "r2", author: "bo", state: .changesRequested, submittedAt: answered.addingTimeInterval(60)),
+                           PullRequestReview(id: "r3", author: "cy", state: .approved)]
+        let third = try await f.publishSpec(id, title: "t", body: "b", message: "Spec: x (revision 3)", seenBefore: answered)
+        XCTAssertEqual(third.seen, ["r1", "r3"], "a review with no time (GitLab) counts as seen")
+    }
+
+    func testClosedSpecDraftIsLetGoOf() async throws {
+        let (m, id) = try await session()
+        m.attachSpecRequest(id, url: "https://github.com/o/r/pull/7")
+        let before = try XCTUnwrap(rec(m, id)).status
+        m.updatePullRequest(id, status: .mock(.closed), error: nil, at: Date())
+        let r = try XCTUnwrap(rec(m, id))
+        XCTAssertNil(r.pr, "the run's gate is answered in Moka now: nothing left to follow or clean up")
+        XCTAssertEqual(r.status, before, "the run's session is not done")
+        XCTAssertEqual(r.finish, FinishState.none)
+
+        // A normal request still makes its session done.
+        m.markFinished(id, .mrOpened("https://github.com/o/r/pull/8"))
+        m.updatePullRequest(id, status: .mock(.closed), error: nil, at: Date())
+        XCTAssertEqual(rec(m, id)?.reviewPhase, .closed)
     }
 
     func testPushAndMarkReady() async throws {

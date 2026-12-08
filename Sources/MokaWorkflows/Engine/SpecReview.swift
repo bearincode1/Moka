@@ -10,11 +10,11 @@ public enum SpecReview {
     /// GitHub refuses descriptions over 65,536 characters.
     static let bodyLimit = 60_000
 
-    /// The round's verdict. An overall forge decision wins: `approved` approves, `review_required` waits (branch
-    /// protection wants more), `changes_requested` asks for changes only when a review not seen when the round opened
-    /// asks for them (a request left from the last round is not new). Without one, each reviewer's latest approval or
-    /// request for changes among the new reviews counts: any request for changes → changes requested, else any
-    /// approval → approved.
+    /// The round's verdict. An overall forge decision wins: `approved` approves once a review not seen when the round
+    /// opened approves (the forge keeps an approval across pushes, and across the run's gates), `review_required` waits
+    /// (branch protection wants more), `changes_requested` asks for changes only when a new review asks for them (a
+    /// request left from the last round is not new). Without one, each reviewer's latest approval or request for
+    /// changes among the new reviews counts: any request for changes → changes requested, else any approval → approved.
     public static func verdict(decision: String?, reviews: [PullRequestReview], seen: Set<String>) -> SpecVerdict {
         let fresh = reviews.enumerated()
             .filter { !seen.contains($0.element.id) && [.approved, .changesRequested].contains($0.element.state) }
@@ -23,25 +23,26 @@ public enum SpecReview {
         var latest: [String: PullRequestReview.State] = [:]
         for r in fresh { latest[r.author] = r.state }
         let asksForChanges = latest.values.contains(.changesRequested)
+        let approves = latest.values.contains(.approved)
         switch decision {
-        case "approved": return .approved
+        case "approved": return asksForChanges ? .changesRequested : approves ? .approved : .pending
         case "review_required": return .pending
         case "changes_requested": return asksForChanges ? .changesRequested : .pending
         default:
             if asksForChanges { return .changesRequested }
-            return latest.values.contains(.approved) ? .approved : .pending
+            return approves ? .approved : .pending
         }
     }
 
     /// The gate's feedback from the PR: comments made since `since` on a line of one of the gate's artifacts become
-    /// passage comments quoting that line; other comments and the bodies of the round's new change requests become the
-    /// general text, oldest first. A comment that is a review's own body (same id) is not repeated.
+    /// passage comments quoting that line; other comments and the bodies of the round's new reviews (whatever they
+    /// decided) become the general text, oldest first. A comment that is a review's own body (same id) is not repeated.
     public static func feedback(comments: [ReviewComment], reviews: [PullRequestReview], seen: Set<String>, since: Date,
                                 artifacts: [(name: String, path: String, text: String)]) -> String {
         let reviewIDs = Set(reviews.map(\.id))
         var passages: [GateComment] = []
         var general: [(at: Date, text: String)] = []
-        for r in reviews where !seen.contains(r.id) && r.state == .changesRequested {
+        for r in reviews where !seen.contains(r.id) {
             let body = r.body.trimmingCharacters(in: .whitespacesAndNewlines)
             if !body.isEmpty { general.append((r.submittedAt ?? since, "\(r.author): \(body)")) }
         }

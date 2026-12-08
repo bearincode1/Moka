@@ -317,14 +317,18 @@ extension WorkflowRunner {
             }
         }
         // A new revision of a run reviewed in a draft PR is published there; a gate asked before (a replay) is not.
+        // Reviews and comments made after the last round was answered (while the step revised) were not acted on: they
+        // count in this round. What earlier rounds saw stays seen, even if this read fails.
         var published: (url: String, seen: [String])?
         var publishFailed = false
+        let previous = run.executions[key]
+        let answeredAt = previous?.specPR != nil ? previous?.specAnsweredAt : nil
         if run.specReviewInPR == true, let text = firstText, let revision = stored.first?.revision {
             do {
                 guard let publisher = specPublisher else { throw SpecPublishUnavailable() }
                 published = try await publisher.publishSpec(
                     run: run, title: SpecReview.requestTitle(run), body: SpecReview.requestBody(firstArtifact: text),
-                    message: SpecReview.commitMessage(run, revision: revision))
+                    message: SpecReview.commitMessage(run, revision: revision), seenBefore: answeredAt)
             } catch {
                 if error is CancellationError { throw error }
                 publishFailed = true
@@ -338,13 +342,15 @@ extension WorkflowRunner {
             for s in stored { r.revisions[s.name] = s.revision }
             var e = r.executions[key] ?? NodeExecution(key: key, nodeID: node.id)
             if let published {
+                let kept = e.specPR == published.url ? e.specSeenReviews ?? [] : []
                 e.specPR = published.url
-                e.specSeenReviews = published.seen
-                e.specRoundStart = roundStart
+                e.specSeenReviews = Set(kept + published.seen).sorted()
+                e.specRoundStart = answeredAt ?? roundStart
             } else if publishFailed {
                 // This revision is not in the PR: the gate waits locally.
                 e.specPR = nil; e.specSeenReviews = nil; e.specRoundStart = nil
             }
+            if stored.isEmpty == false { e.specAnsweredAt = nil }
             e.state = .needsUser
             e.needs = .approval
             e.asked = true

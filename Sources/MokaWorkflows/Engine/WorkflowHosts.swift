@@ -141,8 +141,10 @@ public protocol WorkflowReviewer: AnyObject {
 @MainActor
 public protocol WorkflowSpecPublisher: AnyObject {
     /// Commits the worktree's changes as `message`, pushes the run's branch and opens a draft request, or pushes to
-    /// the one already open. Returns its URL and the ids of the reviews it has now (read before pushing).
-    func publishSpec(run: WorkflowRun, title: String, body: String, message: String) async throws -> (url: String, seen: [String])
+    /// the one already open. Returns its URL and the ids of the reviews it has now (read before pushing), only those
+    /// submitted by `seenBefore` when given (the time the gate was answered: later ones were not acted on yet).
+    func publishSpec(run: WorkflowRun, title: String, body: String, message: String,
+                     seenBefore: Date?) async throws -> (url: String, seen: [String])
 }
 
 /// An approval gate waiting on its draft pull/merge request: the reviews in `seen` and comments before `since` belong

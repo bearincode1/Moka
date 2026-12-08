@@ -107,19 +107,25 @@ run's main session shows **Spec in review** meanwhile, and the gate shows **In r
 **Open PR**. Pushing goes through the same secret checks as Finish.
 
 Moka reads the draft's reviews each time it checks the request (every 90 seconds while Moka is active, 5 minutes
-otherwise, and on focus or wake). Only reviews made since the gate asked count:
+otherwise, and on focus or wake). Only reviews this round has not seen count: those made since the revision was
+pushed, and those made while the step was revising the last one:
 
-- the forge's own decision wins when it has one: approved approves the gate, "review required" (branch protection
-  wants more approvals) waits;
+- the forge's own decision wins when it has one: approved approves the gate once someone approved this round (an
+  approval kept from an earlier revision or gate is not enough), "review required" (branch protection wants more
+  approvals) waits;
 - otherwise each reviewer's latest review counts: any request for changes sends the gate back, else any approval
   approves it;
-- a request for changes sends the reviewers' words to the step that revises the documents: the review bodies, and the
-  comments made since the gate asked. A comment on a line of a gate document is sent as a comment on that passage.
+- a request for changes sends the reviewers' words to the step that revises the documents: the bodies of the round's
+  reviews, and its comments. A comment on a line of a gate document is sent as a comment on that passage.
 
-You can still answer the gate in Moka at any time; whichever answer comes first wins. A closed or merged draft is
-ignored, and the gate waits for you in Moka. If the draft can't be opened (no GitHub or GitLab remote, the CLI is
-signed out, a secret check fails…), the run logs "Could not open the draft PR: ‹reason›" and the gate waits for you in
-Moka as usual.
+You can still answer the gate in Moka at any time; whichever answer comes first wins. If the draft is closed or merged,
+the run says "Draft PR #N was closed. Answer ‹gate› here.", the gate waits for you in Moka, and later revisions stay in
+Moka. If the draft can't be opened (no GitHub or GitLab remote, the CLI is signed out, a secret check fails…), the run
+logs "Could not open the draft PR: ‹reason›" and the gate waits for you in Moka as usual.
+
+On GitLab, Moka sees each reviewer's current state only, with no time: a reviewer who asks for changes, sees the
+revision and asks for changes again looks unchanged, so the gate keeps waiting. Answer that round in Moka (or have
+them approve first).
 
 ### Talking to step sessions
 

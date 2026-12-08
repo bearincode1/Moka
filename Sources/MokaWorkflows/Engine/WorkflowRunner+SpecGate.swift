@@ -5,10 +5,11 @@ extension WorkflowRunner {
     /// Answers the spec gate of the run anchored by session `anchor` from its draft pull/merge request, after a poll
     /// saw `status`: an approval approves the gate; a request for changes sends the reviewers' words (the new change
     /// requests and the comments since the round opened, a line comment on an artifact quoting its line) to the revise
-    /// step. Nothing happens while the request is closed or merged (the gate is answered in Moka then), while the
-    /// verdict is pending, or when no gate of that run waits on a request.
+    /// step. Nothing is answered while the verdict is pending or when no gate of that run waits on a request. A closed
+    /// or merged draft hands the gate back to Moka: the run says so, and its later revisions are not published.
     public func checkSpecGate(anchor: UUID, status: PullRequestStatus, backend: ReviewBackend) async {
-        guard status.state == .open, let gate = waitingSpecGate(anchor: anchor),
+        if status.state != .open { return specDraftEnded(anchor: anchor, state: status.state) }
+        guard let gate = waitingSpecGate(anchor: anchor),
               let number = PullRequestRef.number(fromURL: gate.url),
               let reviews = try? await backend.reviews(number: number) else { return }
         switch SpecReview.verdict(decision: status.reviewDecision, reviews: reviews, seen: gate.seen) {
@@ -22,8 +23,30 @@ extension WorkflowRunner {
             guard waitingSpecGate(anchor: anchor) == gate, let run = run(gate.runID) else { return }
             let text = SpecReview.feedback(comments: comments, reviews: reviews, seen: gate.seen, since: gate.since,
                                            artifacts: specArtifacts(run, gate.artifacts))
-            requestChanges(gate.runID, key: gate.key,
-                           feedback: text.isEmpty ? Self.wordlessChanges(reviews, seen: gate.seen) : text)
+            let sent = requestChanges(gate.runID, key: gate.key,
+                                      feedback: text.isEmpty ? Self.wordlessChanges(reviews, seen: gate.seen) : text)
+            // The reviews this answer came from stay seen in the next round, even if reading them then fails.
+            if sent {
+                update(gate.runID) { r in r.executions[gate.key]?.specSeenReviews = gate.seen.union(reviews.map(\.id)).sorted() }
+            }
+        }
+    }
+
+    /// The draft of the run anchored by `anchor` was closed or merged: a gate in review there (waiting or revising)
+    /// is answered in Moka from now on, and the run publishes no more revisions.
+    private func specDraftEnded(anchor: UUID, state: PullRequestStatus.State) {
+        guard let run = runs.first(where: { $0.anchorSession == anchor }), run.specReviewInPR == true,
+              let e = run.executions.values.sorted(by: { $0.key < $1.key }).first(where: { $0.specPR != nil && $0.state != .done }),
+              let url = e.specPR else { return }
+        let number = PullRequestRef.number(fromURL: url).map { " #\($0)" } ?? ""
+        update(run.id, event: ("Draft PR\(number) was \(state.rawValue). Answer \(e.nodeID) here.", "warn")) { r in
+            r.specReviewInPR = false
+            for key in r.executions.keys where r.executions[key]?.specPR != nil {
+                r.executions[key]?.specPR = nil
+                r.executions[key]?.specSeenReviews = nil
+                r.executions[key]?.specRoundStart = nil
+                r.executions[key]?.specAnsweredAt = nil
+            }
         }
     }
 

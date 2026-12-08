@@ -103,6 +103,9 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     public var specPR: String?
     public var specSeenReviews: [String]?
     public var specRoundStart: Date?
+    /// When the gate's round in the draft PR was answered with changes (in Moka or from the PR): reviews and comments
+    /// after it were not acted on, so the next round counts them.
+    public var specAnsweredAt: Date?
 
     public init(key: String, nodeID: String, state: NodeState = .pending, needs: NeedsUserReason? = nil,
                 sessionID: UUID? = nil, launchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
@@ -149,6 +152,7 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         specPR = try c.decodeIfPresent(String.self, forKey: .specPR)
         specSeenReviews = try c.decodeIfPresent([String].self, forKey: .specSeenReviews)
         specRoundStart = try c.decodeIfPresent(Date.self, forKey: .specRoundStart)
+        specAnsweredAt = try c.decodeIfPresent(Date.self, forKey: .specAnsweredAt)
     }
 }
 

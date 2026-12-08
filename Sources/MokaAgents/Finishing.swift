@@ -441,15 +441,20 @@ public struct Finisher {
 
     /// Publishes a workflow run's spec from its anchor session: commits the pending changes as `message` (nothing when
     /// clean), reads the reviews the open draft has (before pushing, so they belong to the earlier rounds; a failed
-    /// read counts none), pushes, and opens a draft request when the session has no open one. Returns the request's
-    /// URL and those review ids.
-    public func publishSpec(_ id: UUID, title: String, body: String, message: String) async throws -> (url: String, seen: [String]) {
+    /// read counts none; with `seenBefore`, only those submitted by then), pushes, and opens a draft request when the
+    /// session has no open one. Returns the request's URL and those review ids.
+    public func publishSpec(_ id: UUID, title: String, body: String, message: String,
+                            seenBefore: Date? = nil) async throws -> (url: String, seen: [String]) {
         try await commitPending(id, message: message)
         let rec = try record(id)
         let open = rec.reviewPhase == .inReview ? rec.pr : nil
         let b = try await requestBackend(rec, pushed: false)
         var seen: [String] = []
-        if let open { seen = ((try? await b.reviews(number: open.number)) ?? []).map(\.id) }
+        if let open {
+            let all = (try? await b.reviews(number: open.number)) ?? []
+            // A review with no time (GitLab reviewers) is taken as seen.
+            seen = all.filter { r in seenBefore.map { limit in r.submittedAt.map { $0 <= limit } ?? true } ?? true }.map(\.id)
+        }
         let tip = try await push(rec, confirmed: [])
         manager.recordTip(id, tip)
         if let open { return (open.url, seen) }

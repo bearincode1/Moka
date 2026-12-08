@@ -371,6 +371,7 @@ public final class WorkflowRunner {
         guard !feedback.isEmpty, let node = waitingGate(id, key: key) else { return false }
         update(id, event: ("↻ \(node.id) changes requested", "info")) { r in
             r.executions[key]?.pendingFeedback = feedback
+            if r.executions[key]?.specPR != nil { r.executions[key]?.specAnsweredAt = now() }
             r.executions[key]?.draftComments = nil // sent with the feedback
             r.executions[key]?.asked = false // the revision will be new
             r.executions[key]?.state = .running

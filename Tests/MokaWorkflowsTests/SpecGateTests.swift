@@ -6,16 +6,17 @@ import MokaReview
 /// Records what the gate publishes; throws `failure` when set.
 @MainActor
 final class FakeSpecPublisher: WorkflowSpecPublisher {
-    struct Call: Equatable { var title: String; var body: String; var message: String }
+    struct Call: Equatable { var title: String; var body: String; var message: String; var seenBefore: Date? = nil }
     var calls: [Call] = []
     var failure: Error?
     var url = "https://github.com/o/r/pull/7"
     /// The review ids each call returns, in turn (the last one repeats).
     var seen: [[String]] = [[]]
 
-    func publishSpec(run: WorkflowRun, title: String, body: String, message: String) async throws -> (url: String, seen: [String]) {
+    func publishSpec(run: WorkflowRun, title: String, body: String, message: String,
+                     seenBefore: Date?) async throws -> (url: String, seen: [String]) {
         if let failure { throw failure }
-        calls.append(Call(title: title, body: body, message: message))
+        calls.append(Call(title: title, body: body, message: message, seenBefore: seenBefore))
         return (url, seen[min(calls.count - 1, seen.count - 1)])
     }
 }
@@ -68,6 +69,9 @@ final class SpecGateTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
         XCTAssertEqual(publisher.calls.count, 2)
         XCTAssertEqual(publisher.calls.last?.message, "Spec: coupons (revision 2)")
+        XCTAssertNil(publisher.calls.first?.seenBefore, "a new draft: everything on it is seen")
+        XCTAssertEqual(publisher.calls.last?.seenBefore, t,
+                       "reviews made after the gate was answered (while the step revised) count in the next round")
         XCTAssertEqual(publisher.calls.last?.body, SpecReview.requestBody(firstArtifact: "# Req v2"))
         e = try XCTUnwrap(runner.run(id)?.executions[gate])
         XCTAssertEqual(e.specSeenReviews, ["r1", "r2"])
@@ -130,9 +134,9 @@ final class SpecGateTests: XCTestCase {
     }
 
     /// A run waiting at its spec gate, in draft PR #7 with review r0 from an earlier round.
-    private func inPR() async throws -> (WorkflowRunner, FakeSessionHost, UUID, UUID) {
-        let publisher = FakeSpecPublisher()
-        publisher.seen = [["r0"]]
+    private func inPR(_ given: FakeSpecPublisher? = nil) async throws -> (WorkflowRunner, FakeSessionHost, UUID, UUID) {
+        let publisher = given ?? FakeSpecPublisher()
+        if given == nil { publisher.seen = [["r0"]] }
         let (runner, host, _, id) = try await launch(inPR: true, publisher: publisher, inputs: [:])
         return (runner, host, id, try XCTUnwrap(runner.run(id)?.anchorSession))
     }
@@ -201,15 +205,54 @@ final class SpecGateTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(localView.detailView as? ApprovalDetailView).prLineText)
     }
 
-    func testClosedPRLeavesTheGateLocal() async throws {
+    func testReviewsActedOnStaySeenWhenTheNextReadFails() async throws {
+        let publisher = FakeSpecPublisher()
+        publisher.seen = [["r0"], []]   // the second read failed: nothing comes back
+        let (runner, host, id, anchor) = try await inPR(publisher)
+        let backend = SpecBackend()
+        backend.reviewList = [PullRequestReview(id: "r0", author: "bo", state: .commented),
+                              PullRequestReview(id: "r1", author: "ana", state: .changesRequested, body: "Narrow it.")]
+        await runner.checkSpecGate(anchor: anchor, status: status(decision: "changes_requested"), backend: backend)
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.pendingFeedback, "ana: Narrow it.")
+        await settle()
+        host.complete(host.starts[0].id, "# Req v2"); await settle()
+        XCTAssertEqual(publisher.calls.count, 2)
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.specSeenReviews, ["r0", "r1"])
+
+        // ana's request still stands (she has not looked again): not sent a second time.
+        await runner.checkSpecGate(anchor: anchor, status: status(decision: "changes_requested"), backend: backend)
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+        XCTAssertNil(runner.run(id)?.executions[gate]?.pendingFeedback)
+    }
+
+    func testClosedDraftHandsTheGateBack() async throws {
+        for state in [PullRequestStatus.State.closed, .merged] {
+            let publisher = FakeSpecPublisher()
+            let (runner, host, id, anchor) = try await inPR(publisher)
+            let backend = SpecBackend()
+            backend.reviewList = [PullRequestReview(id: "r1", author: "ana", state: .approved)]
+            await runner.checkSpecGate(anchor: anchor, status: status(state, decision: "approved"), backend: backend)
+            XCTAssertEqual(backend.reviewCalls, [], "a closed or merged draft is not read")
+            let run = try XCTUnwrap(runner.run(id))
+            XCTAssertEqual(run.status, .needsUser(.approval), "nothing is answered for the user")
+            XCTAssertTrue(run.approvals.isEmpty)
+            XCTAssertNil(run.executions[gate]?.specPR)
+            XCTAssertNil(runner.waitingSpecGate(anchor: anchor))
+            XCTAssertEqual(run.specReviewInPR, false, "later revisions are not published again")
+            XCTAssertEqual(run.events.last?.text, "Draft PR #7 was \(state.rawValue). Answer \(gate) here.")
+            XCTAssertEqual(run.events.last?.level, "warn")
+
+            runner.requestChanges(id, key: gate, feedback: "More")
+            await settle()
+            host.complete(host.starts[0].id, "# Req v2"); await settle()
+            XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+            XCTAssertEqual(publisher.calls.count, 1)
+        }
+    }
+
+    func testPendingVerdictsLeaveTheGateWaiting() async throws {
         let (runner, _, id, anchor) = try await inPR()
         let backend = SpecBackend()
-        backend.reviewList = [PullRequestReview(id: "r1", author: "ana", state: .approved)]
-        for state in [PullRequestStatus.State.closed, .merged] {
-            await runner.checkSpecGate(anchor: anchor, status: status(state, decision: "approved"), backend: backend)
-        }
-        XCTAssertEqual(backend.reviewCalls, [], "a closed or merged draft is not read")
-        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
 
         // Open, but nothing decisive yet: a comment, a request for changes from the last round, branch protection.
         backend.reviewList = [PullRequestReview(id: "r0", author: "bo", state: .changesRequested),

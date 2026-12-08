@@ -52,7 +52,11 @@ final class SpecReviewTests: XCTestCase {
     }
 
     func testVerdictForgeDecision() {
-        XCTAssertEqual(SpecReview.verdict(decision: "approved", reviews: [], seen: []), .approved)
+        XCTAssertEqual(SpecReview.verdict(decision: "approved", reviews: [review("2", "ana", .approved)], seen: ["1"]), .approved)
+        XCTAssertEqual(SpecReview.verdict(decision: "approved", reviews: [], seen: []), .pending,
+                       "the forge's approval needs a review of this round")
+        XCTAssertEqual(SpecReview.verdict(decision: "approved", reviews: [review("1", "ana", .approved)], seen: ["1"]), .pending,
+                       "an approval kept from an earlier round or gate does not approve the new revision")
         XCTAssertEqual(SpecReview.verdict(decision: "review_required", reviews: [review("1", "ana", .approved)], seen: []),
                        .pending, "branch protection wants more approvals")
         XCTAssertEqual(SpecReview.verdict(decision: "changes_requested", reviews: [review("1", "ana", .changesRequested)],
@@ -84,6 +88,19 @@ final class SpecReviewTests: XCTestCase {
         XCTAssertEqual(text, expected)
         XCTAssertFalse(text.contains("old"))
         XCTAssertFalse(text.contains("seen already"))
+    }
+
+    func testFeedbackKeepsTheBodiesOfEveryNewReview() {
+        let reviews = [review("r1", "ana", .changesRequested, at: 5, body: "Narrow the scope."),
+                       review("r2", "bo", .commented, at: 6, body: "Also name the error codes."),
+                       review("r3", "cy", .approved, at: 7, body: "  "),
+                       review("r0", "dee", .commented, at: 1, body: "seen already")]
+        // GitHub lists review bodies as comments with the review's id: not repeated.
+        let comments = [ReviewComment(id: "r2", author: "bo", body: "Also name the error codes.",
+                                      createdAt: Date(timeIntervalSince1970: 360))]
+        let text = SpecReview.feedback(comments: comments, reviews: reviews, seen: ["r0"], since: Date(timeIntervalSince1970: 0),
+                                       artifacts: [])
+        XCTAssertEqual(text, "ana: Narrow the scope.\n\nbo: Also name the error codes.")
     }
 
     func testSpecTexts() {
