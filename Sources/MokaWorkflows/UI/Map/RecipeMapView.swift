@@ -60,6 +60,9 @@ import MokaCore
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
                                                object: scroll.contentView)
+        // Reduce Motion switched on or off: the ring stops or starts at once, not at the run's next change.
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(motionSettingChanged),
+                                                          name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         // The height the picture wants is a hint for its host (a divider, a height constraint): it never pushes or
         // pulls the layout around it.
         setContentHuggingPriority(.init(1), for: .vertical)
@@ -226,6 +229,11 @@ import MokaCore
             pulse?.invalidate()
             pulse = nil
         }
+    }
+
+    @objc private func motionSettingChanged() {
+        refreshPulse()
+        canvas.needsDisplay = true
     }
 
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refreshPulse() }
