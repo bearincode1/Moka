@@ -1,0 +1,87 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "api-7f9c5d8b4-x2kzq",
+        "namespace": "my-feature",
+        "labels": {"app": "api", "pod-template-hash": "7f9c5d8b4"},
+        "annotations": {"kubectl.kubernetes.io/default-container": "php-fpm"},
+        "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "api-7f9c5d8b4", "controller": true, "uid": "r1"}]
+      },
+      "spec": {
+        "initContainers": [{"name": "migrate", "image": "app:1"}],
+        "containers": [{"name": "php-fpm", "image": "app:1"}, {"name": "nginx", "image": "nginx:1.27"}]
+      },
+      "status": {
+        "phase": "Running",
+        "startTime": "2026-12-08T09:00:00Z",
+        "initContainerStatuses": [{"name": "migrate", "ready": true, "restartCount": 0, "state": {"terminated": {"exitCode": 0, "reason": "Completed"}}}],
+        "containerStatuses": [
+          {"name": "nginx", "ready": true, "restartCount": 0, "state": {"running": {"startedAt": "2026-12-08T09:00:05Z"}}},
+          {"name": "php-fpm", "ready": true, "restartCount": 0, "state": {"running": {"startedAt": "2026-12-08T09:00:05Z"}}}
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "api-7f9c5d8b4-p8qrs",
+        "namespace": "my-feature",
+        "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "api-7f9c5d8b4", "controller": true, "uid": "r1"}]
+      },
+      "spec": {"containers": [{"name": "php-fpm", "image": "app:1"}]},
+      "status": {
+        "phase": "Running",
+        "startTime": "2026-12-08T09:01:00Z",
+        "containerStatuses": [{"name": "php-fpm", "ready": true, "restartCount": 0, "state": {"running": {"startedAt": "2026-12-08T09:01:05Z"}}}]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "worker-5d4b6c7f8-zz1ab",
+        "namespace": "my-feature",
+        "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "worker-5d4b6c7f8", "controller": true, "uid": "r2"}]
+      },
+      "spec": {"containers": [{"name": "worker", "image": "app:1"}]},
+      "status": {
+        "phase": "Running",
+        "startTime": "2026-12-08T09:02:00Z",
+        "containerStatuses": [{"name": "worker", "ready": false, "restartCount": 7, "state": {"waiting": {"reason": "CrashLoopBackOff", "message": "back-off 5m0s"}}}]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "redis-0",
+        "namespace": "my-feature",
+        "deletionTimestamp": "2026-12-08T10:00:00Z",
+        "ownerReferences": [{"apiVersion": "apps/v1", "kind": "StatefulSet", "name": "redis", "controller": true, "uid": "s1"}]
+      },
+      "spec": {"containers": [{"name": "redis", "image": "redis:7"}]},
+      "status": {
+        "phase": "Running",
+        "startTime": "2026-12-08T08:00:00Z",
+        "containerStatuses": [{"name": "redis", "ready": true, "restartCount": 0, "state": {"running": {"startedAt": "2026-12-08T08:00:03Z"}}}]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {"name": "debug-shell", "namespace": "my-feature"},
+      "spec": {"containers": [{"name": "alpine", "image": "alpine:3"}]},
+      "status": {
+        "phase": "Pending",
+        "containerStatuses": [{"name": "alpine", "ready": false, "restartCount": 0, "state": {"waiting": {"reason": "ContainerCreating"}}}]
+      }
+    }
+  ],
+  "metadata": {"resourceVersion": ""}
+}

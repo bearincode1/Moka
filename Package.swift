@@ -27,10 +27,11 @@ let package = Package(
         .target(name: "MokaCodeReview", dependencies: ["MokaCore", "MokaSyntax", "MokaEditor", "MokaGit", "MokaGitUI", "MokaReview", "MokaAgents"]),
         .target(name: "MokaTasks", dependencies: ["MokaCore"]),
         .target(name: "MokaWorkflows", dependencies: ["MokaCore", "MokaGit", "MokaGitUI", "MokaAgents", "MokaCodeReview", "MokaTasks"], resources: [.copy("Resources")]),
+        .target(name: "MokaContainers", dependencies: ["MokaCore"]),
         .target(name: "MokaTerminal", dependencies: ["MokaCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
         .executableTarget(
             name: "MokaApp",
-            dependencies: ["MokaCore", "MokaSyntax", "MokaEditor", "MokaLSP", "MokaIndex", "MokaGit", "MokaTerminal", "MokaDatabase", "MokaGitUI", "MokaDebug", "MokaReview", "MokaAgents", "MokaCodeReview", "MokaTasks", "MokaWorkflows"]
+            dependencies: ["MokaCore", "MokaSyntax", "MokaEditor", "MokaLSP", "MokaIndex", "MokaGit", "MokaTerminal", "MokaDatabase", "MokaGitUI", "MokaDebug", "MokaReview", "MokaAgents", "MokaCodeReview", "MokaTasks", "MokaWorkflows", "MokaContainers"]
         ),
         .testTarget(name: "MokaCoreTests", dependencies: ["MokaCore", "MokaSyntax", "MokaEditor"], resources: [.copy("Fixtures")]),
         .testTarget(name: "MokaSyntaxTests", dependencies: ["MokaSyntax", "MokaEditor", "MokaCore"]),
@@ -45,5 +46,6 @@ let package = Package(
         .testTarget(name: "MokaCodeReviewTests", dependencies: ["MokaCodeReview", "MokaCore", "MokaReview"], resources: [.copy("Fixtures")]),
         .testTarget(name: "MokaWorkflowsTests", dependencies: ["MokaWorkflows", "MokaCore", "MokaTasks", "MokaCodeReview", "MokaAgents"], resources: [.copy("Fixtures")]),
         .testTarget(name: "MokaDatabaseTests", dependencies: ["MokaDatabase"]),
+        .testTarget(name: "MokaContainersTests", dependencies: ["MokaContainers", "MokaCore"], resources: [.copy("Fixtures")]),
     ]
 )
