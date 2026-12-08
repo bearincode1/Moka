@@ -929,6 +929,28 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(m.sessions.first { $0.id == id }?.instructionsPending, false)
     }
 
+    /// Whoever sees the session fail sees the instructions kept: the exit used to mark it failed before the failed
+    /// turn put them back.
+    func testFailedFirstConnectKeepsInstructionsTheMomentItFails() async throws {
+        try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
+        try await commitAll()
+        let script = try XCTUnwrap(Bundle.module.path(forResource: "fake_acp_agent", ofType: "py", inDirectory: "Fixtures"))
+        let flaky = AgentProfile(id: "fake", name: "Fake", icon: "x", command: "/usr/bin/env",
+                                 args: ["python3", script, "crash-once", tempRoot + "/crashed"])
+        let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
+                               settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [flaky])
+        managers.append(m)
+        var pendingWhenFailed: [Bool?] = []
+        m.onChange = { [unowned m] changed in
+            guard let s = m.sessions.first(where: { $0.id == changed }), s.status == .failed else { return }
+            pendingWhenFailed.append(s.instructionsPending)
+        }
+        let id = try await m.start(title: nil, prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("failure") { self.status(m, id) == .failed }
+        XCTAssertFalse(pendingWhenFailed.isEmpty)
+        XCTAssertEqual(pendingWhenFailed.first, true, "failed before the instructions were kept")
+    }
+
     func testStoppingAQueuedFirstPromptKeepsInstructions() async throws {
         try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
         try await commitAll()

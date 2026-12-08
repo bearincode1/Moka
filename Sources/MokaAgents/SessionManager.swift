@@ -78,6 +78,8 @@ public final class SessionManager {
         var turnStart: [String: String]?
         var transcript = Transcript()
         var transcriptLoaded = false
+        /// The running turn carries the project instructions and has not delivered them yet.
+        var instructionsInFlight = false
         var client: ACPClient?
         var xalRunner: XalRunner?
         var xalProvider: String?
@@ -624,8 +626,10 @@ public final class SessionManager {
         }
         // The first prompt's instructions count as sent only once the prompt reaches the agent; a turn that
         // fails or is stopped before that leaves them for the next prompt, restored before the turn reports its end.
-        var delivered = turn.instructions == nil
-        func keepInstructions() { if !delivered { delivered = true; restoreInstructions(id) } }
+        // In the runtime, not a local: an agent exit can fail the session before this turn sees its error, and
+        // handleExit keeps them first.
+        rt.instructionsInFlight = turn.instructions != nil
+        func keepInstructions() { if rt.instructionsInFlight { rt.instructionsInFlight = false; restoreInstructions(id) } }
         defer { keepInstructions() }
         do {
             if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
@@ -641,7 +645,7 @@ public final class SessionManager {
             rt.turnStart = rt.review.pending.mapValues(\.version)
             guard !isShutDown else { return }
             if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
-            delivered = true
+            rt.instructionsInFlight = false
             let reason = try await client.prompt(blocks)
             guard !isShutDown else { return }
             await finishTurn(id, rt, reason)
@@ -946,6 +950,8 @@ public final class SessionManager {
         rt.client = nil
         answerAllPending(id, rt)
         guard let s = status(id) else { return }
+        // Before the status: whoever sees the session fail must see the undelivered instructions kept.
+        if rt.instructionsInFlight { rt.instructionsInFlight = false; restoreInstructions(id) }
         if s.isActive {
             record(id, .error(text: msg))
             setStatus(id, nextStatus(s, .processExited, hasChanges: false))

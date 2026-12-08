@@ -13,6 +13,7 @@ import MokaAgents
 import MokaCodeReview
 import MokaTasks
 import MokaWorkflows
+import MokaContainers
 
 /// One window per project. A project is a folder; if it is a git repository, all of its worktrees
 /// are views inside this same window (switch with ⌃⌘T or the title bar button).
@@ -62,7 +63,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
     let leftStripe = ToolStripe(top: [.agents, .workflows, .taskManager, .project, .git, .review], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
-    let rightStripe = ToolStripe(top: [.database], bottom: [], edge: .maxX)
+    let rightStripe = ToolStripe(top: [.database, .containers], bottom: [], edge: .maxX)
     private var structureTask: Task<Void, Never>?
     private weak var structureDocument: Document?
     var terminalPanel: TerminalPanel!
@@ -70,6 +71,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let problemsPanel = ResultsPanel()
     var gitPanel: GitToolWindow?
     var databasePanel: DatabasePanel?
+    /// Created the first time Containers is shown; nil while the Kubernetes & Docker plugin is off.
+    var containersPanel: ContainersPanel?
+    /// Runs kubectl and docker for the Containers panel.
+    var containersRunner: CommandRunner = ProcessRunner.shared
     /// Created lazily the first time the Agents tool or a new session is used (never when the plugin is disabled).
     var agentManager: SessionManager?
     var sessionInspector: SessionInspectorView?
@@ -687,6 +692,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if repository != nil, !worktrees.contains(where: { $0.path == target }), target != root { target = root }
         switchToWorktree(path: target, restoring: true)
         taskManagerSettingsChanged()
+        containersSettingsChanged()
         workflowsSettingsChanged()   // workflows need the repository found above
         syncNewSessionToolbarItem()  // so does New Session
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
@@ -1081,6 +1087,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             return reviewPanel ?? NSView()
         case .workflows:
             return makeWorkflowsPanel() ?? NSView()
+        case .containers:
+            return makeContainersPanel() ?? NSView()
         }
     }
 
@@ -1089,6 +1097,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if tool == .review && !codeReviewEnabled { return }
         if tool == .taskManager && !taskManagerEnabled { return }
         if tool == .workflows && workflowRunner == nil { return }
+        if tool == .containers && !containersEnabled { return }
         if tool == .review || tool == .taskManager || tool == .workflows {
             guard let container = mainSplit.superview, tool != .review || current != nil else { return }
             if workspaceTool != tool {
@@ -1123,6 +1132,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         dismissWorkspaceTool()
         let anchor = tool.anchor
         let d = dock(for: anchor)
+        // A panel made earlier lists again when its window reopens (a new one loads as it's made).
+        if tool == .containers, let panel = containersPanel, visibleTool(at: .right) != .containers {
+            Task { await panel.refreshOnShow() }
+        }
         d.show(tool, view: view(for: tool))
         switch anchor {
         case .left:
@@ -1546,6 +1559,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         workflowsSettingsChanged()   // before the agents: turning Agents off must first release the workflows' session manager
         agentSettingsChanged()
         codeReviewSettingsChanged()
+        containersSettingsChanged()
         taskManagerSettingsChanged()
         applyBlameAnnotationsToAllEditors()
         updateStatusBar()
@@ -1641,6 +1655,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if let enabled = agentMenuEnabled(item.action) { return enabled }
         if let enabled = reviewMenuEnabled(item.action) { return enabled }
         if let enabled = workflowsMenuEnabled(item.action) { return enabled }
+        if item.action == #selector(showContainersTool(_:)) { return containersEnabled }
         if item.action == #selector(newWorktree(_:)) || item.action == #selector(showWorktreeSwitcher(_:)) { return repository != nil }
         if item.action == #selector(navigateBack(_:)) { return !(current?.backStack.isEmpty ?? true) }
         if item.action == #selector(navigateForward(_:)) { return !(current?.forwardStack.isEmpty ?? true) }

@@ -1,0 +1,10 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "kube-system", "uid": "a1"}, "status": {"phase": "Active"}},
+    {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "my-feature", "uid": "a2"}, "status": {"phase": "Active"}},
+    {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "default", "uid": "a3"}, "status": {"phase": "Active"}}
+  ],
+  "metadata": {"resourceVersion": ""}
+}
