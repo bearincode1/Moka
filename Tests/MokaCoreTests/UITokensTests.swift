@@ -3,19 +3,46 @@ import AppKit
 @testable import MokaCore
 
 final class UITokensTests: XCTestCase {
+    /// One typeface for the whole app: every built-in theme draws headings, interface text and monospaced chrome in
+    /// JetBrains Mono. Only the radii still differ between the Roast themes and the rest.
+    func testEveryThemeUsesJetBrainsMono() {
+        for theme in BuiltInThemes.all {
+            let t = UITokens.tokens(for: theme)
+            XCTAssertEqual(t.uiFamily, "JetBrains Mono", theme.name)
+            XCTAssertEqual(t.headingFamily, "JetBrains Mono", theme.name)
+            XCTAssertEqual(t.monoFamily, "JetBrains Mono", theme.name)
+        }
+    }
+
     func testRoastTokens() {
         let t = UITokens.tokens(for: BuiltInThemes.darkRoast)
-        XCTAssertEqual(t.uiFamily, "Instrument Sans"); XCTAssertEqual(t.headingFamily, "Fraunces")
-        XCTAssertEqual(t.monoFamily, "IBM Plex Mono")
         XCTAssertEqual(t.radiusSmall, 6); XCTAssertEqual(t.radiusMedium, 10)
         XCTAssertEqual(t.radiusIsland, 22); XCTAssertEqual(t.radiusLarge, 16)
     }
 
-    func testOtherThemesKeepToday() {
+    func testOtherThemesKeepTheirRadii() {
         let t = UITokens.tokens(for: BuiltInThemes.glassDark)
-        XCTAssertNil(t.uiFamily); XCTAssertNil(t.headingFamily); XCTAssertNil(t.monoFamily)
         XCTAssertEqual(t.radiusSmall, 4); XCTAssertEqual(t.radiusMedium, 6); XCTAssertEqual(t.radiusLarge, 10)
         XCTAssertEqual(t.radiusIsland, CGFloat(BuiltInThemes.glassDark.style.cornerRadius))
+    }
+
+    /// The bundled family has a Regular and a Bold face: lighter weights draw in Regular, semibold and up in Bold,
+    /// so "medium" labels do not all turn bold.
+    func testWeightsMapToTheBundledFaces() {
+        RoastTestTheme.registerRepoFonts()
+        let face = { (w: NSFont.Weight) in UI.Font.make(family: "JetBrains Mono", size: 13, weight: w).fontName }
+        XCTAssertEqual(face(.regular), "JetBrainsMono-Regular")
+        XCTAssertEqual(face(.light), "JetBrainsMono-Regular")
+        XCTAssertEqual(face(.medium), "JetBrainsMono-Regular")
+        XCTAssertEqual(face(.semibold), "JetBrainsMono-Bold")
+        XCTAssertEqual(face(.bold), "JetBrainsMono-Bold")
+    }
+
+    func testHeadingIsTheBoldFace() {
+        RoastTestTheme.registerRepoFonts()
+        let h = UI.Font.headingFont(family: "JetBrains Mono", size: 18)
+        XCTAssertEqual(h.fontName, "JetBrainsMono-Bold"); XCTAssertEqual(h.pointSize, 18)
+        XCTAssertEqual(UI.Font.headingFont(family: nil, size: 18), .systemFont(ofSize: 18, weight: .semibold))
     }
 
     func testMissingFamilyFallsBackToSystem() {
@@ -34,34 +61,18 @@ final class UITokensTests: XCTestCase {
         XCTAssertEqual(f.familyName, "Helvetica"); XCTAssertEqual(f.pointSize, 13)
     }
 
-    func testDefaultThemePublicFontsAreSystem() {
-        XCTAssertEqual(UI.Font.heading(18), NSFont.systemFont(ofSize: 18, weight: .semibold))
+    func testRadiusFollowsTheCurrentTokens() {
         XCTAssertEqual(UI.Radius.large, UITokens.current.radiusLarge)
     }
 
-    @MainActor func testUIFontFollowsRoast() {
-        RoastTestTheme.with(dark: true, roast: true) {
-            let f = UI.Font.ui(14, .medium)
-            XCTAssertEqual(f.familyName, "Instrument Sans"); XCTAssertEqual(f.pointSize, 14)
-        }
-        RoastTestTheme.with(dark: true, roast: false) {
-            XCTAssertEqual(UI.Font.ui(14, .medium), NSFont.systemFont(ofSize: 14, weight: .medium))
-        }
-    }
-
-    @MainActor func testMonoUIFollowsRoast() {
-        RoastTestTheme.with(dark: false, roast: true) {
-            let f = UI.Font.monoUI(11)
-            XCTAssertEqual(f.familyName, "IBM Plex Mono"); XCTAssertEqual(f.pointSize, 11)
-        }
-        RoastTestTheme.with(dark: false, roast: false) {
-            XCTAssertEqual(UI.Font.monoUI(11, .semibold), NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold))
-        }
-    }
-
-    @MainActor func testRoastTestThemeRegistersRepoFonts() {
-        RoastTestTheme.with(dark: true, roast: true) {
-            XCTAssertEqual(UI.Font.ui(12).familyName, "Instrument Sans")
+    @MainActor func testPublicFontsAreJetBrainsMonoInEveryTheme() {
+        for (dark, roast) in [(true, true), (false, true), (true, false), (false, false)] {
+            RoastTestTheme.with(dark: dark, roast: roast) {
+                for f in [UI.Font.ui(14, .medium), UI.Font.monoUI(11), UI.Font.heading(18), UI.Font.base(), UI.Font.caption(), UI.Font.title()] {
+                    XCTAssertEqual(f.familyName, "JetBrains Mono", "dark \(dark) roast \(roast)")
+                }
+                XCTAssertEqual(UI.Font.ui(14, .medium).pointSize, 14)
+            }
         }
     }
 

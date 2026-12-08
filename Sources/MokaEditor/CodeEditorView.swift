@@ -47,7 +47,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     /// Number of times a theme was applied (diagnostics and tests).
     private(set) var themeApplyCount = 0
     var settings: AppSettings
-    var font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular) // font-sweep: allow editor text font
+    var font: NSFont = UI.Font.monoUI(13)
     var loading = false
     var suppressDelegate = false
     var revision = 0
@@ -343,7 +343,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         self.settings = settings
         var f: NSFont? = NSFont(name: settings.fontName, size: CGFloat(settings.fontSize))
         if f == nil { f = NSFont(name: "SFMono-Regular", size: CGFloat(settings.fontSize)) }
-        font = f ?? NSFont.monospacedSystemFont(ofSize: CGFloat(settings.fontSize), weight: .regular) // font-sweep: allow editor text font
+        font = f ?? UI.Font.monoUI(CGFloat(settings.fontSize))
         let attrs = baseAttributes()
         editorTextView.font = font
         editorTextView.defaultParagraphStyle = attrs[.paragraphStyle] as? NSParagraphStyle

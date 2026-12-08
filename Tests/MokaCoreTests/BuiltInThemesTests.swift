@@ -27,7 +27,7 @@ final class BuiltInThemesTests: XCTestCase {
         }
         XCTAssertEqual(by["tundra"]!.chrome["accent"], "#8FB8D8")
         XCTAssertEqual(by["terracotta"]!.chrome["panel"], "#F9EFE6")
-        // Only the two Roast themes get the Roast look (painted backdrop, Fraunces, enamel icons).
+        // Only the two Roast themes get the Roast look (painted backdrop, enamel icons).
         XCTAssertEqual(BuiltInThemes.all.filter { RoastStyle.for($0) != nil }.map(\.id), ["dark-roast", "light-roast"])
     }
 

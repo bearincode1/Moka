@@ -315,7 +315,7 @@ extension LaunchSheetTests {
             XCTAssertFalse(all(FieldPopUpButton.self, in: root).isEmpty)
             XCTAssertFalse(all(FieldSuggestBox.self, in: root).isEmpty)
             XCTAssertFalse(all(FieldTextArea.self, in: root).isEmpty)
-            XCTAssertEqual(sheet.headingFontForTesting.familyName, "Fraunces")
+            XCTAssertEqual(sheet.headingFontForTesting.familyName, "JetBrains Mono")
             let buttons = sheet.visibleButtonsForTesting
             XCTAssertTrue(buttons.allSatisfy { $0 is RoastButton })
             XCTAssertEqual(buttons.map(\.keyEquivalent), ["\u{1b}", "\r"])
@@ -323,7 +323,7 @@ extension LaunchSheetTests {
         RoastTestTheme.with(dark: true, roast: false) {
             let sheet = makeSheet(entry, r, isDirty: { false })
             XCTAssertTrue(sheet.visibleButtonsForTesting.allSatisfy { !($0 is RoastButton) })
-            XCTAssertNotEqual(sheet.headingFontForTesting.familyName, "Fraunces")
+            XCTAssertEqual(sheet.headingFontForTesting.familyName, "JetBrains Mono")
         }
     }
 }

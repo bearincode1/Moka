@@ -58,9 +58,9 @@ public struct RoastBackdrop: Equatable, Sendable {
 }
 
 public struct RoastFonts: Equatable, Sendable {
-    public var heading = "Fraunces"
-    public var ui = "Instrument Sans"
-    public var mono = "IBM Plex Mono"
+    public var heading = UITokens.appFamily
+    public var ui = UITokens.appFamily
+    public var mono = UITokens.appFamily
     public init() {}
 }
 

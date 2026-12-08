@@ -202,7 +202,7 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
         treeScroll.drawsBackground = false
 
         output.isEditable = false
-        output.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular) // font-sweep: allow test output log body
+        output.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? UI.Font.monoUI(UI.Font.body)
         output.textContainerInset = NSSize(width: 6, height: 6)
         let outScroll = NSTextView.scrollableTextView()
         outScroll.documentView = output
@@ -321,7 +321,7 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
         label.font = UI.Font.ui(UI.Font.body, n.isSuite ? .medium : .regular)
         label.lineBreakMode = .byTruncatingTail
         let time = NSTextField(labelWithString: n.time > 0 ? String(format: "%.0f ms", n.time * 1000) : "")
-        time.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        time.font = UI.Font.monoUI(10)
         time.textColor = .tertiaryLabelColor
         let v = NSTableCellView()
         for x in [icon, label, time] as [NSView] { x.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(x) }

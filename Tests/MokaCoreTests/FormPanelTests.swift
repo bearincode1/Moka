@@ -73,7 +73,7 @@ final class FormPanelTests: XCTestCase {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let f = form()
                 f.refreshRoast()
-                XCTAssertEqual(f.headingFontForTesting.familyName, "Fraunces")
+                XCTAssertEqual(f.headingFontForTesting.familyName, "JetBrains Mono")
                 XCTAssertTrue(f.visibleButtonsForTesting.allSatisfy { $0 is RoastButton })
                 XCTAssertEqual(f.visibleButtonsForTesting.filter { $0.keyEquivalent == "\r" }.count, 1)
                 XCTAssertEqual(f.visibleButtonsForTesting.filter { $0.keyEquivalent == "\u{1b}" }.count, 1)

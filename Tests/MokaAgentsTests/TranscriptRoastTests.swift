@@ -136,18 +136,18 @@ final class TranscriptRoastTests: XCTestCase {
                 @MainActor func colour(_ k: TranscriptStyle.LineKind) -> NSColor? { s.attributes(for: k)[.foregroundColor] as? NSColor }
                 // Today: tool title 12 regular in TX.secondary; bullet colour TX.secondary (TX.deleted when failed).
                 for k in [TranscriptStyle.LineKind.toolUse, .read, .edit, .bash] {
-                    XCTAssertEqual(font(k), NSFont.systemFont(ofSize: 12), "\(k)")
+                    XCTAssertEqual(font(k), UI.Font.ui(12), "\(k)")
                     XCTAssertEqual(colour(k), TX.secondary, "\(k)")
                     XCTAssertEqual(s.bulletColor(for: k), TX.secondary, "\(k) bullet")
                 }
-                XCTAssertEqual(font(.error), NSFont.systemFont(ofSize: 12))
+                XCTAssertEqual(font(.error), UI.Font.ui(12))
                 XCTAssertEqual(colour(.error), TX.deleted)
                 XCTAssertEqual(s.bulletColor(for: .error), TX.deleted)
                 XCTAssertEqual(s.bulletColor(for: .toolUse, pending: true), TX.dim)
-                XCTAssertEqual(font(.result), NSFont.systemFont(ofSize: 11))
+                XCTAssertEqual(font(.result), UI.Font.ui(11))
                 XCTAssertEqual(colour(.result), TX.dim)
                 XCTAssertEqual(s.resultMarker, "⎿")
-                XCTAssertEqual(font(.prose), NSFont.systemFont(ofSize: UI.Font.base))
+                XCTAssertEqual(font(.prose), UI.Font.ui(UI.Font.base))
                 XCTAssertEqual(colour(.prose), TX.text)
                 XCTAssertEqual(s.bulletColor(for: .thinking), TX.dim)
                 // Diff lines: today's TX colours and 12 % backgrounds, whatever the caller's style argument.
@@ -166,7 +166,7 @@ final class TranscriptRoastTests: XCTestCase {
             s.lightThemeID = BuiltInThemes.lightID; s.darkThemeID = BuiltInThemes.darkID
             ThemeRegistry.shared.apply(settings: s)
             XCTAssertNil(style().roast, "flipping to a plain theme drops the roast style")
-            XCTAssertEqual(style().attributes(for: .prose)[.font] as? NSFont, NSFont.systemFont(ofSize: UI.Font.base))
+            XCTAssertEqual(style().attributes(for: .prose)[.font] as? NSFont, UI.Font.ui(UI.Font.base))
             XCTAssertEqual(style().resultMarker, "⎿")
             s.lightThemeID = BuiltInThemes.lightRoastID; s.darkThemeID = BuiltInThemes.darkRoastID
             ThemeRegistry.shared.apply(settings: s)
@@ -217,7 +217,7 @@ final class TranscriptRoastTests: XCTestCase {
             ThemeRegistry.shared.apply(settings: s)
             t.layoutSubtreeIfNeeded()
             XCTAssertFalse(t.isRoastRendered, "the transcript re-rendered after the flip")
-            XCTAssertEqual(t.toolNameFontsForTesting.first, NSFont.systemFont(ofSize: 12, weight: .semibold))
+            XCTAssertEqual(t.toolNameFontsForTesting.first, UI.Font.ui(12, .semibold))
             XCTAssertTrue(t.resultMarkersForTesting.allSatisfy { $0 == "⎿" })
 
             s.lightThemeID = BuiltInThemes.lightRoastID; s.darkThemeID = BuiltInThemes.darkRoastID
@@ -347,8 +347,8 @@ final class TranscriptRoastTests: XCTestCase {
             ThemeRegistry.shared.apply(settings: s)
             settle(d)
             XCTAssertFalse(d.isRoastLayout)
-            XCTAssertEqual(d.headerTitleFont, NSFont.systemFont(ofSize: UI.Font.base, weight: .semibold))
-            XCTAssertEqual(d.headerSubtitleFont, NSFont.systemFont(ofSize: UI.Font.caption))
+            XCTAssertEqual(d.headerTitleFont, UI.Font.ui(UI.Font.base, .semibold))
+            XCTAssertEqual(d.headerSubtitleFont, UI.Font.ui(UI.Font.caption))
             XCTAssertEqual(d.headerNote, "Claude Code · Current checkout", "the same subtitle in every theme")
             XCTAssertTrue(d.glowHidden, "no glow outside the roasts")
             XCTAssertFalse(d.roastButtonsShown)
@@ -369,7 +369,7 @@ final class TranscriptRoastTests: XCTestCase {
             let (d, _) = detail()
             settle(d)
             XCTAssertFalse(d.isRoastLayout)
-            XCTAssertEqual(d.headerTitleFont, NSFont.systemFont(ofSize: UI.Font.base, weight: .semibold))
+            XCTAssertEqual(d.headerTitleFont, UI.Font.ui(UI.Font.base, .semibold))
             XCTAssertTrue(d.glowHidden)
             XCTAssertFalse(d.roastButtonsShown)
             XCTAssertEqual(d.roastBadgeDiameter, 32)

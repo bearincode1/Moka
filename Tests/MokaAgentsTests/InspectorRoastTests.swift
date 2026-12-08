@@ -133,7 +133,7 @@ final class InspectorRoastTests: XCTestCase {
             XCTAssertFalse(i.isRoastLook)
             XCTAssertEqual(i.sectionTitles, ["Status", "Plan", "Agent", "Workspace", "Changes"])
             XCTAssertEqual(i.titleFont.pointSize, UI.Font.base)
-            XCTAssertEqual(i.titleFont.fontName, NSFont.systemFont(ofSize: UI.Font.base, weight: .semibold).fontName)
+            XCTAssertEqual(i.titleFont.fontName, UI.Font.ui(UI.Font.base, .semibold).fontName)
             XCTAssertEqual(i.sectionHeaderStrings.first, "STATUS", "today's capitals")
             XCTAssertEqual(i.sectionHeaderFont?.pointSize, UI.Font.caption)
             XCTAssertEqual(i.statusLabel, SessionFormat.statusText(.working))

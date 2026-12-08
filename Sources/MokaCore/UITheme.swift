@@ -23,14 +23,15 @@ public enum UI {
         public static func monoUI(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
             make(family: UITokens.current.monoFamily, size: size, weight: weight, monospacedFallback: true)
         }
-        /// Heading font: the theme's heading family at regular weight, else system semibold.
+        /// Heading font: the theme's heading family (the app typeface in its bold face), else system semibold.
         public static func heading(_ size: CGFloat = 18) -> NSFont {
             headingFont(family: UITokens.current.headingFamily, size: size)
         }
 
         static func headingFont(family: String?, size: CGFloat) -> NSFont {
             guard let family else { return .systemFont(ofSize: size, weight: .semibold) }
-            let font = make(family: family, size: size, weight: .regular)
+            // A display face (Fraunces) carries a heading at regular weight; the app's own typeface needs its bold.
+            let font = make(family: family, size: size, weight: family == UITokens.appFamily ? .bold : .regular)
             return family == "Fraunces" && font.familyName == family ? soft(font) : font
         }
 
@@ -48,6 +49,12 @@ public enum UI {
         static func make(family: String?, size: CGFloat, weight: NSFont.Weight, monospacedFallback: Bool = false) -> NSFont {
             let fallback: NSFont = monospacedFallback ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
             guard let family else { return fallback }
+            if family == UITokens.appFamily {
+                // The bundled family has two upright faces. Ask for them by name, so "medium" stays Regular and
+                // "semibold" is Bold whatever the font matcher would have picked in between.
+                let face = weight.rawValue >= NSFont.Weight.semibold.rawValue ? "JetBrainsMono-Bold" : "JetBrainsMono-Regular"
+                return NSFont(name: face, size: size) ?? fallback
+            }
             let descriptor = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight]])
             guard let font = NSFont(descriptor: descriptor, size: size), font.familyName == family else { return fallback }
             return font
@@ -412,14 +419,14 @@ open class FlatButton: NSButton {
         isBordered = false
         self.target = target
         self.action = action
-        font = .systemFont(ofSize: size.fontSize, weight: style == .primary ? .semibold : .regular)
+        font = UI.Font.ui(size.fontSize, style == .primary ? .semibold : .regular)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: size.height).isActive = true
     }
     public required init?(coder: NSCoder) { fatalError() }
 
     public override var intrinsicContentSize: NSSize {
-        let w = (title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: size.fontSize)]).width
+        let w = (title as NSString).size(withAttributes: [.font: font ?? UI.Font.ui(size.fontSize)]).width
         return NSSize(width: ceil(w) + (size == .small ? UI.Space.l + UI.Space.s : UI.Space.xl + UI.Space.xs), height: size.height)
     }
     public override func updateTrackingAreas() {
@@ -445,7 +452,7 @@ open class FlatButton: NSButton {
             t.selected.setStroke(); path.lineWidth = 1; path.stroke()
             fg = isEnabled ? t.text : t.secondaryText
         }
-        let attrs: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: size.fontSize), .foregroundColor: fg]
+        let attrs: [NSAttributedString.Key: Any] = [.font: font ?? UI.Font.ui(size.fontSize), .foregroundColor: fg]
         let textSize = (title as NSString).size(withAttributes: attrs)
         (title as NSString).draw(at: NSPoint(x: (bounds.width - textSize.width) / 2, y: (bounds.height - textSize.height) / 2), withAttributes: attrs)
     }

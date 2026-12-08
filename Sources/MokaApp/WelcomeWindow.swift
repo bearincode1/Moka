@@ -146,7 +146,7 @@ final class WelcomeWindowController: NSWindowController {
         window.title = "Welcome to Moka"
         window.isReleasedWhenClosed = false
         super.init(window: window)
-        window.contentViewController = NSHostingController(rootView: WelcomeView(model: model, open: open, browse: browse))
+        window.contentViewController = NSHostingController(rootView: WelcomeView(model: model, open: open, browse: browse).font(Font(UI.Font.ui(UI.Font.base))))
     }
     required init?(coder: NSCoder) { fatalError() }
 
