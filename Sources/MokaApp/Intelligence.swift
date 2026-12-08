@@ -24,6 +24,7 @@ extension ProjectWindowController {
     func documentOpened(_ doc: Document, in ctx: WorktreeContext) {
         doc.editor.contextMenuExtender = { [weak self] menu in self?.extendEditorMenu(menu) }
         attachBreakpoints(doc)
+        attachBlame(doc)
         loadBlame(doc)
         Task { await self.lspOpen(doc, in: ctx) }
         refreshLineChanges(doc)
@@ -58,7 +59,7 @@ extension ProjectWindowController {
         scheduleLint(doc, delay: 0)
         runStaticAnalysis(doc)
         refreshGitStatus(debounce: 0.3)
-        updateBlame()
+        loadBlame(doc)
     }
 
     func documentReloaded(_ doc: Document) {
@@ -82,6 +83,7 @@ extension ProjectWindowController {
             self.refreshLineChanges(doc)
         }
         scheduleLint(doc)
+        scheduleBlame(doc)
     }
 
     // MARK: Git gutter

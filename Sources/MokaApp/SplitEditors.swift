@@ -88,6 +88,7 @@ extension ProjectWindowController {
                 _ = self
             }
             d.clone = clone
+            attachBlame(d)
             current.mirrored.insert(d.path)
             refreshLineChanges(d)
         }
