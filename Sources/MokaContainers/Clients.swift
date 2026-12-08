@@ -12,11 +12,22 @@ private func call(_ runner: CommandRunner, _ tool: String, _ args: [String]) asy
     return r.stdout
 }
 
+/// docker's wordings for a daemon that isn't there (Docker Desktop, OrbStack).
+private let dockerDownMarkers = ["Cannot connect to the Docker daemon", "failed to connect to the docker API", "Is the docker daemon running"]
+
+/// kubectl's internal log lines ("E1208 13:10:15.578579   38442 memcache.go:381] …") say little to a person.
+private func isKlogLine(_ line: String) -> Bool {
+    line.range(of: #"^[IWEF]\d{4} \d{2}:\d{2}:\d{2}"#, options: .regularExpression) != nil
+}
+
 private func classify(tool: String, stderr: String) -> ContainersError {
     let lines = stderr.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-    if tool == "docker", stderr.contains("Cannot connect to the Docker daemon") { return .dockerNotRunning }
-    if let line = lines.first(where: { $0.range(of: "forbidden", options: .caseInsensitive) != nil }) { return .forbidden(line) }
-    return .failed(lines.first ?? "\(tool) failed")
+    if tool == "docker", dockerDownMarkers.contains(where: { stderr.range(of: $0, options: .caseInsensitive) != nil }) {
+        return .dockerNotRunning
+    }
+    let readable = lines.filter { !isKlogLine($0) }
+    if let line = readable.first(where: { $0.range(of: "forbidden", options: .caseInsensitive) != nil }) { return .forbidden(line) }
+    return .failed(readable.first ?? lines.first ?? "\(tool) failed")
 }
 
 /// Kubernetes through the user's own kubectl. Every call names its context; nothing changes kubectl's config.

@@ -85,6 +85,35 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(ContainersError.dockerNotRunning.message, "Docker isn't running")
     }
 
+    /// OrbStack stopped: docker's real wording.
+    func testDockerNotRunningOrbStackWording() async {
+        let r = FakeRunner(tools: ["docker"], results: ["docker ps --format {{json .}}":
+            .fail("failed to connect to the docker API at unix:///Users/me/.orbstack/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /Users/me/.orbstack/run/docker.sock: connect: no such file or directory\n")])
+        await XCTAssertThrowsErrorAsync(try await DockerClient(runner: r).containers()) {
+            XCTAssertEqual($0 as? ContainersError, .dockerNotRunning)
+        }
+    }
+
+    /// A cluster that is down: kubectl prints klog lines (E1208 …) before the line that says what happened.
+    func testKlogLinesAreSkipped() async {
+        let stderr = """
+        E1208 13:10:15.578579   38442 memcache.go:381] "Couldn't get current server API group list" err="Get \\"https://127.0.0.1:26443/api?timeout=32s\\": dial tcp 127.0.0.1:26443: connect: connection refused"
+        E1208 13:10:15.579016   38442 memcache.go:381] "Couldn't get current server API group list"
+        The connection to the server 127.0.0.1:26443 was refused - did you specify the right host or port?
+
+        """
+        let r = FakeRunner(tools: ["kubectl"], results: ["kubectl --context orbstack get namespaces -o json": .fail(stderr)])
+        await XCTAssertThrowsErrorAsync(try await KubeClient(runner: r).namespaces(context: "orbstack")) {
+            XCTAssertEqual($0 as? ContainersError,
+                           .failed("The connection to the server 127.0.0.1:26443 was refused - did you specify the right host or port?"))
+        }
+        // Only klog lines: the first one is still better than nothing.
+        let onlyKlog = FakeRunner(tools: ["kubectl"], results: ["kubectl --context c get namespaces -o json": .fail("E1208 13:10:15.5 1 x.go:1] boom\n")])
+        await XCTAssertThrowsErrorAsync(try await KubeClient(runner: onlyKlog).namespaces(context: "c")) {
+            XCTAssertEqual($0 as? ContainersError, .failed("E1208 13:10:15.5 1 x.go:1] boom"))
+        }
+    }
+
     func testProcessRunnerTimesOut() async {
         let start = Date()
         await XCTAssertThrowsErrorAsync(try await ProcessRunner.shared.run("/bin/sleep", ["5"], timeout: 0.3)) {
