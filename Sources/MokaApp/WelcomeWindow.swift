@@ -22,6 +22,7 @@ struct WelcomeView: View {
 
     private var dark: Bool { _ = themeTick; return scheme == .dark }
     private var isRoast: Bool { DialogRoast.isRoast(dark: dark) }
+    private var chrome: ChromeTheme { ThemeRegistry.shared.resolvedChrome(dark: dark) }
 
     private func openDatabase() { NSApp.sendAction(#selector(AppDelegate.openDatabaseExplorer(_:)), to: nil, from: nil) }
     private func openSettings() { NSApp.sendAction(#selector(AppDelegate.showSettings(_:)), to: nil, from: nil) }
@@ -31,10 +32,11 @@ struct WelcomeView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
                     .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(.tint)
-                Text("Moka").font(DialogRoast.headingNSFont(dark: dark, size: 21).map { Font($0) } ?? .system(size: 26, weight: .bold))
+                    .foregroundStyle(Color(nsColor: chrome.accent))
+                Text("Moka").font(Font(DialogRoast.headingNSFont(dark: dark, size: 26) ?? UI.Font.ui(26, .bold)))
+                    .foregroundStyle(Color(nsColor: chrome.text))
                 Text("Lightweight IDE for PHP, JS, HTML & Python")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(Font(UI.Font.ui(13))).foregroundStyle(Color(nsColor: chrome.secondaryText))
                 Spacer().frame(height: 10)
                 if isRoast {
                     // One owner of ⌘O at a time: this Roast button here, the SwiftUI shortcut below otherwise.
@@ -57,20 +59,21 @@ struct WelcomeView: View {
                 }
                 Spacer()
                 Text("Drop a folder here, or run `moka <path>` from a terminal.")
-                    .font(.caption).foregroundStyle(.tertiary)
+                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: chrome.secondaryText))
             }
+            .font(Font(UI.Font.ui(13)))
             .padding(24)
             .frame(width: 250, alignment: .leading)
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(.quaternary.opacity(0.4))
+            .background(Color(nsColor: chrome.panel))
 
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("Search projects", text: $model.filter)
-                    .textFieldStyle(.roundedBorder)
+            VStack(alignment: .leading, spacing: 10) {
+                FieldText("Search projects", text: $model.filter, leadingSymbol: "magnifyingglass")
+                    .frame(height: FieldStyle.height)
                 if model.filtered.isEmpty {
                     Spacer()
                     Text(model.recents.isEmpty ? "No recent projects yet." : "No matches.")
-                        .foregroundStyle(.secondary)
+                        .font(Font(UI.Font.ui(13))).foregroundStyle(Color(nsColor: chrome.secondaryText))
                         .frame(maxWidth: .infinity)
                     Spacer()
                 } else {
@@ -78,20 +81,23 @@ struct WelcomeView: View {
                         Button { open(r.rootPath) } label: {
                             HStack(spacing: 10) {
                                 Text(String(r.name.prefix(2)).uppercased())
-                                    .font(.system(size: 12, weight: .bold))
-                                    .frame(width: 30, height: 30)
-                                    .background(RoundedRectangle(cornerRadius: 6).fill(color(for: r.name)))
-                                    .foregroundStyle(.white)
+                                    .font(Font(UI.Font.ui(12, .bold)))
+                                    .frame(width: 32, height: 32)
+                                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(color(for: r.name)))
+                                    .foregroundStyle(Color(nsColor: dark ? chrome.panel : .white))
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(r.name).font(.system(size: 13, weight: .medium))
+                                    Text(r.name).font(Font(UI.Font.ui(13, .medium))).foregroundStyle(Color(nsColor: chrome.text))
                                     Text((r.rootPath as NSString).abbreviatingWithTildeInPath)
-                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                        .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: chrome.secondaryText))
+                                        .lineLimit(1).truncationMode(.middle)
                                 }
                                 Spacer()
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                         .contextMenu {
                             Button("Show in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: r.rootPath) }
                             Button("Remove from Recent Projects") {
@@ -100,11 +106,14 @@ struct WelcomeView: View {
                             }
                         }
                     }
-                    .listStyle(.inset)
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
             }
             .padding(16)
+            .background(Color(nsColor: chrome.editor))
         }
+        .tint(Color(nsColor: chrome.accent))
         .frame(minWidth: 720, minHeight: 440)
         .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
@@ -118,7 +127,8 @@ struct WelcomeView: View {
     }
 
     private func color(for name: String) -> Color {
-        let palette: [Color] = [.blue, .purple, .orange, .teal, .pink, .indigo, .green, .red]
+        let c = chrome   // the theme's own inks, so the tiles sit with the rest of the chrome
+        let palette = [c.lagoon, c.plum, c.tangerine, c.meadow, c.poppy, c.marigold].map { Color(nsColor: $0) }
         let h = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
         return palette[h % palette.count]
     }

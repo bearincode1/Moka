@@ -46,6 +46,18 @@ final class LookAuditSnapshots: XCTestCase {
         }
     }
 
+    func testWelcome() {
+        for v in Self.variants {
+            RoastTestTheme.with(dark: v.dark, roast: v.roast) {
+                let model = WelcomeModel()   // seeded here: never reads the user's recent projects
+                model.recents = [ProjectRecord(name: "shop", rootPath: "/Users/me/projects/shop"),
+                                 ProjectRecord(name: "billing-api", rootPath: "/Users/me/projects/billing-api")]
+                let host = NSHostingView(rootView: WelcomeView(model: model, open: { _ in }, browse: {}))
+                shoot(host, NSSize(width: 760, height: 460), dark: v.dark, "audit-welcome-\(v.tag)")
+            }
+        }
+    }
+
     func testBottomTools() {
         for v in Self.variants {
             RoastTestTheme.with(dark: v.dark, roast: v.roast) {

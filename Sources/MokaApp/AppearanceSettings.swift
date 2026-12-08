@@ -271,16 +271,15 @@ struct AppearanceSettingsView: View {
                     .frame(minHeight: 200)
                 buttons
                 if let message {
-                    Text(message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(message).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
             Section("Islands layout") {
-                Picker("Islands", selection: Binding(get: { model.islandsMode }, set: { model.islandsMode = $0 })) {
-                    Text("Theme default").tag(AppearanceModel.IslandsMode.themeDefault)
-                    Text("On").tag(AppearanceModel.IslandsMode.on)
-                    Text("Off").tag(AppearanceModel.IslandsMode.off)
+                LabeledContent("Islands") {
+                    let modes: [AppearanceModel.IslandsMode] = [.themeDefault, .on, .off]
+                    FieldSegments(titles: ["Theme default", "On", "Off"], selection: modes.firstIndex(of: model.islandsMode) ?? 0) { model.islandsMode = modes[$0] }
+                        .frame(width: 280)
                 }
-                .pickerStyle(.segmented)
                 LabeledContent("Corner radius") {
                     Slider(value: Binding(get: { model.cornerRadius }, set: { model.cornerRadius = $0.rounded() }),
                            in: ThemeRegistry.cornerRadiusRange, step: 1)
@@ -316,7 +315,7 @@ struct AppearanceSettingsView: View {
                 }
                 .disabled(!model.opacityApplies)
                 if let w = model.editorOpacityWarning {
-                    Label(w, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                    Label(w, systemImage: "exclamationmark.triangle.fill").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.warning))
                 }
                 if model.vibrancyOverridden {
                     Button("Use the theme's transparency") { model.useThemeVibrancy() }
@@ -368,9 +367,9 @@ struct AppearanceSettingsView: View {
                 Image(systemName: "checkmark").accessibilityHidden(true)
             }
             Spacer()
-            Text(t.isDark ? "dark" : "light").font(.caption).foregroundStyle(.secondary)
+            Text(t.isDark ? "dark" : "light").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
             Text(model.kind(of: t).label)
-                .font(.caption2)
+                .font(Font(UI.Font.ui(10)))
                 .padding(.horizontal, 6).padding(.vertical, 1)
                 .background(Capsule().fill(Color.secondary.opacity(0.15)))
         }

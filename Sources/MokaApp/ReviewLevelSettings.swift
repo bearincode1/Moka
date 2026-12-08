@@ -61,7 +61,7 @@ struct ReviewLevelSection: View {
         } else {
             Section("Pickiness") {
                 Text("Open a project to set how picky its reviews are.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
             }
         }
     }
@@ -78,9 +78,9 @@ private struct ReviewLevelRows: View {
             .disabled(model.projectClosed)
             Text(ReviewLevelSettingsModel.explanation(model.level) + " Saved in .moka/project.json, so everyone reviewing "
                  + "this project gets the same bar. A review can pick another level when it starts.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let e = model.saveError {
-                Text(e).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Text(e).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.danger)).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
