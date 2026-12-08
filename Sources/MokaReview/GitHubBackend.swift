@@ -244,4 +244,40 @@ public struct GitHubBackend: ReviewBackend {
     }
 
     public func close(number: Int) async throws { _ = try await cli.run(["pr", "close", String(number)]) }
+
+    // MARK: Draft and reviews
+
+    public func createDraftRequest(title: String, body: String, source: String, target: String) async throws -> String {
+        let out = try await cli.run(Self.createArguments(title: title, body: body, source: source, target: target) + ["--draft"])
+        guard let url = Self.createdURL(out) else { throw ReviewError.parse(String(out.prefix(200))) }
+        return url
+    }
+
+    public func editRequest(number: Int, title: String, body: String) async throws {
+        _ = try await cli.run(["pr", "edit", String(number), "--title", title, "--body", body])
+    }
+
+    public func markReady(number: Int) async throws { _ = try await cli.run(["pr", "ready", String(number)]) }
+
+    static func parseReviews(_ json: String) throws -> [PullRequestReview] {
+        guard let o = try jsonObject(json) as? [String: Any] else { throw ReviewError.parse("pr view reviews") }
+        return ((o["reviews"] as? [[String: Any]]) ?? []).compactMap { r in
+            let state: PullRequestReview.State
+            switch (r["state"] as? String)?.uppercased() {
+            case "APPROVED": state = .approved
+            case "CHANGES_REQUESTED": state = .changesRequested
+            case "DISMISSED": state = .dismissed
+            case "COMMENTED": state = .commented
+            default: return nil   // PENDING: not submitted yet
+            }
+            return PullRequestReview(id: asString(r["id"]) ?? UUID().uuidString,
+                                     author: ((r["author"] as? [String: Any])?["login"] as? String) ?? "",
+                                     state: state, submittedAt: ReviewDates.parse(r["submittedAt"] as? String),
+                                     body: (r["body"] as? String) ?? "")
+        }
+    }
+
+    public func reviews(number: Int) async throws -> [PullRequestReview] {
+        try Self.parseReviews(try await cli.run(["pr", "view", String(number), "--json", "reviews"]))
+    }
 }

@@ -3,7 +3,7 @@ import MokaCore
 
 /// PhpStorm/DataGrip-style "Schemas" picker: choose which schemas of a connection appear in the tree.
 @MainActor
-final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     var onDone: (([String]?) -> Void)?
     private let all: [String]
     private var checked: Set<String>
@@ -11,7 +11,12 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
     private var visible: [String]
     private let panel: NSPanel
     private let table = NSTableView()
-    private let search = NSSearchField()
+    private let searchBox = FieldTextBox(placeholder: "Filter schemas", leadingSymbol: "magnifyingglass")
+    private var search: NSTextField { searchBox.field }
+    private let heading = SheetTitleLabel("")
+    private(set) var buttons: DialogButtonRow!
+    var rootForTesting: NSView { panel.contentView! }
+    var headingFontForTesting: NSFont { heading.font! }
     private let allBox = FlatToggleButton(title: "All schemas", target: nil, action: nil)
     private let countLabel = NSTextField(labelWithString: "")
     /// Controls only hold weak references to their target/delegate: keep the sheet alive while it's on screen.
@@ -49,8 +54,7 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         root.fill = { $0.panel }
         panel.contentView = root
 
-        let heading = NSTextField(labelWithString: title)
-        heading.font = UI.Font.ui(UI.Font.title, .semibold)
+        heading.stringValue = title
         let hint = NSTextField(wrappingLabelWithString: "Only the checked schemas are shown in the database tree. With “All schemas”, new schemas appear automatically.")
         hint.font = UI.Font.ui(UI.Font.body)
         hint.textColor = .secondaryLabelColor
@@ -60,9 +64,8 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         allBox.state = allSchemas ? .on : .off
         let selectAll = FlatButton(title: "Select All", style: .secondary, target: self, action: #selector(selectAllTapped))
         let selectNone = FlatButton(title: "Select None", style: .secondary, target: self, action: #selector(selectNoneTapped))
-        search.placeholderString = "Filter schemas"
         search.delegate = self
-        search.sendsSearchStringImmediately = true
+        search.setAccessibilityLabel("Filter schemas")
 
         let col = NSTableColumn(identifier: .init("s"))
         table.addTableColumn(col)
@@ -84,19 +87,18 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
         countLabel.font = UI.Font.ui(UI.Font.body)
         countLabel.textColor = .secondaryLabelColor
-        let cancel = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancelTapped))
-        cancel.keyEquivalent = "\u{1b}"
-        let ok = FlatButton(title: "OK", style: .primary, target: self, action: #selector(okTapped))
-        ok.keyEquivalent = "\r"
+        buttons = DialogButtonRow(confirm: "OK", target: self, confirmAction: #selector(okTapped), cancelAction: #selector(cancelTapped))
+        let ok = buttons!
+        let search = searchBox
 
-        for v in [heading, hint, allBox, selectAll, selectNone, search, box, countLabel, cancel, ok] as [NSView] {
+        for v in [heading, hint, allBox, selectAll, selectNone, search, box, countLabel, ok] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
         scroll.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(scroll)
         NSLayoutConstraint.activate([
-            heading.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
+            heading.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
             heading.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
             hint.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 6),
             hint.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
@@ -120,9 +122,6 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
             countLabel.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
             ok.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
             ok.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
-            ok.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
-            cancel.trailingAnchor.constraint(equalTo: ok.leadingAnchor, constant: -8),
-            cancel.centerYAnchor.constraint(equalTo: ok.centerYAnchor),
         ])
         updateCount()
     }

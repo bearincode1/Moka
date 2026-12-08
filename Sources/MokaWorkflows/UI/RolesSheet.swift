@@ -52,6 +52,11 @@ import MokaCore
     private let deleteButton = WorkflowButton(title: "Delete", style: .secondary, size: .small, target: nil, action: nil)
     private let newButton = WorkflowButton(title: "+ New role", style: .secondary, size: .small, target: nil, action: nil)
     private let doneButton = WorkflowButton(title: "Done", style: .primary, target: nil, action: nil)
+    private var doneTwin: RoastButtonTwin!
+    private var createTwin: RoastButtonTwin!
+    private var cancelTwin: RoastButtonTwin!
+    private let draftTitle = lineLabel("New role", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
+    private var observer: RoastAppearanceObserver?
     private let detail = NSStackView()
     private let draft = NSStackView()
     private let idField = WorkflowField()
@@ -74,10 +79,13 @@ import MokaCore
     required init?(coder: NSCoder) { fatalError() }
 
     public override func loadView() {
-        let root = ThemedView(frame: NSRect(x: 0, y: 0, width: 760, height: 540))
+        let root = RoastSheetRoot(frame: NSRect(x: 0, y: 0, width: 760, height: 540))
         root.fill = { $0.panel }
         view = root
+        observer = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
+        root.roastObserver = observer
         layout(in: root)
+        refreshRoast()
         selectRow(of: shownID)
     }
 
@@ -191,12 +199,12 @@ import MokaCore
         deleteButton.isHidden = scope == .builtIn || fallback != nil
     }
 
-    /// "This project runs this role with Codex · gpt-5 (Settings ▸ Workflows)." when the project's setting for the
+    /// "This project runs this role with Codex · gpt-5 (Settings ▸ Recipes)." when the project's setting for the
     /// role names a profile installed here (a missing one is skipped, as at launch).
     private func overrideNote(_ id: String) -> String? {
         guard let setting = roleSetting(id), let p = profiles.first(where: { $0.id == setting.profileID }) else { return nil }
         let model = setting.model.map { $0.isEmpty ? "" : " · \($0)" } ?? ""
-        return "This project runs this role with \(p.name)\(model) (Settings ▸ Workflows)."
+        return "This project runs this role with \(p.name)\(model) (Settings ▸ Recipes)."
     }
 
     /// The scope whose role `id` applies once the file of `scope` is gone.
@@ -428,7 +436,16 @@ import MokaCore
         idField.sendAction(idField.action, to: idField.target)
     }
 
-    func tapDone() { doneButton.sendAction(doneButton.action, to: doneButton.target) }
+    func tapDone() { doneTapped() }
+    var dialogButtonsForTesting: [NSButton] { _ = view; return [doneTwin.visible, createTwin.visible, cancelTwin.visible] }
+    var headingFontsForTesting: [NSFont] { _ = view; return [titleLabel.font, draftTitle.font].compactMap { $0 } }
+
+    /// Under a Roast theme the headings take the heading face and the sheet's own buttons the Roast look.
+    private func refreshRoast() {
+        let isRoast = IconCatalog.isRoast(for: view)
+        for twin in [doneTwin, createTwin, cancelTwin] { twin?.apply(isRoast: isRoast) }
+        for label in [titleLabel, draftTitle] { label.font = isRoast ? UI.Font.heading(20) : RV.sans(UI.Font.title, .semibold) }
+    }
 
     // MARK: Building
 
@@ -460,8 +477,7 @@ import MokaCore
         instructions.textView.font = RV.sans(UI.Font.base)
 
         for (button, action) in [(customizeButton, #selector(customizeTapped)), (revertButton, #selector(removeTapped)),
-                                 (deleteButton, #selector(removeTapped)), (newButton, #selector(newTapped)),
-                                 (doneButton, #selector(doneTapped))] {
+                                 (deleteButton, #selector(removeTapped)), (newButton, #selector(newTapped))] {
             button.target = self
             button.action = action
         }
@@ -524,21 +540,25 @@ import MokaCore
         detail.orientation = .vertical
         fields.widthAnchor.constraint(equalTo: detail.widthAnchor).isActive = true
 
-        let cancel = WorkflowButton(title: "Cancel", style: .secondary, size: .small, target: self, action: #selector(cancelTapped))
-        let create = WorkflowButton(title: "Create", style: .primary, size: .small, target: self, action: #selector(createTapped))
+        cancelTwin = RoastButtonTwin(native: WorkflowButton(title: "Cancel", style: .secondary, size: .small, target: nil, action: nil),
+                                     kind: .text(quiet: false), title: "Cancel", target: self, action: #selector(cancelTapped))
+        createTwin = RoastButtonTwin(native: WorkflowButton(title: "Create", style: .primary, size: .small, target: nil, action: nil),
+                                     kind: .primary(shortcut: nil), title: "Create", target: self, action: #selector(createTapped))
+        doneTwin = RoastButtonTwin(native: doneButton, kind: .primary(shortcut: nil), title: "Done",
+                                   target: self, action: #selector(doneTapped))
         let draftSpacer = NSView()
         let draftFields = inspectorColumn([
-            lineLabel("New role", font: RV.sans(UI.Font.title, .semibold), color: RV.text),
+            draftTitle,
             labeled("ID", idField),
             idError,
-            inspectorRow([create, cancel, draftSpacer], flexible: [draftSpacer]),
+            inspectorRow(createTwin.views + cancelTwin.views + [draftSpacer], flexible: [draftSpacer]),
         ], spacing: 12)
         draft.setViews([draftFields], in: .top)
         draft.orientation = .vertical
         draftFields.widthAnchor.constraint(equalTo: draft.widthAnchor).isActive = true
 
         let bottomSpacer = NSView()
-        let bottom = inspectorRow([bottomSpacer, doneButton], flexible: [bottomSpacer])
+        let bottom = inspectorRow([bottomSpacer] + doneTwin.views, flexible: [bottomSpacer])
         for v in [list, detail, draft, bottom] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)

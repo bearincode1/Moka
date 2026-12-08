@@ -87,8 +87,7 @@ final class AgentsListTests: XCTestCase {
         XCTAssertEqual(p.rowTitles, ["Fresh", "Stuck asking"], "live sessions stay in Recent however old")
         var told: SessionListMode?
         p.onListModeChange = { told = $0 }
-        p.listModeControlForTesting.selectedSegment = 1
-        p.listModeControlForTesting.sendAction(p.listModeControlForTesting.action, to: p.listModeControlForTesting.target)
+        p.listModeControlForTesting.select(1)
         settle(p)
         XCTAssertEqual(told, .history)
         XCTAssertEqual(p.rowTitles, ["Fresh", "Last week", "Stuck asking"])
@@ -158,8 +157,8 @@ final class AgentsListTests: XCTestCase {
         var got: SessionSources?
         p.onSourcesChange = { got = $0 }
         let menu = p.sourcesMenuForTesting
-        XCTAssertEqual(menu.items.map(\.title), ["My brews", "Workflows", "Outside Moka"], "Flows were removed")
-        let i = try XCTUnwrap(menu.items.firstIndex { $0.title == "Workflows" })
+        XCTAssertEqual(menu.items.map(\.title), ["My brews", "Recipes", "Outside Moka"], "Flows were removed")
+        let i = try XCTUnwrap(menu.items.firstIndex { $0.title == "Recipes" })
         menu.performActionForItem(at: i)
         XCTAssertEqual(got, [.mine, .workflows])
         XCTAssertEqual(p.sources, [.mine, .workflows])
@@ -170,7 +169,7 @@ final class AgentsListTests: XCTestCase {
         XCTAssertEqual(AgentsPanel.sourcesTitle(.default), "My brews ▾")
         XCTAssertEqual(AgentsPanel.sourcesTitle([.mine, .workflows]), "Blend ▾", "more than one source is a blend")
         XCTAssertEqual(AgentsPanel.sourcesTitle([.mine, .workflows, .outside]), "Blend ▾")
-        XCTAssertEqual(AgentsPanel.sourcesTitle([.workflows]), "Workflows ▾", "one source names itself")
+        XCTAssertEqual(AgentsPanel.sourcesTitle([.workflows]), "Recipes ▾", "one source names itself")
         XCTAssertEqual(AgentsPanel.sourcesTitle([.outside]), "Outside Moka ▾")
     }
 

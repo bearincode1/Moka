@@ -6,14 +6,14 @@ import MokaCore
 final class DataSourceChooserView: ThemedView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     enum Row: Equatable { case header(String), tech(DataSourceTechnology) }
 
-    private let search = FlatTextBox(placeholder: "Search", symbol: "magnifyingglass")
+    private let search = FieldTextBox(placeholder: "Search", leadingSymbol: "magnifyingglass")
     private let table = NSTableView()
     private let scroll = NSScrollView()
     private(set) var rows: [Row] = []
     var onPick: ((DataSourceTechnology) -> Void)?
     var onCancel: (() -> Void)?
-    private lazy var selectButton = FlatButton(title: "Select", style: .primary, target: self, action: #selector(pickSelected))
-    private lazy var cancelButton = FlatButton(title: "Cancel", style: .secondary, target: self, action: #selector(cancel))
+    private(set) lazy var buttons = DialogButtonRow(confirm: "Select", target: self, confirmAction: #selector(pickSelected),
+                                                    cancelAction: #selector(cancel))
 
     static func rows(for query: String) -> [Row] {
         let r = DataSourceTechnology.filter(query)
@@ -36,8 +36,8 @@ final class DataSourceChooserView: ThemedView, NSTableViewDataSource, NSTableVie
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        let cancel = cancelButton; cancel.keyEquivalent = "\u{1b}"
-        for v in [search, scroll, selectButton, cancelButton] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        let selectButton = buttons
+        for v in [search, scroll, selectButton] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 360), heightAnchor.constraint(equalToConstant: 420),
             search.topAnchor.constraint(equalTo: topAnchor, constant: 12), search.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
@@ -45,7 +45,6 @@ final class DataSourceChooserView: ThemedView, NSTableViewDataSource, NSTableVie
             scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8), scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: selectButton.topAnchor, constant: -12),
             selectButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), selectButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-            cancelButton.trailingAnchor.constraint(equalTo: selectButton.leadingAnchor, constant: -8), cancelButton.bottomAnchor.constraint(equalTo: selectButton.bottomAnchor),
         ])
         rebuild()
     }
@@ -71,7 +70,7 @@ final class DataSourceChooserView: ThemedView, NSTableViewDataSource, NSTableVie
         rows = Self.rows(for: search.field.stringValue)
         table.reloadData()
         if let first = rows.firstIndex(where: { isSelectable($0) }) { table.selectRowIndexes([first], byExtendingSelection: false) }
-        selectButton.isEnabled = selectedTechnology != nil
+        buttons.confirm.isEnabled = selectedTechnology != nil
     }
     private func isSelectable(_ r: Row) -> Bool { if case .tech(let t) = r { return t.isAvailable }; return false }
 
@@ -105,7 +104,7 @@ final class DataSourceChooserView: ThemedView, NSTableViewDataSource, NSTableVie
         if case .tech = rows[row] { return FlatRowView() }
         return nil
     }
-    func tableViewSelectionDidChange(_ notification: Notification) { selectButton.isEnabled = selectedTechnology != nil }
+    func tableViewSelectionDidChange(_ notification: Notification) { buttons.confirm.isEnabled = selectedTechnology != nil }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         if case .header = rows[row] { return 28 }
         return 30

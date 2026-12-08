@@ -17,13 +17,13 @@ final class IconCatalogTests: XCTestCase {
     }
 
     @MainActor func testNonRoastThemesGetNil() {
-        XCTAssertNil(IconCatalog.image(.git, for: BuiltInThemes.phpstormDark))
+        XCTAssertNil(IconCatalog.image(.git, for: BuiltInThemes.glassDark))
     }
 
     @MainActor func testFallbackSymbol() {
         let symbol = "arrow.triangle.branch"
         let expected = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        let img = IconCatalog.image(.git, fallbackSymbol: symbol, theme: BuiltInThemes.phpstormDark)
+        let img = IconCatalog.image(.git, fallbackSymbol: symbol, theme: BuiltInThemes.glassDark)
         XCTAssertNotNil(img)
         XCTAssertEqual(img?.size, expected?.size)
         XCTAssertEqual(img?.isTemplate, expected?.isTemplate)

@@ -59,8 +59,8 @@ final class FlatTextBox: NSView {
         let t = ChromeTheme.current(for: self)
         let focused = window?.firstResponder === field.currentEditor() && field.currentEditor() != nil
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
-        t.editor.setFill(); path.fill()
-        (focused ? t.accent : t.selected).setStroke(); path.lineWidth = 1; path.stroke()
+        t.inputFill.setFill(); path.fill()
+        (focused ? t.accent : t.inputRim).setStroke(); path.lineWidth = 1; path.stroke()
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }

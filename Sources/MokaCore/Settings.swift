@@ -16,6 +16,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case taskManager            // Local and Jira task boards
     case jiraIntegration        // Jira Cloud issue provider for Task Manager
     case workflows              // Recipes of agent steps, loops, parallel reviews and approval gates
+    case gitBlame               // Who last changed each line: gutter annotations and status-bar blame
     case containers             // Kubernetes pods and Docker containers, with a shell in one
 
     public var id: String { rawValue }
@@ -35,7 +36,8 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .codeReview: return "Code Review"
         case .taskManager: return "Task Manager"
         case .jiraIntegration: return "Jira Integration"
-        case .workflows: return "Workflows"
+        case .workflows: return "Recipes"
+        case .gitBlame: return "Git Blame"
         case .containers: return "Kubernetes & Docker"
         }
     }
@@ -56,6 +58,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .taskManager: return "Track local tasks and start agent sessions directly from a task."
         case .jiraIntegration: return "Connect a Jira Cloud project as a task board and start agent sessions from issues."
         case .workflows: return "Run recipes of agent steps, loops, parallel reviews and approval gates, edited as an outline and stored in .moka/workflows. Read-only steps are enforced by the session policy and a write-protected worktree. Requires the Agents plugin."
+        case .gitBlame: return "Who last changed each line and when: gutter annotations (right-click the line numbers) and the caret line's author in the status bar. Click an annotation to open its commit in the Git Log."
         case .containers: return "Browse Kubernetes pods and Docker containers through your own kubectl and docker, and open a shell in one."
         }
     }
@@ -67,6 +70,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .symbolIndex: return "Medium (background indexing)"
         case .frameworkNavigation, .diagnostics: return "Low"
         case .gitIntegration: return "Low"
+        case .gitBlame: return "Low (runs git blame on open, save and pauses in typing)"
         case .staticAnalysis: return "Medium (runs on save only)"
         case .agents: return "Medium (one agent process per session)"
         case .workflows: return "Medium (one agent process per running step)"
@@ -82,7 +86,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         return Set(raw.compactMap(PluginID.init(rawValue:)))
     }
 
-    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .swiftIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents, .codeReview, .taskManager]
+    public static let defaultEnabled: Set<PluginID> = [.phpIntelligence, .swiftIntelligence, .symbolIndex, .frameworkNavigation, .diagnostics, .gitIntegration, .staticAnalysis, .agents, .codeReview, .taskManager, .gitBlame]
 }
 
 /// Agent profile and model chosen for a workflow role.
@@ -119,8 +123,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var insertSpaces: Bool = true
     public var theme: String = "system"   // system | light | dark
     /// Theme ids used in light and dark appearance (see ThemeRegistry).
-    public var lightThemeID: String = "phpstorm-light"
-    public var darkThemeID: String = "phpstorm-dark"
+    public var lightThemeID: String = "moka-glass-light"
+    public var darkThemeID: String = "moka-glass-dark"
     /// Global overrides of the active theme's style (nil = use the theme's value).
     public var islandsOverride: Bool? = nil
     public var cornerRadiusOverride: Double? = nil
@@ -146,6 +150,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var autoSave: Bool = true
     /// Show git blame for the caret line in the status bar.
     public var inlineBlame: Bool = true
+    /// Show the Git Blame annotation column in every editor's gutter.
+    public var blameAnnotations: Bool = false
     /// AI agent sessions.
     public var defaultAgentProfileID: String = "claude"
     public var maxConcurrentAgents: Int = 6
@@ -171,6 +177,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Same, for the Swift Intelligence plugin.
     public var swiftPluginMigrated: Bool = true
     public var taskManagerPluginMigrated: Bool = true
+    public var gitBlamePluginMigrated: Bool = true
     /// Set once OpenCode and Xal have been added to a profile list edited before they existed.
     public var opencodeXalProfilesMigrated: Bool = true
 
@@ -226,6 +233,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         excludedFolders = (try? c.decode([String].self, forKey: .excludedFolders)) ?? d.excludedFolders
         autoSave = (try? c.decode(Bool.self, forKey: .autoSave)) ?? d.autoSave
         inlineBlame = (try? c.decode(Bool.self, forKey: .inlineBlame)) ?? d.inlineBlame
+        blameAnnotations = (try? c.decode(Bool.self, forKey: .blameAnnotations)) ?? d.blameAnnotations
         defaultAgentProfileID = (try? c.decode(String.self, forKey: .defaultAgentProfileID)) ?? d.defaultAgentProfileID
         maxConcurrentAgents = (try? c.decode(Int.self, forKey: .maxConcurrentAgents)) ?? d.maxConcurrentAgents
         resumeAgentsOnOpen = (try? c.decode(Bool.self, forKey: .resumeAgentsOnOpen)) ?? d.resumeAgentsOnOpen
@@ -253,6 +261,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         if !swiftPluginMigrated { enabledPlugins.insert(.swiftIntelligence); swiftPluginMigrated = true }
         taskManagerPluginMigrated = (try? c.decode(Bool.self, forKey: .taskManagerPluginMigrated)) ?? false
         if !taskManagerPluginMigrated { enabledPlugins.insert(.taskManager); taskManagerPluginMigrated = true }
+        gitBlamePluginMigrated = (try? c.decode(Bool.self, forKey: .gitBlamePluginMigrated)) ?? false
+        if !gitBlamePluginMigrated { enabledPlugins.insert(.gitBlame); gitBlamePluginMigrated = true }
     }
     private static func makeDefault() -> AppSettings { AppSettings() }
 

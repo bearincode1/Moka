@@ -150,6 +150,29 @@ final class GitOperationsTests: XCTestCase {
         XCTAssertEqual(viaController.count, 3)
     }
 
+    func testBlameOfUnsavedContents() async throws {
+        try await commitFile("a.txt", "l1\nl2\n", "first")
+        let b = try await ops.blame(path: "a.txt", contents: "l1\nnew\nl2\n")
+        XCTAssertEqual(b.map(\.line), [0, 1, 2])
+        XCTAssertFalse(b[0].isUncommitted)
+        XCTAssertTrue(b[1].isUncommitted)
+        XCTAssertEqual(b[2].summary, "first")
+        XCTAssertEqual(b[0].fullSha.count, 40)
+        let viaController = try await BlameController.blame(path: dir + "/a.txt", contents: "l1\n")
+        XCTAssertEqual(viaController.count, 1)
+    }
+
+    /// git exits before reading stdin for a path not in HEAD; a large buffer must not kill the app (SIGPIPE / EPIPE).
+    func testBlameOfLargeUntrackedContentsFailsWithoutCrashing() async throws {
+        try await commitFile("a.txt", "a\n", "first")
+        let big = String(repeating: "x\n", count: 600_000)   // ~1.2 MB, far past a pipe buffer
+        try write("big.txt", big)
+        do {
+            _ = try await ops.blame(path: "big.txt", contents: big)
+            XCTFail("an untracked file has no blame")
+        } catch {}
+    }
+
     func testUpstreamAndPushPull() async throws {
         try await commitFile("a.txt", "1\n", "c1")
         let upstream = await ops.currentBranchUpstream()

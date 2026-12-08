@@ -204,7 +204,7 @@ final class VibrancyTests: XCTestCase {
         var none = ThemeStyle(); none.material = "none"; none.islands = true
         var mat = none; mat.material = "sidebar"
         var noIslands = none; noIslands.islands = false
-        let plain = BuiltInThemes.phpstormDark
+        let plain = BuiltInThemes.glassDark
         XCTAssertFalse(AppearanceModel.opacityApplies(style: none, theme: plain))
         XCTAssertTrue(AppearanceModel.opacityApplies(style: mat, theme: plain))
         for t in [BuiltInThemes.darkRoast, BuiltInThemes.lightRoast] {

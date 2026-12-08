@@ -2,6 +2,7 @@ import XCTest
 import AppKit
 @testable import MokaApp
 import MokaCore
+import MokaGit
 import MokaTasks
 @testable import MokaAgents
 
@@ -170,9 +171,8 @@ final class AgentsLeftDockTests: XCTestCase {
         let c1 = try controller()
         let p1 = try XCTUnwrap(c1.makeAgentsPanel())
         let menu = p1.sourcesMenuForTesting
-        menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == "Workflows" }))
-        p1.listModeControlForTesting.selectedSegment = 1
-        p1.listModeControlForTesting.sendAction(p1.listModeControlForTesting.action, to: p1.listModeControlForTesting.target)
+        menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == "Recipes" }))
+        p1.listModeControlForTesting.select(1)
         let c2 = try controller()
         let p2 = try XCTUnwrap(c2.makeAgentsPanel())
         XCTAssertEqual(p2.sources, [.mine, .workflows])
@@ -279,6 +279,96 @@ final class AgentsLeftDockTests: XCTestCase {
         XCTAssertTrue(titles.contains("Start Claude Code…"))
         XCTAssertTrue(titles.contains("Start Codex…"))
         XCTAssertFalse(titles.contains { $0.hasSuffix("in Worktree…") }, "drafts default to the current checkout")
+    }
+
+    // MARK: Toolbar's New Session
+
+    /// A window whose project is a git repository, with the toolbar's New Session control in place: its primary
+    /// button, which the agent picker and the draft popover hang off. The window is shown, as a popover anchored to a
+    /// toolbar view only opens over a window that is on screen.
+    private func toolbarController() async throws -> (ProjectWindowController, NSButton) {
+        let c = try controller()
+        c.switchToWorktree(path: root)
+        _ = try await Shell.output("git", ["init", "-b", "main"], cwd: root)
+        let repo = await GitRepository.discover(path: root)
+        c.repository = try XCTUnwrap(repo)
+        c.syncNewSessionToolbarItem()
+        c.window?.makeKeyAndOrderFront(nil)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        let item = try XCTUnwrap(c.window?.toolbar?.items.first { $0.itemIdentifier == ProjectWindowController.newSessionItemID })
+        return (c, try XCTUnwrap((item.view as? NSStackView)?.arrangedSubviews.first as? NSButton))
+    }
+
+    /// An agent that is not the default one, so a preselected choice cannot be the default by accident.
+    private func otherAgent(_ c: ProjectWindowController) throws -> AgentProfile {
+        let profiles = c.settings.effectiveAgentProfiles
+        return try XCTUnwrap(profiles.first { $0.id != c.settings.defaultAgentProfileID } ?? profiles.first)
+    }
+
+    func testToolbarNewSessionOpensTheAgentPicker() async throws {
+        let (c, primary) = try await toolbarController()
+        XCTAssertEqual(primary.action, #selector(ProjectWindowController.showNewSessionMenu(_:)),
+                       "the primary click picks the agent; it does not open a draft straight away")
+        XCTAssertNil(c.toolbarSessionPopover, "nothing opens until an agent is chosen")
+    }
+
+    func testToolbarDraftPreselectsTheChosenAgentAndTheCurrentCheckout() async throws {
+        let (c, primary) = try await toolbarController()
+        let agent = try otherAgent(c)
+        c.presentToolbarSessionDraft(profileID: agent.id, anchor: primary)
+        let popover = try XCTUnwrap(c.toolbarSessionPopover)
+        XCTAssertTrue(popover.isShown)
+        let draft = try XCTUnwrap(popover.contentViewController?.view as? NewSessionDraftView)
+        XCTAssertEqual(draft.selectedProfile?.id, agent.id)
+        XCTAssertEqual(draft.request?.root, root)
+        XCTAssertFalse(draft.whereIsIsolated, "nothing else is working in this checkout")
+        popover.performClose(nil)
+    }
+
+    /// Composing in the popover keeps the editor and the tool that were on screen.
+    func testToolbarDraftLeavesTheEditorAndToolAlone() async throws {
+        let (c, primary) = try await toolbarController()
+        let file = root + "/Cart.php"
+        try "<?php\nfunction total() {}\n".write(toFile: file, atomically: true, encoding: .utf8)
+        c.openFile(file)
+        let tool = c.leftTool
+        c.presentToolbarSessionDraft(profileID: try otherAgent(c).id, anchor: primary)
+        XCTAssertEqual(c.leftTool, tool)
+        XCTAssertFalse(c.editorSplit.isHidden)
+        XCTAssertFalse(c.conversationVisible)
+        XCTAssertFalse(c.agentsPanel?.hasDraft ?? false, "the draft is in the popover, not in the Agents panel")
+        let draft = try XCTUnwrap(c.toolbarSessionPopover?.contentViewController?.view as? NewSessionDraftView)
+        XCTAssertEqual(draft.chipsForTesting.suggestionTitles, ["Cart.php"], "the editor's file is offered, not attached")
+        XCTAssertEqual(draft.attachmentLabels, [])
+        c.toolbarSessionPopover?.performClose(nil)
+    }
+
+    func testDismissingTheToolbarDraftStartsNothing() async throws {
+        let (c, primary) = try await toolbarController()
+        c.startRequestsForTesting = []
+        c.presentToolbarSessionDraft(profileID: try otherAgent(c).id, anchor: primary)
+        let popover = try XCTUnwrap(c.toolbarSessionPopover)
+        let draft = try XCTUnwrap(popover.contentViewController?.view as? NewSessionDraftView)
+        draft.pressEscape()
+        XCTAssertFalse(popover.isShown)
+        XCTAssertEqual(c.startRequestsForTesting?.count, 0)
+    }
+
+    func testSendingTheToolbarDraftStartsOneSession() async throws {
+        let (c, primary) = try await toolbarController()
+        let agent = try otherAgent(c)
+        c.startRequestsForTesting = []
+        c.presentToolbarSessionDraft(profileID: agent.id, anchor: primary)
+        let popover = try XCTUnwrap(c.toolbarSessionPopover)
+        let draft = try XCTUnwrap(popover.contentViewController?.view as? NewSessionDraftView)
+        draft.isInstalled = { _ in true }
+        draft.promptText = "Fix the rounding"
+        draft.clickSend()
+        draft.clickSend()   // ⌘↩ again while it closes
+        XCTAssertEqual(c.startRequestsForTesting?.count, 1)
+        XCTAssertEqual(c.startRequestsForTesting?.first?.prompt, "Fix the rounding")
+        XCTAssertEqual(c.startRequestsForTesting?.first?.profileID, agent.id)
+        XCTAssertFalse(popover.isShown)
     }
 
     /// Writes window snapshots under Dark Roast when MOKA_SNAPSHOT_DIR is set: the list with a conversation and its

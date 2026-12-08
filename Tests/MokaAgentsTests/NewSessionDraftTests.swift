@@ -175,8 +175,7 @@ final class NewSessionDraftTests: XCTestCase {
         let p = panel()
         p.showDraft(draft())
         XCTAssertEqual(p.rowTitlesForTesting.first, "New session")
-        p.listModeControlForTesting.selectedSegment = 1
-        p.listModeControlForTesting.sendAction(p.listModeControlForTesting.action, to: p.listModeControlForTesting.target)
+        p.listModeControlForTesting.select(1)
         XCTAssertEqual(p.listMode, .history)
         XCTAssertEqual(p.rowTitlesForTesting.first, "New session")
         XCTAssertTrue(p.hasDraft)

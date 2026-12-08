@@ -95,6 +95,41 @@ final class SettingsModel: ObservableObject {
     }
 }
 
+/// Colours of a Settings category row.
+enum SettingsSidebarStyle {
+    static func fill(selected: Bool, hovering: Bool, _ t: ChromeTheme) -> NSColor? { selected ? t.selected : hovering ? t.hover : nil }
+    static func text(selected: Bool, _ t: ChromeTheme) -> NSColor { selected ? t.text : t.secondaryText }
+}
+
+/// One category in the Settings sidebar: a rounded row in the chrome's own selection colours.
+private struct SettingsSidebarRow: View {
+    let item: SettingsDestination
+    let selected: Bool
+    let chrome: ChromeTheme
+    let select: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: select) {
+            HStack(spacing: UI.Space.s) {
+                Image(systemName: item.symbol).frame(width: 20)
+                Text(item.rawValue)
+                Spacer(minLength: 0)
+            }
+            .font(Font(UI.Font.base(selected ? .semibold : .regular)))
+            .foregroundStyle(Color(nsColor: SettingsSidebarStyle.text(selected: selected, chrome)))
+            .padding(.horizontal, UI.Space.s)
+            .frame(height: UI.Control.header)
+            .background(RoundedRectangle(cornerRadius: UI.Radius.medium)
+                .fill(SettingsSidebarStyle.fill(selected: selected, hovering: hovering, chrome).map { Color(nsColor: $0) } ?? .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
 enum SettingsDestination: String, CaseIterable {
     case appearance = "Appearance"
     case editor = "Editor"
@@ -102,10 +137,10 @@ enum SettingsDestination: String, CaseIterable {
     case servers = "Language Servers"
     case agents = "Agents"
     case review = "Review"
-    case workflows = "Workflows"
+    case workflows = "Recipes"
     case tasks = "Tasks & Jira"
 
-    /// The categories listed: Workflows only while its plugin is enabled.
+    /// The categories listed: Recipes only while its plugin is enabled.
     static func visible(_ settings: AppSettings) -> [SettingsDestination] {
         allCases.filter { $0 != .workflows || settings.isEnabled(.workflows) }
     }
@@ -127,30 +162,32 @@ enum SettingsDestination: String, CaseIterable {
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var appearance: AppearanceModel
-    @State private var destination = SettingsDestination.appearance
+    @State private var destination: SettingsDestination
     @Environment(\.colorScheme) private var scheme
+
+    init(model: SettingsModel, appearance: AppearanceModel, destination: SettingsDestination = .appearance) {
+        self.model = model; self.appearance = appearance
+        _destination = State(initialValue: destination)
+    }
 
     var body: some View {
         let chrome = ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark)
         HStack(spacing: 0) {
-            List(SettingsDestination.visible(model.settings), id: \.self, selection: Binding<SettingsDestination?>(
-                get: { destination },
-                set: { if let item = $0 { destination = item } }
-            )) { item in
-                Label(item.rawValue, systemImage: item.symbol)
-                    .font(.system(size: UI.Font.base, weight: destination == item ? .semibold : .regular))
-                    .padding(.vertical, UI.Space.xs)
-                    .tag(item)
+            ScrollView {
+                VStack(alignment: .leading, spacing: UI.Space.xs) {
+                    ForEach(SettingsDestination.visible(model.settings), id: \.self) { item in
+                        SettingsSidebarRow(item: item, selected: destination == item, chrome: chrome) { destination = item }
+                    }
+                }
+                .padding(UI.Space.s)
             }
-            .listStyle(.sidebar)
             .accessibilityLabel("Settings categories")
             .frame(width: 188)
-            .scrollContentBackground(.hidden)
             .background(Color(nsColor: chrome.panel))
-            Divider()
+            Rectangle().fill(Color(nsColor: chrome.border)).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
                 Text(destination.rawValue)
-                    .font(.title2.weight(.semibold))
+                    .font(Font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 22) ?? UI.Font.ui(18, .semibold)))
                     .foregroundStyle(Color(nsColor: chrome.text))
                     .padding(.horizontal, UI.Space.xl)
                     .padding(.top, UI.Space.l)
@@ -167,7 +204,8 @@ struct SettingsView: View {
                     case .tasks: TaskManagerSettingsView(model: model)
                     }
                 }
-                .font(.system(size: UI.Font.base))
+                .font(Font(UI.Font.ui(UI.Font.base)))
+                .foregroundStyle(Color(nsColor: chrome.text))
                 .scrollContentBackground(.hidden)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -193,6 +231,7 @@ struct SettingsView: View {
             Section("Editing") {
                 Toggle("Save files automatically (when switching tabs, windows or apps)", isOn: $model.settings.autoSave)
                 Toggle("Show git blame for the current line in the status bar", isOn: $model.settings.inlineBlame)
+                    .disabled(!model.settings.isEnabled(.gitBlame))
             }
             Section("Environment") {
                 TextField("Terminal shell", text: $model.settings.terminalShell)
@@ -210,9 +249,9 @@ struct SettingsView: View {
                 ForEach(PluginID.allCases) { p in
                     Toggle(isOn: model.binding(p)) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(p.title).font(.system(size: UI.Font.base, weight: .medium))
-                            Text(p.summary).font(.caption).foregroundStyle(.secondary)
-                            Text("Cost: \(p.cost)").font(.caption2).foregroundStyle(.tertiary)
+                            Text(p.title).font(Font(UI.Font.ui(UI.Font.base, .medium)))
+                            Text(p.summary).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+                            Text("Cost: \(p.cost)").font(Font(UI.Font.ui(10))).foregroundStyle(.tertiary)
                         }
                     }
                     .toggleStyle(.switch)
@@ -262,7 +301,7 @@ struct SettingsView: View {
     private func status(_ exe: String, install: String) -> some View {
         HStack {
             Image(systemName: model.installed[exe] == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(model.installed[exe] == true ? .green : .orange)
+                .foregroundStyle(model.installed[exe] == true ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.warning))
             Text(exe).font(.system(.body, design: .monospaced))
                 .fixedSize(horizontal: false, vertical: true)
             if model.installed[exe] != true {
@@ -305,13 +344,19 @@ struct LinesEditor: View {
     init(title: String, initial: String, onChange: @escaping (String) -> Void) {
         self.title = title; self.onChange = onChange; _text = State(initialValue: initial)
     }
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+        let chrome = ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark)
+        let box = RoundedRectangle(cornerRadius: FieldStyle.radius, style: .continuous)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
             TextEditor(text: $text)
                 .font(.system(.body, design: .monospaced))
-                .frame(height: 54)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.3)))
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 6).padding(.vertical, 6)
+                .frame(height: 62)
+                .background(box.fill(Color(nsColor: chrome.inputFill)))
+                .overlay(box.stroke(Color(nsColor: chrome.inputRim), lineWidth: 1))
                 .onChange(of: text) { _, v in onChange(v) }
         }
     }
@@ -330,7 +375,7 @@ struct AgentsSettingsView: View {
                     ForEach(model.settings.effectiveAgentProfiles) { Text($0.name).tag($0.id) }
                 }
                 Stepper("Run at most \(model.settings.maxConcurrentAgents) agents at once", value: $model.settings.maxConcurrentAgents, in: 1...32)
-                Toggle("Notify about agent sessions, Flows and Workflows", isOn: $model.settings.agentNotifications)
+                Toggle("Notify about agent sessions and recipe runs", isOn: $model.settings.agentNotifications)
                 Toggle("Resume interrupted sessions when a project opens", isOn: $model.settings.resumeAgentsOnOpen)
                 Picker("Default finish action", selection: $model.settings.defaultFinishAction) {
                     Text("Open merge request").tag("mr")
@@ -353,7 +398,7 @@ struct AgentsSettingsView: View {
     private func profileEditor(_ p: AgentProfile) -> some View {
         VStack(alignment: .leading, spacing: UI.Space.s) {
             TextField("Name", text: Binding(get: { p.name }, set: { v in model.updateProfile(p.id) { $0.name = v } }))
-                .font(.system(size: UI.Font.base, weight: .semibold))
+                .font(Font(UI.Font.ui(UI.Font.base, .semibold)))
             TextField("Command", text: Binding(get: { p.command }, set: { v in model.updateProfile(p.id) { $0.command = v } }))
                 .font(.system(.body, design: .monospaced))
             LinesEditor(title: "Arguments (one per line)", initial: ProfileText.formatArgs(p.args)) { v in
@@ -379,8 +424,8 @@ struct AgentsSettingsView: View {
                     .disabled(checking.contains(p.id))
                 if let r = results[p.id] {
                     Image(systemName: r == "OK" ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                        .foregroundStyle(r == "OK" ? .green : .red)
-                    Text(r).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        .foregroundStyle(r == "OK" ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.danger))
+                    Text(r).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
             }
         }
@@ -446,7 +491,7 @@ struct ReviewSettingsView: View {
                     Button(loadingModels ? "Loading Models…" : "Load Models from Agent") { loadModels() }
                         .disabled(loadingModels)
                     Text("Asks the review agent which models it offers.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
                 }
                 if !offered.isEmpty {
                     Picker("Model", selection: reviewModel) {
@@ -455,14 +500,14 @@ struct ReviewSettingsView: View {
                     }
                 }
                 Text("A review runs the agent read-only in a temporary worktree of the request's head revision. It reads the repository through Moka's review tools and runs no builds or tests: CI's results are part of its brief. Nothing is posted unless you post it. The default model is preselected when a review starts; pick another one there to use it for that review only. A model the agent does not advertise is ignored.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
             }
             ReviewLevelSection(model: model.reviewLevel)
             Section("Self-hosted GitLab") {
                 TextField("GitLab host", text: $model.settings.gitlabHost, prompt: Text("gitlab.example.com"))
                     .autocorrectionDisabled()
                 Text("Set this when the repository's origin is a self-hosted GitLab. It is passed to glab as GITLAB_HOST; sign in first with: glab auth login --hostname <host>. Leave empty to detect it from the remote.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
             }
             Section("Review guidelines") {
                 Text(ReviewGuidelines.fileURL.path)
@@ -477,7 +522,7 @@ struct ReviewSettingsView: View {
                     }
                 }
                 Text("Sent with every review prompt. Edit it to change what the reviewer flags and how it writes.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -607,13 +652,13 @@ struct WorkflowsSettingsView: View {
                 Toggle("Suggest a different model for reviewers", isOn: $model.settings.suggestReviewerModel)
                 Text("Applies to you, in every project. When a role that reviews runs on the same agent and model as a "
                      + "role that writes, the launch sheet says so and offers another agent or model.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let roles = model.workflowRoles {
                 WorkflowRoleRows(roles: roles)
             } else {
                 Section("Role agents") {
-                    Text("Open a project to choose which agent runs each workflow role.")
+                    Text("Open a project to choose which agent runs each recipe role.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -644,10 +689,10 @@ private struct WorkflowRoleRows: View {
                 }
             }
             if let error = roles.saveError {
-                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                Text(error).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.danger)).textSelection(.enabled)
             }
             Text("Saved in this project's .moka/project.json. A step's own profile or model wins over this table; Default uses the role file's agent, else the default agent. A profile this machine does not have is skipped at launch.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
         }
     }
 

@@ -477,6 +477,20 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
 
     public func focus() { window?.makeFirstResponder(editorTextView) }
 
+    // MARK: Gutter annotations (Git Blame)
+
+    /// Per-line text shown in a column left of the line numbers (zero-based lines). nil hides the column.
+    public var gutterAnnotations: [Int: GutterAnnotation]? {
+        get { gutter.annotations }
+        set { if gutter.annotations != newValue { gutter.annotations = newValue } }
+    }
+    /// Lines in the text, counting the empty line after a final newline.
+    public var lineCount: Int { lineTable.lineCount }
+    /// Left click in the annotation column, with its zero-based line.
+    public var onGutterAnnotationClicked: ((Int) -> Void)?
+    /// Builds the menu for a right click in the gutter: the zero-based line, and whether it was on an annotation.
+    public var gutterMenuProvider: ((_ line: Int, _ onAnnotation: Bool) -> NSMenu?)?
+
     // MARK: Breakpoints & execution line (debugger)
 
     /// Called when the user toggles a breakpoint in the gutter (zero-based line).

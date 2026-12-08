@@ -9,8 +9,8 @@ final class ThemeTests: XCTestCase {
 
     func testBuiltInsReproduceTodaysColours() {
         let reg = ThemeRegistry.shared
-        for (id, chrome, editor) in [("phpstorm-dark", ChromeTheme.dark, EditorTheme.darcula),
-                                     ("phpstorm-light", ChromeTheme.light, EditorTheme.light)] {
+        for (id, chrome, editor) in [("moka-glass-dark", ChromeTheme.dark, EditorTheme.darcula),
+                                     ("moka-glass-light", ChromeTheme.light, EditorTheme.light)] {
             let theme = reg.theme(id: id)!
             let c = theme.chromeTheme
             XCTAssertEqual(c.isDark, chrome.isDark)
@@ -49,21 +49,21 @@ final class ThemeTests: XCTestCase {
     func testUnknownThemeIDFallsBack() {
         var s = AppSettings()
         s.lightThemeID = "nope"; s.darkThemeID = "also-nope"
-        XCTAssertEqual(ThemeRegistry.shared.active(dark: false, settings: s).id, "phpstorm-light")
-        XCTAssertEqual(ThemeRegistry.shared.active(dark: true, settings: s).id, "phpstorm-dark")
+        XCTAssertEqual(ThemeRegistry.shared.active(dark: false, settings: s).id, "moka-glass-light")
+        XCTAssertEqual(ThemeRegistry.shared.active(dark: true, settings: s).id, "moka-glass-dark")
     }
 
     func testSettingsDecodeWithoutThemeIDs() throws {
         let s = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"fontSize": 15}"#.utf8))
-        XCTAssertEqual(s.lightThemeID, "phpstorm-light")
-        XCTAssertEqual(s.darkThemeID, "phpstorm-dark")
+        XCTAssertEqual(s.lightThemeID, "moka-glass-light")
+        XCTAssertEqual(s.darkThemeID, "moka-glass-dark")
         XCTAssertEqual(s.fontSize, 15)
     }
 
     func testChromeThemeIsDark() {
         XCTAssertTrue(ChromeTheme.dark.isDark)
         XCTAssertFalse(ChromeTheme.light.isDark)
-        XCTAssertTrue(ThemeRegistry.shared.theme(id: "phpstorm-dark")!.chromeTheme.isDark)
+        XCTAssertTrue(ThemeRegistry.shared.theme(id: "moka-glass-dark")!.chromeTheme.isDark)
     }
 
     func testActiveFollowsAppearance() {
@@ -73,7 +73,7 @@ final class ThemeTests: XCTestCase {
         var s = AppSettings()
         s.darkThemeID = "mine"
         XCTAssertEqual(reg.active(dark: true, settings: s).id, "mine")
-        XCTAssertEqual(reg.active(dark: false, settings: s).id, "phpstorm-light")
+        XCTAssertEqual(reg.active(dark: false, settings: s).id, "moka-glass-light")
         // Incomplete theme is completed, never nil.
         XCTAssertEqual(h(reg.active(dark: true, settings: s).chromeTheme.panel), "#112233")
         XCTAssertEqual(h(reg.active(dark: true, settings: s).chromeTheme.text), h(ChromeTheme.dark.text))

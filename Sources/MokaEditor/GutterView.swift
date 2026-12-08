@@ -1,6 +1,18 @@
 import AppKit
 import MokaCore
 
+/// One line's text in the gutter's annotation column (Git Blame). Lines sharing a `group` are shaded together on
+/// hover.
+public struct GutterAnnotation: Equatable {
+    public var text: String
+    public var tooltip: String
+    public var group: String
+    public init(text: String, tooltip: String, group: String) { self.text = text; self.tooltip = tooltip; self.group = group }
+}
+
+/// What a click at a given x in the gutter hits.
+enum GutterRegion { case annotation, comment, breakpoint, fold }
+
 /// Line-number gutter, a plain view placed left of the scroll view. (NSRulerView paints over the whole
 /// document area on recent macOS, hiding the text, so it is not used.) Draws only visible lines, plus
 /// diagnostics dots, git change stripes, breakpoints and fold markers.
@@ -19,6 +31,12 @@ final class GutterView: NSView {
     var messagesByLine: [Int: [String]] = [:]
     var changes: [LineChange] = []
     var breakpoints: Set<Int> = []
+    /// The annotation column, left of everything else. nil hides it; lines without an entry are blank.
+    var annotations: [Int: GutterAnnotation]? {
+        didSet { hoveredGroup = nil; updateThickness(); needsDisplay = true }
+    }
+    private(set) var annotationWidth: CGFloat = 0
+    private var hoveredGroup: String?
     private var digitWidth: CGFloat = 8
     private var numberFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     private var tipTag: NSView.ToolTipTag = 0
@@ -47,7 +65,8 @@ final class GutterView: NSView {
 
     func updateThickness() {
         let digits = max(3, String(editor.lineTable.lineCount).count)
-        let w = ceil(CGFloat(digits) * digitWidth) + 44
+        annotationWidth = annotations == nil ? 0 : ceil(18 * digitWidth) + 8
+        let w = ceil(CGFloat(digits) * digitWidth) + 44 + annotationWidth
         if abs(w - ruleThickness) > 0.5 { ruleThickness = w }
         if tipTag != 0 { removeToolTip(tipTag) }
         tipTag = addToolTip(bounds, owner: self, userData: nil)
@@ -68,13 +87,27 @@ final class GutterView: NSView {
         let visible = scrollView!.contentView.bounds
         let origin = tv.textContainerOrigin
         let caretLine = table.line(of: tv.selectedRange().location)
-        let w = bounds.width
+        let w = bounds.width - annotationWidth
+        let annotationAttrs: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: theme.gutterText]
         let normal: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: theme.gutterText]
         let current: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: theme.gutterCurrentText]
 
         func drawLine(_ line: Int, fragment: NSRect) {
             let y = fragment.minY + origin.y - visible.minY
             let h = fragment.height
+            if annotationWidth > 0, let a = annotations?[line] {
+                if let g = hoveredGroup, a.group == g {
+                    theme.currentLine.setFill()
+                    NSRect(x: 0, y: y, width: annotationWidth, height: h).fill()
+                }
+                let th = (a.text as NSString).size(withAttributes: annotationAttrs).height
+                (a.text as NSString).draw(with: NSRect(x: 6, y: y + (h - th) / 2, width: annotationWidth - 10, height: th),
+                                          options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: annotationAttrs)
+            }
+            // Everything else keeps its place relative to the line numbers, right of the annotation column.
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            let shift = NSAffineTransform(); shift.translateX(by: annotationWidth, yBy: 0); shift.concat()
             let s = String(line + 1) as NSString
             let attrs = line == caretLine ? current : normal
             let size = s.size(withAttributes: attrs)
@@ -133,11 +166,37 @@ final class GutterView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let a = hoverArea { removeTrackingArea(a) }
-        let a = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        let a = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(a); hoverArea = a
     }
     override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; hoveredGroup = nil; needsDisplay = true }
+    override func mouseMoved(with event: NSEvent) {
+        var group: String?
+        if annotationWidth > 0, region(atX: convert(event.locationInWindow, from: nil).x) == .annotation, let line = line(for: event) {
+            group = annotations?[line]?.group
+        }
+        if group != hoveredGroup { hoveredGroup = group; needsDisplay = true }
+    }
+
+    /// The area under `x`: the annotation column first, then today's comment "+", fold marker and breakpoint areas.
+    func region(atX x: CGFloat) -> GutterRegion {
+        if x < annotationWidth { return .annotation }
+        if editor.onCommentRequested != nil, x - annotationWidth <= 18 { return .comment }
+        if x >= ruleThickness - 24 { return .fold }
+        return .breakpoint
+    }
+
+    private func line(for event: NSEvent) -> Int? {
+        guard let tv = scrollView?.documentView as? NSTextView else { return nil }
+        let p = tv.convert(event.locationInWindow, from: nil)
+        return editor.lineTable.line(of: tv.characterIndexForInsertion(at: NSPoint(x: 0, y: p.y)))
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let provider = editor.gutterMenuProvider, let line = line(for: event) else { return super.menu(for: event) }
+        return provider(line, region(atX: convert(event.locationInWindow, from: nil).x) == .annotation)
+    }
 
     private func drawFoldMarker(_ line: Int, y: CGFloat, h: CGFloat, w: CGFloat, theme: EditorTheme) {
         let folded = editor.fold(atLine: line) != nil
@@ -153,26 +212,16 @@ final class GutterView: NSView {
         p.close(); p.fill()
     }
 
-    /// Click in the gutter toggles a breakpoint on that line; the fold marker area toggles folding.
+    /// Click in the gutter toggles a breakpoint on that line; the fold marker area toggles folding; the annotation
+    /// column reports the line to the host.
     override func mouseDown(with event: NSEvent) {
-        guard let tv = scrollView?.documentView as? NSTextView else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        if editor.onCommentRequested != nil, point.x <= 18 {
-            let p = tv.convert(event.locationInWindow, from: nil)
-            let idx = tv.characterIndexForInsertion(at: NSPoint(x: 0, y: p.y))
-            editor.onCommentRequested?(editor.lineTable.line(of: idx))
-            return
+        guard let line = line(for: event) else { return }
+        switch region(atX: convert(event.locationInWindow, from: nil).x) {
+        case .annotation: editor.onGutterAnnotationClicked?(line)
+        case .comment: editor.onCommentRequested?(line)
+        case .fold: editor.toggleFold(line: line)
+        case .breakpoint: editor.toggleBreakpoint(line: line)
         }
-        if point.x >= bounds.width - 24 {
-            let p = tv.convert(event.locationInWindow, from: nil)
-            let idx = tv.characterIndexForInsertion(at: NSPoint(x: 0, y: p.y))
-            editor.toggleFold(line: editor.lineTable.line(of: idx))
-            return
-        }
-        let p = tv.convert(event.locationInWindow, from: nil)
-        let idx = tv.characterIndexForInsertion(at: NSPoint(x: 0, y: p.y))
-        let line = editor.lineTable.line(of: idx)
-        editor.toggleBreakpoint(line: line)
     }
 
     private func color(for s: DiagnosticSeverity, _ t: EditorTheme) -> NSColor {
@@ -188,6 +237,7 @@ final class GutterView: NSView {
         let p = tv.convert(point, from: self)
         let idx = tv.characterIndexForInsertion(at: NSPoint(x: 0, y: p.y))
         let line = editor.lineTable.line(of: idx)
+        if point.x < annotationWidth { return annotations?[line]?.tooltip ?? "" }
         return messagesByLine[line]?.joined(separator: "\n") ?? ""
     }
 

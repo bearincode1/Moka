@@ -152,7 +152,7 @@ enum TestCommandBuilder {
 // MARK: - Panel
 
 @MainActor
-final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
+final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var onOpen: ((String, Int) -> Void)?
     var onRerun: ((_ failedOnly: Bool) -> Void)?
     var onStop: (() -> Void)?
@@ -170,6 +170,8 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        fill = { $0.editor }
+        topBorder = true
         func button(_ symbol: String, _ tip: String, _ sel: Selector) -> NSButton {
             ToolbarIconButton(symbol: symbol, tip: tip, target: self, action: sel)
         }
@@ -197,16 +199,20 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         outline.action = #selector(selected)
         outline.doubleAction = #selector(openSelected)
         let treeScroll = NSScrollView(); treeScroll.documentView = outline; treeScroll.hasVerticalScroller = true
+        treeScroll.drawsBackground = false
 
         output.isEditable = false
         output.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular) // font-sweep: allow test output log body
         output.textContainerInset = NSSize(width: 6, height: 6)
         let outScroll = NSTextView.scrollableTextView()
         outScroll.documentView = output
+        outScroll.drawsBackground = false
+        output.drawsBackground = false
+        output.textColor = UI.dynamic { $0.text }
         output.isVerticallyResizable = true
         output.autoresizingMask = [.width]
 
-        let split = NSSplitView()
+        let split = ThemedSplitView()
         split.isVertical = true
         split.dividerStyle = .thin
         split.addArrangedSubview(treeScroll)
@@ -214,12 +220,10 @@ final class TestResultsPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         treeScroll.widthAnchor.constraint(equalToConstant: 360).priority = .defaultLow + 10
         (treeScroll.widthAnchor.constraint(equalToConstant: 360)).isActive = false
 
-        let sep = NSBox(); sep.boxType = .separator
-        for v in [sep, bar, split, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [bar, split, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         let w = treeScroll.widthAnchor.constraint(equalToConstant: 380); w.priority = .defaultLow + 10; w.isActive = true
         NSLayoutConstraint.activate([
-            sep.topAnchor.constraint(equalTo: topAnchor), sep.leadingAnchor.constraint(equalTo: leadingAnchor), sep.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bar.topAnchor.constraint(equalTo: sep.bottomAnchor), bar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bar.topAnchor.constraint(equalTo: topAnchor, constant: 1), bar.leadingAnchor.constraint(equalTo: leadingAnchor),
             close.centerYAnchor.constraint(equalTo: bar.centerYAnchor), close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             split.topAnchor.constraint(equalTo: bar.bottomAnchor), split.leadingAnchor.constraint(equalTo: leadingAnchor),
             split.trailingAnchor.constraint(equalTo: trailingAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),

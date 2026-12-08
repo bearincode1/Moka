@@ -18,7 +18,7 @@ struct TaskManagerSettingsView: View {
                 Toggle(isOn: model.binding(.jiraIntegration)) {
                     VStack(alignment: .leading) {
                         Text("Enable Jira board")
-                        Text("Choose a Scrum board; Task Manager shows its active sprint issues.").font(.caption).foregroundStyle(.secondary)
+                        Text("Choose a Scrum board; Task Manager shows its active sprint issues.").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
                     }
                 }
                 TextField("Site URL", text: $model.settings.jiraSiteURL, prompt: Text("https://company.atlassian.net"))
@@ -35,7 +35,7 @@ struct TaskManagerSettingsView: View {
                     Button("Disconnect") { disconnect() }
                         .disabled(!tokenConfigured)
                 }
-                if !message.isEmpty { Text(message).fixedSize(horizontal: false, vertical: true).font(.caption).foregroundStyle(message == "Connected to Jira." ? .green : .secondary) }
+                if !message.isEmpty { Text(message).fixedSize(horizontal: false, vertical: true).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(message == "Connected to Jira." ? .green : .secondary) }
             }
             Section("Board selection") {
                 HStack {
@@ -49,12 +49,12 @@ struct TaskManagerSettingsView: View {
                     Button(loadingBoards ? "Loading…" : "Load Boards") { loadBoards() }
                         .disabled(loadingBoards || working)
                 }
-                if !boardMessage.isEmpty { Text(boardMessage).fixedSize(horizontal: false, vertical: true).font(.caption).foregroundStyle(.secondary) }
+                if !boardMessage.isEmpty { Text(boardMessage).fixedSize(horizontal: false, vertical: true).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary) }
 
             }
             Section("Map Jira statuses") {
                 Text("Enter the Jira status names or IDs used by this project. Separate multiple values with commas.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
                 ForEach(TaskStatus.allCases) { status in
                     TextField(status.title, text: mappingBinding(for: status), prompt: Text(defaultMapping(status)))
                 }

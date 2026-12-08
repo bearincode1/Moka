@@ -11,12 +11,12 @@ public enum FieldStyle {
         let box = rect.insetBy(dx: 0.5, dy: 0.5)
         let path = CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let base = t.isDark ? t.fill : t.editor
+        let base = t.inputFill
         ctx.addPath(path)
         ctx.setFillColor((hovering && enabled ? (base.blended(withFraction: 0.04, of: t.text) ?? base) : base).cgColor)
         ctx.fillPath()
         ctx.addPath(path)
-        ctx.setStrokeColor((focused ? t.accent : (t.isDark ? t.rim : t.border)).cgColor)
+        ctx.setStrokeColor((focused ? t.accent : t.inputRim).cgColor)
         ctx.setLineWidth(focused ? 1.5 : 1)
         ctx.strokePath()
     }
@@ -106,7 +106,7 @@ open class FieldPopUpButton: NSPopUpButton {
 
 /// A single-line text field in a `FieldStyle` box: the editable field sits inside with the box's padding.
 public final class FieldTextBox: NSView {
-    public let field = NSTextField()
+    public let field: NSTextField
     private var observers: [NSObjectProtocol] = []
     private var trailing: NSLayoutConstraint!
     /// Room on the right of the text (for a button drawn over the box).
@@ -114,8 +114,9 @@ public final class FieldTextBox: NSView {
 
     private let leadingIcon: NSImageView?
 
-    /// `leadingSymbol` draws a symbol before the text (a magnifier for a search box).
-    public init(placeholder: String, height: CGFloat = FieldStyle.height, leadingSymbol: String? = nil) {
+    /// `leadingSymbol` draws a symbol before the text (a magnifier for a search box); `secure` hides what is typed.
+    public init(placeholder: String, height: CGFloat = FieldStyle.height, leadingSymbol: String? = nil, secure: Bool = false) {
+        field = secure ? NSSecureTextField() : NSTextField()
         leadingIcon = leadingSymbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }.map { NSImageView(image: $0) }
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false

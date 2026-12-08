@@ -133,6 +133,31 @@ final class LaunchSheetTests: XCTestCase {
 
     // MARK: Helpers
 
+    func testLaunchToggle() throws {
+        let (inv, invRecipe) = try investigate()
+        XCTAssertFalse(makeSheet(inv, invRecipe).specReviewVisible, "no approval gate, no choice")
+
+        var gated = try builtInRecipe("openspec-change")
+        let entry = RecipeEntry(name: "openspec-change", scope: .builtIn, url: nil, text: "", recipe: gated, error: nil)
+        let sheet = makeSheet(entry, gated)
+        XCTAssertTrue(sheet.specReviewVisible)
+        XCTAssertEqual(sheet.specReviewTitle, "Review the spec in a draft PR")
+        XCTAssertFalse(sheet.specReviewOn, "a gate with no reviewIn reviews locally")
+        for name in sheet.inputNames { sheet.setInput(name, "x") }
+        XCTAssertEqual(sheet.request?.specReviewInPR, false)
+        sheet.specReviewOn = true
+        XCTAssertEqual(sheet.request?.specReviewInPR, true)
+
+        gated.steps = gated.steps.map { node in
+            guard case .approval(var a) = node else { return node }
+            a.reviewIn = .draftPR
+            return .approval(a)
+        }
+        let byRecipe = makeSheet(RecipeEntry(name: "openspec-change", scope: .project, url: nil, text: "", recipe: gated, error: nil),
+                                 gated)
+        XCTAssertTrue(byRecipe.specReviewOn, "the recipe's reviewIn sets the default")
+    }
+
     private func investigate() throws -> (RecipeEntry, WorkflowRecipe) {
         let text = try XCTUnwrap(try BuiltInResources.recipes().first { $0.name == "investigate" }).text
         let r = try builtInRecipe("investigate")
@@ -209,5 +234,34 @@ final class LaunchSheetTests: XCTestCase {
         let sheet = reviewSheet(suggest: true, verified: [])
         XCTAssertNotNil(sheet.hintText(for: "reviewer"))
         XCTAssertNil(sheet.suggestionTitle(for: "reviewer"))
+    }
+}
+
+/// The run sheet is built from the shared form kit, like every other sheet.
+extension LaunchSheetTests {
+    private func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        view.subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + all(type, in: $0) }
+    }
+
+    func testSheetUsesTheSharedKit() throws {
+        let (entry, r) = try investigate()
+        RoastTestTheme.with(dark: true, roast: true) {
+            let sheet = makeSheet(entry, r, isDirty: { false })
+            let root = sheet.rootForTesting
+            XCTAssertTrue(all(NSComboBox.self, in: root).isEmpty)
+            XCTAssertTrue(all(FlatPopUpButton.self, in: root).isEmpty)
+            XCTAssertFalse(all(FieldPopUpButton.self, in: root).isEmpty)
+            XCTAssertFalse(all(FieldSuggestBox.self, in: root).isEmpty)
+            XCTAssertFalse(all(FieldTextArea.self, in: root).isEmpty)
+            XCTAssertEqual(sheet.headingFontForTesting.familyName, "Fraunces")
+            let buttons = sheet.visibleButtonsForTesting
+            XCTAssertTrue(buttons.allSatisfy { $0 is RoastButton })
+            XCTAssertEqual(buttons.map(\.keyEquivalent), ["\u{1b}", "\r"])
+        }
+        RoastTestTheme.with(dark: true, roast: false) {
+            let sheet = makeSheet(entry, r, isDirty: { false })
+            XCTAssertTrue(sheet.visibleButtonsForTesting.allSatisfy { !($0 is RoastButton) })
+            XCTAssertNotEqual(sheet.headingFontForTesting.familyName, "Fraunces")
+        }
     }
 }

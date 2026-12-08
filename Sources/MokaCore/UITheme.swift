@@ -108,6 +108,11 @@ public struct ChromeTheme {
     public let composer: NSColor
     private let enamels: [Stripe: NSColor]?
 
+    /// The surface every boxed input shares (text fields, text areas, pop-up fields): a quiet fill that stands off
+    /// the sheet, inside a hairline rim. The accent replaces the rim while the input has the keyboard focus.
+    public var inputFill: NSColor { isDark ? fill : editor }
+    public var inputRim: NSColor { isDark ? rim : border }
+
     /// The six accent stripes of the Roast palette.
     public enum Stripe: String, CaseIterable { case meadow, marigold, tangerine, poppy, plum, lagoon }
 
@@ -552,7 +557,14 @@ public enum UIStyle {
 /// `NSPopUpButton` (items, selection, target/action) so it replaces it everywhere in the chrome.
 open class FlatPopUpButton: NSPopUpButton {
     public enum Size { case small, regular }
-    public var size: Size = .small { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    public var size: Size = .small { didSet { sizeChanged() } }
+    /// Drawn as an input box (the theme's input fill and rim, an up-down chevron) instead of bare text: for forms,
+    /// where the pop-up sits among text fields.
+    public var boxed = false { didSet { sizeChanged() } }
+    /// The height of the boxed form.
+    public var boxedHeight: CGFloat = 30 { didSet { sizeChanged() } }
+    private var heightConstraint: NSLayoutConstraint?
+    private func sizeChanged() { heightConstraint?.constant = height; invalidateIntrinsicContentSize(); needsDisplay = true }
     /// Cap on the title width; longer titles truncate.
     public var maxTitleWidth: CGFloat = 220
     private var hovering = false { didSet { needsDisplay = true } }
@@ -569,9 +581,10 @@ open class FlatPopUpButton: NSPopUpButton {
         font = UI.Font.body()
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.required, for: .horizontal)
-        heightAnchor.constraint(equalToConstant: height).isActive = true
+        heightConstraint = heightAnchor.constraint(equalToConstant: height)
+        heightConstraint?.isActive = true
     }
-    private var height: CGFloat { size == .small ? UI.Control.small : UI.Control.regular }
+    private var height: CGFloat { boxed ? boxedHeight : (size == .small ? UI.Control.small : UI.Control.regular) }
     private var shownTitle: String { titleOfSelectedItem ?? title }
     private var attrs: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
@@ -580,7 +593,26 @@ open class FlatPopUpButton: NSPopUpButton {
     }
     open override var intrinsicContentSize: NSSize {
         let w = (shownTitle as NSString).size(withAttributes: [.font: font ?? UI.Font.body()]).width
+        if boxed { return NSSize(width: min(ceil(w), maxTitleWidth) + 10 + 30, height: height) }
         return NSSize(width: min(ceil(w), maxTitleWidth) + UI.Space.s + UI.Space.xl, height: height)
+    }
+    open override var alignmentRectInsets: NSEdgeInsets { boxed ? NSEdgeInsets() : super.alignmentRectInsets }
+    private func drawBoxed() {
+        let t = ChromeTheme.current(for: self)
+        let box = bounds.insetBy(dx: 1.5, dy: 1.5)
+        let path = NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7)
+        let fill = hovering && isEnabled ? (t.inputFill.blended(withFraction: 0.04, of: t.text) ?? t.inputFill) : t.inputFill
+        fill.withAlphaComponent(fill.alphaComponent * (isEnabled ? 1 : 0.5)).setFill()
+        path.fill()
+        t.inputRim.setStroke(); path.lineWidth = 1; path.stroke()
+        let f = font ?? UI.Font.body()
+        let h = ceil(f.ascender - f.descender)
+        (shownTitle as NSString).draw(in: NSRect(x: 10, y: (bounds.height - h) / 2, width: max(0, bounds.width - 10 - 26), height: h), withAttributes: attrs)
+        let name = pullsDown ? "chevron.down" : "chevron.up.chevron.down"
+        if let chev = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 9, weight: .semibold)) {
+            let tinted = NSImage(size: chev.size, flipped: false) { r in chev.draw(in: r); t.secondaryText.setFill(); r.fill(using: .sourceIn); return true }
+            tinted.draw(in: NSRect(x: bounds.width - 10 - chev.size.width, y: (bounds.height - chev.size.height) / 2, width: chev.size.width, height: chev.size.height))
+        }
     }
     open override func updateTrackingAreas() {
         if let tracking { removeTrackingArea(tracking) }
@@ -590,6 +622,7 @@ open class FlatPopUpButton: NSPopUpButton {
     open override func mouseEntered(with event: NSEvent) { hovering = true }
     open override func mouseExited(with event: NSEvent) { hovering = false }
     open override func draw(_ dirtyRect: NSRect) {
+        if boxed { drawBoxed(); return }
         let t = ChromeTheme.current(for: self)
         if hovering && isEnabled { t.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
         let h = (font ?? UI.Font.body()).boundingRectForFont.height
@@ -705,8 +738,8 @@ open class FlatScrollView: NSScrollView {
     public required init?(coder: NSCoder) { fatalError() }
     private func refresh() {
         let t = ChromeTheme.current(for: self)
-        layer?.backgroundColor = t.editor.cgColor
-        layer?.borderColor = t.selected.cgColor
+        layer?.backgroundColor = t.inputFill.cgColor
+        layer?.borderColor = t.inputRim.cgColor
     }
     open override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
     open override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }

@@ -606,8 +606,8 @@ import MokaGitUI
         let t = ChromeTheme.current(for: self)
         let editing = field.currentEditor() != nil && window?.firstResponder === field.currentEditor()
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
-        t.editor.setFill(); path.fill()
-        (editing ? t.accent : t.selected).setStroke(); path.lineWidth = 1; path.stroke()
+        t.inputFill.setFill(); path.fill()
+        (editing ? t.accent : t.inputRim).setStroke(); path.lineWidth = 1; path.stroke()
     }
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }

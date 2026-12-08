@@ -18,6 +18,9 @@ public final class PRWatcher {
     private let backend: @MainActor () async -> ReviewBackend?
     private let now: () -> Date
     public var onEvent: ((UUID, PREvent) -> Void)?
+    /// After each successful poll of a session's request, with what it saw and the backend that saw it (a workflow
+    /// run's spec gate is answered from the request's reviews). Awaited before the next request is polled.
+    public var onPolled: ((UUID, PullRequestStatus, ReviewBackend) async -> Void)?
     /// Why polling is paused (the CLI is missing or signed out, or the project has no GitHub/GitLab remote); nil while
     /// polling. Cleared by `pollNow(force: true)` (Refresh).
     public private(set) var pausedReason: String?
@@ -44,6 +47,7 @@ public final class PRWatcher {
                 let status = try await backend.status(number: pr.number)
                 manager.updatePullRequest(rec.id, status: status, error: nil, at: now())
                 for e in Self.events(old: pr.status, new: status) { onEvent?(rec.id, e) }
+                await onPolled?(rec.id, status, backend)
             } catch {
                 manager.updatePullRequest(rec.id, status: nil, error: error.localizedDescription, at: now())
                 if let e = error as? ReviewError {

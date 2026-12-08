@@ -55,3 +55,56 @@ struct RoastButtonView: NSViewRepresentable {
     walk(view)
     return found
 }
+
+/// The foot of a SwiftUI sheet: Cancel as text and the confirm button, as Roast buttons under a Roast theme and as the
+/// system ones otherwise, so exactly one pair owns Return and Escape.
+struct DialogFooter: View {
+    let confirm: String
+    var canConfirm = true
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var themeTick = 0
+    private var isRoast: Bool { _ = themeTick; return DialogRoast.isRoast(dark: scheme == .dark) }
+
+    var body: some View {
+        HStack(spacing: UI.Space.s) {
+            Spacer()
+            if isRoast {
+                RoastButtonView(kind: .text(quiet: false), title: "Cancel", key: "\u{1b}") { onCancel() }
+                RoastButtonView(kind: .primary(shortcut: "↩"), title: confirm, key: "\r") { onConfirm() }
+                    .disabled(!canConfirm)
+            } else {
+                Button("Cancel") { onCancel() }.keyboardShortcut(.cancelAction)
+                Button(confirm) { onConfirm() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canConfirm)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
+    }
+}
+
+/// The title and the message at the head of a SwiftUI sheet, in the form kit's faces.
+struct DialogHeader: View {
+    let title: String
+    var message = ""
+    @Environment(\.colorScheme) private var scheme
+    @State private var themeTick = 0
+
+    private var chrome: ChromeTheme { _ = themeTick; return ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 20).map { Font($0) } ?? .system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(nsColor: chrome.text))
+            if !message.isEmpty {
+                Text(message).font(Font(UI.Font.ui(13))).foregroundStyle(Color(nsColor: chrome.secondaryText))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
+    }
+}

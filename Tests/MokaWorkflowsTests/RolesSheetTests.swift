@@ -244,9 +244,9 @@ final class RolesSheetTests: XCTestCase {
         ]
         let sheet = sheet(roleSetting: { settings[$0] })
         sheet.select("coder")
-        XCTAssertEqual(sheet.noteText, "This project runs this role with Codex · gpt-5 (Settings ▸ Workflows).")
+        XCTAssertEqual(sheet.noteText, "This project runs this role with Codex · gpt-5 (Settings ▸ Recipes).")
         sheet.select("planner")
-        XCTAssertEqual(sheet.noteText, "This project runs this role with Claude Code (Settings ▸ Workflows).")
+        XCTAssertEqual(sheet.noteText, "This project runs this role with Claude Code (Settings ▸ Recipes).")
         sheet.select("reviewer")
         XCTAssertNil(sheet.noteText, "a profile not installed here overrides nothing")
         sheet.select("designer")
@@ -306,5 +306,36 @@ final class RolesSheetTests: XCTestCase {
 
         panel.sidebar.tapRoles()
         XCTAssertEqual(opened, 2, "Roles… under Recipes opens it too")
+    }
+}
+
+extension RolesSheetTests {
+    /// Under a Roast theme the sheet's own buttons and headings follow the shared kit.
+    func testRoastButtonsAndHeadings() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            let s = sheet()
+            XCTAssertTrue(s.dialogButtonsForTesting.allSatisfy { $0 is RoastButton })
+            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName == "Fraunces" })
+        }
+        RoastTestTheme.with(dark: true, roast: false) {
+            let s = sheet()
+            XCTAssertTrue(s.dialogButtonsForTesting.allSatisfy { !($0 is RoastButton) })
+            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName != "Fraunces" })
+        }
+    }
+}
+
+extension RolesSheetTests {
+    /// The pop-ups and the model box of the shared inspector form are boxes like its text fields, not bare text or
+    /// the system combo box.
+    func testFormControlsAreBoxed() throws {
+        let form = InspectorForm()
+        let popup = form.popup("p") { _ in }
+        XCTAssertTrue(popup.boxed)
+        XCTAssertEqual(popup.intrinsicContentSize.height, WF.fieldHeight)
+        let combo = try XCTUnwrap(form.combo("m") { _ in }.field as? WorkflowComboBox)
+        XCTAssertFalse(combo.isBezeled)
+        XCTAssertFalse(combo.drawsBackground)
+        XCTAssertTrue(combo.cell is PaddedComboCell)
     }
 }

@@ -1125,6 +1125,15 @@ public final class SessionManager {
         if state != .discarded { markDone(id) }
     }
 
+    /// Records the draft request holding a workflow run's spec: watched like any PR, but the session is not finished
+    /// (`finish` is unchanged) until Finish marks it ready. Returns false when `url` has no request number.
+    @discardableResult
+    public func attachSpecRequest(_ id: UUID, url: String) -> Bool {
+        guard let number = PullRequestRef.number(fromURL: url) else { return false }
+        mutate(id, save: true) { r in r.pr = SessionPullRequest(url: url, number: number, specDraft: true) }
+        return true
+    }
+
     /// Sessions whose PR is being watched.
     public var watchedPullRequests: [AgentSessionRecord] { sessions.filter { $0.pr?.watching == true } }
 
@@ -1133,6 +1142,12 @@ public final class SessionManager {
     /// still followed until it is cleaned up, since it may be reopened, which puts the session back in review.
     public func updatePullRequest(_ id: UUID, status: PullRequestStatus?, error: String?, at date: Date) {
         guard let before = sessions.first(where: { $0.id == id })?.pr else { return }
+        if before.specDraft == true, let status, status.state != .open {
+            // A workflow run's spec draft, closed or merged: the run's gate is answered in Moka now. The session goes
+            // on with its run, so it is neither done nor offered Clean Up; nothing is left to follow.
+            mutate(id, save: true, touch: false) { $0.pr = nil }
+            return
+        }
         mutate(id, save: true, touch: false) { r in
             r.pr?.lastPolled = date
             r.pr?.lastError = error

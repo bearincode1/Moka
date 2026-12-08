@@ -25,7 +25,7 @@ final class ThemeEditorTests: XCTestCase {
                          reapply: { [unowned self] in self.reapplies += 1 })
     }
     private func mochaCopy() throws -> Theme {
-        try store.duplicate(XCTUnwrap(registry.theme(id: "catppuccin-mocha")), name: "Mocha Copy")
+        try store.duplicate(XCTUnwrap(registry.theme(id: "tundra")), name: "Mocha Copy")
     }
     private func onDisk(_ id: String) throws -> Theme {
         try JSONDecoder().decode(Theme.self, from: Data(contentsOf: dir.appendingPathComponent("\(id).json")))
@@ -64,7 +64,7 @@ final class ThemeEditorTests: XCTestCase {
     }
 
     func testResetToOriginal() throws {
-        let mocha = try XCTUnwrap(registry.theme(id: "catppuccin-mocha"))
+        let mocha = try XCTUnwrap(registry.theme(id: "tundra"))
         let copy = try mochaCopy()
         let m = editor(for: copy)
         XCTAssertTrue(m.canReset)
@@ -77,7 +77,7 @@ final class ThemeEditorTests: XCTestCase {
         XCTAssertEqual(saved.chrome, mocha.chrome)
         XCTAssertEqual(saved.editor, mocha.editor)
         XCTAssertEqual(saved.name, "Mine", "reset restores colours, not the name")
-        XCTAssertEqual(saved.source, ThemeStore.duplicatePrefix + "catppuccin-mocha")
+        XCTAssertEqual(saved.source, ThemeStore.duplicatePrefix + "tundra")
 
         // A theme that is not a duplicate of a built-in has nothing to reset to.
         try store.save(Theme(id: "imported", name: "Imported", isDark: true, source: "vscode:Imported"))
@@ -101,7 +101,7 @@ final class ThemeEditorTests: XCTestCase {
     }
 
     func testPreviewUsesRealLexer() throws {
-        let mocha = ThemeDerivation.complete(try XCTUnwrap(registry.theme(id: "catppuccin-mocha")))
+        let mocha = ThemeDerivation.complete(try XCTUnwrap(registry.theme(id: "tundra")))
         let preview = ThemePreviewView(theme: mocha)
         let snippet = preview.snippet
         let text = snippet.string as NSString
@@ -126,7 +126,7 @@ final class ThemeEditorTests: XCTestCase {
 
     /// Renders the editor for duplicates of Catppuccin Mocha and Latte; writes PNGs to `MOKA_SNAPSHOT_DIR` when set.
     func testThemeEditorSnapshot() throws {
-        for id in ["catppuccin-mocha", "catppuccin-latte"] {
+        for id in ["tundra", "terracotta"] {
             let copy = try store.duplicate(XCTUnwrap(registry.theme(id: id)), name: "\(id) copy")
             let m = editor(for: copy)
             let host = NSHostingView(rootView: ThemeEditorView(model: m, onDone: {}))

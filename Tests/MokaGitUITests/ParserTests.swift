@@ -56,6 +56,7 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual(b[1].summary, "First")
         XCTAssertEqual(b[2].author, "Bob")
         XCTAssertEqual(b[2].sha, "bbbbbbb")
+        XCTAssertEqual(b[2].fullSha, String(repeating: "b", count: 40))
     }
 
     func testDiffAlignment() {

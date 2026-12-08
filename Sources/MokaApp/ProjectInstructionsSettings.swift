@@ -63,7 +63,7 @@ struct ProjectInstructionsSection: View {
         } else {
             Section("Project instructions") {
                 Text("Open a project to see the instructions Moka gives its agents.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
             }
         }
     }
@@ -78,22 +78,22 @@ private struct ProjectInstructionsRows: View {
                    isOn: Binding(get: { model.enabled }, set: { model.setEnabled($0) }))
             Text("Agents that do not read a file by themselves get it before their first prompt: AGENTS.md, CLAUDE.md, "
                  + "GEMINI.md, .github/copilot-instructions.md and the rules in .moka/steering/.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if model.found.isEmpty {
-                Text("No instruction files found.").font(.caption).foregroundStyle(.secondary)
+                Text("No instruction files found.").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
             }
             ForEach(model.found, id: \.path) { f in
                 HStack {
                     Text(f.path).font(.system(.body, design: .monospaced))
                     Spacer()
-                    Text(f.mode).font(.caption).foregroundStyle(.secondary)
+                    Text(f.mode).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
                 }
             }
             ForEach(model.warnings, id: \.self) { w in
-                Text(w).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(w).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.warning)).fixedSize(horizontal: false, vertical: true)
             }
             if let e = model.saveError {
-                Text(e).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Text(e).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.danger)).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

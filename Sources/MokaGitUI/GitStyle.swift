@@ -198,8 +198,8 @@ final class BorderedBox: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
-        t.editor.setFill(); p.fill()
-        t.selected.setStroke(); p.lineWidth = 1; p.stroke()
+        t.inputFill.setFill(); p.fill()
+        t.inputRim.setStroke(); p.lineWidth = 1; p.stroke()
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }

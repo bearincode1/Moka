@@ -12,10 +12,10 @@ final class UITokensTests: XCTestCase {
     }
 
     func testOtherThemesKeepToday() {
-        let t = UITokens.tokens(for: BuiltInThemes.phpstormDark)
+        let t = UITokens.tokens(for: BuiltInThemes.glassDark)
         XCTAssertNil(t.uiFamily); XCTAssertNil(t.headingFamily); XCTAssertNil(t.monoFamily)
         XCTAssertEqual(t.radiusSmall, 4); XCTAssertEqual(t.radiusMedium, 6); XCTAssertEqual(t.radiusLarge, 10)
-        XCTAssertEqual(t.radiusIsland, CGFloat(BuiltInThemes.phpstormDark.style.cornerRadius))
+        XCTAssertEqual(t.radiusIsland, CGFloat(BuiltInThemes.glassDark.style.cornerRadius))
     }
 
     func testMissingFamilyFallsBackToSystem() {

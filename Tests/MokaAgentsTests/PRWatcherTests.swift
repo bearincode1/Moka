@@ -45,6 +45,22 @@ final class PRWatcherTests: SessionGitTestCase {
         XCTAssertEqual(mock.statusCalls, 2)
     }
 
+    func testOnPolledAfterEachSuccessfulPoll() async throws {
+        let m = try manager(); let id = try await inReview(m)
+        let mock = MockBackend()
+        mock.statuses = [.success(.mock(.open, decision: "approved")), .failure(ReviewError.failed("offline")), .success(.mock(.closed))]
+        let w = PRWatcher(manager: m, backend: { mock })
+        var polled: [(UUID, PullRequestStatus.State, String?)] = []
+        w.onPolled = { sid, status, backend in
+            XCTAssertTrue(backend is MockBackend)
+            polled.append((sid, status.state, status.reviewDecision))
+        }
+        await w.pollNow(); await w.pollNow(); await w.pollNow()
+        XCTAssertEqual(polled.map(\.0), [id, id], "not after a failed poll")
+        XCTAssertEqual(polled.map(\.1), [.open, .closed])
+        XCTAssertEqual(polled.first?.2, "approved")
+    }
+
     func testPollsSequentially() async throws {
         let m = try manager()
         _ = try await inReview(m, title: "One", number: 1)

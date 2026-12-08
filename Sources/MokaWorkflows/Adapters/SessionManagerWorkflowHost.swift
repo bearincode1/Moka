@@ -232,7 +232,7 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
     private func sendXal(_ id: UUID, current rec: AgentSessionRecord, prompt: String) async {
         guard canonicalPath(rec.worktreePath) != canonicalPath(manager.projectRootPath) else {
             return failSend(id, "The session works in the project checkout, not in its own worktree; "
-                            + "a workflow never sends follow-ups there.")
+                            + "a recipe run never sends follow-ups there.")
         }
         let baseTitle = manager.sessions.first { $0.id == id }?.title ?? rec.title
         let rounds = manager.sessions.filter { $0.title.hasPrefix(baseTitle + " · fix ") }.count

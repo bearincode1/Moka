@@ -378,6 +378,7 @@ import MokaTasks
             let view = (detailView as? ApprovalDetailView).flatMap { $0.key == key ? $0 : nil }
                 ?? ApprovalDetailView(runner: runner, runID: runID, key: key, node: gate)
             view.onOpenFile = { [weak self] path, line in self?.onOpenFile?(path, line) }
+            view.onOpenURL = { [weak self] url in self?.onOpenURL(url) }
             show(view)
             view.update(run: run, execution: execution)
         } else if case .command(let command) = node {

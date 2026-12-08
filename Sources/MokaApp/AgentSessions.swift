@@ -683,6 +683,34 @@ extension ProjectWindowController {
         return draft
     }
 
+    /// Presents the toolbar's draft in a popover under its button, without changing the selected editor or tool: the
+    /// editor's suggestions are offered as chips and the composer takes the cursor. Cancel or ⎋ drops it without
+    /// starting anything; Send closes it and starts the session once, through the existing launch flow. One popover
+    /// per window: picking another agent replaces it.
+    func presentToolbarSessionDraft(profileID: String, anchor: NSView?) {
+        guard let anchor, repository != nil else { return }
+        toolbarSessionPopover?.close()
+        guard let draft = makeNewSessionDraft(DraftPrefill(profileID: profileID), root: current.path) else { return }
+        draft.suggestions = editorContextSuggestions()
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentSize = NSSize(width: 440, height: 440)
+        let host = NSViewController()
+        host.view = draft
+        popover.contentViewController = host
+        var started = false
+        draft.onCancel = { [weak popover] in popover?.close() }
+        draft.onStart = { [weak self, weak popover] request in
+            guard !started else { return }
+            started = true
+            popover?.close()
+            self?.startAgentSession(request)
+        }
+        toolbarSessionPopover = popover
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        draft.focus()
+    }
+
     // MARK: Editor suggestions
 
     /// What the composers offer from the editor: the selection (unless it is the whole file), then the open file.
@@ -725,6 +753,7 @@ extension ProjectWindowController {
     }
 
     func startAgentSession(_ req: NewSessionRequest, onCreated: ((UUID) -> Void)? = nil) {
+        if startRequestsForTesting != nil { startRequestsForTesting?.append(req); return }
         guard let m = ensureAgentManager() else { return }
         // The sheet's model goes to Xal's command line, or to an ACP agent's session settings.
         let isXal = settings.effectiveAgentProfiles.first { $0.id == req.profileID }?.runner == .xalHeadless

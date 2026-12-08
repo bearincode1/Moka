@@ -207,6 +207,11 @@ public struct GitOperations: Sendable {
         return GitParsers.parseNameStatusZ(try await git(args))
     }
 
+    /// Whether `sha` is in `ref`'s history.
+    public func isAncestor(_ sha: String, of ref: String = "HEAD") async -> Bool {
+        (try? await GitRunner.run(["merge-base", "--is-ancestor", sha, ref], cwd: root))?.succeeded ?? false
+    }
+
     public func parent(of commit: String) async -> String? {
         let out = (try? await git(["rev-list", "--parents", "-n", "1", commit])) ?? ""
         let parts = out.split(whereSeparator: { $0 == " " || $0 == "\n" })
@@ -224,8 +229,16 @@ public struct GitOperations: Sendable {
         try await git(["diff"] + (staged ? ["--cached"] : []) + ["--", relative(path)])
     }
 
-    public func blame(path: String) async throws -> [BlameLine] {
-        GitParsers.parseBlamePorcelain(try await git(["blame", "--porcelain", "--", relative(path)]))
+    /// With `contents`, blames that text (the editor buffer) instead of the file on disk; its new lines come back
+    /// uncommitted.
+    public func blame(path: String, contents: String? = nil) async throws -> [BlameLine] {
+        // git rejects a path HEAD lacks only after it started; asking first spares a process and the stdin write.
+        if contents != nil {
+            let inHead = (try? await GitRunner.run(["cat-file", "-e", "HEAD:" + relative(path)], cwd: root))?.succeeded ?? false
+            guard inHead else { throw GitError.commandFailed(command: "git blame", message: "\(relative(path)) is not in HEAD") }
+        }
+        let args = ["blame", "--porcelain"] + (contents == nil ? [] : ["--contents", "-"]) + ["--", relative(path)]
+        return GitParsers.parseBlamePorcelain(try await git(args, stdin: contents))
     }
 
     public func appendToGitignore(_ rel: String) throws {
@@ -238,7 +251,7 @@ public struct GitOperations: Sendable {
 }
 
 @MainActor public final class BlameController {
-    public static func blame(path: String) async throws -> [BlameLine] {
+    public static func blame(path: String, contents: String? = nil) async throws -> [BlameLine] {
         let dir = (path as NSString).deletingLastPathComponent
         let top = try await GitRunner.run(["rev-parse", "--show-toplevel"], cwd: dir)
         guard top.succeeded else { throw GitError.notARepository(dir) }
@@ -246,6 +259,6 @@ public struct GitOperations: Sendable {
         let resolvedRoot = (root as NSString).resolvingSymlinksInPath
         let resolvedPath = (path as NSString).resolvingSymlinksInPath
         let p = resolvedPath.hasPrefix(resolvedRoot + "/") ? String(resolvedPath.dropFirst(resolvedRoot.count + 1)) : path
-        return try await GitOperations(root: root).blame(path: p)
+        return try await GitOperations(root: root).blame(path: p, contents: contents)
     }
 }

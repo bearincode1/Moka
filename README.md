@@ -32,16 +32,16 @@ Optional tools that turn on more intelligence (Moka shows what's missing in **Se
   - Right: Agents ⌘9, Database ⌘8, Containers ⌃⌥K (Kubernetes & Docker plugin).
   - ⇧⌘F12 hides all tool windows.
 - **Status bar:** breadcrumbs on the left; position, line separator, encoding, indentation and language on the right.
-- **Colours:** New UI Dark and Light themes for both the chrome and the editor, plus more built-in themes (see Themes below).
+- **Colours:** six built-in themes for both the chrome and the editor (see Themes below).
 - **Font:** JetBrains Mono, bundled (OFL).
 
 ## Themes (Settings › Appearance)
 
 - **Light and dark:** *Appearance* picks Sync with macOS, Light or Dark. *Light theme* and *Dark theme* choose the theme
   used in each; each list shows only themes made for that appearance.
-- **Built-in themes:** Moka Dark / Light (the PhpStorm New UI colours), Moka Islands Dark / Light, Catppuccin Mocha /
-  Latte, Dracula, Monokai (classic), and Cyberpunk Neon. Built-ins are read-only: **Duplicate** or **Edit…** makes your
-  own copy.
+- **Built-in themes:** Dark Roast and Light Roast (below), Tundra (a cool slate dark theme), Terracotta (a warm clay
+  light theme), and Moka Glass Dark / Light (the PhpStorm New UI colours on rounded panels over a translucent window;
+  the default pair). Built-ins are read-only: **Duplicate** or **Edit…** makes your own copy.
 - **Loading indicator:** in every theme, a coffee drawing replaces the macOS spinner and changes with its size: a cup
   filling from a thin stream in rows and the status bar, the pot heating at medium sizes, and the pot pouring on long waits such as a diff
   loading in Code Review. It stays still when macOS **Reduce Motion** is on.
@@ -153,7 +153,7 @@ your own (any ACP agent: command, arguments, environment).
 
 ACP agents that advertise model and effort settings expose them in the session composer. Xal support is experimental: each message runs
 one headless `xal run`, and Moka replays the recent conversation into it so follow-ups continue the work. Xal can be chosen for any
-workflow role; read-only roles run it in Xal's read-only plan mode. Provider and model are optional overrides, while thinking effort
+recipe role; read-only roles run it in Xal's read-only plan mode. Provider and model are optional overrides, while thinking effort
 comes from Xal's own settings. A live response needs network access to the selected provider.
 
 **Workflow.**
@@ -165,7 +165,7 @@ comes from Xal's own settings. A live response needs network access to the selec
    which creates a worktree and branch `agent/<title>` next to the project (`wt` on the row). Sessions started from a task default to a
    new worktree.
 2. **Follow and approve.** The list groups sessions into Needs you, Working, Ready for review, Idle and Done (collapsed). It shows the
-   sessions you started here; **Mine ▾** also shows Workflow sessions and Claude Code sessions run outside Moka, and the
+   sessions you started here; **Mine ▾** also shows recipe sessions and Claude Code sessions run outside Moka, and the
    search field filters by title. **Focus mode** (the ⤢ button, or View › Agents Focus Mode) hides the list and shows your sessions as
    tabs above the conversation. The header shows the agent, model, where it works, cost and files changed; click it for the full
    details. When the agent wants to run a command or edit a file you get a permission card (Allow once, Always allow, Reject). You can
@@ -210,7 +210,7 @@ cannot stop the agent from running `git push` itself, because the agent has your
 **Agent privacy.** Moka runs no model. Agent login, API keys and billing stay with the agent's own CLI; Moka only exchanges
 ACP messages with the subprocess you chose.
 
-## Workflows
+## Recipes
 
 Run multi-step agent recipes in the background, such as requirements → design → approved spec → code with parallel
 reviews → validation, in one worktree per run. Recipes are JSON files in `.moka/workflows/`, edited as an outline
@@ -218,9 +218,10 @@ that is also the live run view. Steps run as roles (spec-writer, coder, reviewer
 Spec documents are written to `.moka/specs/<run>/` and approved at gates, and loops repeat until a review approves or
 a check passes. Runs survive quitting and resume where they stopped. There are 9 built-in recipes: feature-pipeline,
 explore-plan-build, tdd, openspec-change, openspec-cli, bugfix, quick-fix, goal and investigate.
-**Start Workflow…** (Code menu, or a Task Manager task) opens the launch sheet at once with the recipe you last started,
+**Run Recipe…** (Code menu, or a Task Manager task) opens the launch sheet at once with the recipe you last started,
 or quick-fix (plan → approve → implement ⇄ review). The run view shows tokens per step and for the whole run.
-Workflows replaced Flows: your Flows agent choices became the planner, coder and reviewer roles' defaults.
+Recipes (called Workflows until December 2026) replaced Flows: your Flows agent choices became the planner, coder and
+reviewer roles' defaults.
 Enable it in Settings › Plugins. See **[docs/workflows.md](docs/workflows.md)** for the full guide.
 
 ## Kubernetes & Docker
@@ -248,7 +249,7 @@ Open **Task Manager** from the left tool stripe. The Local board stores tasks un
 Tasting and Served, and links to agent sessions started from a task. Start Agent Session opens a new-session draft in the Agents
 panel with the task title, description and source prefilled; Where defaults to a new isolated worktree.
 
-Local tasks follow their agent work: starting a session or workflow moves the task to Brewing, a completed workflow or an
+Local tasks follow their agent work: starting a session or recipe run moves the task to Brewing, a completed run or an
 opened merge request to Tasting, and a merge through Finish to Served. A finished agent turn, discarded work or a failed
 run leaves it where it is, and you can still drag cards by hand. Jira issues are never moved automatically.
 
