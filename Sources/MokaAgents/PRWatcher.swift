@@ -30,6 +30,8 @@ public final class PRWatcher {
     /// polling. Cleared by `pollNow(force: true)` (Refresh).
     public private(set) var pausedReason: String?
     private var polling = false
+    /// True while a poll runs (a refresh asked for meanwhile is dropped: the running poll covers it).
+    public var isPolling: Bool { polling }
     private var timer: Timer?
     private var active = true
 

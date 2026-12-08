@@ -115,7 +115,7 @@ final class PullRequestWatchIntegrationTests: XCTestCase {
         let backend = StatusBackend(PullRequestStatus(state: .open, title: "T", isDraft: false, reviewDecision: nil,
                                                       checksStatus: nil, hasConflicts: false, headSHA: "h", unresolvedThreads: 0))
         let (c, _, _, _) = setUpWatch(backend)
-        try await waitFor("start poll") { backend.calls == 1 }
+        try await waitFor("start poll") { backend.calls == 1 && c.prWatcher?.isPolling == false }
         c.pullRequestsNeedRefresh()
         try await waitFor("focus poll") { backend.calls == 2 }
     }
