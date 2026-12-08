@@ -209,4 +209,20 @@ import AppKit
     func testSharedControllerIsInertByDefault() {
         XCTAssertFalse(DictationController.shared.isAvailable)
     }
+
+    func testBundleAllowsNeedsAnAppWithBothStrings() {
+        let app = URL(fileURLWithPath: "/x/Moka.app")
+        let both: [String: Any] = ["NSMicrophoneUsageDescription": "mic", "NSSpeechRecognitionUsageDescription": "speech"]
+        XCTAssertTrue(DictationAvailability.bundleAllows(bundleURL: app, info: both))
+        XCTAssertFalse(DictationAvailability.bundleAllows(bundleURL: app, info: ["NSMicrophoneUsageDescription": "mic"]))
+        XCTAssertFalse(DictationAvailability.bundleAllows(bundleURL: app, info: ["NSSpeechRecognitionUsageDescription": "speech"]))
+        XCTAssertFalse(DictationAvailability.bundleAllows(bundleURL: app, info: ["NSMicrophoneUsageDescription": "", "NSSpeechRecognitionUsageDescription": "speech"]))
+        XCTAssertFalse(DictationAvailability.bundleAllows(bundleURL: app, info: nil))
+        XCTAssertFalse(DictationAvailability.bundleAllows(bundleURL: URL(fileURLWithPath: "/x/Moka"), info: both))
+    }
+
+    /// The test runner is not an app with usage strings: nothing here may reach for the microphone.
+    func testTheTestRunnerMayNotDictate() {
+        XCTAssertFalse(DictationAvailability.bundleAllows(bundleURL: Bundle.main.bundleURL, info: Bundle.main.infoDictionary))
+    }
 }

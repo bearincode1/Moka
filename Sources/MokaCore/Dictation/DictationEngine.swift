@@ -26,3 +26,15 @@ public enum DictationEvent: Equatable {
     func start(onEvent: @escaping @MainActor (DictationEvent) -> Void) {}
     func stop() {}
 }
+
+/// Whether this process may ask for the microphone at all. macOS ends a process that asks without usage strings,
+/// which is every `swift run` binary and the test runner.
+public enum DictationAvailability {
+    public static let usageKeys = ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"]
+
+    /// True only for an `.app` bundle whose Info.plist has both usage strings, non-empty.
+    public static func bundleAllows(bundleURL: URL, info: [String: Any]?) -> Bool {
+        guard bundleURL.pathExtension == "app", let info else { return false }
+        return usageKeys.allSatisfy { !((info[$0] as? String) ?? "").isEmpty }
+    }
+}

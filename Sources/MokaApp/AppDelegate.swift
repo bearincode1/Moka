@@ -11,6 +11,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var themeStore: ThemeStore?
     private var themeWatcher: FileWatcher?
 
+    /// Dictation needs the app bundle's usage strings; a `swift run` binary keeps the inert controller and shows no
+    /// microphone buttons.
+    private func startDictation() {
+        guard DictationAvailability.bundleAllows(bundleURL: Bundle.main.bundleURL, info: Bundle.main.infoDictionary) else { return }
+        let controller = DictationController(engine: SpeechDictationEngine(), isAvailable: { true })
+        controller.onDenied = {
+            let alert = NSAlert()
+            alert.messageText = "Moka can't use the microphone"
+            alert.informativeText = "Allow Microphone and Speech Recognition for Moka in System Settings to dictate."
+            alert.addButton(withTitle: "Open System Settings")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn,
+                  let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else { return }
+            NSWorkspace.shared.open(url)
+        }
+        DictationController.shared = controller
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         BundledFonts.register()
         startThemes()
@@ -20,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.mainMenu = MainMenu.build()
         AgentCenter.shared.installDelegate()
+        startDictation()
         AutomationHarness.startIfRequested()
         // Command-line / Finder: `moka /path/to/project`
         let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
