@@ -16,6 +16,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case taskManager            // Local and Jira task boards
     case jiraIntegration        // Jira Cloud issue provider for Task Manager
     case workflows              // Recipes of agent steps, loops, parallel reviews and approval gates
+    case containers             // Kubernetes pods and Docker containers, with a shell in one
 
     public var id: String { rawValue }
 
@@ -35,6 +36,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .taskManager: return "Task Manager"
         case .jiraIntegration: return "Jira Integration"
         case .workflows: return "Workflows"
+        case .containers: return "Kubernetes & Docker"
         }
     }
 
@@ -54,6 +56,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .taskManager: return "Track local tasks and start agent sessions directly from a task."
         case .jiraIntegration: return "Connect a Jira Cloud project as a task board and start agent sessions from issues."
         case .workflows: return "Run recipes of agent steps, loops, parallel reviews and approval gates, edited as an outline and stored in .moka/workflows. Read-only steps are enforced by the session policy and a write-protected worktree. Requires the Agents plugin."
+        case .containers: return "Browse Kubernetes pods and Docker containers through your own kubectl and docker, and open a shell in one."
         }
     }
 
@@ -68,6 +71,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .agents: return "Medium (one agent process per session)"
         case .workflows: return "Medium (one agent process per running step)"
         case .codeReview: return "Low (one agent process per AI review)"
+        case .containers: return "Low (runs kubectl / docker on demand)"
         case .taskManager, .jiraIntegration: return "Low"
         }
     }

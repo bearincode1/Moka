@@ -12,6 +12,7 @@ final class StatusBar: ThemedView {
         case terminal = "Terminal", find = "Find", problems = "Problems", tests = "Run", debug = "Debug"
         case database = "Database", agents = "Agents", taskManager = "Task Manager"
         case workflows = "Workflows"
+        case containers = "Containers"
     }
 
     var onTool: ((Tool) -> Void)?

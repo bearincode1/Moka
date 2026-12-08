@@ -58,7 +58,7 @@ final class AgentsLeftDockTests: XCTestCase {
         XCTAssertEqual(StatusBar.Tool.agents.shortcutHint, "⌘9")
         let c = try controller()
         XCTAssertEqual(c.leftStripe.topTools.first, .agents)
-        XCTAssertEqual(c.rightStripe.topTools, [.database])
+        XCTAssertEqual(c.rightStripe.topTools, [.database, .containers])
     }
 
     func testSavedToolsMigrate() throws {
