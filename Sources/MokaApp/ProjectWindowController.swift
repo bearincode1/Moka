@@ -210,7 +210,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     private func buildLayout() {
         guard let window else { return }
-        let toolbar = NSToolbar(identifier: "MokaMainToolbar")
+        // One identifier per window: AppKit keeps toolbars with the same identifier in step, so an item added to one
+        // (New Session once the repository is found) would be added to every project window's toolbar, closed ones too.
+        let toolbar = NSToolbar(identifier: "MokaMainToolbar-\(UUID().uuidString)")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
