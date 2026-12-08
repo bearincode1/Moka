@@ -133,6 +133,30 @@ final class LaunchSheetTests: XCTestCase {
 
     // MARK: Helpers
 
+    func testShowsRecipeMap() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r)
+        XCTAssertEqual(sheet.mapNodeIDs, r.allNodes.map(\.id))
+        XCTAssertGreaterThan(sheet.mapHeight, 40)
+        XCTAssertLessThanOrEqual(sheet.mapHeight, 220)
+        XCTAssertEqual(sheet.contentHeight, sheet.fittingHeight, accuracy: 0.5, "the sheet fits its content, map included")
+    }
+
+    func testLongRecipeMapIsCapped() throws {
+        let long = WorkflowRecipe(version: 1, name: "long", description: nil, inputs: [:],
+                                  steps: (1...40).map { step("s\($0)", role: "researcher") })
+        let entry = RecipeEntry(name: "long", scope: .project, url: nil, text: "", recipe: long, error: nil)
+        let sheet = makeSheet(entry, long)
+        XCTAssertEqual(sheet.mapNodeIDs.count, 40)
+        XCTAssertEqual(sheet.mapHeight, 220, accuracy: 0.5)
+    }
+
+    func testNoMapForUnparsedRecipe() throws {
+        let (_, r) = try investigate()
+        let entry = RecipeEntry(name: "broken", scope: .project, url: nil, text: "{", recipe: nil, error: "bad")
+        XCTAssertEqual(makeSheet(entry, r).mapNodeIDs, [])
+    }
+
     func testLaunchToggle() throws {
         let (inv, invRecipe) = try investigate()
         XCTAssertFalse(makeSheet(inv, invRecipe).specReviewVisible, "no approval gate, no choice")

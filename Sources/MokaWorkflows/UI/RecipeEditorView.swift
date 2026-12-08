@@ -26,7 +26,15 @@ import MokaCore
 
     let entry: RecipeEntry
     let outline: RecipeOutlineView
+    /// The same recipe as a picture, in the outline's place while `showsMap`. The outline keeps the selection.
+    let map = RecipeMapView()
     let inspector = NodeInspector()
+    /// The Outline | Map switch. The last choice is kept in the preferences; a recipe that did not parse has no map.
+    var showsMap: Bool {
+        get { viewSwitch.selectedIndex == 1 }
+        set { viewSwitch.select(newValue ? 1 : 0) }
+    }
+    static let showsMapKey = "workflows.editor.showsMap"
     private(set) var recipe: WorkflowRecipe
     /// Edits not written to the file yet (a save is pending, or waits for the user's choice).
     private(set) var hasUnsavedEdits = false
@@ -35,6 +43,9 @@ import MokaCore
     private let library: WorkflowLibrary
     private let roles: () -> [WorkflowRole]
     private let agents: InspectorAgents
+    private let defaults: UserDefaults
+    private let viewSwitch = PillTabBar(titles: ["Outline", "Map"], symbols: ["list.bullet", "point.3.connected.trianglepath.dotted"])
+    private let leftPane = NSView()
     /// False while the recipe never parsed: there is no tree to edit.
     private var loaded: Bool
     private var issues: [ValidationIssue] = []
@@ -98,7 +109,8 @@ import MokaCore
     }
 
     init(entry: RecipeEntry, library: WorkflowLibrary, roles: @escaping () -> [WorkflowRole],
-         agents: InspectorAgents = InspectorAgents()) {
+         agents: InspectorAgents = InspectorAgents(), defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         self.entry = entry
         self.library = library
         self.roles = roles
@@ -444,6 +456,10 @@ import MokaCore
             outline.reveal(node: select)
             outline.selectedNodeID = select
         }
+        map.update(recipe: recipe, issues: outline.issues)
+        map.selectedNodeID = outline.selectedNodeID
+        viewSwitch.isHidden = !loaded
+        applyView()
         titleLabel.stringValue = entry.name
         let text = loaded ? (recipe.description ?? "") : (parseError ?? entry.error ?? "")
         subtitle.stringValue = text
@@ -503,6 +519,25 @@ import MokaCore
         guard let id = row.nodeID, recipe.node(id) != nil else { return }
         outline.reveal(node: id)
         outline.selectedNodeID = id
+        map.selectedNodeID = id
+        if showsMap, loaded { window?.makeFirstResponder(map) }
+        refreshControls()
+        refreshInspector()
+    }
+
+    /// Shows the outline or the map in the left pane.
+    private func applyView() {
+        let mapShown = showsMap && loaded
+        map.isHidden = !mapShown
+        outline.isHidden = mapShown
+    }
+
+    /// A node chosen on the map: the outline takes the selection, so the toolbar and the inspector follow as ever.
+    private func selectFromMap(_ id: String) {
+        inspector.endEditing()
+        outline.reveal(node: id)
+        outline.selectedNodeID = id
+        map.selectedNodeID = id
         refreshControls()
         refreshInspector()
     }
@@ -569,8 +604,18 @@ import MokaCore
             buttons[tool] = button
         }
         outline.onSelect = { [weak self] _ in
+            self?.map.selectedNodeID = self?.outline.selectedNodeID
             self?.refreshControls()
             self?.refreshInspector()
+        }
+        map.onSelect = { [weak self] in self?.selectFromMap($0) }
+        map.onReturn = { [weak self] in self?.inspector.focusFirstField() }
+        viewSwitch.select(defaults.bool(forKey: Self.showsMapKey) ? 1 : 0, notify: false)
+        viewSwitch.onSelect = { [weak self] i in
+            guard let self else { return }
+            self.defaults.set(i == 1, forKey: Self.showsMapKey)
+            self.map.selectedNodeID = self.outline.selectedNodeID
+            self.applyView()
         }
         // The user is about to select another row: what is being typed commits to the node it belongs to.
         outline.onSelectionWillChange = { [weak self] in self?.inspector.endEditing() }
@@ -592,7 +637,10 @@ import MokaCore
         }
         inspector.onRename = { [weak self] old, new in self?.renameNode(old, to: new) }
         inspector.onRenameRecipe = { [weak self] name in self?.renameRecipe(to: name) }
-        inspector.onExit = { [weak self] in self?.outline.focus() }
+        inspector.onExit = { [weak self] in
+            guard let self else { return }
+            if self.showsMap, self.loaded { self.window?.makeFirstResponder(self.map) } else { self.outline.focus() }
+        }
         inspector.onEditRoles = { [weak self] in self?.onEditRoles?() }
         outline.onMove = { [weak self] id, parent, index in self?.move(id, into: parent, at: index) }
         footer.onSelect = { [weak self] in self?.selectIssue($0) }
@@ -616,11 +664,12 @@ import MokaCore
         editRow.setViews(Tool.editing.compactMap { buttons[$0] }, in: .leading)
         // Too narrow: the row is cut rather than widening the panel.
         editRow.setClippingResistancePriority(.defaultLow, for: .horizontal)
-        let header = NSStackView(views: [titleRow, subtitle, editRow, readOnlyNote])
+        let header = NSStackView(views: [titleRow, subtitle, viewSwitch, editRow, readOnlyNote])
         header.orientation = .vertical
         header.alignment = .leading
         header.spacing = 10
         header.setCustomSpacing(14, after: subtitle)
+        header.setCustomSpacing(12, after: viewSwitch)
         header.edgeInsets = NSEdgeInsets(top: 18, left: 22, bottom: 14, right: 16)
         titleRow.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -38).isActive = true
         subtitle.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -38).isActive = true
@@ -629,14 +678,22 @@ import MokaCore
         split.isVertical = true
         // The panes start at sizes their minimum widths fit in; at zero size the split's first layout breaks them.
         split.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
-        outline.frame = NSRect(x: 0, y: 0, width: 480, height: 400)
+        leftPane.frame = NSRect(x: 0, y: 0, width: 480, height: 400)
+        for v in [outline, map] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            leftPane.addSubview(v)
+            NSLayoutConstraint.activate([
+                v.topAnchor.constraint(equalTo: leftPane.topAnchor), v.bottomAnchor.constraint(equalTo: leftPane.bottomAnchor),
+                v.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), v.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
+            ])
+        }
         inspector.frame = NSRect(x: 481, y: 0, width: 319, height: 400)
-        split.addArrangedSubview(outline)
+        split.addArrangedSubview(leftPane)
         split.addArrangedSubview(inspector)
         split.setHoldingPriority(.init(240), forSubviewAt: 0)
         split.setHoldingPriority(.init(260), forSubviewAt: 1)
         NSLayoutConstraint.activate([
-            outline.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
+            leftPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
             inspector.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
             inspector.widthAnchor.constraint(equalToConstant: 320).withPriority(.init(250)),
         ])
