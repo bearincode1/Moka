@@ -164,6 +164,10 @@ closed; the session's details then offer **Clean Up…** to remove the worktree 
 worktree while the request is open asks whether to **Close the PR too** or **Leave it open**. A run never merges on its
 own, and never pushes unless you opted in for that run.
 
+Review fix rounds (the agent fixing review comments, failing checks and conflicts on the request) work for plain agent
+sessions: pick **Review fixes** at Finish (Manual, Prepare fixes, Full auto) and follow them in the session's Pull
+request details. Runs don't get them yet.
+
 ## Built-in recipes
 
 | Recipe | What it does | Shape |

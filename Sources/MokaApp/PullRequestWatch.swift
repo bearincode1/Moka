@@ -140,6 +140,32 @@ extension ProjectWindowController {
         try await Finisher(manager: m, mainWorktree: project.rootPath, backend: backend).letGoOfOpenRequest(id, close: close)
     }
 
+    /// Posts a reply the agent drafted, as the user, on the session's request.
+    func sendReviewReply(_ id: UUID, comment: String, body: String) {
+        guard let f = prWatcher?.fixRounds else { return }
+        Task { @MainActor in
+            guard let backend = await self.pullRequestBackend() else {
+                let a = NSAlert(); a.messageText = "No GitHub or GitLab remote to post the reply to"
+                self.showAlert(a); return
+            }
+            do { try await f.sendReply(id, commentID: comment, body: body, backend: backend) }
+            catch { self.showAlert(NSAlert(error: error)) }
+        }
+    }
+
+    /// Edit… on a drafted reply: shows the text to change, then sends it.
+    func editReviewReply(_ id: UUID, comment: String) {
+        guard let body = agentManager?.sessions.first(where: { $0.id == id })?.pr?.replies?
+            .first(where: { $0.comment.id == comment })?.body else { return }
+        let (alert, text) = PullRequestAlerts.editReply(body)
+        let done: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+            guard resp == .alertFirstButtonReturn else { return }
+            let edited = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !edited.isEmpty { self?.sendReviewReply(id, comment: comment, body: edited) }
+        }
+        if let window { alert.beginSheetModal(for: window, completionHandler: done) } else { done(alert.runModal()) }
+    }
+
     func showAlert(_ a: NSAlert) {
         if let window { a.beginSheetModal(for: window) { _ in } } else { a.runModal() }
     }

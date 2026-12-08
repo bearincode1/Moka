@@ -313,6 +313,20 @@ extension ProjectWindowController {
             Task { await w.pollNow(force: true) }
         }
         i.onCleanUp = { [weak self] id in self?.cleanUpSession(id) }
+        i.onSetFixMode = { [weak self] id, mode in self?.prWatcher?.fixRounds?.setMode(id, mode) }
+        i.onSendFixes = { [weak self] id, items in
+            guard let f = self?.prWatcher?.fixRounds else { return }
+            Task { await f.send(id, itemIDs: items) }
+        }
+        i.onPushFixes = { [weak self] id in
+            guard let f = self?.prWatcher?.fixRounds else { return }
+            Task { @MainActor in
+                do { try await f.pushFixes(id) } catch { self?.showAlert(NSAlert(error: error)) }
+            }
+        }
+        i.onSendReply = { [weak self] id, comment, body in self?.sendReviewReply(id, comment: comment, body: body) }
+        i.onEditReply = { [weak self] id, comment in self?.editReviewReply(id, comment: comment) }
+        i.onSkipReply = { [weak self] id, comment in self?.prWatcher?.fixRounds?.skipReply(id, commentID: comment) }
         i.onOpenHistoryFile = { [weak self] id, f in self?.openSessionHistoryFile(id, f) }
         sessionInspector = i
         applyIslands()

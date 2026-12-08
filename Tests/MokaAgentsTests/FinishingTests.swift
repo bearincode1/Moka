@@ -396,6 +396,32 @@ final class FinishingTests: XCTestCase {
         XCTAssertFalse(sheet.removeOptionVisible)
     }
 
+    func testFinishSheetFixMode() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        _ = try await git(["push", "-q", "origin", "main"])
+        let m = try manager(); let id = try await session(m)
+        let mock = MockBackend(); mock.createdURL = "https://github.com/o/r/pull/4"
+        try await Finisher(manager: m, mainWorktree: repo, backend: mock).commitPending(id, message: "work")
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: mock, defaultAction: "mr")
+        try await waitFor("request option") { sheet.selectedOption == .request }
+        XCTAssertTrue(sheet.fixModeVisible)
+        XCTAssertEqual(sheet.chosenFixMode, .prepare)
+        sheet.chooseForTesting(.merge)
+        XCTAssertFalse(sheet.fixModeVisible)
+        sheet.chooseForTesting(.request)
+        sheet.chooseFixModeForTesting(.auto)
+        sheet.typeTitleForTesting("Add a file")
+        sheet.finishForTesting()
+        try await waitFor("finished") { self.rec(m, id)?.pr != nil || !sheet.errorText.isEmpty }
+        XCTAssertEqual(sheet.errorText, "")
+        XCTAssertEqual(rec(m, id)?.pr?.mode, .auto)
+        let again = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: mock, defaultAction: "mr")
+        try await waitFor("request option") { again.selectedOption == .request }
+        XCTAssertFalse(again.fixModeVisible, "already in review: the mode is on the Pull request section")
+    }
+
     func testSheetOffersOnlyPushAndDiscardWhileInReview() async throws {
         let m = try manager(); let id = try await session(m)
         m.markFinished(id, .mrOpened("https://github.com/o/r/pull/7"))
