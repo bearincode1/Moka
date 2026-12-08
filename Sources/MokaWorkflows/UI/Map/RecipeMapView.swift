@@ -381,6 +381,8 @@ extension RecipeMapView: NSViewToolTipOwner {
         guard let owner, owner.isInteractive else { super.mouseDown(with: event); return }
         owner.clicked(at: convert(event.locationInWindow, from: nil))
     }
+    /// The window asks the deepest view under the point: that is this one, and the blocks are the map's.
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? { owner?.accessibilityHitTest(point) }
     override func resetCursorRects() {
         if owner?.isInteractive == true { addCursorRect(bounds, cursor: .arrow) }
     }

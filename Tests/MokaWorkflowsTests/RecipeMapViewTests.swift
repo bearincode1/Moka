@@ -166,4 +166,16 @@ final class RecipeMapViewTests: XCTestCase {
         view.scrollForTesting(by: 60)
         XCTAssertEqual(abs(try top() - before), 60, accuracy: 0.5)
     }
+
+    /// What an assistive client finds under a point, asked the way it asks: through the window.
+    func testWindowHitTestFindsTheBlock() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        let view = RecipeMapView(frame: NSRect(x: 0, y: 0, width: 900, height: 300))
+        window.contentView = view
+        view.update(recipe: sample)
+        view.layoutSubtreeIfNeeded()
+        let point = window.convertPoint(toScreen: try XCTUnwrap(view.windowPoint(of: "gate")))
+        let found = try XCTUnwrap(window.accessibilityHitTest(point) as? NSAccessibilityElement)
+        XCTAssertEqual(found.accessibilityLabel(), "gate, approval gate")
+    }
 }
