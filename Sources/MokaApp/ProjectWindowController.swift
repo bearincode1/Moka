@@ -1109,6 +1109,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         dismissWorkspaceTool()
         let anchor = tool.anchor
         let d = dock(for: anchor)
+        // A panel made earlier lists again when its window reopens (a new one loads as it's made).
+        if tool == .containers, let panel = containersPanel, visibleTool(at: .right) != .containers {
+            Task { await panel.refreshOnShow() }
+        }
         d.show(tool, view: view(for: tool))
         switch anchor {
         case .left:

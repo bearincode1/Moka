@@ -104,6 +104,27 @@ final class ContainersToolTests: XCTestCase {
         XCTAssertNil(c.containersPanel)
     }
 
+    /// Pod names change on every deploy: opening the tool window again lists again.
+    func testReopeningTheToolLoadsAgain() {
+        let c = controller(enabled: true)
+        let first = expectation(description: "first load")
+        first.assertForOverFulfill = false
+        runner.onEveryResolve = { first.fulfill() }
+        c.showTool(.containers)
+        wait(for: [first], timeout: 5)
+        runner.onEveryResolve = nil
+        let settle = expectation(description: "the first load's last calls")
+        settle.isInverted = true
+        wait(for: [settle], timeout: 0.5)
+        c.hideDock(.right)
+        XCTAssertNil(c.visibleTool(at: .right))
+        let again = expectation(description: "loads again on reopen")
+        again.assertForOverFulfill = false
+        runner.onEveryResolve = { again.fulfill() }
+        c.showTool(.containers)
+        wait(for: [again], timeout: 5)
+    }
+
     func testOpenShellRunsInANewTerminalTab() async {
         let c = controller(enabled: true)
         await c.bootstrapTask?.value
@@ -134,9 +155,10 @@ final class ContainersToolTests: XCTestCase {
 /// Knows no tools, so nothing runs; records that it was asked.
 final class StubRunner: CommandRunner, @unchecked Sendable {
     var onResolve: (() -> Void)?
+    var onEveryResolve: (() -> Void)?
     private var fired = false
     func resolve(_ tool: String) async -> String? {
-        await MainActor.run { if !fired { fired = true; onResolve?() } }
+        await MainActor.run { if !fired { fired = true; onResolve?() }; onEveryResolve?() }
         return nil
     }
     func run(_ executable: String, _ args: [String], timeout: TimeInterval) async throws -> ShellResult {

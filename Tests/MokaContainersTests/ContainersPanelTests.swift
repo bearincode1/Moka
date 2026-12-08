@@ -263,6 +263,39 @@ final class ContainersPanelTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(cell.textField).frame.width, 60, "pod name has no room")
     }
 
+    /// Pod names change on every deploy: reopening the tool window lists the namespace's pods again, keeping the
+    /// context and namespace, and Docker too.
+    func testRefreshOnShowReloadsPodsAndDocker() async throws {
+        let m = ContainersMemory(projectID: "p1", defaults: defaults)
+        m.context = "c1"
+        m.setNamespace("my-feature", for: "c1")
+        let r = try runner()
+        let p = panel(r, memory: m)
+        await p.reload()
+        XCTAssertFalse(p.visibleGroups.isEmpty)
+        r.set("kubectl --context c1 -n my-feature get pods -o json", .ok(Self.emptyList))
+        r.set("docker ps --format {{json .}}", .ok(""))
+        await p.refreshOnShow()
+        XCTAssertEqual(p.selectedContext, "c1")
+        XCTAssertEqual(p.selectedNamespace, "my-feature")
+        XCTAssertEqual(p.kubeMessage, "No pods in my-feature")
+        XCTAssertEqual(p.dockerContainers, [])
+        XCTAssertEqual(r.calls.filter { $0 == "kubectl config get-contexts -o name" }.count, 1, "no full reload")
+    }
+
+    /// A listing that failed (expired GKE login) is tried again from the start when the window reopens.
+    func testRefreshOnShowRetriesAFailedLoad() async throws {
+        let r = try runner()
+        r.set("kubectl config get-contexts -o name", .fail("ERROR: gcloud auth login required\n"))
+        let p = panel(r)
+        await p.reload()
+        XCTAssertEqual(p.kubeMessage, "ERROR: gcloud auth login required")
+        r.set("kubectl config get-contexts -o name", .ok("c1\n"))
+        await p.refreshOnShow()
+        XCTAssertEqual(p.contexts, ["c1"])
+        XCTAssertEqual(p.selectedContext, "c1")
+    }
+
     /// Seen in the app: with a production context selected the popup went blank, hiding the red "● name".
     func testProductionContextShowsInThePopup() async throws {
         let p = panel(try runner())

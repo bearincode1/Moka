@@ -169,6 +169,23 @@ public final class ContainersPanel: NSView {
         render()
     }
 
+    /// The tool window was opened again: pod names change on every deploy, so list the namespace's pods and the
+    /// Docker containers again, keeping the rows on screen while they load. A Kubernetes side that failed or never
+    /// got a context starts over.
+    public func refreshOnShow() async {
+        async let k: Void = refreshKubeOnShow()
+        async let d: Void = reloadDocker()
+        _ = await (k, d)
+    }
+
+    private func refreshKubeOnShow() async {
+        if selectedContext == nil || (kubeMessage != nil && selectedNamespace == nil) {
+            await reloadKube()
+        } else if let ns = selectedNamespace {
+            await selectNamespace(ns)
+        }
+    }
+
     func reloadDocker() async {
         dockerGeneration += 1
         let g = dockerGeneration
