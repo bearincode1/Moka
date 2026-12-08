@@ -289,6 +289,8 @@ public final class FieldSuggestBox: NSView {
     /// The offered values; may change while the panel is up (e.g. once an agent reports its models).
     public var suggestions: [String] { didSet { chevron.isHidden = suggestions.isEmpty; box.trailingPadding = suggestions.isEmpty ? FieldStyle.paddingH : 34 } }
     private let chevron = NSButton()
+    /// Called with the value the user picked from the suggestions.
+    public var onPick: ((String) -> Void)?
 
     public init(placeholder: String, suggestions: [String]) {
         box = FieldTextBox(placeholder: placeholder)
@@ -325,7 +327,7 @@ public final class FieldSuggestBox: NSView {
         menu.minimumWidth = bounds.width
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 4), in: self)
     }
-    @objc private func pick(_ item: NSMenuItem) { field.stringValue = item.title }
+    @objc private func pick(_ item: NSMenuItem) { field.stringValue = item.title; onPick?(item.title) }
 }
 
 /// A scrolling multi-line text box in the `FieldStyle` look.

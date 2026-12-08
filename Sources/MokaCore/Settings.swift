@@ -119,8 +119,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var insertSpaces: Bool = true
     public var theme: String = "system"   // system | light | dark
     /// Theme ids used in light and dark appearance (see ThemeRegistry).
-    public var lightThemeID: String = "phpstorm-light"
-    public var darkThemeID: String = "phpstorm-dark"
+    public var lightThemeID: String = "moka-glass-light"
+    public var darkThemeID: String = "moka-glass-dark"
     /// Global overrides of the active theme's style (nil = use the theme's value).
     public var islandsOverride: Bool? = nil
     public var cornerRadiusOverride: Double? = nil

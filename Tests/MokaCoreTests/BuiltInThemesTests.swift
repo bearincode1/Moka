@@ -5,39 +5,30 @@ import AppKit
 final class BuiltInThemesTests: XCTestCase {
     /// Measured exceptions to the 3:1 token floor (2:1 for comments). Built-ins stay faithful to their sources, so a
     /// palette that falls short is listed here with its measured ratio; each entry asserts that ratio (±0.05).
-    static let allowlist: [String: [String: Double]] = [
-        "catppuccin-latte": ["type": 2.31, "string": 2.96, "number": 2.64, "operator": 2.47, "attribute": 2.31,
-                             "constant": 2.64, "annotation": 2.31, "escape": 2.34, "link": 2.81]]
+    static let allowlist: [String: [String: Double]] = [:]
 
     private func color(_ s: String?) -> NSColor { ThemeColor.parse(s ?? "#FF00FF")! }
 
     func testOrderAndNames() {
-        XCTAssertEqual(BuiltInThemes.all.map(\.id), ["phpstorm-dark", "phpstorm-light", "islands-dark", "islands-light",
-            "catppuccin-mocha", "catppuccin-latte", "dracula", "monokai-classic", "cyberpunk-neon",
-            "light-roast", "dark-roast"])
-        XCTAssertEqual(BuiltInThemes.all.map(\.name), ["Moka Dark", "Moka Light", "Moka Islands Dark", "Moka Islands Light",
-            "Catppuccin Mocha", "Catppuccin Latte", "Dracula", "Monokai (classic)", "Cyberpunk Neon",
-            "Light Roast", "Dark Roast"])
-        XCTAssertEqual(Set(BuiltInThemes.all.map(\.id)).count, 11)
+        XCTAssertEqual(BuiltInThemes.all.map(\.id), ["dark-roast", "light-roast", "tundra", "terracotta", "moka-glass-dark", "moka-glass-light"])
+        XCTAssertEqual(BuiltInThemes.all.map(\.name), ["Dark Roast", "Light Roast", "Tundra", "Terracotta", "Moka Glass Dark", "Moka Glass Light"])
+        XCTAssertEqual(BuiltInThemes.defaultID(dark: true), "moka-glass-dark")
+        XCTAssertEqual(BuiltInThemes.defaultID(dark: false), "moka-glass-light")
     }
 
     func testStylesAndSources() throws {
         let by = Dictionary(uniqueKeysWithValues: BuiltInThemes.all.map { ($0.id, $0) })
-        for id in ["islands-dark", "islands-light"] {
-            XCTAssertTrue(by[id]!.style.islands)
+        XCTAssertTrue(BuiltInThemes.all.allSatisfy { $0.style.islands }, "every built-in is an islands theme")
+        for id in ["moka-glass-dark", "moka-glass-light"] {
+            let g = by[id]!
+            XCTAssertEqual(g.style.material, "underWindow")
+            XCTAssertEqual(g.style.chromeOpacity, 0.72, accuracy: 0.0001)
+            XCTAssertEqual(g.style.cornerRadius, 12)
         }
-        XCTAssertFalse(by["phpstorm-dark"]!.style.islands)
-        XCTAssertEqual(by["islands-dark"]!.tokens, by["phpstorm-dark"]!.tokens)
-        XCTAssertEqual(by["islands-light"]!.chrome, by["phpstorm-light"]!.chrome)
-        let c = by["cyberpunk-neon"]!
-        XCTAssertTrue(c.style.islands)
-        XCTAssertEqual(c.style.material, "underWindow")
-        XCTAssertEqual(c.style.chromeOpacity, 0.92, accuracy: 0.0001)
-        XCTAssertEqual(c.style.windowBackground, "#07051A")
-        XCTAssertEqual(by["catppuccin-mocha"]!.source, "Catppuccin (MIT) — github.com/catppuccin")
-        XCTAssertEqual(by["catppuccin-latte"]!.source, "Catppuccin (MIT) — github.com/catppuccin")
-        XCTAssertEqual(by["dracula"]!.source, "Dracula (MIT) — draculatheme.com")
-        XCTAssertTrue(try XCTUnwrap(by["monokai-classic"]!.source).contains("not Monokai Pro"))
+        XCTAssertEqual(by["tundra"]!.chrome["accent"], "#8FB8D8")
+        XCTAssertEqual(by["terracotta"]!.chrome["panel"], "#F9EFE6")
+        // Only the two Roast themes get the Roast look (painted backdrop, Fraunces, enamel icons).
+        XCTAssertEqual(BuiltInThemes.all.filter { RoastStyle.for($0) != nil }.map(\.id), ["dark-roast", "light-roast"])
     }
 
     func testRoastStyles() {
@@ -90,9 +81,9 @@ final class BuiltInThemesTests: XCTestCase {
 
     func testPickerFiltersByAppearance() {
         let light = ThemeRegistry.shared.all.filter { !$0.isDark }
-        XCTAssertTrue(light.contains { $0.id == "catppuccin-latte" })
+        XCTAssertTrue(light.contains { $0.id == "terracotta" })
         XCTAssertTrue(light.allSatisfy { !$0.isDark })
-        XCTAssertEqual(BuiltInThemes.all.filter { !$0.isDark }.map(\.id), ["phpstorm-light", "islands-light", "catppuccin-latte", "light-roast"])
-        XCTAssertEqual(BuiltInThemes.all.filter(\.isDark).count, 7)
+        XCTAssertEqual(BuiltInThemes.all.filter { !$0.isDark }.map(\.id), ["light-roast", "terracotta", "moka-glass-light"])
+        XCTAssertEqual(BuiltInThemes.all.filter(\.isDark).count, 3)
     }
 }

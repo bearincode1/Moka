@@ -100,7 +100,7 @@ struct InspectorContext {
 
     @discardableResult
     func combo(_ name: String, placeholder: String? = nil, commit: @escaping (String) -> Void) -> FieldCommit {
-        let combo = NSComboBox()
+        let combo = WorkflowComboBox()
         combo.completes = true
         configure(combo, mono: false, placeholder: placeholder)
         return register(name, combo, commit: commit)
@@ -109,6 +109,8 @@ struct InspectorContext {
     func popup(_ name: String, pullsDown: Bool = false, action: @escaping (FlatPopUpButton) -> Void) -> FlatPopUpButton {
         let popup = FlatPopUpButton(pullsDown: pullsDown)
         popup.size = .regular
+        popup.boxed = true
+        popup.boxedHeight = WF.fieldHeight
         popup.maxTitleWidth = 240
         wire(name, popup) { action($0 as! FlatPopUpButton) }
         return popup
@@ -180,8 +182,7 @@ struct InspectorContext {
 
     private func configure(_ field: NSTextField, mono: Bool, placeholder: String?) {
         field.font = mono ? WF.mono(12.5) : WF.text(13)
-        if !(field is WorkflowField) { field.bezelStyle = .roundedBezel }
-        field.placeholderString = placeholder
+                field.placeholderString = placeholder
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true

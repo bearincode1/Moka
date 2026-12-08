@@ -211,3 +211,32 @@ final class LaunchSheetTests: XCTestCase {
         XCTAssertNil(sheet.suggestionTitle(for: "reviewer"))
     }
 }
+
+/// The run sheet is built from the shared form kit, like every other sheet.
+extension LaunchSheetTests {
+    private func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        view.subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + all(type, in: $0) }
+    }
+
+    func testSheetUsesTheSharedKit() throws {
+        let (entry, r) = try investigate()
+        RoastTestTheme.with(dark: true, roast: true) {
+            let sheet = makeSheet(entry, r, isDirty: { false })
+            let root = sheet.rootForTesting
+            XCTAssertTrue(all(NSComboBox.self, in: root).isEmpty)
+            XCTAssertTrue(all(FlatPopUpButton.self, in: root).isEmpty)
+            XCTAssertFalse(all(FieldPopUpButton.self, in: root).isEmpty)
+            XCTAssertFalse(all(FieldSuggestBox.self, in: root).isEmpty)
+            XCTAssertFalse(all(FieldTextArea.self, in: root).isEmpty)
+            XCTAssertEqual(sheet.headingFontForTesting.familyName, "Fraunces")
+            let buttons = sheet.visibleButtonsForTesting
+            XCTAssertTrue(buttons.allSatisfy { $0 is RoastButton })
+            XCTAssertEqual(buttons.map(\.keyEquivalent), ["\u{1b}", "\r"])
+        }
+        RoastTestTheme.with(dark: true, roast: false) {
+            let sheet = makeSheet(entry, r, isDirty: { false })
+            XCTAssertTrue(sheet.visibleButtonsForTesting.allSatisfy { !($0 is RoastButton) })
+            XCTAssertNotEqual(sheet.headingFontForTesting.familyName, "Fraunces")
+        }
+    }
+}

@@ -545,6 +545,81 @@ final class PaddedFieldCell: NSTextFieldCell {
     }
 }
 
+// MARK: - Combo box
+
+/// A combo box drawn as a `WorkflowField`: the same box, the list's arrow as a quiet chevron.
+@MainActor final class WorkflowComboBox: NSComboBox {
+    override class var cellClass: AnyClass? {
+        get { PaddedComboCell.self }
+        set {}
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBezeled = false
+        isBordered = false
+        drawsBackground = false
+        isButtonBordered = false
+        focusRingType = .none
+        textColor = RV.text
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: WF.fieldHeight).isActive = true
+        setContentHuggingPriority(.required, for: .vertical)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: NSSize { NSSize(width: super.intrinsicContentSize.width, height: WF.fieldHeight) }
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+
+    private var focused: Bool { currentEditor() != nil && window?.firstResponder === currentEditor() }
+    override func becomeFirstResponder() -> Bool { let ok = super.becomeFirstResponder(); needsDisplay = true; return ok }
+    override func textDidEndEditing(_ notification: Notification) { super.textDidEndEditing(notification); needsDisplay = true }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: WF.controlRadius - 1, yRadius: WF.controlRadius - 1)
+        WF.resolve(WF.field, for: self).withAlphaComponent(isEnabled ? 1 : 0.5).setFill()
+        path.fill()
+        (focused ? t.accent : WF.resolve(WF.rim, for: self)).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        super.draw(dirtyRect)
+    }
+}
+
+/// The combo's text inset like `PaddedFieldCell`; its arrow drawn as a small themed chevron at the right edge.
+final class PaddedComboCell: NSComboBoxCell {
+    static let arrowWidth: CGFloat = 26
+    private func inner(_ rect: NSRect) -> NSRect {
+        guard rect.width > 50, rect.height > 0 else { return rect }
+        var r = NSRect(x: rect.minX + 10, y: rect.minY, width: rect.width - 10 - Self.arrowWidth, height: rect.height)
+        let f = font ?? UI.Font.ui(13)
+        let h = ceil(f.ascender - f.descender + f.leading)
+        r.origin.y += max(0, (r.height - h) / 2)
+        r.size.height = min(h, r.height)
+        return r
+    }
+    override func drawingRect(forBounds rect: NSRect) -> NSRect { inner(rect) }
+    override func titleRect(forBounds rect: NSRect) -> NSRect { inner(rect) }
+    override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
+        super.edit(withFrame: inner(rect), in: controlView, editor: textObj, delegate: delegate, event: event)
+    }
+    override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?,
+                         start selStart: Int, length selLength: Int) {
+        super.select(withFrame: inner(rect), in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+    }
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+        // The system arrow is not drawn: only the text, then our chevron (the click area stays the system's).
+        super.drawInterior(withFrame: inner(cellFrame), in: controlView)
+        guard let chev = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold)) else { return }
+        let colour = MainActor.assumeIsolated { ChromeTheme.current(for: controlView).secondaryText }
+        let tinted = NSImage(size: chev.size, flipped: false) { r in chev.draw(in: r); colour.setFill(); r.fill(using: .sourceIn); return true }
+        tinted.draw(in: NSRect(x: cellFrame.maxX - 10 - chev.size.width, y: cellFrame.midY - chev.size.height / 2,
+                               width: chev.size.width, height: chev.size.height))
+    }
+}
+
 // MARK: - Switch
 
 /// An on/off switch with its label after it (in place of a checkbox).

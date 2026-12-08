@@ -215,6 +215,8 @@ final class ToolDock: ThemedView {
     private let content = NSView()
     private(set) var tool: StatusBar.Tool?
     private let header = ThemedView()
+    private var themeToken: NSObjectProtocol?
+    var titleFontForTesting: NSFont { titleLabel.font ?? UI.Font.ui(UI.Font.base) }
 
     init(anchor: ToolAnchor) {
         super.init(frame: .zero)
@@ -223,7 +225,10 @@ final class ToolDock: ThemedView {
         case .right: leftBorder = false
         case .bottom: topBorder = false
         }
-        titleLabel.font = UI.Font.ui(UI.Font.base, .semibold)
+        refreshRoastHeader()
+        themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshRoastHeader() }
+        }
         let hide = NSButton(image: NSImage(systemSymbolName: "minus", accessibilityDescription: "Hide")!.withSymbolConfiguration(.init(pointSize: 12, weight: .medium))!,
                             target: self, action: #selector(hideTapped))
         hide.isBordered = false
@@ -247,6 +252,16 @@ final class ToolDock: ThemedView {
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refreshRoastHeader() }
+
+    /// The tool window's title: the heading face under a Roast theme (like the Project tree's), semibold UI font otherwise.
+    private func refreshRoastHeader() {
+        let roast = IconCatalog.isRoast(for: self)
+        titleLabel.font = roast ? UI.Font.heading(17) : UI.Font.ui(UI.Font.base, .semibold)
+        titleLabel.textColor = roast ? ChromeTheme.current(for: self).text : .labelColor
+    }
 
     @objc private func hideTapped() { onHide?() }
 

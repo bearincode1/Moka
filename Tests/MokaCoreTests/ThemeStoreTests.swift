@@ -33,7 +33,7 @@ final class ThemeStoreTests: XCTestCase {
         let (r, store) = make()
         try store.save(Theme(id: BuiltInThemes.darkID, name: "Mine", isDark: true))
         try store.delete(id: BuiltInThemes.darkID)
-        XCTAssertEqual(r.theme(id: BuiltInThemes.darkID)?.name, "Moka Dark")
+        XCTAssertEqual(r.theme(id: BuiltInThemes.darkID)?.name, "Moka Glass Dark")
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
     }
 
@@ -144,7 +144,7 @@ final class ThemeStoreTests: XCTestCase {
         XCTAssertEqual(a.chrome, base.chrome)
         XCTAssertNotNil(r.theme(id: "my-theme-3"))
         // a built-in id is a collision too
-        XCTAssertEqual(try store.duplicate(base, name: "phpstorm dark").id, "phpstorm-dark-2")
+        XCTAssertEqual(try store.duplicate(base, name: "moka glass dark").id, "moka-glass-dark-2")
     }
 
     func testUnchangedReloadIsNoOp() throws {

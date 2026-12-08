@@ -3,8 +3,8 @@ import SwiftUI
 import MokaCore
 import MokaTasks
 
-/// The shared create/edit task sheet, drawn in Moka's chrome: the title and the description take the space, the
-/// metadata sits in a group below them, and a failed save keeps the draft open with the error inline.
+/// The shared create/edit task sheet, built from the form kit (`FieldText`, `FieldChoice`, `FieldLongText`) so it looks
+/// like every other sheet. A failed save keeps the draft open with the error inline.
 @MainActor
 final class TaskEditorSheet {
     private let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
@@ -53,7 +53,6 @@ private struct TaskForm: View {
     let commit: @MainActor (TaskRecord?) async throws -> Void
     /// Called when the inline error appears or clears, so the sheet can resize to the form.
     let onSizeChange: @MainActor () -> Void
-    @FocusState private var titleFocused: Bool
     @State private var errorText: String?
     @State private var isSaving = false
     @Environment(\.colorScheme) private var scheme
@@ -65,101 +64,42 @@ private struct TaskForm: View {
     private var canSave: Bool { !isSaving && !record.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 14) {
             header
-            separator
-            VStack(alignment: .leading, spacing: UI.Space.s) {
-                titleField
-                descriptionField
-                metadata
-                if let errorText { errorRow(errorText) }
-            }.padding(UI.Space.m)
-            separator
-            footer
+            field("Title") { FieldText("Task title", text: $record.title, focusOnAppear: true) }
+            field("Description") { FieldLongText(text: $record.description, height: 120, label: "Description") }
+            HStack(alignment: .top, spacing: UI.Space.m) {
+                field("Status") { statusPicker }
+                field("Priority") { priorityPicker }
+            }
+            HStack(alignment: .top, spacing: UI.Space.m) {
+                field("Assignee") { FieldText("Unassigned", text: optionalText(\TaskRecord.assignee), label: "Assignee") }
+                field("Sprint") { FieldText("No sprint", text: optionalText(\TaskRecord.sprint), label: "Sprint") }
+            }
+            if let errorText { errorRow(errorText) }
+            footer.padding(.top, 8)
         }
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 20)
         .frame(width: 520)
         .background(Color(nsColor: chrome.panel))
         .tint(Color(nsColor: chrome.accent))
-        .onAppear { titleFocused = true }
         .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
     }
 
     // MARK: Sections
 
+    /// The form kit's heading: the title in the heading face, the destination under it.
     private var header: some View {
-        HStack(spacing: UI.Space.m) {
-            Image(systemName: "checklist")
-                .font(.system(size: UI.Icon.regular, weight: .semibold))
-                .foregroundStyle(Color(nsColor: chrome.accent))
-                .frame(width: UI.Control.regular, height: UI.Control.regular)
-                .background(Color(nsColor: chrome.accent).opacity(0.14), in: RoundedRectangle(cornerRadius: UI.Radius.medium))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(isNew ? "New Task" : "Edit Task")
-                    .font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 17).map { Font($0) } ?? .system(size: UI.Font.title, weight: .semibold))
-                    .foregroundStyle(Color(nsColor: chrome.text))
-                Text(isNew ? "Saved to this project's \(board) board." : "\(board) task · \(record.key)")
-                    .font(.system(size: UI.Font.caption))
-                    .foregroundStyle(Color(nsColor: chrome.secondaryText))
-            }
-            Spacer(minLength: UI.Space.m)
-            Label(board, systemImage: "tray.full")
-                .font(.system(size: UI.Font.caption, weight: .semibold))
-                .foregroundStyle(Color(nsColor: chrome.secondaryText))
-                .padding(.horizontal, UI.Space.s)
-                .padding(.vertical, UI.Space.xs)
-                .background(Color(nsColor: chrome.hover), in: Capsule())
-                .accessibilityLabel("Destination board: \(board)")
-        }
-        .padding(.horizontal, UI.Space.m)
-        .padding(.vertical, UI.Space.s)
-    }
-
-    private var titleField: some View {
-        TextField("Task title", text: $record.title)
-            .textFieldStyle(.plain)
-            .font(.system(size: UI.Font.title, weight: .semibold))
-            .foregroundStyle(Color(nsColor: chrome.text))
-            .focused($titleFocused)
-            .padding(.horizontal, UI.Space.m)
-            .frame(height: UI.Control.header)
-            .background { input }
-            .accessibilityLabel("Task title")
-    }
-
-    private var descriptionField: some View {
-        VStack(alignment: .leading, spacing: UI.Space.xs) {
-            Text("Description")
-                .font(.system(size: UI.Font.caption, weight: .medium))
-                .foregroundStyle(Color(nsColor: chrome.secondaryText))
-            TextEditor(text: $record.description)
-                .font(.system(size: UI.Font.base))
+        VStack(alignment: .leading, spacing: 8) {
+            Text(isNew ? "New Task" : "Edit Task")
+                .font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 20).map { Font($0) } ?? .system(size: 16, weight: .semibold))
                 .foregroundStyle(Color(nsColor: chrome.text))
-                .scrollContentBackground(.hidden)
-                .padding(UI.Space.s)
-                .frame(height: 120)
-                .background { input }
-                .accessibilityLabel("Description")
+            Text(isNew ? "Saved to this project's \(board) board." : "\(board) task · \(record.key)")
+                .font(Font(UI.Font.ui(13)))
+                .foregroundStyle(Color(nsColor: chrome.secondaryText))
         }
-    }
-
-    private var metadata: some View {
-        Grid(alignment: .leading, horizontalSpacing: UI.Space.m, verticalSpacing: UI.Space.s) {
-            GridRow {
-                labeled("Status", symbol: "circle.dotted") { statusPicker }
-                labeled("Priority", symbol: "flag") { priorityPicker }
-            }
-            GridRow {
-                labeled("Assignee", symbol: "person") {
-                    textInput("Unassigned", optionalText(\TaskRecord.assignee)).accessibilityLabel("Assignee")
-                }
-                labeled("Sprint", symbol: "calendar") {
-                    textInput("No sprint", optionalText(\TaskRecord.sprint)).accessibilityLabel("Sprint")
-                }
-            }
-        }
-        .padding(UI.Space.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { surface(radius: UI.Radius.large) }
     }
 
     private var footer: some View {
@@ -179,46 +119,31 @@ private struct TaskForm: View {
                     .disabled(!canSave)
             }
         }
-        .padding(.horizontal, UI.Space.m)
-        .padding(.vertical, UI.Space.m)
     }
 
     // MARK: Controls
 
     private var statusPicker: some View {
-        ThemedPopUp(titles: TaskStatus.allCases.map(\.title),
-                    selection: TaskStatus.allCases.firstIndex(of: record.status) ?? 0) { record.status = TaskStatus.allCases[$0] }
-            .padding(.leading, ThemedPopUp.inset)
-            .accessibilityLabel("Status, \(record.status.title)")
+        FieldChoice(titles: TaskStatus.allCases.map(\.title),
+                    selection: TaskStatus.allCases.firstIndex(of: record.status) ?? 0,
+                    label: "Status") { record.status = TaskStatus.allCases[$0] }
     }
 
     private var priorityPicker: some View {
-        ThemedPopUp(titles: ["None"] + TaskPriority.allCases.map(\.rawValue),
-                    selection: (record.priority.flatMap { TaskPriority.allCases.firstIndex(of: $0) } ?? -1) + 1) { index in
+        FieldChoice(titles: ["None"] + TaskPriority.allCases.map(\.rawValue),
+                    selection: (record.priority.flatMap { TaskPriority.allCases.firstIndex(of: $0) } ?? -1) + 1,
+                    label: "Priority") { index in
             record.priority = index == 0 ? nil : TaskPriority.allCases[index - 1]
         }
-        .padding(.leading, ThemedPopUp.inset)
-        .accessibilityLabel("Priority, " + (record.priority?.rawValue ?? "None"))
     }
 
-    private func labeled<C: View>(_ title: String, symbol: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: UI.Space.xs) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: UI.Font.caption))
-                .foregroundStyle(Color(nsColor: chrome.secondaryText))
+    /// A field of the form kit: its label over the control, which takes the column's width.
+    private func field<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(Font(UI.Font.ui(12, .medium))).foregroundStyle(Color(nsColor: chrome.secondaryText))
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func textInput(_ placeholder: String, _ text: Binding<String>) -> some View {
-        TextField(placeholder, text: text)
-            .textFieldStyle(.plain)
-            .font(.system(size: UI.Font.base))
-            .foregroundStyle(Color(nsColor: chrome.text))
-            .padding(.horizontal, UI.Space.s)
-            .frame(maxWidth: .infinity, minHeight: UI.Control.small, maxHeight: UI.Control.small)
-            .background { input }
     }
 
     private func errorRow(_ message: String) -> some View {
@@ -235,17 +160,6 @@ private struct TaskForm: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: UI.Status.danger).opacity(0.12), in: RoundedRectangle(cornerRadius: UI.Radius.medium))
         .accessibilityLabel("Could not save the task: \(message)")
-    }
-
-    private var separator: some View { Rectangle().fill(Color(nsColor: chrome.border)).frame(height: 1) }
-
-    /// Input fill: the editor colour with the theme's 1px border.
-    private var input: some View { surface(radius: UI.Radius.medium) }
-
-    private func surface(radius: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: radius)
-            .fill(Color(nsColor: chrome.editor))
-            .overlay(RoundedRectangle(cornerRadius: radius).stroke(Color(nsColor: chrome.selected), lineWidth: 1))
     }
 
     // MARK: Actions
@@ -273,41 +187,5 @@ private struct TaskForm: View {
 
     private func optionalText(_ key: WritableKeyPath<TaskRecord, String?>) -> Binding<String> {
         Binding(get: { record[keyPath: key] ?? "" }, set: { record[keyPath: key] = $0.isEmpty ? nil : $0 })
-    }
-}
-
-/// The chrome's own flat pop-up button, so the sheet's choices look like every other drop-down in Moka.
-private struct ThemedPopUp: NSViewRepresentable {
-    /// The pop-up keeps 5pt of its own bezel inset, so it draws itself that much to the left of the space SwiftUI gives it.
-    static let inset: CGFloat = 5
-
-    let titles: [String]
-    let selection: Int
-    let onSelect: (Int) -> Void
-
-    func makeNSView(context: Context) -> FlatPopUpButton {
-        let popup = FlatPopUpButton(pullsDown: false)
-        popup.font = UI.Font.base()
-        // Stretch to the column like the text inputs beside it instead of hugging the longest title.
-        popup.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        popup.target = context.coordinator
-        popup.action = #selector(Coordinator.selected(_:))
-        return popup
-    }
-
-    func updateNSView(_ popup: FlatPopUpButton, context: Context) {
-        if popup.itemTitles != titles {
-            popup.removeAllItems()
-            popup.addItems(withTitles: titles)
-        }
-        if popup.indexOfSelectedItem != selection { popup.selectItem(at: selection) }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(onSelect: onSelect) }
-
-    final class Coordinator: NSObject {
-        private let onSelect: (Int) -> Void
-        init(onSelect: @escaping (Int) -> Void) { self.onSelect = onSelect }
-        @objc func selected(_ sender: NSPopUpButton) { onSelect(sender.indexOfSelectedItem) }
     }
 }

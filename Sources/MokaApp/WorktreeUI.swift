@@ -283,66 +283,85 @@ final class NewWorktreeModel: ObservableObject {
     }
 }
 
+/// The New Worktree sheet, built from the form kit like every other sheet.
 struct NewWorktreeView: View {
     @ObservedObject var model: NewWorktreeModel
+    @Environment(\.colorScheme) private var scheme
+    @State private var themeTick = 0
+
+    private var chrome: ChromeTheme { _ = themeTick; return ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("New Worktree").font(.title2.bold())
-            Text("Work on another branch side by side. It opens in this same window; switch with ⌃⌘T.")
-                .font(.callout).foregroundStyle(.secondary)
-            Picker("", selection: $model.mode) {
-                ForEach(NewWorktreeModel.Mode.allCases) { Text($0.rawValue).tag($0) }
+            DialogHeader(title: "New Worktree",
+                         message: "Work on another branch side by side. It opens in this same window; switch with ⌃⌘T.")
+            FieldSegments(titles: NewWorktreeModel.Mode.allCases.map(\.rawValue),
+                          selection: NewWorktreeModel.Mode.allCases.firstIndex(of: model.mode) ?? 0) {
+                model.mode = NewWorktreeModel.Mode.allCases[$0]
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .frame(height: QuietSegmentedControl.height)
 
-            Form {
-                switch model.mode {
-                case .newBranch:
-                    TextField("Branch name", text: $model.newName, prompt: Text("feature/cart"))
-                    Picker("Based on", selection: $model.base) {
-                        ForEach(Array(Set(model.localBranches + [model.base])).sorted(), id: \.self) { Text($0).tag($0) }
-                    }
-                case .existing:
-                    Picker("Branch", selection: $model.existing) {
-                        ForEach(model.availableLocal, id: \.self) { Text($0).tag($0) }
-                    }
-                case .remote:
-                    Picker("Remote branch", selection: $model.remote) {
-                        ForEach(model.remoteBranches, id: \.self) { Text($0).tag($0) }
-                    }
+            switch model.mode {
+            case .newBranch:
+                HStack(alignment: .top, spacing: UI.Space.m) {
+                    field("Branch name") { FieldText("feature/cart", text: $model.newName, label: "Branch name", focusOnAppear: true) }
+                    field("Based on") { choice("Based on", Array(Set(model.localBranches + [model.base])).sorted(), $model.base) }
                 }
-                HStack {
-                    TextField("Folder", text: Binding(get: { model.path }, set: { model.path = $0; model.pathEdited = true }))
-                        .font(.system(.body, design: .monospaced))
-                    Button("Choose…") {
-                        let p = NSOpenPanel()
-                        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
-                        if p.runModal() == .OK, let u = p.url {
-                            model.path = u.appendingPathComponent(model.branchName.replacingOccurrences(of: "/", with: "-")).path
-                            model.pathEdited = true
-                        }
-                    }
+            case .existing:
+                field("Branch") { choice("Branch", model.availableLocal, $model.existing) }
+            case .remote:
+                field("Remote branch") { choice("Remote branch", model.remoteBranches, $model.remote) }
+            }
+            field("Folder") {
+                HStack(spacing: UI.Space.s) {
+                    FieldText("", text: Binding(get: { model.path }, set: { model.path = $0; model.pathEdited = true }), label: "Folder")
+                    RoastButtonView(kind: .text(quiet: true), title: "Choose…") { chooseFolder() }
                 }
-                TextField("Copy untracked files", text: $model.copyFiles, prompt: Text(".env, .env.local, auth.json"))
-                TextField("Setup command", text: $model.setup, prompt: Text("composer install && npm ci"))
-                Toggle("Remember copy files & setup command for this project (.moka/project.json)", isOn: $model.saveDefaults)
             }
-            .formStyle(.grouped)
+            field("Copy untracked files") { FieldText(".env, .env.local, auth.json", text: $model.copyFiles, label: "Copy untracked files") }
+            field("Setup command") { FieldText("composer install && npm ci", text: $model.setup, label: "Setup command") }
+            Toggle("Remember copy files & setup command for this project (.moka/project.json)", isOn: $model.saveDefaults)
+                .font(Font(UI.Font.ui(13)))
+                .foregroundStyle(Color(nsColor: chrome.text))
 
-            if let v = model.validation { Text(v).foregroundStyle(.red).font(.callout) }
-
-            HStack {
-                Spacer()
-                Button("Cancel") { model.onCancel?() }.keyboardShortcut(.cancelAction)
-                Button("Create Worktree") { model.create() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!model.canCreate)
+            if let v = model.validation {
+                Text(v).font(Font(UI.Font.ui(13))).foregroundStyle(Color(nsColor: UI.Status.danger))
             }
+
+            DialogFooter(confirm: "Create Worktree", canConfirm: model.canCreate,
+                         onConfirm: { model.create() }, onCancel: { model.onCancel?() })
+                .padding(.top, 8)
         }
-        .padding(20)
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 20)
         .frame(width: 560)
+        .background(Color(nsColor: chrome.panel))
+        .tint(Color(nsColor: chrome.accent))
+        .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
+    }
+
+    private func field<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(Font(UI.Font.ui(12, .medium))).foregroundStyle(Color(nsColor: chrome.secondaryText))
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func choice(_ label: String, _ items: [String], _ value: Binding<String>) -> some View {
+        FieldChoice(titles: items, selection: items.firstIndex(of: value.wrappedValue) ?? 0, label: label) {
+            if items.indices.contains($0) { value.wrappedValue = items[$0] }
+        }
+    }
+
+    private func chooseFolder() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
+        if p.runModal() == .OK, let u = p.url {
+            model.path = u.appendingPathComponent(model.branchName.replacingOccurrences(of: "/", with: "-")).path
+            model.pathEdited = true
+        }
     }
 }
 

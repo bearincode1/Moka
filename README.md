@@ -32,16 +32,16 @@ Optional tools that turn on more intelligence (Moka shows what's missing in **Se
   - Right: Agents ⌘9, Database ⌘8.
   - ⇧⌘F12 hides all tool windows.
 - **Status bar:** breadcrumbs on the left; position, line separator, encoding, indentation and language on the right.
-- **Colours:** New UI Dark and Light themes for both the chrome and the editor, plus more built-in themes (see Themes below).
+- **Colours:** six built-in themes for both the chrome and the editor (see Themes below).
 - **Font:** JetBrains Mono, bundled (OFL).
 
 ## Themes (Settings › Appearance)
 
 - **Light and dark:** *Appearance* picks Sync with macOS, Light or Dark. *Light theme* and *Dark theme* choose the theme
   used in each; each list shows only themes made for that appearance.
-- **Built-in themes:** Moka Dark / Light (the PhpStorm New UI colours), Moka Islands Dark / Light, Catppuccin Mocha /
-  Latte, Dracula, Monokai (classic), and Cyberpunk Neon. Built-ins are read-only: **Duplicate** or **Edit…** makes your
-  own copy.
+- **Built-in themes:** Dark Roast and Light Roast (below), Tundra (a cool slate dark theme), Terracotta (a warm clay
+  light theme), and Moka Glass Dark / Light (the PhpStorm New UI colours on rounded panels over a translucent window;
+  the default pair). Built-ins are read-only: **Duplicate** or **Edit…** makes your own copy.
 - **Loading indicator:** in every theme, a coffee drawing replaces the macOS spinner and changes with its size: a cup
   filling from a thin stream in rows and the status bar, the pot heating at medium sizes, and the pot pouring on long waits such as a diff
   loading in Code Review. It stays still when macOS **Reduce Motion** is on.

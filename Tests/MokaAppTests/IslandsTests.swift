@@ -76,11 +76,11 @@ final class IslandsTests: XCTestCase {
     func testOverrideResolution() {
         let r = ThemeRegistry()
         var s = AppSettings()
-        s.darkThemeID = "islands-dark"
+        s.darkThemeID = "moka-glass-dark"
         r.apply(settings: s)
         let base = r.resolvedStyle(dark: true, settings: s)
         XCTAssertTrue(base.islands)
-        XCTAssertEqual(base.cornerRadius, 10)
+        XCTAssertEqual(base.cornerRadius, 12)
         XCTAssertEqual(base.gap, 6)
 
         s.islandsOverride = false
@@ -109,14 +109,14 @@ final class IslandsTests: XCTestCase {
         let colours = ([k.content, k.leftStripe, k.statusBar] + k.islands).map(k.colour)
         XCTAssertEqual(k.mainSplit.dividerThickness, 1)
 
-        var on = theme("islands-dark").style; on.islands = true
-        k.layout.apply(on, theme: theme("islands-dark"))
+        var on = theme("moka-glass-dark").style; on.islands = true
+        k.layout.apply(on, theme: theme("moka-glass-dark"))
         k.settle()
         XCTAssertEqual(k.mainSplit.dividerThickness, 6)
-        XCTAssertEqual(k.leftDock.cornerRadius, 10)
+        XCTAssertEqual(k.leftDock.cornerRadius, 12)
 
         var off = on; off.islands = false
-        k.layout.apply(off, theme: theme("phpstorm-dark"))
+        k.layout.apply(off, theme: theme("moka-glass-dark"))
         k.settle()
         XCTAssertEqual(k.mainSplit.dividerThickness, 1)
         XCTAssertEqual(k.rightSplit.dividerThickness, 1)
@@ -129,7 +129,7 @@ final class IslandsTests: XCTestCase {
     func testIslandsOnSeparatesSurfacesOverTheBackdrop() throws {
         let k = Skeleton()
         defer { k.window.close() }
-        let t = theme("islands-dark")
+        let t = theme("moka-glass-dark")
         k.layout.apply(t.style, theme: t)
         k.settle()
         XCTAssertEqual(k.colour(k.content), t.style.windowBackground)
@@ -153,7 +153,7 @@ final class IslandsTests: XCTestCase {
         k.leftDock.isHidden = true
         k.settle()
         k.rightSplit.setPosition(k.rightSplit.bounds.height, ofDividerAt: 0)   // bottom dock squeezed to 0
-        let t = theme("islands-dark")
+        let t = theme("moka-glass-dark")
         k.layout.apply(t.style, theme: t)
         k.settle()
 
@@ -180,7 +180,7 @@ final class IslandsTests: XCTestCase {
     }
 
     func testIslandsSnapshot() throws {
-        for (dark, id) in [(true, "islands-dark"), (false, "islands-light")] {
+        for (dark, id) in [(true, "moka-glass-dark"), (false, "moka-glass-light")] {
             for on in [true, false] {
                 let k = Skeleton(appearance: dark ? .darkAqua : .aqua)
                 defer { k.window.close() }

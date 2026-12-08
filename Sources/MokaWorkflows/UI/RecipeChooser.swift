@@ -62,7 +62,7 @@ import MokaCore
     private func makeContent() -> NSView {
         let root = ThemedView()
         root.fill = { $0.panel }
-        let heading = lineLabel("Start Workflow", font: RV.sans(UI.Font.base, .semibold), color: RV.text)
+        let heading = lineLabel("Start Workflow", font: WF.roast ? UI.Font.heading(17) : RV.sans(UI.Font.base, .semibold), color: RV.text)
         let list = NSStackView(views: rows.map { row in
             let view = RecipeChooserRow(row)
             view.onClick = { [weak self] in self?.choose(row.id) }

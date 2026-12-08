@@ -97,7 +97,7 @@ final class RecipeItem {
     let recipesSection = ThemedView()
     private let runsOutline = WorkflowSidebar.makeOutline()
     private let recipesOutline = WorkflowSidebar.makeOutline()
-    private let searchField = NSSearchField()
+    private let searchField = ChromeSearchField()
     private let plusButton: WorkflowButton
     private let rolesButton = WorkflowButton(title: "Roles…", symbol: "person.2", style: .secondary, size: .small,
                                              target: nil, action: nil)
@@ -514,7 +514,6 @@ final class RecipeItem {
             outline.delegate = self
         }
         searchField.placeholderString = "Search runs"
-        searchField.controlSize = .regular
         searchField.font = WF.text(13)
         searchField.sendsSearchStringImmediately = true
         searchField.target = self

@@ -5,7 +5,7 @@ final class RoastStyleTests: XCTestCase {
     func testOnlyBuiltInRoastsHaveRoastStyle() {
         XCTAssertNotNil(RoastStyle.for(BuiltInThemes.darkRoast))
         XCTAssertEqual(RoastStyle.for(BuiltInThemes.lightRoast)?.isDark, false)
-        XCTAssertNil(RoastStyle.for(BuiltInThemes.phpstormDark))
+        XCTAssertNil(RoastStyle.for(BuiltInThemes.glassDark))
         var shadow = BuiltInThemes.darkRoast; shadow.source = nil          // as a user file would decode
         XCTAssertNil(RoastStyle.for(shadow))
     }

@@ -48,8 +48,8 @@ final class AppearanceSettingsTests: XCTestCase {
         XCTAssertTrue(model.darkThemes.allSatisfy { $0.isDark })
         XCTAssertTrue(model.darkThemes.contains { $0.id == "my-dark" })
         XCTAssertTrue(model.lightThemes.contains { $0.id == "my-light" })
-        XCTAssertTrue(model.darkThemes.contains { $0.id == "catppuccin-mocha" })
-        XCTAssertTrue(model.lightThemes.contains { $0.id == "catppuccin-latte" })
+        XCTAssertTrue(model.darkThemes.contains { $0.id == "tundra" })
+        XCTAssertTrue(model.lightThemes.contains { $0.id == "terracotta" })
 
         model.setThemeID("my-dark", dark: true)
         XCTAssertEqual(settings.darkThemeID, "my-dark")
@@ -75,8 +75,8 @@ final class AppearanceSettingsTests: XCTestCase {
         XCTAssertEqual(model.kind(of: try XCTUnwrap(model.themes.first { $0.id == BuiltInThemes.lightID })), .builtIn)
 
         // Built-ins themselves cannot be deleted.
-        XCTAssertThrowsError(try model.delete(id: "dracula"))
-        XCTAssertNotNil(model.themes.first { $0.id == "dracula" })
+        XCTAssertThrowsError(try model.delete(id: "tundra"))
+        XCTAssertNotNil(model.themes.first { $0.id == "tundra" })
     }
 
     func testImportDetectsFormat() throws {
@@ -114,13 +114,13 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testDuplicateOfBuiltInIsEditable() throws {
         let (model, _) = make()
-        let mocha = try XCTUnwrap(model.themes.first { $0.id == "catppuccin-mocha" })
+        let mocha = try XCTUnwrap(model.themes.first { $0.id == "tundra" })
         XCTAssertEqual(model.kind(of: mocha), .builtIn)
         XCTAssertFalse(model.isEditable(mocha))
 
-        let copy = try model.duplicate(id: "catppuccin-mocha")
-        XCTAssertNotEqual(copy.id, "catppuccin-mocha")
-        XCTAssertEqual(copy.name, "Catppuccin Mocha Copy")
+        let copy = try model.duplicate(id: "tundra")
+        XCTAssertNotEqual(copy.id, "tundra")
+        XCTAssertEqual(copy.name, "Tundra Copy")
         XCTAssertEqual(model.selectedID, copy.id)
         let listed = try XCTUnwrap(model.themes.first { $0.id == copy.id })
         XCTAssertEqual(model.kind(of: listed), .custom)
@@ -129,8 +129,8 @@ final class AppearanceSettingsTests: XCTestCase {
         XCTAssertEqual(listed.tokens, mocha.tokens)
 
         // Edit… on a built-in duplicates it first; on a user theme it edits in place.
-        let editID = try model.editableID(for: "dracula")
-        XCTAssertNotEqual(editID, "dracula")
+        let editID = try model.editableID(for: "tundra")
+        XCTAssertNotEqual(editID, "tundra")
         XCTAssertTrue(model.isEditable(try XCTUnwrap(model.themes.first { $0.id == editID })))
         XCTAssertEqual(try model.editableID(for: copy.id), copy.id)
     }
@@ -158,9 +158,9 @@ final class AppearanceSettingsTests: XCTestCase {
     /// Renders the tab in light and dark; writes PNGs to `MOKA_SNAPSHOT_DIR` when set.
     func testAppearanceSnapshot() throws {
         let (model, store) = make()
-        try store.save(Theme(id: "my-dark", name: "My Dark", isDark: true, source: ThemeStore.duplicatePrefix + "dracula"))
+        try store.save(Theme(id: "my-dark", name: "My Dark", isDark: true, source: ThemeStore.duplicatePrefix + "tundra"))
         model.refresh()
-        model.selectedID = "catppuccin-mocha"
+        model.selectedID = "tundra"
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let host = NSHostingView(rootView: AppearanceSettingsView(model: model).padding(16).frame(width: 620, height: 520))
             host.frame = NSRect(x: 0, y: 0, width: 620, height: 520)

@@ -47,7 +47,7 @@ public final class ThemeRegistry: @unchecked Sendable {
         lock.withLock {
             let all = allLocked()
             let fallbackID = BuiltInThemes.defaultID(dark: dark)
-            let fallback = all.first { $0.id == fallbackID } ?? (dark ? BuiltInThemes.phpstormDark : BuiltInThemes.phpstormLight)
+            let fallback = all.first { $0.id == fallbackID } ?? (dark ? BuiltInThemes.glassDark : BuiltInThemes.glassLight)
             let chosen = all.first { $0.id == id } ?? fallback
             return ThemeDerivation.complete(chosen)
         }
