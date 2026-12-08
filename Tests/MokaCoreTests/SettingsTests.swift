@@ -66,4 +66,27 @@ final class SettingsTests: XCTestCase {
         let back = try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(s))
         XCTAssertFalse(back.projectInstructions)
     }
+
+    func testGitBlamePluginEnabledByDefault() {
+        XCTAssertTrue(AppSettings().isEnabled(.gitBlame))
+        XCTAssertFalse(AppSettings().blameAnnotations)
+        XCTAssertEqual(PluginID.gitBlame.title, "Git Blame")
+    }
+
+    /// A settings file saved before Git Blame existed gets the new default-on plugin once.
+    func testOldSettingsFileGetsGitBlameEnabled() throws {
+        let json = #"{"enabledPlugins":["gitIntegration","agents"]}"#
+        let s = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        XCTAssertTrue(s.isEnabled(.gitBlame))
+        XCTAssertTrue(s.isEnabled(.agents))
+    }
+
+    func testDisabledGitBlameStaysDisabledAfterRoundTrip() throws {
+        var s = AppSettings()
+        s.enabledPlugins.remove(.gitBlame)
+        s.blameAnnotations = true
+        let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertFalse(back.isEnabled(.gitBlame))
+        XCTAssertTrue(back.blameAnnotations)
+    }
 }

@@ -193,6 +193,7 @@ struct SettingsView: View {
             Section("Editing") {
                 Toggle("Save files automatically (when switching tabs, windows or apps)", isOn: $model.settings.autoSave)
                 Toggle("Show git blame for the current line in the status bar", isOn: $model.settings.inlineBlame)
+                    .disabled(!model.settings.isEnabled(.gitBlame))
             }
             Section("Environment") {
                 TextField("Terminal shell", text: $model.settings.terminalShell)
