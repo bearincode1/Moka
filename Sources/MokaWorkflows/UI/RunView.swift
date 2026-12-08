@@ -54,6 +54,8 @@ import MokaTasks
     private let leftPane = NSView()
     /// The timeline's share of the split while the Map tab has it, to give back.
     private var stepsShare: CGFloat?
+    /// On the Map tab the upper pane is as tall as the picture (up to half the room): the rest is the detail's.
+    private lazy var mapHeight = leftPane.heightAnchor.constraint(equalToConstant: 200).withPriority(.init(480))
     private let split = ThemedSplitView()
     /// The split's right (or lower) pane: the selected node's detail, in a card.
     private let detailHost = NSView()
@@ -656,6 +658,7 @@ import MokaTasks
         }
         map.isHidden = !showMap
         outline.isHidden = showMap
+        if !showMap { mapHeight.isActive = false }
         arrange(force: true)
     }
 
@@ -687,6 +690,8 @@ import MokaTasks
         guard !map.isHidden, split.bounds.height > 0 else { return }
         split.layoutSubtreeIfNeeded()
         let wanted = max(80, min(map.intrinsicContentSize.height, (split.bounds.height / 2).rounded()))
+        mapHeight.constant = wanted
+        mapHeight.isActive = true
         split.setPosition(wanted, ofDividerAt: 0)
     }
 

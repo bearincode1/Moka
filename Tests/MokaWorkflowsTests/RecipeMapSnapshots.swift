@@ -73,4 +73,43 @@ final class RecipeMapSnapshots: XCTestCase {
             }
         }
     }
+
+    /// The editor and the run view with the map chosen.
+    func testMapInTheScreens() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("wf-mapshots-\(UUID().uuidString)")
+        let userDir = base.appendingPathComponent("user")
+        try FileManager.default.createDirectory(at: base.appendingPathComponent("project/.moka/workflows"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: userDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = WorkflowLibrary(projectRoot: base.appendingPathComponent("project").path, userDirectory: userDir)
+        library.reload()
+        defer { library.stopWatching() }
+        let entry = try XCTUnwrap(library.recipes.first { $0.scope == .builtIn && $0.name == "feature-pipeline" })
+        let suite = "wf-mapshots-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkflowStore(directory: base.appendingPathComponent("store"))
+        var run = try Self.statesRun()
+        run.title = "Coupon codes"
+        try store.save(run)
+        let runner = makeRunner(store: store, host: FakeSessionHost(workspaceRoot: base.appendingPathComponent("ws")))
+        runner.update(run.id) { $0.executions["code-loop[2]/run-tests"]?.state = .running }
+
+        for v in Self.variants {
+            try RoastTestTheme.with(dark: v.dark, roast: v.roast) {
+                let editor = RecipeEditorView(entry: entry, library: library, roles: { library.roles }, defaults: defaults)
+                editor.showsMap = true
+                editor.map.click("design-review")
+                shoot(editor, NSSize(width: 1100, height: 700), dark: v.dark, "map-editor-\(v.tag)")
+                XCTAssertFalse(editor.map.isHidden)
+
+                let view = RunView(runner: runner, runID: run.id, git: FakeGit())
+                view.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
+                view.selectTab(1)
+                view.map.click("implement")
+                shoot(view, NSSize(width: 1100, height: 700), dark: v.dark, "map-run-\(v.tag)")
+                XCTAssertFalse(view.map.isHidden)
+            }
+        }
+    }
 }

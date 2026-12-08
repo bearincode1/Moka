@@ -37,6 +37,8 @@ set. Old flow runs and the sessions they started are no longer shown.
    you last started in the project, else `quick-fix`. The **Run** menu at the top of the sheet switches recipe and
    keeps the title and task you typed.
 3. The launch sheet asks for the recipe's inputs and shows:
+   - the recipe's map under its description (see "The recipe map"), to see what is about to run. It is a picture
+     only here: nothing to click;
    - the base commit, with a warning if your checkout has uncommitted changes, which the run won't see;
    - each role the recipe uses, with its access and the agent and model that will run it (you can change them for this
      run only). When a role that reviews (a review block, a step whose verdict a repeat waits for, or a read-only role
@@ -69,6 +71,9 @@ set. Old flow runs and the sessions they started are no longer shown.
   ✗ failed, ■ stopped). It also shows each step's role and agent, `loop ×N` with the current pass, `parallel` with its
   join policy, verdict badges (Approved, Passed, Changes requested), and durations. On a loop you can pick an earlier
   pass to inspect.
+- **Map** tab: the same run as a picture (see "The recipe map"), across the top, with the selected step's detail
+  pane under it. Every node shows its state, a loop shows `pass 2 of 3`, and the node that needs you is selected for
+  you. The selection and the pass you picked on a loop are shared with the Steps tab. A run always opens on Steps.
 - **Activity** tab: a timeline of what happened.
 - **Detail pane** for the selected step:
   - **Output**, rendered as Markdown;
@@ -223,6 +228,10 @@ Select a project or user recipe to edit it in place:
 - **Outline**: add blocks with **+ Step / + Review / + Command / + Approval / + Loop / + Parallel**. You can also
   **Duplicate**, **Delete**, **Wrap in Loop**, **Wrap in Parallel** and **Unwrap**. Drag to reorder or move between
   blocks, and use ⌘Z for undo.
+- **Map**: the **Outline | Map** switch under the description shows the recipe as a picture in the outline's place
+  (see "The recipe map"). Click a node to select it: the inspector and the toolbar work on it as they do in the
+  outline, and a node with a problem carries a dot. Moving blocks by dragging is the outline's job. A recipe opens on
+  the view you used last (the outline, until you choose otherwise).
 - **Inspector** (right side): every field of the selected block. That includes the role picker (with each role's
   access and resolved agent), the prompt with **Insert reference**, documents, loop stop conditions and limits, join
   policy, and blocking severities. With nothing selected, it shows the recipe's name, description and inputs.
@@ -231,6 +240,27 @@ Select a project or user recipe to edit it in place:
   before overwriting it, and it never overwrites a file it can't parse. **Open JSON** opens the file itself.
   Renaming a recipe renames its file.
 - New recipes come from **+** in the Recipes header: blank, or from a built-in.
+
+## The recipe map
+
+The map draws a recipe's structure, left to right, so you can see its shape at a glance. It is another way of looking
+at the outline, never a second thing to maintain: it is drawn from the recipe each time, and nothing about it (no
+positions, no layout) is written to the recipe file. You can't drag nodes on it.
+
+- A **step**, **review** or **command** is a small box: its title over its role (or "command").
+- An **approval gate** is a dashed pill, "you approve".
+- A **loop** is a dashed frame around its steps, with its name and limit in the corner (`up to 3`, or `pass 2 of 3` in
+  a run).
+- The branches of a **parallel** are stacked between a fork line and a join line.
+- A row that doesn't fit wraps onto the next line; a very long recipe scrolls.
+
+In a run the nodes take the Steps tab's colours: done, running (with a soft ring that breathes, unless Reduce Motion
+is on), needs you, failed or changes requested (the state is also written in the box), skipped or stopped (dimmed).
+
+Where you find it: the **Map** tab of the run view, the **Outline | Map** switch of the recipe editor, and the launch
+sheet. Keyboard: with the map focused, the arrow keys walk the nodes in reading order, Home and End jump to the first
+and last, and Return goes to the inspector's first field in the editor. VoiceOver reads each node as its title, kind,
+role and state.
 
 ## Files
 

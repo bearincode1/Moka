@@ -220,6 +220,8 @@ a check passes. Runs survive quitting and resume where they stopped. There are 9
 explore-plan-build, tdd, openspec-change, openspec-cli, bugfix, quick-fix, goal and investigate.
 **Start Workflow…** (Code menu, or a Task Manager task) opens the launch sheet at once with the recipe you last started,
 or quick-fix (plan → approve → implement ⇄ review). The run view shows tokens per step and for the whole run.
+The recipe map draws a recipe as a picture (steps, loops, parallel branches, approval gates), with each step's state in
+a run: a Map tab in the run view, an Outline | Map switch in the recipe editor, and in the launch sheet.
 Workflows replaced Flows: your Flows agent choices became the planner, coder and reviewer roles' defaults.
 Enable it in Settings › Plugins. See **[docs/workflows.md](docs/workflows.md)** for the full guide.
 

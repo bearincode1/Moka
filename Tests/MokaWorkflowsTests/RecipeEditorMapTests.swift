@@ -121,6 +121,14 @@ final class RecipeEditorMapTests: XCTestCase {
         XCTAssertFalse(e.toolbarTitles.contains("Delete"))
     }
 
+    func testMapFillsThePaneUnderTheHeader() throws {
+        let e = try editor(step("a"), step("b"))
+        e.showsMap = true
+        e.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        e.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(e.map.frame.height, 400, "the map takes the outline's room, whatever its picture needs")
+    }
+
     func testUnparsedRecipeHasNoMap() throws {
         try Data("{ nope".utf8).write(to: projectDir.appendingPathComponent("mine.workflow.json"))
         defaults.set(true, forKey: RecipeEditorView.showsMapKey)

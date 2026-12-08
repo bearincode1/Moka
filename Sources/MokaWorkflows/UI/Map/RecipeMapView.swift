@@ -23,14 +23,15 @@ import MokaCore
             canvas.needsDisplay = true
             rebuildAccessibility()
             if let id = selectedNodeID, let block = layoutResult.block(id) {
-                canvas.scrollToVisible(block.frame.offsetBy(dx: Self.inset, dy: Self.inset).insetBy(dx: -8, dy: -8))
+                canvas.scrollToVisible(block.frame.offsetBy(dx: inset, dy: inset).insetBy(dx: -8, dy: -8))
             }
         }
     }
     /// The view asks for the picture's height, up to this.
     var maxHeight: CGFloat? { didSet { invalidateIntrinsicContentSize() } }
 
-    static let inset: CGFloat = 16
+    /// The room around the picture. A host that lines the map up with its own content (the launch sheet) sets less.
+    var inset: CGFloat = 16 { didSet { relayout(force: true) } }
     static let boxHeight: CGFloat = 42
 
     private let scroll = NSScrollView()
@@ -46,6 +47,7 @@ import MokaCore
     override init(frame: NSRect) {
         super.init(frame: frame.isEmpty ? NSRect(x: 0, y: 0, width: 600, height: 200) : frame)
         canvas.owner = self
+        scroll.contentView = FlippedClip()
         scroll.documentView = canvas
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -54,6 +56,10 @@ import MokaCore
         scroll.frame = bounds
         scroll.autoresizingMask = [.width, .height]
         addSubview(scroll)
+        // The height the picture wants is a hint for its host (a divider, a height constraint): it never pushes or
+        // pulls the layout around it.
+        setContentHuggingPriority(.init(1), for: .vertical)
+        setContentCompressionResistancePriority(.init(1), for: .vertical)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Recipe map")
@@ -114,14 +120,14 @@ import MokaCore
             let detail = ((c?.detail ?? "") as NSString).size(withAttributes: [.font: WF.text(11)]).width
             return ceil(title + detail) + 12
         }
-        layoutResult = RecipeMapLayout.make(recipe.steps, width: max(width - 2 * Self.inset, 1), header: header) { [content] node in
+        layoutResult = RecipeMapLayout.make(recipe.steps, width: max(width - 2 * inset, 1), header: header) { [content] node in
             let c = content[node.id]
             var gate = false
             if case .approval = node { gate = true }
             return Self.boxSize(title: c?.title ?? node.displayTitle, detail: c?.detail ?? "", gate: gate)
         }
-        let height = recipe.steps.isEmpty ? 56 : layoutResult.size.height + 2 * Self.inset
-        let size = NSSize(width: max(width, layoutResult.size.width + 2 * Self.inset), height: ceil(height))
+        let height = recipe.steps.isEmpty ? 56 : layoutResult.size.height + 2 * inset
+        let size = NSSize(width: max(width, layoutResult.size.width + 2 * inset), height: ceil(height))
         if canvas.frame.size != size {
             canvas.setFrameSize(size)
             invalidateIntrinsicContentSize()
@@ -129,7 +135,7 @@ import MokaCore
         canvas.needsDisplay = true
         canvas.removeAllToolTips()
         for block in layoutResult.blocks where block.kind == .leaf || block.kind == .gate {
-            canvas.addToolTip(block.frame.offsetBy(dx: Self.inset, dy: Self.inset), owner: self, userData: nil)
+            canvas.addToolTip(block.frame.offsetBy(dx: inset, dy: inset), owner: self, userData: nil)
         }
         rebuildAccessibility()
     }
@@ -143,7 +149,7 @@ import MokaCore
     fileprivate func clicked(at point: NSPoint) {
         guard isInteractive else { return }
         window?.makeFirstResponder(self)
-        let p = CGPoint(x: point.x - Self.inset, y: point.y - Self.inset)
+        let p = CGPoint(x: point.x - inset, y: point.y - inset)
         if let block = layoutResult.block(at: p) { onSelect?(block.id) }
     }
 
@@ -172,7 +178,7 @@ import MokaCore
             e.setAccessibilityParent(self)
             e.setAccessibilityRole(isInteractive ? .button : .staticText)
             e.setAccessibilityLabel(content[block.id]?.accessibilityLabel ?? block.id)
-            let inCanvas = block.frame.offsetBy(dx: Self.inset, dy: Self.inset)
+            let inCanvas = block.frame.offsetBy(dx: inset, dy: inset)
             e.setAccessibilityFrameInParentSpace(convert(inCanvas, from: canvas))
             e.setAccessibilitySelected(block.id == selectedNodeID)
             let id = block.id
@@ -211,7 +217,7 @@ import MokaCore
     fileprivate func drawPicture() {
         let t = ChromeTheme.current(for: self)
         let rail = WF.resolve(WF.rail, for: self).withAlphaComponent(min(1, WF.resolve(WF.rail, for: self).alphaComponent * 1.9))
-        let o = Self.inset
+        let o = inset
         guard !recipe.steps.isEmpty else {
             ("No steps yet." as NSString).draw(at: NSPoint(x: o, y: 18),
                                                withAttributes: [.font: WF.text(13), .foregroundColor: t.secondaryText])
@@ -332,7 +338,7 @@ import MokaCore
 extension RecipeMapView: NSViewToolTipOwner {
     nonisolated func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
         MainActor.assumeIsolated {
-            let p = CGPoint(x: point.x - Self.inset, y: point.y - Self.inset)
+            let p = CGPoint(x: point.x - inset, y: point.y - inset)
             guard let block = layoutResult.block(at: p) else { return "" }
             return content[block.id]?.tooltip ?? ""
         }
@@ -361,4 +367,9 @@ private final class MapElement: NSAccessibilityElement {
         press()
         return true
     }
+}
+
+/// A picture shorter than the pane sits at its top, not its bottom.
+private final class FlippedClip: NSClipView {
+    override var isFlipped: Bool { true }
 }

@@ -347,6 +347,7 @@ public struct LaunchCarry: Equatable, Sendable {
             let map = RecipeMapView(frame: NSRect(x: 0, y: 0, width: 640 - 48, height: 100))
             map.isInteractive = false
             map.maxHeight = 220
+            map.inset = 2
             map.update(recipe: recipe)
             map.heightAnchor.constraint(equalToConstant: map.intrinsicContentSize.height).isActive = true
             self.map = map
