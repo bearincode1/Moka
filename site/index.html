@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Moka website draft</title>
+<meta name="claude:search" content="A draft product site with documentation for Moka, a native Mac app that runs agent workflows from a task to a merged pull request. A mosaic of rounded tiles holds live demos you can click: a workflow run, nine recipes, an approval gate, a pull request sheet, agent sessions, a code review score and an editor with six themes. A landing page in warm paper tones with painted arcs.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=Instrument+Sans:wght@400..600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* Layout: a mosaic of rounded tiles with thin seams. Type stays small; live product tiles carry the page.
+     Colour: Roast's own paper and ink, and the six painted arc bands of its backdrop. */
+  --ground:#FBF8F3;--tile:#F0EAE0;--tile-2:#E5DCCD;--ink:#2A231D;--soft:#74675A;--line:#2A231D1F;
+  --deep:#1D1814;--deep-ink:#EDE5D8;--deep-soft:#A69989;--deep-line:#EDE5D826;
+  --plum:#7E4B78;--lagoon:#33668F;--meadow:#4A7A3A;--marigold:#8C6A1E;--poppy:#A2443C;
+  --b1:#6E93B0;--b2:#9A7896;--b3:#B87A72;--b4:#C49270;--b5:#C8AE74;--b6:#88A87A;
+  --st1:#F2E9DC;--st2:#ECE2D4;--st3:#EBE2E4;--arc-o:.9;
+  --w-back:#F6EFE4B3;--w-panel:#FFFDF9E6;--w-field:#FFFDF9;--w-text:#2A231D;--w-dim:#76695C;--w-acc:#7E4B78;--w-on:#FFFDF9;
+  --w-line:#5A3C1E24;--w-sel:#5A3C1E12;--w-kw:#7E4B78;--w-str:#4A7A3A;--w-fn:#33668F;--w-num:#A65A26;
+  --pot:#6B5646;--pot2:#8A7361;
+  --sans:"Instrument Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
+  --serif:"Fraunces",Georgia,"Times New Roman",serif;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+  --seam:6px;--r:14px;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --ground:#0E0B09;--tile:#1C1814;--tile-2:#2A241E;--ink:#EDE5D8;--soft:#A69989;--line:#EDE5D81F;
+  --deep:#060504;
+  --plum:#C29BBB;--lagoon:#88B5D6;--meadow:#94BC80;--marigold:#D7B670;--poppy:#D88E84;
+  --st1:#221C18;--st2:#171411;--st3:#19151A;--arc-o:.5;
+  --w-back:#171411B8;--w-panel:#2C2722E0;--w-field:#1F1B17;--w-text:#EDE5D8;--w-dim:#9A8E80;--w-acc:#C29BBB;--w-on:#1F1B17;
+  --w-line:#FFEED71F;--w-sel:#FFF0DC14;--w-kw:#C29BBB;--w-str:#94BC80;--w-fn:#88B5D6;--w-num:#DDA078;
+  --pot:#F3E7D3;--pot2:#E4D2B5;
+  color-scheme:dark;
+}}
+:root[data-theme="dark"]{
+  --ground:#0E0B09;--tile:#1C1814;--tile-2:#2A241E;--ink:#EDE5D8;--soft:#A69989;--line:#EDE5D81F;
+  --deep:#060504;
+  --plum:#C29BBB;--lagoon:#88B5D6;--meadow:#94BC80;--marigold:#D7B670;--poppy:#D88E84;
+  --st1:#221C18;--st2:#171411;--st3:#19151A;--arc-o:.5;
+  --w-back:#171411B8;--w-panel:#2C2722E0;--w-field:#1F1B17;--w-text:#EDE5D8;--w-dim:#9A8E80;--w-acc:#C29BBB;--w-on:#1F1B17;
+  --w-line:#FFEED71F;--w-sel:#FFF0DC14;--w-kw:#C29BBB;--w-str:#94BC80;--w-fn:#88B5D6;--w-num:#DDA078;
+  --pot:#F3E7D3;--pot2:#E4D2B5;
+  color-scheme:dark;
+}
+</style>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+
+<header class="bar" id="bar">
+  <a class="brand" href="#top"><span class="mark" data-pot=""></span>Moka</a>
+  <nav aria-label="Sections">
+    <a href="#workflows">Workflows</a>
+    <a href="#sessions">Sessions</a>
+    <a href="#review">Review</a>
+    <a href="#ide">The IDE</a>
+    <a href="#docs" class="keep">Docs</a>
+  </nav>
+  <a class="btn sm" href="#docs-install">Build from source</a>
+</header>
+
+<main class="mosaic" id="top">
+
+<!-- hero: who it is, the app at work, the task that follows -->
+<section class="row hero" aria-label="Moka">
+  <div class="tile ident">
+    <span class="appicon" data-pot=""></span>
+    <h1>Moka. <span>From a task to a merged pull request.</span></h1>
+    <div class="btns"><a class="btn" href="#docs-install">Build from source</a><a class="btn quiet" href="#docs">Docs</a></div>
+    <p class="fine">A native Mac app in Swift and AppKit. No JVM, no Electron.</p>
+  </div>
+  <div class="tile stage paint">
+    <div class="arcs" aria-hidden="true"></div>
+    <div class="win" id="heroWin" role="img" aria-label="Moka running the openspec-change recipe on the task Fix invoice rounding: explore, propose, your approval, apply and review twice, archive, then a pull request that is merged."></div>
+  </div>
+  <div class="tile strip">
+    <div class="board" id="board" aria-hidden="true">
+      <div class="col" style="--c:var(--b4)"><h5>Beans</h5><div class="slot"></div><div class="card ghost"><small>LOC-9</small>Paginate the audit log</div></div>
+      <div class="col" style="--c:var(--b1)"><h5>Brewing</h5><div class="slot"></div></div>
+      <div class="col" style="--c:var(--b2)"><h5>Tasting</h5><div class="slot"></div><div class="card ghost"><small>LOC-7</small>Export orders as CSV</div></div>
+      <div class="col" style="--c:var(--b6)"><h5>Served</h5><div class="slot"></div></div>
+      <div class="card live" id="liveCard"><small>LOC-3</small><b>Fix invoice rounding</b><em>Not started</em></div>
+    </div>
+    <p class="say s">The card follows the work. <span>A task moves to Brewing when its run starts, to Tasting when the request opens and to Served when it is merged.</span></p>
+  </div>
+</section>
+
+<section class="row lead">
+  <div class="tile pad">
+    <h2 class="say" style="font-size:clamp(1.3rem,2vw,1.75rem);line-height:1.2;letter-spacing:-.022em">Moka runs agent workflows from a task to a merged pull request. <span>Pick a recipe, approve the spec at a gate, then review the result. Every run works in its own git worktree, survives quitting the app and ends in a request with a written description.</span></h2>
+  </div>
+  <div class="tile pad facts">
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l3 3v13H6zM15 4v3h3M9 11h6M9 14h6M9 17h3"/></svg><h3>Recipes</h3><p>JSON files in <code>.moka/workflows</code>, committed with your project. You edit a recipe as an outline, and the run view is that same outline with live state.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.3"/><path d="M2.5 19c.5-3 2.6-4.5 5.5-4.5s5 1.500 5.500 4.500M14.500 14.800c3-.6 5.500.700 6.500 3.700"/></svg><h3>Roles</h3><p>Spec-writer, coder, reviewer and more. Each role names its agent and model, and read-only roles cannot write.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10l3 2.500L7 15M12.500 15H17"/></svg><h3>Your agents</h3><p>Claude Code, Codex, GitHub Copilot, Gemini CLI and OpenCode, over the Agent Client Protocol. Moka runs no model itself.</p></div>
+  </div>
+</section>
+
+<!-- recipes -->
+<section class="tile deep pad recipes" id="workflows">
+  <div>
+    <h2 class="say">Nine recipes come built in. <span>OpenSpec is one of them, with or without its CLI. Duplicate any recipe into your project and change it step by step.</span></h2>
+    <ul class="pick" id="recipes"></ul>
+  </div>
+  <div class="canvas">
+    <div class="chead"><span class="mono" id="rname"></span><span class="badge" id="rstate">Not started</span><button class="btn sm pale" id="rrun" type="button">Run recipe</button></div>
+    <div class="flow" id="flow"></div>
+    <p class="status" id="rstatus" aria-live="polite"></p>
+  </div>
+</section>
+
+<section class="row half">
+  <div class="tile pad">
+    <div class="shot">
+      <div class="ui isl float gatecard" id="gate">
+        <header><span class="mono">proposal.md</span><span class="gstate" id="gstate">Waiting for you</span></header>
+        <div class="gdoc">
+          <h5>Why</h5><p>Totals are off by a cent on invoices with several lines.</p>
+          <h5>What changes</h5><p><mark id="gmark">Round each line to two decimals, then add the lines up.</mark></p>
+          <div class="note" id="gnote"><b>You</b>This is the bug. Add up first and round once.</div>
+        </div>
+        <footer><button class="wbtn q" id="gchg" type="button">Request changes</button><button class="wbtn" id="gok" type="button">Approve</button></footer>
+      </div>
+    </div>
+    <h2 class="say">You approve the spec before any code is written. <span>Select a passage, comment on it and request changes. The step that wrote it revises in the same session.</span></h2>
+  </div>
+  <div class="tile pad">
+    <div class="shot">
+      <div class="ui isl float passes">
+        <header><span class="mono">apply ⇄ review</span><span>up to 3 passes</span></header>
+        <div class="body">
+          <svg class="ring" viewBox="0 0 80 80" role="img" aria-label="2 of 3 passes used"><g transform="rotate(-90 40 40)"><circle cx="40" cy="40" r="30" stroke-dasharray="56 132.500" class="a"/><circle cx="40" cy="40" r="30" stroke-dasharray="56 132.500" stroke-dashoffset="-62.800" class="b"/><circle cx="40" cy="40" r="30" stroke-dasharray="56 132.500" stroke-dashoffset="-125.700"/></g><text x="40" y="45">2 of 3</text></svg>
+          <ol>
+            <li class="bad"><b>Pass 1</b><span>212 tests pass</span><em>Changes requested</em></li>
+            <li class="ok"><b>Pass 2</b><span>213 tests pass</span><em>Approved</em></li>
+            <li class="off"><b>Pass 3</b><span>Not needed</span><em></em></li>
+          </ol>
+        </div>
+      </div>
+    </div>
+    <h2 class="say">Loops repeat until a review approves or a check passes. <span>Built-in recipes run your tests before every review, and a failing test blocks approval. When a loop hits its limit, you choose one more pass, continue or stop.</span></h2>
+  </div>
+</section>
+
+<!-- pull request -->
+<section class="tile paint pr" id="prs">
+  <div class="arcs" style="--ax:96%;--ay:108%;--as:230%" aria-hidden="true"></div>
+  <div class="pr-l">
+    <h2 class="say">A run ends in a pull request, not in a pile of diffs. <span>An agent drafts the title and description from the request, the spec and the changed files. The run stays In review until the request is merged, then Clean Up removes the worktree and its branches.</span></h2>
+    <ol class="rail" id="prRail" aria-label="Request status"><li>Request opened</li><li>Checks passed</li><li>Merged</li><li>Cleaned up</li></ol>
+  </div>
+  <div class="pr-r">
+    <div class="ui isl sheet" id="sheet">
+      <header><h4>Finish</h4><span>Open a pull request on GitHub</span></header>
+      <label>Title</label>
+      <div class="field">Round invoice totals once, after adding up the lines</div>
+      <label>Description, drafted by the pr-writer role</label>
+      <pre class="field desc" id="desc" aria-live="off"></pre>
+      <footer><button class="wbtn q" id="regen" type="button">Regenerate</button><span class="wbtn" aria-hidden="true">Create pull request</span></footer>
+    </div>
+  </div>
+</section>
+
+<!-- sessions -->
+<section class="row half" id="sessions">
+  <div class="tile pad">
+    <div class="shot"><div class="ui isl float slist" id="slist" role="img" aria-label="The Agents list, with five sessions grouped by state"></div></div>
+    <h2 class="say">Or skip the recipe and start a session. <span>Several agents work in parallel, each in its own worktree, and the list sorts them by what needs you. Send follow-ups while they work.</span></h2>
+  </div>
+  <div class="tile pad">
+    <div class="shot"><div class="permwrap"><ul class="plog" id="plog" aria-live="polite"></ul><div id="perm"></div></div></div>
+    <h2 class="say">You decide what an agent may do. <span>Allow a command once, always, or reject it. Review each changed file and keep it, and your unsaved edits are never overwritten silently.</span></h2>
+  </div>
+</section>
+
+<!-- review -->
+<section class="tile pad" id="review">
+  <h2 class="say">Code review with a score you can read. <span>Six monitors give every request a score from 0 to 100. The AI reviewer reads the ticket, CI and your rules before the diff, and nothing is posted until you pick the findings.</span></h2>
+  <div class="rv">
+    <div class="score" id="score">
+      <svg class="dial" viewBox="0 0 120 120" role="img" aria-label="Score 72 out of 100"><circle class="tr" cx="60" cy="60" r="52"/><circle class="va" cx="60" cy="60" r="52"/><text class="n" x="60" y="70">72</text><text class="of" x="60" y="84">out of 100</text></svg>
+      <div class="mons" id="mons"></div>
+      <p class="band">The reviewing agent's own risk band: medium</p>
+    </div>
+    <div>
+      <div class="fhead"><span id="pkl">Pickiness</span><div class="seg" id="pick" role="group" aria-labelledby="pkl"><button type="button" data-l="0" aria-pressed="false">Essential</button><button type="button" data-l="1" aria-pressed="true">Balanced</button><button type="button" data-l="2" aria-pressed="false">Thorough</button></div></div>
+      <div id="findings"></div>
+      <div class="post"><button class="btn sm" id="post" type="button">Post selected</button><span id="posted" aria-live="polite">Nothing is posted automatically.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- the IDE -->
+<section class="tile paint ide" id="ide">
+  <div class="arcs" style="--ax:104%;--ay:-12%;--as:210%" aria-hidden="true"></div>
+  <div class="ide-l">
+    <h2 class="say">And it is also a very good IDE. <span>PHP with Laravel and Symfony, JavaScript, HTML and Python. Language servers, Xdebug, a database client, tests and git, on the PhpStorm keymap you already know.</span></h2>
+    <div class="chips" id="themes" role="group" aria-label="Built-in themes"></div>
+    <label class="check"><input type="checkbox" id="blame" checked> Annotate with Git Blame</label>
+  </div>
+  <div class="ide-r">
+    <div class="win" id="ideWin">
+      <div class="wbar"><i></i><i></i><i></i><b>billing-api</b><span class="br">main</span></div>
+      <div class="tabs"><span class="on">InvoiceTotals.php</span><span>InvoiceTotalsTest.php</span></div>
+      <div class="isl ed" id="ed" tabindex="0" aria-label="InvoiceTotals.php with blame annotations"></div>
+    </div>
+  </div>
+</section>
+
+<section class="row wide">
+  <div class="tile pad feats">
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.500"/><path d="M3 9h18"/></svg><h3>Native</h3><p>Swift and AppKit. No JVM, no Electron.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 5-12 2-12 6"/></svg><h3>Worktrees</h3><p>Every worktree of a repository in one window.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4c-2 0-3 1-3 3v2c0 2-1 3-2 3 1 0 2 1 2 3v2c0 2 1 3 3 3M15 4c2 0 3 1 3 3v2c0 2 1 3 2 3-1 0-2 1-2 3v2c0 2-1 3-3 3"/></svg><h3>Language servers</h3><p>PHP, Python, JavaScript and TypeScript.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="8" height="11" rx="4"/><path d="M9.500 8a2.500 2.500 0 0 1 5 0M4 13h4M16 13h4M5 8l3 2M19 8l-3 2M5 19l3-2M19 19l-3-2"/></svg><h3>Xdebug</h3><p>Breakpoints, watches and Docker path mappings.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.700 3.100 3 7 3s7-1.300 7-3V6M5 12c0 1.700 3.100 3 7 3s7-1.300 7-3"/></svg><h3>Database</h3><p>MySQL, MariaDB and ClickHouse consoles.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.500" width="18" height="15" rx="2.500"/><path d="M7 10l3 2.500L7 15M12.500 15H17"/></svg><h3>Terminal</h3><p>Tabs per worktree that keep running in the background.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M3 12h6M15 12h6"/></svg><h3>Git</h3><p>Commit, log, stash, diffs, and blame in the gutter.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="16" cy="12" r="2.600"/></svg><h3>Plugins</h3><p>Switch off anything you do not use.</p></div>
+  </div>
+  <div class="tile deep pad stove">
+    <span data-pot="hot"></span>
+    <h2 class="say">Still on the stove. <span>Being built, not shipped yet.</span></h2>
+    <ul>
+      <li>Spec review with your team, approved through a draft pull request.</li>
+      <li>Kubernetes and Docker: pick a pod or a container and open a shell in it.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- docs -->
+<section class="tile pad" id="docs">
+  <h2 class="say">Documentation. <span>How Moka works, one topic at a time.</span></h2>
+  <div class="docs">
+    <nav class="docnav" id="docnav" aria-label="Documentation"></nav>
+    <div id="docbody">
+
+<article class="doc on" id="d-install" data-t="Install">
+<h3>Install</h3>
+<p>Moka is built from source on a Mac with the Swift toolchain. There is no download yet.</p>
+<pre><code>scripts/build-app.sh            # builds dist/Moka.app and dist/moka
+scripts/build-app.sh --install  # also copies to /Applications and installs the moka command</code></pre>
+<p>Open a project with <code>moka ~/code/my-project</code>, by dragging a folder onto the welcome screen, or from File › Open….</p>
+<h4>Optional tools</h4>
+<p>Each one turns on more intelligence. Settings › Language Servers shows what is missing.</p>
+<div class="tbl"><table><tr><th>Tool</th><th>For</th><th>Install</th></tr>
+<tr><td>Intelephense (default)</td><td>PHP completion, navigation, diagnostics</td><td><code>npm i -g intelephense</code></td></tr>
+<tr><td>Phpactor</td><td>PHP, fully open source</td><td><code>composer global require phpactor/phpactor</code></td></tr>
+<tr><td>php</td><td>Syntax checks with no server</td><td><code>brew install php</code></td></tr>
+<tr><td>ripgrep</td><td>Fast Find in Project</td><td><code>brew install ripgrep</code></td></tr>
+<tr><td>Pyright</td><td>Python</td><td><code>npm i -g pyright</code></td></tr>
+<tr><td>typescript-language-server</td><td>JavaScript and TypeScript</td><td><code>npm i -g typescript typescript-language-server</code></td></tr></table></div>
+<h4>Develop Moka itself</h4>
+<pre><code>swift build &amp;&amp; swift test
+swift run Moka ~/code/project   # debug build</code></pre>
+</article>
+
+<article class="doc" id="d-workflows" data-t="Recipes">
+<h3>Recipes</h3>
+<p>Enable Recipes in Settings › Plugins. Recipes are files in <code>.moka/workflows/*.workflow.json</code>, committed with your project. You edit a recipe as an outline, and the run view shows the same outline with live state.</p>
+<h4>Run a recipe</h4>
+<ol><li>Open Recipes on the left stripe and press ▶ on a recipe, or use Code › Run Recipe….</li>
+<li>The launch sheet shows the base commit, each role with its agent and model, and any validation problems.</li>
+<li>Moka creates a worktree and branch from the base commit and starts the first step. Each agent step gets its own session.</li></ol>
+<h4>Built-in recipes</h4>
+<div class="tbl"><table><tr><th>Recipe</th><th>Shape</th></tr>
+<tr><td>feature-pipeline</td><td>requirements → design loop → approve spec → plan → code loop with parallel reviews → validate</td></tr>
+<tr><td>explore-plan-build</td><td>explore → plan with a runnable check → approve plan → build until the check passes → review</td></tr>
+<tr><td>tdd</td><td>failing test → implement until green → review</td></tr>
+<tr><td>openspec-change, openspec-cli</td><td>explore → propose → approve change → apply and review → archive</td></tr>
+<tr><td>bugfix</td><td>analyze → approve bugfix spec → fix and review → verify</td></tr>
+<tr><td>quick-fix</td><td>short spec → approve → implement and review</td></tr>
+<tr><td>goal</td><td>work and check until the goal is met, up to 10 passes</td></tr>
+<tr><td>investigate</td><td>one read-only researcher step that writes a cited report</td></tr></table></div>
+<p>Built-in recipes run the project's tests before every review, and a failing test blocks approval. Built-ins are read-only; Duplicate to project makes an editable copy.</p>
+<h4>When a run needs you</h4>
+<ul><li><b>Approval gate.</b> Read the documents, then Approve, or select a passage, comment on it and Request changes. The step that wrote them revises in the same session.</li>
+<li><b>Clarifying questions.</b> Answer them or press Use your best guesses.</li>
+<li><b>Loop hit its limit.</b> Run one more pass, continue anyway, or stop.</li></ul>
+<h4>Roles and read-only</h4>
+<p>Roles such as spec-writer, coder and reviewer say which agent and model runs a step and whether it may write. Read-only steps run with a read-only session policy, and the worktree's files are made unwritable while only read-only work runs.</p>
+<p>Spec documents go to <code>.moka/specs/&lt;run&gt;/</code> in the run's branch, so the branch carries its own requirements and design. Runs survive quitting and resume where they stopped.</p>
+</article>
+
+<article class="doc" id="d-agents" data-t="Agent sessions">
+<h3>Agent sessions</h3>
+<p>Each agent is a profile in Settings › Agents that Moka starts as a subprocess. The Check button tells you whether its command is found. Any ACP agent can be added with a command, arguments and environment.</p>
+<div class="tbl"><table><tr><th>Agent</th><th>You need</th></tr>
+<tr><td>Claude Code</td><td>Node.js, and <code>claude</code> logged in</td></tr>
+<tr><td>Codex</td><td>Node.js, and <code>codex login</code></td></tr>
+<tr><td>GitHub Copilot</td><td>Copilot CLI installed and logged in</td></tr>
+<tr><td>Gemini CLI</td><td><code>npm i -g @google/gemini-cli</code>, logged in</td></tr>
+<tr><td>OpenCode</td><td><code>opencode auth login</code></td></tr>
+<tr><td>Xal (experimental)</td><td>Xal installed and configured; one headless run per message</td></tr></table></div>
+<h4>Where a session works</h4>
+<p><b>Current checkout</b> is the default: the agent edits your working copy and Discard only removes the session record. If another session is already editing this checkout, the default flips to <b>New worktree</b>, which creates a worktree and branch <code>agent/&lt;title&gt;</code> next to the project. Sessions started from a task default to a new worktree.</p>
+<h4>From the editor</h4>
+<ul><li><kbd>⇧⌃⌘N</kbd> New Agent Session, also under New Session in the main toolbar</li><li><kbd>⌃⌘K</kbd> Ask Agent… with the selection, to a new session or one of yours</li><li><kbd>⌥⌘K</kbd> Add the selection or file to a session's context</li></ul>
+<p>The composer suggests the editor's selection and the open file as context chips. If an agent writes a file you have unsaved edits in, the editor offers Reload, Keep mine and Compare.</p>
+<h4>Project instructions</h4>
+<p>Agents read different files on their own. Moka gives every agent the project's other instruction files before its first prompt: <code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>GEMINI.md</code> and <code>.github/copilot-instructions.md</code>, skipping what the agent already reads. Add your own rules in <code>.moka/steering/*.md</code>. A rule with <code>inclusion: fileMatch</code> is sent in full only when the session's files match its pattern. The whole block is capped at 32 KiB.</p>
+<h4>Credentials check on Finish</h4>
+<p>Moka copies files such as <code>.env</code> into each session's worktree so the agent can run your app. Before Finish commits, pushes or merges, it checks what would be published. An exact copy of one of those files, or one of their names, is a hard stop. Secret values found in file contents, commit messages or file names are listed by key and file, never by value, and you confirm before publishing.</p>
+<p>This is a safety net. Moka cannot recognise a secret it was never shown or one that was encoded, and it cannot stop an agent from running <code>git push</code> itself.</p>
+</article>
+
+<article class="doc" id="d-prs" data-t="Pull requests">
+<h3>Pull requests</h3>
+<p>Finish… on a session or a run can push the branch and open a pull or merge request, on GitHub through <code>gh</code> or on GitLab through <code>glab</code>. Uncommitted changes are committed first, and the credentials check runs before anything is published.</p>
+<h4>A drafted description</h4>
+<p>One read-only agent turn writes the title and description from the session's messages, or from the run's request, spec and changed files. If the repository has a request template, it fills that in. Edit the text freely or press Regenerate. If the writer fails, Moka falls back to a plain outline.</p>
+<h4>In review until merged</h4>
+<p>After a request is opened, the session or run stays In review and keeps its worktree, so later commits can be pushed to the same request. Moka polls open requests while the project is open, records their status and notifies you when it changes.</p>
+<h4>Clean up</h4>
+<p>When the request is merged or closed, Clean Up… removes the worktree and branches. The transcript stays, and the changed files still open as read-only diffs.</p>
+</article>
+
+<article class="doc" id="d-review" data-t="Code review">
+<h3>Code review</h3>
+<p>The Code Review tool window (<kbd>⌃⌘P</kbd>) lists GitHub requests through <code>gh</code> and GitLab requests through <code>glab</code>. It opens on Review requested. A request has Overview, Changes and Comments tabs, and Check Out in Worktree opens its branch in the same window.</p>
+<h4>The score</h4>
+<p>Six monitors (risk, security, tests, CI, coverage and size) give a deterministic score from 0 to 100. The reviewing agent's own risk band sits next to it and is advisory.</p>
+<h4>Run AI Review</h4>
+<ul><li><b>Context first.</b> The reviewer's brief has the title, description and discussion, the linked Jira ticket, CI results with the tail of failed logs, and the project's rules. Rules are read from the base revision, so a request can't rewrite the rules it is reviewed by.</li>
+<li><b>The same tools on every agent.</b> Claude Code, Codex and OpenCode read the repository through Moka's own tools: read, search, list, git log, blame and show. Anything else is refused. A review that read nothing beyond the diff is marked Diff only.</li>
+<li><b>Pickiness.</b> Essential, Balanced or Thorough, per project in Settings › Review. Findings need evidence; hedged doubts go to the review's limitations.</li></ul>
+<h4>Posting</h4>
+<p>Accept, edit or reject each finding, then Post selected sends them as inline comments. A review goes stale when the head revision moves. Your team's rules live in <code>.moka/review-guidelines.md</code>.</p>
+</article>
+
+<article class="doc" id="d-tasks" data-t="Tasks and Jira">
+<h3>Tasks and Jira</h3>
+<p>Open Task Manager from the left tool stripe. The Local board has four columns: Beans, Brewing, Tasting and Served. Start an agent session or a workflow straight from a card.</p>
+<h4>Cards follow their work</h4>
+<ul><li>Starting a session or workflow moves the task to Brewing.</li><li>A completed workflow or an opened request moves it to Tasting.</li><li>A merge through Finish moves it to Served.</li></ul>
+<p>A finished agent turn, discarded work or a failed run leaves the card where it is, and you can still drag cards by hand.</p>
+<h4>Jira</h4>
+<p>Enable Jira Integration in Settings › Plugins, then enter your site, email, project key and an API token in Settings › Tasks &amp; Jira. Pick a Scrum board and map its statuses to the four columns. The board shows the active sprint. Jira issues are never moved automatically, and the token lives in the macOS Keychain.</p>
+</article>
+
+<article class="doc" id="d-worktrees" data-t="Projects and worktrees">
+<h3>Projects and worktrees</h3>
+<p>Each project gets one window. It restores its open tabs, cursor positions, expanded folders, panel sizes and terminals.</p>
+<p>If the project is a git repository, all of its worktrees live in that window. Switch from the branch button in the title bar, the status bar, or with <kbd>⌃⌘T</kbd>. Terminals keep running in the background, so an agent keeps working in one worktree while you edit another.</p>
+<h4>New worktree <kbd>⌃⌘N</kbd></h4>
+<ul><li>Creates the branch and the folder, by default <code>&lt;repo&gt;.worktrees/&lt;branch&gt;</code>.</li>
+<li>Copies untracked files such as <code>.env</code>.</li>
+<li>Runs your setup command, for example <code>composer install</code>, in the new worktree's terminal.</li></ul>
+<h4>Team defaults</h4>
+<p><code>.moka/project.json</code> holds the setup command, the files to copy, excluded folders and disabled plugins. Commit it so everyone gets the same start.</p>
+<p>Git › Compare File with Worktree… shows the current file next to the same file in another worktree.</p>
+</article>
+
+<article class="doc" id="d-git" data-t="Git and blame">
+<h3>Git and blame</h3>
+<p>The Git tool window covers commit (stage, unstage, rollback, amend, commit and push), the log, branches, pull, push, fetch, stash and side-by-side diffs.</p>
+<h4>Annotate with Git Blame</h4>
+<ul><li>Right-click the line numbers and tick Annotate with Git Blame. A column left of the line numbers shows the date and author of each line's last change.</li>
+<li>Hover an annotation for the short sha, author, full date and commit subject.</li>
+<li>Click it to open that commit in the Log tab, selected and scrolled into view, with the current file selected in its file list.</li>
+<li>Lines you have edited drop their annotation, so an author is never shown against the wrong line.</li></ul>
+<p>Git Blame is a built-in plugin. Switch it off in Settings › Plugins and the column, the menu item and the status-bar blame go with it.</p>
+</article>
+
+<article class="doc" id="d-themes" data-t="Themes">
+<h3>Themes</h3>
+<p>Settings › Appearance picks Sync with macOS, Light or Dark, and a theme for each.</p>
+<ul><li><b>Six built in:</b> Dark Roast and Light Roast, Tundra, Terracotta, and Moka Glass Dark and Light, the default pair.</li>
+<li><b>Roast themes:</b> a warm vintage pair with a painted rainbow-arc backdrop, enamel icons, Fraunces headings and coffee wording on the Agents screen.</li>
+<li><b>Moka Glass:</b> the PhpStorm New UI colours on rounded panels over a translucent window.</li>
+<li><b>Import…</b> takes a VS Code theme and adjusts token colours that would be hard to read.</li>
+<li><b>Edit…</b> opens the colour editor with a live preview highlighted by Moka's real lexer.</li>
+<li><b>Islands layout:</b> rounded, separated surfaces with corner radius and gap sliders.</li>
+<li><b>Transparency:</b> a background material lets the desktop show through, from 50% to 100% opacity.</li></ul>
+<h4>Loading indicator</h4>
+<p>In every theme a coffee drawing replaces the macOS spinner and changes with its size: a cup filling from a thin stream in rows and the status bar, the pot heating at medium sizes, and the pot pouring on long waits. It stays still when Reduce Motion is on.</p>
+<h4>Roast wording</h4>
+<div class="tbl"><table><tr><th>State</th><th>Under Roast themes</th></tr><tr><td>Starting</td><td>Grinding…</td></tr><tr><td>Working</td><td>Brewing…</td></tr><tr><td>Ready for review</td><td>Reviewing</td></tr><tr><td>Done</td><td>Served</td></tr><tr><td>Idle</td><td>Resting</td></tr></table></div>
+</article>
+
+<article class="doc" id="d-keys" data-t="Keyboard">
+<h3>Keyboard</h3>
+<p>PhpStorm's macOS keymap.</p>
+<div class="tbl"><table><tr><th>Action</th><th>Keys</th></tr>
+<tr><td>Search Everywhere</td><td><kbd>⇧⇧</kbd></td></tr>
+<tr><td>Go to File, Class, Symbol</td><td><kbd>⇧⌘O</kbd> <kbd>⌘O</kbd> <kbd>⌥⌘O</kbd></td></tr>
+<tr><td>Go to Declaration</td><td><kbd>⌘B</kbd></td></tr>
+<tr><td>Find Usages</td><td><kbd>⌥F7</kbd></td></tr>
+<tr><td>Find in Project</td><td><kbd>⇧⌘F</kbd></td></tr>
+<tr><td>Show Context Actions</td><td><kbd>⌥↩</kbd></td></tr>
+<tr><td>Reformat Code</td><td><kbd>⌥⌘L</kbd></td></tr>
+<tr><td>Run Test at Cursor</td><td><kbd>⌃⇧R</kbd></td></tr>
+<tr><td>Run Anything</td><td><kbd>⌃⌥⌘R</kbd></td></tr>
+<tr><td>Terminal</td><td><kbd>⌥F12</kbd></td></tr>
+<tr><td>Switch, New worktree</td><td><kbd>⌃⌘T</kbd> <kbd>⌃⌘N</kbd></td></tr>
+<tr><td>Agents, Database</td><td><kbd>⌘9</kbd> <kbd>⌘8</kbd></td></tr>
+<tr><td>New Agent Session</td><td><kbd>⇧⌃⌘N</kbd></td></tr>
+<tr><td>Ask Agent</td><td><kbd>⌃⌘K</kbd></td></tr>
+<tr><td>Code Review</td><td><kbd>⌃⌘P</kbd></td></tr>
+<tr><td>Local History</td><td><kbd>⌥⌘H</kbd></td></tr></table></div>
+</article>
+
+<article class="doc" id="d-files" data-t="Files on disk">
+<h3>Files on disk</h3>
+<p>Nothing is written into your repositories unless you save project settings or run a workflow.</p>
+<div class="tbl"><table><tr><th>Path</th><th>Holds</th></tr>
+<tr><td><code>~/Library/Application Support/Moka/</code></td><td>Settings, themes, projects, agent sessions, workflow runs, reviews, local history</td></tr>
+<tr><td><code>~/Library/Caches/Moka/</code></td><td>Review worktrees and language-server caches</td></tr>
+<tr><td><code>&lt;repo&gt;/.moka/project.json</code></td><td>Team defaults</td></tr>
+<tr><td><code>&lt;repo&gt;/.moka/steering/</code></td><td>Rules sent to agents</td></tr>
+<tr><td><code>&lt;repo&gt;/.moka/workflows/</code></td><td>Project recipes</td></tr>
+<tr><td><code>&lt;repo&gt;/.moka/specs/&lt;run&gt;/</code></td><td>Spec documents written by workflow runs</td></tr>
+<tr><td><code>&lt;project&gt;.worktrees/</code></td><td>Worktrees for sessions and runs</td></tr></table></div>
+<p>Database and Jira passwords are stored in the macOS Keychain, never in project files.</p>
+</article>
+
+<article class="doc" id="d-limits" data-t="Known limits">
+<h3>Known limits</h3>
+<ul><li>Merge-request line comments and some <code>glab</code> flags have been checked against recorded output only, not a live GitLab server.</li>
+<li>AI review posts single-line comments on head-side lines. A finding about a deleted line stays unanchored.</li>
+<li>Codex reviews in its own read-only mode, which can read files outside the review worktree.</li>
+<li>Xal support is experimental: each message is one headless run with the recent conversation replayed.</li>
+<li>The credentials check cannot see a secret that was encoded, split or never shown to Moka.</li></ul>
+</article>
+
+    </div>
+  </div>
+</section>
+
+</main>
+
+<div class="cta">
+  <span class="appicon" data-pot=""></span>
+  <p>Build Moka on your Mac</p>
+  <div class="cmd"><code id="cmd">scripts/build-app.sh --install</code><button class="btn quiet" id="copy" type="button">Copy command</button><a class="btn" href="#docs-install">Install guide</a></div>
+</div>
+<footer><b>Moka</b><hr><span>Draft site. The tasks, runs and reviews shown are examples.</span></footer>
+
+<script src="site.js"></script>
+</body>
+</html>
