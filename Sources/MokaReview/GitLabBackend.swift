@@ -216,6 +216,43 @@ public struct GitLabBackend: ReviewBackend {
     }
 
     public func close(number: Int) async throws { _ = try await cli.run(["mr", "close", String(number)]) }
+
+    // MARK: Draft and reviews
+
+    public func createDraftRequest(title: String, body: String, source: String, target: String) async throws -> String {
+        var args = Self.createArguments(title: title, body: body, source: source, target: target)
+        args.insert("--draft", at: args.count - 1)   // before --yes
+        let out = try await cli.run(args)
+        guard let url = Self.createdURL(out) else { throw ReviewError.parse(String(out.prefix(200))) }
+        return url
+    }
+
+    public func editRequest(number: Int, title: String, body: String) async throws {
+        _ = try await cli.run(["mr", "update", String(number), "--title", title, "--description", body])
+    }
+
+    public func markReady(number: Int) async throws { _ = try await cli.run(["mr", "update", String(number), "--ready"]) }
+
+    /// The reviewers' current states; `unreviewed` is no review. GitLab gives no time, so the id is `<user>:<state>`.
+    static func parseReviewers(_ json: String) throws -> [PullRequestReview] {
+        guard let rows = try jsonObject(json) as? [[String: Any]] else { throw ReviewError.parse("reviewers") }
+        return rows.compactMap { r in
+            let user = ((r["user"] as? [String: Any])?["username"] as? String) ?? ""
+            let raw = (r["state"] as? String) ?? ""
+            let state: PullRequestReview.State
+            switch raw {
+            case "approved": state = .approved
+            case "requested_changes": state = .changesRequested
+            case "reviewed": state = .commented
+            default: return nil
+            }
+            return PullRequestReview(id: "\(user):\(raw)", author: user, state: state)
+        }
+    }
+
+    public func reviews(number: Int) async throws -> [PullRequestReview] {
+        try Self.parseReviewers(try await cli.run(["api", "projects/:id/merge_requests/\(number)/reviewers"]))
+    }
 }
 
 public enum ReviewBackendFactory {

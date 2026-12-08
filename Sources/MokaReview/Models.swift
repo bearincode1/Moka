@@ -127,6 +127,20 @@ public struct PullRequestStatus: Codable, Hashable, Sendable {
     }
 }
 
+/// One reviewer's review of a request. GitLab reports a reviewer's current state with no time: its id is
+/// `<username>:<state>`, so a changed state is a new review.
+public struct PullRequestReview: Sendable, Equatable {
+    public enum State: String, Sendable { case approved, changesRequested, commented, dismissed }
+    public var id: String
+    public var author: String
+    public var state: State
+    public var submittedAt: Date?
+    public var body: String
+    public init(id: String, author: String, state: State, submittedAt: Date? = nil, body: String = "") {
+        self.id = id; self.author = author; self.state = state; self.submittedAt = submittedAt; self.body = body
+    }
+}
+
 public enum PullRequestRef {
     /// The PR/MR number in a GitHub `…/pull/<n>` or GitLab `…/merge_requests/<n>` URL (with or without `/-/`); nil otherwise.
     public static func number(fromURL url: String) -> Int? {
@@ -217,10 +231,30 @@ public protocol ReviewBackend: Sendable {
     func status(number: Int) async throws -> PullRequestStatus
     /// Closes the request without merging it.
     func close(number: Int) async throws
+    /// Creates a draft PR/MR from `source` into `target` and returns its URL.
+    func createDraftRequest(title: String, body: String, source: String, target: String) async throws -> String
+    /// Replaces the request's title and description.
+    func editRequest(number: Int, title: String, body: String) async throws
+    /// Takes the request out of draft.
+    func markReady(number: Int) async throws
+    /// Every review submitted on the request, oldest first.
+    func reviews(number: Int) async throws -> [PullRequestReview]
 }
 
 public extension ReviewBackend {
     func checks(number: Int) async throws -> [ReviewCheck] { [] }
+    func createDraftRequest(title: String, body: String, source: String, target: String) async throws -> String {
+        throw ReviewError.failed("\(provider.displayName) does not support draft requests here.")
+    }
+    func editRequest(number: Int, title: String, body: String) async throws {
+        throw ReviewError.failed("\(provider.displayName) does not support editing a request here.")
+    }
+    func markReady(number: Int) async throws {
+        throw ReviewError.failed("\(provider.displayName) does not support marking a request ready here.")
+    }
+    func reviews(number: Int) async throws -> [PullRequestReview] {
+        throw ReviewError.failed("\(provider.displayName) does not report reviews here.")
+    }
 }
 
 // MARK: - Shared helpers
