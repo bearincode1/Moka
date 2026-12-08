@@ -403,6 +403,8 @@ final class ChangeCell: NSTableCellView {
             n.children.forEach { c in if !collapsed.contains(n.key) { expand(c) } }
         }
         groups.forEach(expand)
+        // Now, not on the refit the expansions schedule: until then the column fits only the collapsed tree.
+        outline.fitColumnToContent()
         if !selectedPaths.isEmpty {
             var rows = IndexSet()
             for r in 0..<outline.numberOfRows {
