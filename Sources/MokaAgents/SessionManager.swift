@@ -1160,6 +1160,21 @@ public final class SessionManager {
         mutate(id, save: true, touch: false) { $0.tipCommit = sha }
     }
 
+    /// How review feedback is fixed for the session's request. Counts as the user acting: the automatic-round count
+    /// and any stop reason are cleared.
+    public func setFixMode(_ id: UUID, _ mode: FixMode) {
+        updateFixes(id) { p in p.fixMode = mode; p.autoRounds = 0; p.attention = nil }
+    }
+
+    /// Changes the review-fix state of the session's request (saved; observers told; not counted as activity).
+    func updateFixes(_ id: UUID, _ change: (inout SessionPullRequest) -> Void) {
+        mutate(id, save: true, touch: false) { r in
+            guard var p = r.pr else { return }
+            change(&p)
+            r.pr = p
+        }
+    }
+
     /// Stops polling a session's PR (the user let go of it); the PR record stays.
     public func stopWatching(_ id: UUID) {
         mutate(id, save: true, touch: false) { $0.pr?.watching = false }
