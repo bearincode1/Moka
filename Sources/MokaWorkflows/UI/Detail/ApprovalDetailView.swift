@@ -2,6 +2,7 @@ import AppKit
 import MokaAgents
 import MokaCodeReview
 import MokaCore
+import MokaReview
 
 // MARK: - Approval
 
@@ -16,6 +17,8 @@ import MokaCore
 @MainActor final class ApprovalDetailView: NSView, NSTextViewDelegate {
     /// Open a file (absolute path) at a 1-based line.
     var onOpenFile: ((String, Int) -> Void)?
+    /// Open the gate's draft pull/merge request.
+    var onOpenURL: ((URL) -> Void)?
     let key: String
     private let runID: UUID
     private let runner: WorkflowRunner
@@ -32,6 +35,10 @@ import MokaCore
     private let changesButton = WorkflowButton(title: "Request changes", style: .secondary, size: .small, target: nil, action: nil)
     private let commentButton = WorkflowButton(title: "Comment", style: .secondary, size: .small, target: nil, action: nil)
     private let commentList = GateCommentList()
+    /// "In review in draft PR #<n>" with Open PR, while the gate waits on its draft request.
+    private let prLabel = lineLabel(font: RV.sans(UI.Font.body), color: RV.secondary)
+    private let openPRButton = WorkflowButton(title: "Open PR", style: .secondary, size: .small, target: nil, action: nil)
+    private lazy var prRow = detailBar([prLabel], [openPRButton])
     /// Passage comments not sent yet; saved on the gate (`NodeExecution.draftComments`) on every change.
     private var comments: [GateComment] = []
     private(set) var highlightedRanges: [NSRange] = []
@@ -71,6 +78,9 @@ import MokaCore
         case let state?: stateLabel.stringValue = "\(WorkflowStyle.glyph(for: state)) \(state.rawValue)"
         }
         approveButton.isEnabled = answerable
+        let inPR = execution?.state == .needsUser ? execution?.specPR.flatMap { PullRequestRef.number(fromURL: $0) } : nil
+        prLabel.stringValue = inPR.map { "In review in draft PR #\($0)" } ?? ""
+        prRow.isHidden = inPR == nil
         let stored = execution?.draftComments ?? []
         if stored != comments { comments = stored }
         reloadRevisions()
@@ -92,6 +102,8 @@ import MokaCore
     var commentText: String { comment.string }
     var stateText: String { stateLabel.stringValue }
     var revisionTitles: [String] { revisionPopup.itemTitles }
+    var prLineText: String? { prRow.isHidden ? nil : prLabel.stringValue }
+    func tapOpenPR() { openPRTapped() }
     var selectedArtifact: String? { node.artifacts.indices.contains(tabBar.selectedIndex) ? node.artifacts[tabBar.selectedIndex] : nil }
     func setComment(_ s: String) {
         comment.string = s
@@ -315,7 +327,15 @@ import MokaCore
 
     // MARK: Layout
 
+    @objc private func openPRTapped() {
+        guard let url = execution?.specPR.flatMap(URL.init(string:)) else { return }
+        onOpenURL?(url)
+    }
+
     private func build() {
+        openPRButton.target = self
+        openPRButton.action = #selector(openPRTapped)
+        prRow.isHidden = true
         tabBar.onSelect = { [weak self] _ in
             guard let self else { return }
             self.revisionPopup.removeAllItems()
@@ -369,7 +389,8 @@ import MokaCore
         // The document keeps close to half the view; past that the comment list scrolls (it outranks the list's fit).
         let keepDocument = scroll.heightAnchor.constraint(greaterThanOrEqualTo: heightAnchor, multiplier: 0.45)
         keepDocument.priority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultHigh.rawValue + 1)
-        let island = ReviewIsland([commentList, commentScroll, actions], insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12),
+        prRow.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        let island = ReviewIsland([prRow, commentList, commentScroll, actions], insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12),
                                   spacing: 8)
         for v in [top, scroll, island] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -388,6 +409,7 @@ import MokaCore
             commentScroll.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
             commentList.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
             actions.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
+            prRow.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
             keepDocument,
         ])
     }

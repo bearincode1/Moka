@@ -133,6 +133,31 @@ final class LaunchSheetTests: XCTestCase {
 
     // MARK: Helpers
 
+    func testLaunchToggle() throws {
+        let (inv, invRecipe) = try investigate()
+        XCTAssertFalse(makeSheet(inv, invRecipe).specReviewVisible, "no approval gate, no choice")
+
+        var gated = try builtInRecipe("openspec-change")
+        let entry = RecipeEntry(name: "openspec-change", scope: .builtIn, url: nil, text: "", recipe: gated, error: nil)
+        let sheet = makeSheet(entry, gated)
+        XCTAssertTrue(sheet.specReviewVisible)
+        XCTAssertEqual(sheet.specReviewTitle, "Review the spec in a draft PR")
+        XCTAssertFalse(sheet.specReviewOn, "a gate with no reviewIn reviews locally")
+        for name in sheet.inputNames { sheet.setInput(name, "x") }
+        XCTAssertEqual(sheet.request?.specReviewInPR, false)
+        sheet.specReviewOn = true
+        XCTAssertEqual(sheet.request?.specReviewInPR, true)
+
+        gated.steps = gated.steps.map { node in
+            guard case .approval(var a) = node else { return node }
+            a.reviewIn = .draftPR
+            return .approval(a)
+        }
+        let byRecipe = makeSheet(RecipeEntry(name: "openspec-change", scope: .project, url: nil, text: "", recipe: gated, error: nil),
+                                 gated)
+        XCTAssertTrue(byRecipe.specReviewOn, "the recipe's reviewIn sets the default")
+    }
+
     private func investigate() throws -> (RecipeEntry, WorkflowRecipe) {
         let text = try XCTUnwrap(try BuiltInResources.recipes().first { $0.name == "investigate" }).text
         let r = try builtInRecipe("investigate")

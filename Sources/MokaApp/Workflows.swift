@@ -161,6 +161,13 @@ extension ProjectWindowController {
     func installWorkflows(_ runner: WorkflowRunner, library: WorkflowLibrary, git: WorkflowGit) {
         if workflowRunner != nil { removeWorkflows() }
         workflowRunner = runner
+        // A run reviewed in a draft PR opens it on its anchor session, as Finish would (same forge detection).
+        if runner.specPublisher == nil {
+            runner.specPublisher = FinisherSpecPublisher { [weak self] in
+                guard let self, let m = self.agentManager else { return nil }
+                return Finisher(manager: m, mainWorktree: self.project.rootPath, backend: self.prBackendOverride)
+            }
+        }
         workflowLibrary = library
         workflowGit = git
         workflowStatuses = Dictionary(uniqueKeysWithValues: runner.runs.map { ($0.id, $0.status) })

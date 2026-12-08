@@ -11,7 +11,7 @@ import MokaTasks
 
 // MARK: - Fakes
 
-@MainActor private final class FakeHost: WorkflowSessionHost {
+@MainActor final class FakeHost: WorkflowSessionHost {
     struct Unused: Error {}
     /// The workspace launches get; nil: launching fails.
     var workspace: WorkflowWorkspaceInfo?
@@ -34,7 +34,7 @@ import MokaTasks
     func onSessionChange(_ f: @escaping (UUID) -> Void) {}
 }
 
-@MainActor private final class FakeGit: WorkflowGit {
+@MainActor final class FakeGit: WorkflowGit {
     func headCommit() async throws -> String { "abc" }
     func isDirty() async -> Bool { false }
     func setWritable(_ path: String, _ writable: Bool) async throws {}
@@ -42,7 +42,7 @@ import MokaTasks
     func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String) { ("", "") }
 }
 
-@MainActor private final class FakeReviewer: WorkflowReviewer {
+@MainActor final class FakeReviewer: WorkflowReviewer {
     struct Unused: Error {}
     func review(key: String, title: String, base: String, worktree: String, agent: ResolvedAgent, excludedPaths: [String],
                 brief: ReviewBrief, level: ReviewLevel, onUsage: @escaping @MainActor (TokenUsage) -> Void,
@@ -51,7 +51,7 @@ import MokaTasks
     func removeReviews(runID: UUID) {}
 }
 
-private struct FakeCommands: WorkflowCommandRunner {
+struct FakeCommands: WorkflowCommandRunner {
     func run(_ command: String, cwd: String, timeoutSec: Int) async -> CommandResult {
         CommandResult(exitCode: 0, output: "", timedOut: false)
     }
