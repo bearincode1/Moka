@@ -167,6 +167,27 @@ final class JSONRPCTests: XCTestCase {
         let count = withLock(lock) { n }
         XCTAssertEqual(count, 2)
     }
+
+    /// An agent that dies mid-request is reported (with its stderr) before the request fails. A caller that reacts
+    /// to the failure by stopping the agent must not get there first: that dropped the exit and the agent's last words.
+    func testExitIsReportedBeforePendingRequestsFail() async throws {
+        let c = try JSONRPCConnection(executable: "/bin/sh", args: ["-c", "read line; echo boom >&2; exit 3"],
+                                      cwd: NSTemporaryDirectory(), env: [:])
+        defer { c.terminate() }
+        let lock = NSLock()
+        var reported: String?
+        c.onExit = { _, stderr in
+            Thread.sleep(forTimeInterval: 0.2)   // a slow listener still hears the exit first
+            withLock(lock) { reported = stderr }
+        }
+        do {
+            _ = try await c.request("initialize", ["protocolVersion": 1])
+            XCTFail("the agent never answers")
+        } catch {
+            let heard = withLock(lock) { reported }
+            XCTAssertEqual(heard?.trimmingCharacters(in: .whitespacesAndNewlines), "boom")
+        }
+    }
 }
 
 private func withLock<R>(_ l: NSLock, _ f: () -> R) -> R { l.lock(); defer { l.unlock() }; return f() }
