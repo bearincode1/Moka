@@ -200,6 +200,8 @@ public struct LaunchCarry: Equatable, Sendable {
         onSwitchRecipe?(next, carried)
     }
 
+    private var map: RecipeMapView?
+
     // MARK: Test hooks
 
     var recipeTitles: [String] { recipes.isEmpty ? [] : recipeMenu.itemArray.map(\.title) }
@@ -220,6 +222,9 @@ public struct LaunchCarry: Equatable, Sendable {
     var baseText: String { baseLabel.stringValue }
     var inputNames: [String] { inputFields.keys.sorted() }
     var issueTexts: [String] { issuesStack.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } }
+    /// The recipe map's nodes, in reading order; empty when the sheet shows no map.
+    var mapNodeIDs: [String] { map?.nodeIDs ?? [] }
+    var mapHeight: CGFloat { map?.frame.height ?? 0 }
     var contentHeight: CGFloat { panel.contentView?.frame.height ?? 0 }
     var fittingHeight: CGFloat {
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -336,6 +341,16 @@ public struct LaunchCarry: Equatable, Sendable {
         }
         if let d = entry.recipe?.description, !d.isEmpty {
             views.append(WrapLabel(d, font: UI.Font.ui(13), color: RV.secondary))
+        }
+        if let recipe = entry.recipe, !recipe.steps.isEmpty {
+            // What is about to run, as a picture: to look at, not to click. Tall recipes scroll inside it.
+            let map = RecipeMapView(frame: NSRect(x: 0, y: 0, width: 640 - 48, height: 100))
+            map.isInteractive = false
+            map.maxHeight = 220
+            map.update(recipe: recipe)
+            map.heightAnchor.constraint(equalToConstant: map.intrinsicContentSize.height).isActive = true
+            self.map = map
+            views.append(map)
         }
 
         titleField.delegate = self

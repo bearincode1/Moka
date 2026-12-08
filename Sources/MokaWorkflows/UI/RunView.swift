@@ -45,7 +45,15 @@ import MokaTasks
     private let buttons: [Control: WorkflowButton]
     private let deleteButton = WorkflowButton(title: "", symbol: "trash", target: nil, action: nil)
     private let specStrip = NSStackView()
-    private let tabBar = PillTabBar(titles: ["Steps", "Activity"], symbols: ["list.bullet", "clock"])
+    private let tabBar = PillTabBar(titles: RunView.tabTitles, symbols: ["list.bullet", "point.3.connected.trianglepath.dotted", "clock"])
+    static let tabTitles = ["Steps", "Map", "Activity"]
+    /// The Map tab: the recipe as a picture across the top, the selected node's detail under it. The outline keeps
+    /// the selection and the chosen passes; the map shows them.
+    let map = RecipeMapView()
+    /// The split's first pane: the timeline, or the map in its place.
+    private let leftPane = NSView()
+    /// The timeline's share of the split while the Map tab has it, to give back.
+    private var stepsShare: CGFloat?
     private let split = ThemedSplitView()
     /// The split's right (or lower) pane: the selected node's detail, in a card.
     private let detailHost = NSView()
@@ -109,8 +117,13 @@ import MokaTasks
     /// Selects a node in the outline and shows its detail.
     func select(node id: String) {
         outline.selectedNodeID = id
+        map.selectedNodeID = id
         refreshDetail()
     }
+
+    /// 0 Steps, 1 Map, 2 Activity.
+    func selectTab(_ i: Int) { tabBar.select(i) }
+    var selectedTab: Int { tabBar.selectedIndex }
 
     // MARK: Test hooks
 
@@ -169,6 +182,7 @@ import MokaTasks
         activity.update(events: run.events)
         if case .needsUser = run.status, run.status != shownStatus { selectWaitingNode(run) }
         shownStatus = run.status
+        refreshMap(run)
         refreshDetail()
     }
 
@@ -204,6 +218,13 @@ import MokaTasks
 
     /// Selects the node that needs the user, showing the passes of the repeats it is in (their latest pass, as
     /// usual, unless it waits in an earlier one).
+    /// The map shows what the timeline shows: the run's states, the passes chosen there, its selection.
+    private func refreshMap(_ run: WorkflowRun? = nil) {
+        guard let run = run ?? runner.run(runID) else { return }
+        map.update(recipe: run.recipe, run: run, selectedPass: outline.selectedPass)
+        map.selectedNodeID = outline.selectedNodeID
+    }
+
     private func selectWaitingNode(_ run: WorkflowRun) {
         guard let waiting = WorkflowStyle.waitingExecution(run) else { return }
         for (repeatKey, pass) in WorkflowStyle.passes(in: waiting.key) {
@@ -316,7 +337,7 @@ import MokaTasks
             return nil
         }.first
         if let gate {
-            tabBar.select(0)
+            if tabBar.selectedIndex == 2 { tabBar.select(0) }
             select(node: gate.id)
             (detailView as? ApprovalDetailView)?.selectArtifact(name)
             return
@@ -499,7 +520,14 @@ import MokaTasks
 
     private func build() {
         fill = { $0.panel }
-        outline.onSelect = { [weak self] _ in self?.refreshDetail() }
+        outline.onSelect = { [weak self] _ in
+            self?.refreshMap()
+            self?.refreshDetail()
+        }
+        map.onSelect = { [weak self] id in
+            self?.outline.reveal(node: id)
+            self?.select(node: id)
+        }
         for button in buttons.values {
             button.target = self
             button.action = #selector(controlTapped(_:))
@@ -562,17 +590,26 @@ import MokaTasks
         split.isVertical = true
         split.islandGap = 0
         split.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
-        outline.frame = NSRect(x: 0, y: 0, width: 340, height: 500)
+        leftPane.frame = NSRect(x: 0, y: 0, width: 340, height: 500)
+        map.isHidden = true
+        for v in [outline, map] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            leftPane.addSubview(v)
+            NSLayoutConstraint.activate([
+                v.topAnchor.constraint(equalTo: leftPane.topAnchor), v.bottomAnchor.constraint(equalTo: leftPane.bottomAnchor),
+                v.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), v.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
+            ])
+        }
         detailHost.frame = NSRect(x: 340, y: 0, width: 460, height: 500)
-        split.addArrangedSubview(outline)
+        split.addArrangedSubview(leftPane)
         split.addArrangedSubview(detailHost)
         // The timeline holds its size above what the detail's contents prefer (the changes list's file column asks for
         // its width at 400): switching tabs never moves the divider.
         split.setHoldingPriority(.init(450), forSubviewAt: 0)
         split.setHoldingPriority(.init(240), forSubviewAt: 1)
         NSLayoutConstraint.activate([
-            outline.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
-            outline.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
+            leftPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
+            leftPane.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
             detailHost.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
             detailHost.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
         ])
@@ -585,10 +622,7 @@ import MokaTasks
             activity.trailingAnchor.constraint(equalTo: activityCard.trailingAnchor),
             activity.bottomAnchor.constraint(equalTo: activityCard.bottomAnchor, constant: -4),
         ])
-        tabBar.onSelect = { [weak self] i in
-            self?.split.isHidden = i != 0
-            self?.activityCard.isHidden = i != 1
-        }
+        tabBar.onSelect = { [weak self] i in self?.showTab(i) }
 
         for v in [header, split, activityCard] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -609,19 +643,51 @@ import MokaTasks
     /// Side by side from this width; the timeline above the detail below it.
     static let sideBySideWidth: CGFloat = 720
 
-    /// Lays the timeline beside the detail when there is room, above it otherwise. Done as the frame changes, outside
-    /// the layout pass.
+    /// Steps and Map share the split: the timeline beside the detail (above it when narrow), or the map above it.
+    private func showTab(_ i: Int) {
+        split.isHidden = i == 2
+        activityCard.isHidden = i != 2
+        guard i != 2 else { return }
+        let showMap = i == 1
+        guard showMap == map.isHidden else { return }
+        if showMap {
+            let total = split.isVertical ? split.bounds.width : split.bounds.height
+            if total > 0 { stepsShare = (split.isVertical ? leftPane.frame.width : leftPane.frame.height) / total }
+        }
+        map.isHidden = !showMap
+        outline.isHidden = showMap
+        arrange(force: true)
+    }
+
+    /// Lays the timeline beside the detail when there is room, above it otherwise; the map always above it, at its
+    /// own height up to half the room. Done as the frame changes, outside the layout pass.
     override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
-        let sideBySide = newSize.width >= Self.sideBySideWidth
-        guard split.isVertical != sideBySide else { return }
+        arrange(force: false)
+        if !map.isHidden, widthChanged { DispatchQueue.main.async { [weak self] in self?.placeMapDivider() } }
+    }
+
+    private func arrange(force: Bool) {
+        let mapShown = !map.isHidden
+        let sideBySide = !mapShown && bounds.width >= Self.sideBySideWidth
+        guard force || split.isVertical != sideBySide else { return }
         split.isVertical = sideBySide
         detailLeading.constant = sideBySide ? 4 : 16
         detailTop.constant = sideBySide ? 4 : 8
         split.adjustSubviews()
-        let share: CGFloat = sideBySide ? 0.4 : 0.42
+        if mapShown { placeMapDivider(); return }
+        let share: CGFloat = stepsShare ?? (sideBySide ? 0.4 : 0.42)
+        stepsShare = nil
         let total = sideBySide ? split.bounds.width : split.bounds.height
         if total > 0 { split.setPosition((total * share).rounded(), ofDividerAt: 0) }
+    }
+
+    private func placeMapDivider() {
+        guard !map.isHidden, split.bounds.height > 0 else { return }
+        split.layoutSubtreeIfNeeded()
+        let wanted = max(80, min(map.intrinsicContentSize.height, (split.bounds.height / 2).rounded()))
+        split.setPosition(wanted, ofDividerAt: 0)
     }
 
     override func layout() {
@@ -629,6 +695,10 @@ import MokaTasks
         // The first time the split has its size, give the timeline its share (later the user's divider stays).
         guard !placedDivider, split.bounds.width > 0, split.bounds.height > 0 else { return }
         placedDivider = true
+        if !map.isHidden {
+            DispatchQueue.main.async { [weak self] in self?.placeMapDivider() }
+            return
+        }
         let total = split.isVertical ? split.bounds.width : split.bounds.height
         let share: CGFloat = split.isVertical ? min(380, total * 0.42) : total * 0.42
         DispatchQueue.main.async { [weak self] in self?.split.setPosition(share.rounded(), ofDividerAt: 0) }
