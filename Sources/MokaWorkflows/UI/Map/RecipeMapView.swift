@@ -85,6 +85,11 @@ import MokaCore
     /// A click on the block, as the user's.
     func click(_ id: String) { if isInteractive, layoutResult.block(id) != nil { onSelect?(id) } }
     func sendKey(_ event: NSEvent) { keyDown(with: event) }
+    /// The middle of a block, in window coordinates: where a real click on it lands.
+    func windowPoint(of id: String) -> NSPoint? {
+        guard let block = layoutResult.block(id) else { return nil }
+        return canvas.convert(NSPoint(x: block.frame.midX + inset, y: block.frame.midY + inset), to: nil)
+    }
     var emptyText: String { recipe.steps.isEmpty ? "No steps yet." : "" }
     func content(of id: String) -> RecipeMapNode? { content[id] }
 
@@ -171,6 +176,15 @@ import MokaCore
     // MARK: Accessibility and tooltips
 
     override func accessibilityChildren() -> [Any]? { elements }
+
+    /// The block under a point on the screen: without this, assistive clients only ever find the map as a whole.
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        guard let window else { return self }
+        let p = canvas.convert(window.convertPoint(fromScreen: point), from: nil)
+        guard let block = layoutResult.block(at: CGPoint(x: p.x - inset, y: p.y - inset)),
+              let i = layoutResult.blocks.firstIndex(where: { $0.id == block.id }), elements.indices.contains(i) else { return self }
+        return elements[i]
+    }
 
     private func rebuildAccessibility() {
         elements = layoutResult.blocks.map { block in
@@ -350,6 +364,8 @@ extension RecipeMapView: NSViewToolTipOwner {
     weak var owner: RecipeMapView?
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) { owner?.drawPicture() }
+    /// A click selects even when the window is not the active one, as a click on an outline row does.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { owner?.isInteractive == true }
     override func mouseDown(with event: NSEvent) {
         guard let owner, owner.isInteractive else { super.mouseDown(with: event); return }
         owner.clicked(at: convert(event.locationInWindow, from: nil))

@@ -116,4 +116,32 @@ final class RunViewMapTests: XCTestCase {
         view.selectTab(0)
         XCTAssertFalse(view.outline.isHidden)
     }
+
+    /// A click as the window delivers it: the map's canvas is what lies under the point, and its mouse-down selects
+    /// the node there. (An off-screen test window does not dispatch `sendEvent` mouse events, so the event goes to the
+    /// hit view directly.) Assistive clients find the same node at that point.
+    func testClickAtANodeSelectsIt() throws {
+        let (view, _) = try view(loopRun())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.selectTab(1)
+        view.layoutSubtreeIfNeeded()
+        let point = try XCTUnwrap(view.map.windowPoint(of: "c"))
+        let hit = try XCTUnwrap(view.hitTest(view.superview?.convert(point, from: nil) ?? point))
+        XCTAssertTrue(hit.isDescendant(of: view.map), "nothing lies over the map")
+        XCTAssertTrue(hit.acceptsFirstMouse(for: nil), "a click selects in a window that is not active too")
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                     clickCount: 1, pressure: 1))
+        hit.mouseDown(with: event)
+        XCTAssertEqual(view.map.selectedNodeID, "c")
+        XCTAssertEqual(view.outline.selectedNodeID, "c")
+
+        let element = view.map.accessibilityHitTest(window.convertPoint(toScreen: point)) as? NSAccessibilityElement
+        XCTAssertEqual(element?.accessibilityLabel()?.hasPrefix("c, step"), true)
+        XCTAssertEqual(element?.isAccessibilitySelected(), true)
+        window.contentView = nil
+        window.close()
+    }
 }

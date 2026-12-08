@@ -127,4 +127,28 @@ final class RecipeMapViewTests: XCTestCase {
         XCTAssertEqual(view.content(of: "a")?.tone, .running)
         XCTAssertEqual(view.content(of: "a")?.detail, "running")
     }
+
+    /// A pane that was collapsed to nothing and opened again (as at launch): the picture and the clicks still agree.
+    func testClicksLandAfterThePaneWasCollapsed() throws {
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 300))
+        let view = RecipeMapView(frame: host.bounds)
+        view.autoresizingMask = [.width, .height]
+        host.addSubview(view)
+        view.update(recipe: sample)
+        var chosen: [String] = []
+        view.onSelect = { chosen.append($0) }
+        for size in [NSSize.zero, NSSize(width: 0, height: 120), NSSize(width: 900, height: 300)] {
+            host.setFrameSize(size)
+            view.frame = host.bounds
+            host.layoutSubtreeIfNeeded()
+        }
+        let point = try XCTUnwrap(view.windowPoint(of: "gate"))
+        XCTAssertTrue(host.bounds.contains(point), "the node is inside the pane: \(point)")
+        let hit = try XCTUnwrap(host.hitTest(point))
+        XCTAssertTrue(hit.isDescendant(of: view))
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                                     windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        hit.mouseDown(with: event)
+        XCTAssertEqual(chosen, ["gate"])
+    }
 }
