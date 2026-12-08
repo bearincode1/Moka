@@ -395,7 +395,8 @@ public final class ContainersPanel: NSView {
                 ])
             }
         }
-        if let selectedContext { contextPopup.selectItem(withTitle: selectedContext) }
+        // By index: a production item's attributed title ("● name") replaces its plain title.
+        contextPopup.selectItem(at: selectedContext.flatMap { contexts.firstIndex(of: $0) } ?? -1)
         contextPopup.isEnabled = !contexts.isEmpty
         contextPopup.toolTip = isProductionSelected ? "Production context" : selectedContext
 

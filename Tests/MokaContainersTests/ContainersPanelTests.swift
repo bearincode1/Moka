@@ -263,6 +263,18 @@ final class ContainersPanelTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(cell.textField).frame.width, 60, "pod name has no room")
     }
 
+    /// Seen in the app: with a production context selected the popup went blank, hiding the red "● name".
+    func testProductionContextShowsInThePopup() async throws {
+        let p = panel(try runner())
+        await p.reload()
+        await p.selectContext("gke_x-prod_y")
+        let popup = try XCTUnwrap(Self.find(NSPopUpButton.self, in: p))
+        XCTAssertEqual(popup.indexOfSelectedItem, 2)
+        XCTAssertEqual(popup.selectedItem?.attributedTitle?.string, "● gke_x-prod_y")
+        await p.selectContext("c2")
+        XCTAssertEqual(popup.indexOfSelectedItem, 1)
+    }
+
     private static func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
         if let v = view as? T { return v }
         for s in view.subviews { if let v = find(type, in: s) { return v } }
