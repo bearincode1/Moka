@@ -1,23 +1,24 @@
 import Foundation
 
-/// The built-in themes: Moka Dark/Light (PhpStorm New UI), their Islands variants, Catppuccin, Dracula, Monokai and Cyberpunk Neon.
-/// Chrome colours come from `ChromeTheme.dark/.light`; editor and token colours mirror
+/// The built-in themes: Dark and Light Roast, Tundra, Terracotta, and Moka Glass Dark/Light (the PhpStorm New UI
+/// colours as islands over a translucent window). The Glass pair is the default and the base that completes
+/// partial themes: its chrome colours come from `ChromeTheme.dark/.light`, its editor and token colours mirror
 /// `EditorTheme.darcula/.light` (MokaEditor), which a test keeps in sync.
 public enum BuiltInThemes {
-    public static let darkID = "phpstorm-dark"
-    public static let lightID = "phpstorm-light"
+    public static let darkID = "moka-glass-dark"
+    public static let lightID = "moka-glass-light"
 
     public static func defaultID(dark: Bool) -> String { dark ? darkID : lightID }
 
-    private static let desktopStyle: ThemeStyle = {
+    private static let glassStyle: ThemeStyle = {
         var style = ThemeStyle()
-        style.material = "sidebar"
-        style.chromeOpacity = 0.6
+        style.islands = true; style.cornerRadius = 12; style.gap = 6
+        style.material = "underWindow"; style.chromeOpacity = 0.72; style.editorOpacity = 0.94
         return style
     }()
 
-    public static let phpstormDark = Theme(
-        id: darkID, name: "Moka Dark", isDark: true,
+    public static let glassDark = Theme(
+        id: darkID, name: "Moka Glass Dark", isDark: true,
         chrome: ChromeTheme.dark.dictionary,
         editor: [
             "background": "#1E1F22", "foreground": "#BCBEC4", "gutterBackground": "#1E1F22", "gutterText": "#4B5059",
@@ -28,10 +29,10 @@ public enum BuiltInThemes {
             "keyword": "#CF8E6D", "type": "#BCBEC4", "function": "#56A8F5", "variable": "#C77DBB", "string": "#6AAB73",
             "number": "#2AACB8", "comment": "#7A7E85", "operator": "#BCBEC4", "tag": "#D5B778", "attribute": "#BABABA",
             "punctuation": "#BCBEC4", "constant": "#C77DBB", "annotation": "#B3AE60", "escape": "#CF8E6D",
-            "heading": "#56A8F5", "link": "#548AF7", "plain": "#BCBEC4"], style: desktopStyle)
+            "heading": "#56A8F5", "link": "#548AF7", "plain": "#BCBEC4"], style: glassStyle)
 
-    public static let phpstormLight = Theme(
-        id: lightID, name: "Moka Light", isDark: false,
+    public static let glassLight = Theme(
+        id: lightID, name: "Moka Glass Light", isDark: false,
         chrome: ChromeTheme.light.dictionary,
         editor: [
             "background": "#FFFFFF", "foreground": "#080808", "gutterBackground": "#FFFFFF", "gutterText": "#AEB3C2",
@@ -42,94 +43,7 @@ public enum BuiltInThemes {
             "keyword": "#0033B3", "type": "#080808", "function": "#00627A", "variable": "#871094", "string": "#067D17",
             "number": "#1750EB", "comment": "#8C8C8C", "operator": "#080808", "tag": "#0033B3", "attribute": "#174AD4",
             "punctuation": "#080808", "constant": "#871094", "annotation": "#9E880D", "escape": "#0037A6",
-            "heading": "#0033B3", "link": "#2A5DB0", "plain": "#080808"], style: desktopStyle)
-
-    public static let islandsDark = withIslands(phpstormDark, id: "islands-dark", name: "Moka Islands Dark")
-    public static let islandsLight = withIslands(phpstormLight, id: "islands-light", name: "Moka Islands Light")
-
-    private static func withIslands(_ t: Theme, id: String, name: String) -> Theme {
-        var o = t; o.id = id; o.name = name; o.style.islands = true
-        return o
-    }
-
-    private static let catppuccinSource = "Catppuccin (MIT) — github.com/catppuccin"
-
-    /// Builds a Catppuccin flavour from its palette using the shared role mapping.
-    private static func catppuccin(id: String, name: String, isDark: Bool, p: [String: String], currentLine: String) -> Theme {
-        func c(_ k: String) -> String { p[k]! }
-        return Theme(
-            id: id, name: name, isDark: isDark,
-            chrome: ["panel": c("mantle"), "editor": c("base"), "border": c("crust"), "hover": c("surface0"),
-                     "selected": c("surface1"), "treeSelection": c("surface1"), "accent": c("mauve"),
-                     "text": c("text"), "secondaryText": c("subtext0")],
-            editor: ["background": c("base"), "foreground": c("text"), "currentLine": currentLine, "selection": c("surface2"),
-                     "gutterText": c("overlay0"), "gutterCurrentText": c("subtext0"), "errorColor": c("red"),
-                     "warningColor": c("yellow"), "infoColor": c("blue"), "addedColor": c("green"),
-                     "modifiedColor": c("blue"), "deletedColor": c("red")],
-            tokens: ["keyword": c("mauve"), "type": c("yellow"), "function": c("blue"), "variable": c("text"),
-                     "string": c("green"), "number": c("peach"), "comment": c("overlay2"), "operator": c("sky"),
-                     "tag": c("blue"), "attribute": c("yellow"), "punctuation": c("overlay2"), "constant": c("peach"),
-                     "annotation": c("yellow"), "escape": c("pink"), "heading": c("red"), "link": c("lavender"),
-                     "plain": c("text")],
-            source: catppuccinSource)
-    }
-
-    public static let catppuccinMocha = catppuccin(
-        id: "catppuccin-mocha", name: "Catppuccin Mocha", isDark: true,
-        p: ["base": "#1E1E2E", "mantle": "#181825", "crust": "#11111B", "surface0": "#313244", "surface1": "#45475A",
-            "surface2": "#585B70", "overlay0": "#6C7086", "overlay1": "#7F849C", "overlay2": "#9399B2", "subtext0": "#A6ADC8",
-            "text": "#CDD6F4", "lavender": "#B4BEFE", "blue": "#89B4FA", "sapphire": "#74C7EC", "sky": "#89DCEB",
-            "teal": "#94E2D5", "green": "#A6E3A1", "yellow": "#F9E2AF", "peach": "#FAB387", "red": "#F38BA8",
-            "mauve": "#CBA6F7", "pink": "#F5C2E7"],
-        currentLine: "#252537")
-
-    public static let catppuccinLatte = catppuccin(
-        id: "catppuccin-latte", name: "Catppuccin Latte", isDark: false,
-        p: ["base": "#EFF1F5", "mantle": "#E6E9EF", "crust": "#DCE0E8", "surface0": "#CCD0DA", "surface1": "#BCC0CC",
-            "surface2": "#ACB0BE", "overlay0": "#9CA0B0", "overlay1": "#8C8FA1", "overlay2": "#7C7F93", "subtext0": "#6C6F85",
-            "text": "#4C4F69", "lavender": "#7287FD", "blue": "#1E66F5", "sapphire": "#209FB5", "sky": "#04A5E5",
-            "teal": "#179299", "green": "#40A02B", "yellow": "#DF8E1D", "peach": "#FE640B", "red": "#D20F39",
-            "mauve": "#8839EF", "pink": "#EA76CB"],
-        currentLine: "#E6E9EF")
-
-    public static let dracula = Theme(
-        id: "dracula", name: "Dracula", isDark: true,
-        chrome: ["panel": "#21222C", "editor": "#282A36", "border": "#191A21", "hover": "#343746", "selected": "#44475A",
-                 "treeSelection": "#44475A", "accent": "#BD93F9", "text": "#F8F8F2", "secondaryText": "#6272A4"],
-        editor: ["background": "#282A36", "foreground": "#F8F8F2", "currentLine": "#44475A", "selection": "#44475A"],
-        tokens: ["keyword": "#FF79C6", "type": "#8BE9FD", "function": "#50FA7B", "variable": "#F8F8F2", "string": "#F1FA8C",
-                 "number": "#BD93F9", "comment": "#6272A4", "operator": "#FF79C6", "tag": "#FF79C6", "attribute": "#50FA7B",
-                 "punctuation": "#F8F8F2", "constant": "#BD93F9", "annotation": "#50FA7B", "escape": "#FF79C6",
-                 "heading": "#BD93F9", "link": "#8BE9FD", "plain": "#F8F8F2"],
-        source: "Dracula (MIT) — draculatheme.com")
-
-    public static let monokaiClassic = Theme(
-        id: "monokai-classic", name: "Monokai (classic)", isDark: true,
-        chrome: ["panel": "#1E1F1C", "editor": "#272822", "border": "#171814", "hover": "#3E3D32", "selected": "#49483E",
-                 "treeSelection": "#49483E", "accent": "#A6E22E", "text": "#F8F8F2", "secondaryText": "#90908A"],
-        editor: ["background": "#272822", "foreground": "#F8F8F2", "currentLine": "#3E3D32", "selection": "#49483E"],
-        tokens: ["keyword": "#F92672", "type": "#66D9EF", "function": "#A6E22E", "variable": "#F8F8F2", "string": "#E6DB74",
-                 "number": "#AE81FF", "comment": "#75715E", "operator": "#F92672", "tag": "#F92672", "attribute": "#A6E22E",
-                 "punctuation": "#F8F8F2", "constant": "#AE81FF", "annotation": "#FD971F", "escape": "#AE81FF",
-                 "heading": "#A6E22E", "link": "#66D9EF", "plain": "#F8F8F2"],
-        source: "Moka's own take on the classic Monokai palette (not Monokai Pro, which is commercial)")
-
-    public static let cyberpunkNeon: Theme = {
-        var style = ThemeStyle()
-        style.islands = true; style.material = "underWindow"; style.chromeOpacity = 0.92; style.windowBackground = "#07051A"
-        return Theme(
-            id: "cyberpunk-neon", name: "Cyberpunk Neon", isDark: true,
-            chrome: ["panel": "#120F2B", "editor": "#0D0B1F", "border": "#2A1F5C", "hover": "#1E1845", "selected": "#2A2260",
-                     "treeSelection": "#3A1F5C", "accent": "#FF2A6D", "text": "#ECE8FF", "secondaryText": "#8A83B8"],
-            editor: ["background": "#0D0B1F", "foreground": "#ECE8FF", "currentLine": "#17123A", "selection": "#3A2A7A",
-                     "gutterText": "#4A437A", "gutterCurrentText": "#B8B0E8", "errorColor": "#FF3864", "warningColor": "#FFD319",
-                     "infoColor": "#01CDFE", "addedColor": "#05FFA1", "modifiedColor": "#01CDFE", "deletedColor": "#FF3864"],
-            tokens: ["keyword": "#FF2A6D", "type": "#B967FF", "function": "#01CDFE", "variable": "#ECE8FF", "string": "#05FFA1",
-                     "number": "#FFD319", "comment": "#6F68A8", "operator": "#FF7EDB", "tag": "#01CDFE", "attribute": "#B967FF",
-                     "punctuation": "#A79FE0", "constant": "#FFD319", "annotation": "#FF7EDB", "escape": "#FF2A6D",
-                     "heading": "#01CDFE", "link": "#05D9E8", "plain": "#ECE8FF"],
-            style: style, source: roastSource)
-    }()
+            "heading": "#0033B3", "link": "#2A5DB0", "plain": "#080808"], style: glassStyle)
 
     public static let roastSource = "Moka original"
     public static let lightRoastID = "light-roast"
@@ -167,8 +81,49 @@ public enum BuiltInThemes {
     public static let lightRoast = roast(id: lightRoastID, name: "Light Roast", isDark: false)
     public static let darkRoast = roast(id: darkRoastID, name: "Dark Roast", isDark: true)
 
-    public static let all: [Theme] = [phpstormDark, phpstormLight, islandsDark, islandsLight, catppuccinMocha, catppuccinLatte,
-                                      dracula, monokaiClassic, cyberpunkNeon, lightRoast, darkRoast]
+    /// Cool slate dark theme modelled on Rex's "Midnight Tundra".
+    public static let tundra: Theme = {
+        var style = ThemeStyle()
+        style.islands = true; style.cornerRadius = 14; style.gap = 6; style.windowBackground = "#080C11"
+        let text = "#C9D4DE", secondary = "#8894A0", muted = "#65717D"
+        return Theme(
+            id: "tundra", name: "Tundra", isDark: true,
+            chrome: ["panel": "#1B2229", "editor": "#1C232A", "border": "#2D353D", "hover": "#C9D4DE0B", "selected": "#C9D4DE18",
+                     "treeSelection": "#C9D4DE18", "accent": "#8FB8D8", "text": text, "secondaryText": secondary,
+                     "meadow": "#7FB88A", "marigold": "#D8B174", "tangerine": "#E0A27E", "poppy": "#D9707C", "plum": "#A58CC7",
+                     "lagoon": "#6DA3CF", "rim": "#C9D4DE16", "fill": "#C9D4DE0D", "mutedText": muted, "composer": "#0E141B"],
+            editor: ["background": "#1C232A", "foreground": text, "currentLine": "#C9D4DE0B", "selection": "#24384A",
+                     "gutterText": "#4F6272", "gutterCurrentText": secondary, "errorColor": "#D9707C", "warningColor": "#D8B174",
+                     "infoColor": "#6DA3CF", "addedColor": "#7FB88A", "modifiedColor": "#6DA3CF", "deletedColor": "#D9707C"],
+            tokens: ["keyword": "#A58CC7", "type": "#D8B174", "function": "#8ABDE4", "variable": text, "string": "#99CFA3",
+                     "number": "#E8C88F", "comment": muted, "operator": "#8CCED0", "tag": "#E88A95", "attribute": "#D8B174",
+                     "punctuation": secondary, "constant": "#E8C88F", "annotation": "#BDA6DD", "escape": "#6FB5B8",
+                     "heading": "#8ABDE4", "link": "#6DA3CF", "plain": text],
+            style: style, source: roastSource)
+    }()
+
+    /// Warm clay light theme modelled on Rex's "Terracotta Noon".
+    public static let terracotta: Theme = {
+        var style = ThemeStyle()
+        style.islands = true; style.cornerRadius = 14; style.gap = 6; style.windowBackground = "#E7DAD1"
+        let text = "#4A382C", secondary = "#766559", muted = "#918276"
+        return Theme(
+            id: "terracotta", name: "Terracotta", isDark: false,
+            chrome: ["panel": "#F9EFE6", "editor": "#FBF5F0", "border": "#E3D6CA", "hover": "#4A382C0C", "selected": "#4A382C17",
+                     "treeSelection": "#4A382C17", "accent": "#AA4A26", "text": text, "secondaryText": secondary,
+                     "meadow": "#497125", "marigold": "#896000", "tangerine": "#BE5834", "poppy": "#B24226", "plum": "#9D5680",
+                     "lagoon": "#426A98", "rim": "#4A382C1F", "fill": "#4A382C0C", "mutedText": muted, "composer": "#FEFAF5"],
+            editor: ["background": "#FBF5F0", "foreground": text, "currentLine": "#4A382C0A", "selection": "#F0D4B8",
+                     "gutterText": "#B5A698", "gutterCurrentText": secondary, "errorColor": "#B24226", "warningColor": "#A97A16",
+                     "infoColor": "#47709F", "addedColor": "#5F8A3A", "modifiedColor": "#47709F", "deletedColor": "#BD4A2D"],
+            tokens: ["keyword": "#9D5680", "type": "#896000", "function": "#426A98", "variable": text, "string": "#497125",
+                     "number": "#BD4A2D", "comment": muted, "operator": "#3E8570", "tag": "#BD4A2D", "attribute": "#896000",
+                     "punctuation": secondary, "constant": "#BD4A2D", "annotation": "#9D5680", "escape": "#3E8570",
+                     "heading": "#426A98", "link": "#426A98", "plain": text],
+            style: style, source: roastSource)
+    }()
+
+    public static let all: [Theme] = [darkRoast, lightRoast, tundra, terracotta, glassDark, glassLight]
 }
 
 public extension Theme {

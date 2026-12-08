@@ -31,7 +31,7 @@ public enum ThemeDerivation {
                              "selection", "errorColor", "warningColor", "infoColor", "addedColor", "modifiedColor", "deletedColor"]
 
     public static func complete(_ t: Theme) -> Theme {
-        let base = t.isDark ? BuiltInThemes.phpstormDark : BuiltInThemes.phpstormLight
+        let base = t.isDark ? BuiltInThemes.glassDark : BuiltInThemes.glassLight
         var out = t
         func get(_ d: [String: String], _ k: String) -> NSColor? { d[k].flatMap(ThemeColor.parse) }
         func baseColor(_ d: [String: String], _ k: String) -> NSColor { get(d, k) ?? .gray }
