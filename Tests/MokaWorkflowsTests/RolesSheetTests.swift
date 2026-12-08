@@ -324,3 +324,18 @@ extension RolesSheetTests {
         }
     }
 }
+
+extension RolesSheetTests {
+    /// The pop-ups and the model box of the shared inspector form are boxes like its text fields, not bare text or
+    /// the system combo box.
+    func testFormControlsAreBoxed() throws {
+        let form = InspectorForm()
+        let popup = form.popup("p") { _ in }
+        XCTAssertTrue(popup.boxed)
+        XCTAssertEqual(popup.intrinsicContentSize.height, WF.fieldHeight)
+        let combo = try XCTUnwrap(form.combo("m") { _ in }.field as? WorkflowComboBox)
+        XCTAssertFalse(combo.isBezeled)
+        XCTAssertFalse(combo.drawsBackground)
+        XCTAssertTrue(combo.cell is PaddedComboCell)
+    }
+}
