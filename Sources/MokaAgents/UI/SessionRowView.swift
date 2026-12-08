@@ -20,7 +20,7 @@ public enum SessionFormat {
     static func phaseText(_ r: AgentSessionRecord) -> String? {
         guard !r.status.isActive, let phase = r.reviewPhase else { return nil }
         switch phase {
-        case .inReview: return "In review"
+        case .inReview: return r.pr?.specDraft == true ? "Spec in review" : "In review"
         case .merged: return "Merged"
         case .closed: return "Closed"
         }

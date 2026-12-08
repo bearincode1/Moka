@@ -1119,6 +1119,15 @@ public final class SessionManager {
         if state != .discarded { markDone(id) }
     }
 
+    /// Records the draft request holding a workflow run's spec: watched like any PR, but the session is not finished
+    /// (`finish` is unchanged) until Finish marks it ready. Returns false when `url` has no request number.
+    @discardableResult
+    public func attachSpecRequest(_ id: UUID, url: String) -> Bool {
+        guard let number = PullRequestRef.number(fromURL: url) else { return false }
+        mutate(id, save: true) { r in r.pr = SessionPullRequest(url: url, number: number, specDraft: true) }
+        return true
+    }
+
     /// Sessions whose PR is being watched.
     public var watchedPullRequests: [AgentSessionRecord] { sessions.filter { $0.pr?.watching == true } }
 

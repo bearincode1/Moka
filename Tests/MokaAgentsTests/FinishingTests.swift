@@ -49,6 +49,23 @@ final class MockBackend: ReviewBackend, @unchecked Sendable {
         return try r.get()
     }
     func close(number: Int) async throws { lock.withLock { _closed.append(number) } }
+
+    // Spec review in a draft request.
+    private var _drafts: [Call] = [], _edits: [(number: Int, title: String, body: String)] = [], _readied: [Int] = []
+    var drafts: [Call] { lock.withLock { _drafts } }
+    var edits: [(number: Int, title: String, body: String)] { lock.withLock { _edits } }
+    var readied: [Int] { lock.withLock { _readied } }
+    /// What `reviews` returns.
+    var reviewList: [PullRequestReview] = []
+    func createDraftRequest(title: String, body: String, source: String, target: String) async throws -> String {
+        lock.withLock { _drafts.append(Call(title: title, body: body, source: source, target: target)) }
+        return createdURL
+    }
+    func editRequest(number: Int, title: String, body: String) async throws {
+        lock.withLock { _edits.append((number, title, body)) }
+    }
+    func markReady(number: Int) async throws { lock.withLock { _readied.append(number) } }
+    func reviews(number: Int) async throws -> [PullRequestReview] { reviewList }
 }
 
 extension PullRequestStatus {
