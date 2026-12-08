@@ -667,8 +667,13 @@ import MokaTasks
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
-        arrange(force: false)
-        if !map.isHidden, widthChanged { DispatchQueue.main.async { [weak self] in self?.placeMapDivider() } }
+        // After the layout pass that is setting this frame: changing the split inside it leaves this view with a stale
+        // frame (its contents draw, but the part outside the old frame takes no clicks).
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.arrange(force: false)
+            if !self.map.isHidden, widthChanged { self.placeMapDivider() }
+        }
     }
 
     private func arrange(force: Bool) {
