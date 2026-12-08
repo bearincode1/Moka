@@ -32,4 +32,20 @@ import AppKit
             XCTAssertNotEqual(d.heading.font?.familyName, "Fraunces")
         }
     }
+
+    /// The prompt box is an input like the pickers above it: the raised fill, the field radius and the input rim.
+    func testComposerIsAFieldBox() {
+        for (dark, roast) in [(true, true), (false, true), (true, false)] {
+            RoastTestTheme.with(dark: dark, roast: roast) {
+                let d = draft()
+                let frame = d.composerFrameForTesting
+                let t = ChromeTheme.current(for: frame)
+                XCTAssertEqual(frame.layer?.backgroundColor, t.inputFill.cgColor, "dark \(dark) roast \(roast)")
+                XCTAssertEqual(frame.layer?.borderColor, t.inputRim.cgColor)
+                XCTAssertEqual(frame.layer?.cornerRadius, FieldStyle.radius)
+                frame.focused = true
+                XCTAssertEqual(frame.layer?.borderColor, t.accent.cgColor)
+            }
+        }
+    }
 }

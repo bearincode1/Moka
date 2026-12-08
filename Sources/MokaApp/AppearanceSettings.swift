@@ -256,74 +256,77 @@ struct AppearanceSettingsView: View {
     private struct EditTarget: Identifiable { let id: String }
 
     var body: some View {
-        Form {
-            Section("Theme assignments") {
-                Picker("Appearance", selection: Binding(get: { model.appearance }, set: { model.setAppearance($0) })) {
-                    Text("Sync with macOS").tag("system")
-                    Text("Light").tag("light")
-                    Text("Dark").tag("dark")
+        SettingsPage {
+            SettingsSection("Theme assignments") {
+                SettingsRow("Appearance") {
+                    SettingsChoice(options: [("system", "Sync with macOS"), ("light", "Light"), ("dark", "Dark")],
+                                   selection: Binding(get: { model.appearance }, set: { model.setAppearance($0) }), label: "Appearance")
                 }
                 themePicker("Light theme", dark: false, themes: model.lightThemes)
                 themePicker("Dark theme", dark: true, themes: model.darkThemes)
             }
-            Section("Theme library") {
-                List(model.themes, selection: $model.selectedID) { t in row(t).tag(t.id) }
-                    .frame(minHeight: 200)
+            SettingsSection("Theme library") {
+                themeList
                 buttons
-                if let message {
-                    Text(message).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary).textSelection(.enabled)
-                }
+                if let message { SettingsNote(message) }
             }
-            Section("Islands layout") {
-                LabeledContent("Islands") {
+            SettingsSection("Islands layout") {
+                SettingsRow("Islands", controlWidth: 280) {
                     let modes: [AppearanceModel.IslandsMode] = [.themeDefault, .on, .off]
                     FieldSegments(titles: ["Theme default", "On", "Off"], selection: modes.firstIndex(of: model.islandsMode) ?? 0) { model.islandsMode = modes[$0] }
-                        .frame(width: 280)
                 }
-                LabeledContent("Corner radius") {
-                    Slider(value: Binding(get: { model.cornerRadius }, set: { model.cornerRadius = $0.rounded() }),
-                           in: ThemeRegistry.cornerRadiusRange, step: 1)
-                    Text("\(Int(model.cornerRadius)) pt").monospacedDigit().frame(width: 40, alignment: .trailing)
+                SettingsRow("Corner radius", controlWidth: 280) {
+                    HStack {
+                        Slider(value: Binding(get: { model.cornerRadius }, set: { model.cornerRadius = $0.rounded() }),
+                               in: ThemeRegistry.cornerRadiusRange, step: 1)
+                            .accessibilityLabel("Corner radius")
+                        Text("\(Int(model.cornerRadius)) pt").monospacedDigit().frame(width: 40, alignment: .trailing)
+                    }
                 }
-                LabeledContent("Gap") {
-                    Slider(value: Binding(get: { model.gap }, set: { model.gap = $0.rounded() }),
-                           in: ThemeRegistry.gapRange, step: 1)
-                    Text("\(Int(model.gap)) pt").monospacedDigit().frame(width: 40, alignment: .trailing)
+                SettingsRow("Gap", controlWidth: 280) {
+                    HStack {
+                        Slider(value: Binding(get: { model.gap }, set: { model.gap = $0.rounded() }),
+                               in: ThemeRegistry.gapRange, step: 1)
+                            .accessibilityLabel("Gap")
+                        Text("\(Int(model.gap)) pt").monospacedDigit().frame(width: 40, alignment: .trailing)
+                    }
                 }
                 if model.metricsOverridden {
-                    Button("Use the theme's radius and gap") { model.useThemeIslandMetrics() }
+                    KitButton("Use the theme's radius and gap") { model.useThemeIslandMetrics() }
                 }
             }
-            Section("Transparency") {
-                Picker("Background material", selection: Binding(get: { model.material }, set: { model.material = $0 })) {
-                    Text("None").tag("none")
-                    Text("Sidebar").tag("sidebar")
-                    Text("Under window").tag("underWindow")
-                    Text("Header").tag("headerView")
-                    Text("Popover").tag("popover")
+            SettingsSection("Transparency") {
+                SettingsRow("Background material") {
+                    SettingsChoice(options: [("none", "None"), ("sidebar", "Sidebar"), ("underWindow", "Under window"),
+                                             ("headerView", "Header"), ("popover", "Popover")],
+                                   selection: Binding(get: { model.material }, set: { model.material = $0 }), label: "Background material")
                 }
-                LabeledContent("Chrome opacity") {
-                    Slider(value: Binding(get: { model.chromeOpacity }, set: { model.chromeOpacity = ($0 * 100).rounded() / 100 }),
-                           in: ThemeRegistry.opacityRange)
-                    Text("\(Int((model.chromeOpacity * 100).rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
+                SettingsRow("Chrome opacity", controlWidth: 280) {
+                    HStack {
+                        Slider(value: Binding(get: { model.chromeOpacity }, set: { model.chromeOpacity = ($0 * 100).rounded() / 100 }),
+                               in: ThemeRegistry.opacityRange)
+                            .accessibilityLabel("Chrome opacity")
+                        Text("\(Int((model.chromeOpacity * 100).rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
+                    }
                 }
                 .disabled(!model.opacityApplies)
-                LabeledContent("Editor opacity") {
-                    Slider(value: Binding(get: { model.editorOpacity }, set: { model.editorOpacity = ($0 * 100).rounded() / 100 }),
-                           in: ThemeRegistry.opacityRange)
-                    Text("\(Int((model.editorOpacity * 100).rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
+                SettingsRow("Editor opacity", controlWidth: 280) {
+                    HStack {
+                        Slider(value: Binding(get: { model.editorOpacity }, set: { model.editorOpacity = ($0 * 100).rounded() / 100 }),
+                               in: ThemeRegistry.opacityRange)
+                            .accessibilityLabel("Editor opacity")
+                        Text("\(Int((model.editorOpacity * 100).rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
+                    }
                 }
                 .disabled(!model.opacityApplies)
                 if let w = model.editorOpacityWarning {
                     Label(w, systemImage: "exclamationmark.triangle.fill").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.warning))
                 }
                 if model.vibrancyOverridden {
-                    Button("Use the theme's transparency") { model.useThemeVibrancy() }
+                    KitButton("Use the theme's transparency") { model.useThemeVibrancy() }
                 }
             }
-
         }
-        .formStyle(.grouped)
         .sheet(item: $editing) { target in
             if let t = model.registry.theme(id: target.id) {
                 ThemeEditorSheet(theme: t, appearance: model) { editing = nil }
@@ -344,12 +347,42 @@ struct AppearanceSettingsView: View {
     }
 
     private func themePicker(_ title: String, dark: Bool, themes: [Theme]) -> some View {
-        Picker(title, selection: Binding(get: { model.themeID(dark: dark) }, set: { model.setThemeID($0, dark: dark) })) {
-            ForEach(themes) { Text($0.name).tag($0.id) }
-            // Keep an unknown id selectable so the picker never shows blank; the registry already falls back.
-            if !themes.contains(where: { $0.id == model.themeID(dark: dark) }) {
-                Text("Missing theme (using default)").tag(model.themeID(dark: dark))
+        var options = themes.map { (value: $0.id, title: $0.name) }
+        // Keep an unknown id selectable so the pop-up never shows blank; the registry already falls back.
+        if !themes.contains(where: { $0.id == model.themeID(dark: dark) }) {
+            options.append((model.themeID(dark: dark), "Missing theme (using default)"))
+        }
+        return SettingsRow(title) {
+            SettingsChoice(options: options, selection: Binding(get: { model.themeID(dark: dark) }, set: { model.setThemeID($0, dark: dark) }),
+                           label: title)
+        }
+    }
+
+    /// The theme library: a list in the form kit's box, its selected row on the chrome's selection colour.
+    private var themeList: some View {
+        ChromeReader { chrome in
+            let box = RoundedRectangle(cornerRadius: FieldStyle.radius, style: .continuous)
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(model.themes) { t in
+                        Button { model.selectedID = t.id } label: {
+                            row(t)
+                                .padding(.horizontal, UI.Space.s)
+                                .frame(height: 30)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(model.selectedID == t.id ? Color(nsColor: chrome.selected) : .clear))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(model.selectedID == t.id ? [.isSelected] : [])
+                    }
+                }
+                .padding(4)
             }
+            .frame(height: 208)
+            .background(box.fill(Color(nsColor: chrome.inputFill)))
+            .overlay(box.stroke(Color(nsColor: chrome.inputRim), lineWidth: 1))
+            .accessibilityLabel("Theme library")
         }
     }
 
@@ -379,9 +412,9 @@ struct AppearanceSettingsView: View {
 
     private var buttons: some View {
         HStack {
-            Button("Duplicate") { run { let c = try model.duplicate(id: selected!.id); return "Created \(c.name)." } }
+            KitButton("Duplicate") { run { let c = try model.duplicate(id: selected!.id); return "Created \(c.name)." } }
                 .disabled(selected == nil)
-            Button("Edit…") {
+            KitButton("Edit…") {
                 run {
                     let original = selected!.id
                     let id = try model.editableID(for: original)
@@ -390,11 +423,11 @@ struct AppearanceSettingsView: View {
                 }
             }
             .disabled(selected == nil)
-            Button("Delete") { confirmDelete = selected }
+            KitButton("Delete") { confirmDelete = selected }
                 .disabled(selected.map { !model.isEditable($0) } ?? true)
             Spacer()
-            Button("Import…") { importFile() }
-            Button("Reveal in Finder") { model.reveal(id: selected?.id ?? "") }
+            KitButton("Import…") { importFile() }
+            KitButton("Reveal in Finder") { model.reveal(id: selected?.id ?? "") }
         }
     }
 

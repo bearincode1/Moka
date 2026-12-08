@@ -107,7 +107,9 @@ final class MarkdownDocumentView: NSView, NSSplitViewDelegate {
     let editor: CodeEditorView
     let preview = MarkdownPreviewView()
     private let split = ThemedSplitView()
-    private let modeControl = NSSegmentedControl()
+    private let modeControl = QuietSegmentedControl(symbols: [("doc.plaintext", "Editor only"), ("rectangle.split.2x1", "Editor and Preview"),
+                                                              ("eye", "Preview only")])
+    var modeControlForTesting: QuietSegmentedControl { modeControl }
     private let path: String
     var mode: Mode { didSet { applyMode(); UserDefaults.standard.set(mode.rawValue, forKey: "MokaMarkdownMode") } }
 
@@ -125,17 +127,10 @@ final class MarkdownDocumentView: NSView, NSSplitViewDelegate {
         split.addArrangedSubview(preview)
         addSubview(split)
 
-        modeControl.segmentCount = 3
-        for (i, (symbol, tip)) in [("doc.plaintext", "Editor only"), ("rectangle.split.2x1", "Editor and Preview"), ("eye", "Preview only")].enumerated() {
-            modeControl.setImage(NSImage(systemSymbolName: symbol, accessibilityDescription: tip), forSegment: i)
-            modeControl.setToolTip(tip, forSegment: i)
-            modeControl.setWidth(28, forSegment: i)
-        }
-        modeControl.segmentStyle = .roundRect
-        modeControl.controlSize = .small
+        modeControl.setAccessibilityLabel("Markdown view")
         modeControl.target = self
         modeControl.action = #selector(modeChanged)
-        modeControl.translatesAutoresizingMaskIntoConstraints = false
+        modeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
         addSubview(modeControl)
         NSLayoutConstraint.activate([
             split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -161,7 +156,7 @@ final class MarkdownDocumentView: NSView, NSSplitViewDelegate {
     @objc private func modeChanged() { mode = Mode(rawValue: modeControl.selectedSegment) ?? .split }
 
     private func applyMode() {
-        modeControl.selectedSegment = mode.rawValue
+        modeControl.select(mode.rawValue, notify: false)
         editor.isHidden = mode == .preview
         preview.isHidden = mode == .editor
         split.adjustSubviews()
