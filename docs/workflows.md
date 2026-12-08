@@ -1,11 +1,12 @@
-# Workflows
+# Recipes
 
-Workflows run **recipes**: trees of agent steps, loops, parallel reviews, shell commands and approval gates. Moka runs
+**Recipes** are trees of agent steps, loops, parallel reviews, shell commands and approval gates. Moka runs
 them in the background in one git worktree per run, and each agent step gets its own session. You edit a recipe as an
 outline, and the run view shows the same outline with live state. That lets you go from a task to an approved spec to
 reviewed code without holding the agent's hand at every step, and stop only where you asked to.
 
-Workflows is a plugin (Settings › Plugins › Workflows, which needs the Agents plugin). It replaced **Flows**: the
+Recipes is a plugin (Settings › Plugins › Recipes, which needs the Agents plugin). It was called Workflows until
+December 2026, and its files and folders keep that name (`.moka/workflows/`). It replaced **Flows**: the
 built-in `quick-fix` recipe is Flows' Plan → Code → Review written as a recipe, and a project's Flows agent choices
 (plan, code, review) became the default agents of the planner, coder and reviewer roles unless those were already
 set. Old flow runs and the sessions they started are no longer shown.
@@ -29,10 +30,10 @@ set. Old flow runs and the sessions they started are no longer shown.
 
 ## Running a recipe
 
-1. Open the **Workflows** tool on the left stripe. The top half lists **Runs** and the bottom half lists **Recipes**
+1. Open the **Recipes** tool on the left stripe. The top half lists **Runs** and the bottom half lists **All recipes**
    (Project, User, Built-in). The tool's badge counts runs that need you. A run started from a task shows the task's
    key in dim text after its title; hovering the row shows the status, the task, the branch and the base commit.
-2. Press **▶** on a recipe, or **Run…** in the recipe editor. Or use **Start Workflow…** (Code menu, or on a Task
+2. Press **▶** on a recipe, or **Run…** in the recipe editor. Or use **Run Recipe…** (Code menu, or on a Task
    Manager task, which fills in the task and links the run to it): it opens the launch sheet at once with the recipe
    you last started in the project, else `quick-fix`. The **Run** menu at the top of the sheet switches recipe and
    keeps the title and task you typed.
@@ -42,7 +43,7 @@ set. Old flow runs and the sessions they started are no longer shown.
      run only). When a role that reviews (a review block, a step whose verdict a repeat waits for, or a read-only role
      that ends with a verdict) runs on the same agent and model as a role that writes, a line under it says so and,
      when it can, offers **Use ‹another agent or model›**: an agent you've seen work on this Mac, else another model of
-     the same agent. Turn it off in Settings › Workflows ("Suggest a different model for reviewers");
+     the same agent. Turn it off in Settings › Recipes ("Suggest a different model for reviewers");
    - any validation problems. **Start** stays disabled until there are none.
 4. Moka creates a worktree and branch (`agent/<title>`) from the base commit and starts the first step.
 5. Each step's session gets the project's instructions before its prompt, like any Agents session (see "Project
@@ -199,12 +200,12 @@ agent profile and model.
 | change-writer | write | Writes an OpenSpec change's files in `openspec/changes/<id>/` |
 | pr-writer | read-only | Writes a pull or merge request's title and description at Finish |
 
-**Roles…** at the bottom of the Workflows tool manages them. Built-in roles are read-only; **Customize for project**
+**Roles…** at the bottom of the Recipes tool manages them. Built-in roles are read-only; **Customize for project**
 makes a project copy that takes precedence, and **Revert to built-in** removes it. You can also create your own roles.
 
 **Which agent runs a step** is decided in this order:
 1. the step's own override;
-2. **Settings › Workflows** (role → agent and model, per project);
+2. **Settings › Recipes** (role → agent and model, per project);
 3. the role file;
 4. your default agent.
 
@@ -240,7 +241,7 @@ Select a project or user recipe to edit it in place:
 | Your own recipes and roles | `~/Library/Application Support/Moka/workflows/` |
 | A run's spec documents | `.moka/specs/<run>/` in the run's worktree and branch |
 | Run records, outputs, prompts, approval revisions | `~/Library/Application Support/Moka/projects/<project-id>-workflows/runs/<run-id>/` |
-| Per-role agent choices | `.moka/project.json`, edited in Settings › Workflows |
+| Per-role agent choices | `.moka/project.json`, edited in Settings › Recipes |
 
 When the same name exists in several places, the project wins over your user folder, which wins over the built-ins.
 

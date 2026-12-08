@@ -413,7 +413,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     static func initialLeftTool(saved: String?, agentsAvailable: Bool, taskManagerAvailable: Bool = true,
                                 workflowsAvailable: Bool = true) -> StatusBar.Tool? {
         if saved == "" { return nil }
-        let tool = saved.flatMap(StatusBar.Tool.init(rawValue:)) ?? .project
+        let tool = saved.flatMap(StatusBar.Tool.init(savedTitle:)) ?? .project
         if tool.anchor != .left { return .project }
         if tool == .agents && !agentsAvailable { return .project }
         if tool == .taskManager && !taskManagerAvailable { return .project }
@@ -678,9 +678,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
         if saved == "Structure" { state.structureExpanded = true }
         fileTree.setStructureExpanded(state.structureExpanded ?? false)
-        let restored = saved == "Pull Requests" ? StatusBar.Tool.review.rawValue : saved   // the tool was renamed
         // A left tool shown while start-up ran (a session focused from a notification, say) is kept.
-        if leftTool == nil, let tool = Self.initialLeftTool(saved: restored, agentsAvailable: agentsEnabled && repository != nil,
+        if leftTool == nil, let tool = Self.initialLeftTool(saved: saved, agentsAvailable: agentsEnabled && repository != nil,
                                            taskManagerAvailable: taskManagerEnabled,
                                            workflowsAvailable: workflowRunner != nil) { showTool(tool) }
         if let saved = UserDefaults.standard.string(forKey: rightToolKey), let tool = StatusBar.Tool(rawValue: saved),

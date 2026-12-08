@@ -244,9 +244,9 @@ final class RolesSheetTests: XCTestCase {
         ]
         let sheet = sheet(roleSetting: { settings[$0] })
         sheet.select("coder")
-        XCTAssertEqual(sheet.noteText, "This project runs this role with Codex · gpt-5 (Settings ▸ Workflows).")
+        XCTAssertEqual(sheet.noteText, "This project runs this role with Codex · gpt-5 (Settings ▸ Recipes).")
         sheet.select("planner")
-        XCTAssertEqual(sheet.noteText, "This project runs this role with Claude Code (Settings ▸ Workflows).")
+        XCTAssertEqual(sheet.noteText, "This project runs this role with Claude Code (Settings ▸ Recipes).")
         sheet.select("reviewer")
         XCTAssertNil(sheet.noteText, "a profile not installed here overrides nothing")
         sheet.select("designer")

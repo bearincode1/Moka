@@ -5,7 +5,7 @@ import MokaTasks
 import MokaWorkflows
 
 struct TaskActivity: Equatable, Identifiable {
-    enum Kind: String { case workflow = "Workflow", session = "Session" }
+    enum Kind: String { case workflow = "Recipe", session = "Session" }
 
     let id: UUID
     let kind: Kind
@@ -74,7 +74,7 @@ final class TaskManagerController {
     var activityForTask: ((TaskRecord) -> [TaskActivity])?
     var onOpenWorkflow: ((UUID) -> Void)?
     var onStartWorkflow: ((TaskRecord) -> Void)?
-    /// Whether the board offers "Start Workflow…".
+    /// Whether the board offers "Run Recipe…".
     var workflowsAvailable: Bool {
         get { panel.workflowsAvailable }
         set { panel.workflowsAvailable = newValue }

@@ -199,12 +199,12 @@ import MokaCore
         deleteButton.isHidden = scope == .builtIn || fallback != nil
     }
 
-    /// "This project runs this role with Codex · gpt-5 (Settings ▸ Workflows)." when the project's setting for the
+    /// "This project runs this role with Codex · gpt-5 (Settings ▸ Recipes)." when the project's setting for the
     /// role names a profile installed here (a missing one is skipped, as at launch).
     private func overrideNote(_ id: String) -> String? {
         guard let setting = roleSetting(id), let p = profiles.first(where: { $0.id == setting.profileID }) else { return nil }
         let model = setting.model.map { $0.isEmpty ? "" : " · \($0)" } ?? ""
-        return "This project runs this role with \(p.name)\(model) (Settings ▸ Workflows)."
+        return "This project runs this role with \(p.name)\(model) (Settings ▸ Recipes)."
     }
 
     /// The scope whose role `id` applies once the file of `scope` is gone.
