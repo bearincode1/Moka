@@ -240,6 +240,34 @@ final class ContainersPanelTests: XCTestCase {
         XCTAssertEqual(ageText(since: now.addingTimeInterval(-2 * 86400), now: now), "2d")
         XCTAssertEqual(ageText(since: nil, now: now), "")
     }
+
+    /// Seen in the app: the pod column stayed at its default width, so pod names collapsed to nothing
+    /// and group names were cut short in a 320-pt-wide panel.
+    func testPodNamesGetTheFullWidth() async throws {
+        let m = ContainersMemory(projectID: "p1", defaults: defaults)
+        m.context = "c1"
+        m.setNamespace("my-feature", for: "c1")
+        let p = panel(try runner(), memory: m)
+        p.frame = NSRect(x: 0, y: 0, width: 320, height: 600)
+        await p.reload()
+        p.layoutSubtreeIfNeeded()
+
+        let outline = try XCTUnwrap(Self.find(NSOutlineView.self, in: p))
+        let visible = try XCTUnwrap(outline.enclosingScrollView).contentView.bounds.width
+        XCTAssertGreaterThan(visible, 250)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(outline.outlineTableColumn).width, visible - 40)   // source-list insets
+
+        let podRow = try XCTUnwrap((0..<outline.numberOfRows).first { outline.level(forRow: $0) == 1 })
+        let cell = try XCTUnwrap(outline.view(atColumn: 0, row: podRow, makeIfNecessary: true) as? NSTableCellView)
+        cell.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(try XCTUnwrap(cell.textField).frame.width, 60, "pod name has no room")
+    }
+
+    private static func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let v = view as? T { return v }
+        for s in view.subviews { if let v = find(type, in: s) { return v } }
+        return nil
+    }
 }
 
 /// Wraps a runner and delays some calls.

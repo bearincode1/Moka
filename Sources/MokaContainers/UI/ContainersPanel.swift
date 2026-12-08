@@ -267,6 +267,8 @@ public final class ContainersPanel: NSView {
         filterField.action = #selector(filterChanged)
 
         let column = NSTableColumn(identifier: .init("pod"))
+        column.resizingMask = .autoresizingMask
+        podOutline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         podOutline.addTableColumn(column)
         podOutline.outlineTableColumn = column
         podOutline.headerView = nil
@@ -573,8 +575,9 @@ private final class RowView: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// An outline view that reports Return.
-final class ReturnOutlineView: OverflowOutlineView {
+/// An outline view that reports Return. Plain NSOutlineView: its one column follows the panel's width
+/// (names truncate in the middle); OverflowOutlineView would pin the column at its default 100 pt.
+final class ReturnOutlineView: NSOutlineView {
     var onReturn: (() -> Void)?
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 36 || event.keyCode == 76 { onReturn?() } else { super.keyDown(with: event) }
