@@ -1,0 +1,10 @@
+// Cloudflare deploy of the landing page in site/ (static files, no build step).
+// Deploy with: npx wrangler deploy
+{
+  "name": "moka-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./site" },
+  "routes": [{ "pattern": "moka.bear-in-code.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}
