@@ -20,6 +20,9 @@ public enum FinishAction: Sendable {
     case pushAndOpenRequest(title: String, body: String)
     /// Push the session branch to the pull/merge request it already has (no new request).
     case pushToOpenRequest
+    /// Push the code to the draft request holding the session's spec, give it this title and description, and mark it
+    /// ready for review.
+    case pushAndMarkReady(title: String, body: String)
     case mergeLocally(strategy: MergeStrategy)
     case discard
 }
@@ -356,6 +359,17 @@ public struct Finisher {
             let tip = try await push(rec, confirmed: confirmed)
             manager.recordTip(id, tip)
             return (.mrOpened(pr.url), warnings)
+        case .pushAndMarkReady(let title, let body):
+            guard let pr = rec.pr, rec.reviewPhase == .inReview, pr.specDraft == true else {
+                throw fail("This session has no draft pull/merge request to mark ready. Nothing was pushed.")
+            }
+            let tip = try await push(rec, confirmed: confirmed)
+            manager.recordTip(id, tip)
+            let b = try await requestBackend(rec)
+            try await b.editRequest(number: pr.number, title: title, body: body)
+            try await b.markReady(number: pr.number)
+            manager.markFinished(id, .mrOpened(pr.url))   // a plain request now: specDraft cleared
+            return (.mrOpened(pr.url), warnings)
         case .mergeLocally(let strategy):
             try await merge(rec, strategy, confirmed: confirmed)
             manager.markFinished(id, .merged)
@@ -408,13 +422,47 @@ public struct Finisher {
     }
 
     private func openRequest(_ rec: AgentSessionRecord, title: String, body: String) async throws -> String {
+        try await requestBackend(rec).createRequest(title: title, body: body, source: rec.branch, target: requestTarget(rec))
+    }
+
+    private func requestTarget(_ rec: AgentSessionRecord) -> String {
         var target = rec.baseBranch
         if target.hasPrefix("origin/") { target.removeFirst("origin/".count) }
-        let b: ReviewBackend
-        if let given = backend { b = given }
-        else if let detected = await ReviewBackendFactory.detect(worktree: rec.worktreePath) { b = detected }
-        else { throw fail("Could not detect a GitHub or GitLab remote for origin. The branch was pushed.") }
-        return try await b.createRequest(title: title, body: body, source: rec.branch, target: target)
+        return target
+    }
+
+    private func requestBackend(_ rec: AgentSessionRecord, pushed: Bool = true) async throws -> ReviewBackend {
+        if let given = backend { return given }
+        if let detected = await ReviewBackendFactory.detect(worktree: rec.worktreePath) { return detected }
+        throw fail("Could not detect a GitHub or GitLab remote for origin." + (pushed ? " The branch was pushed." : ""))
+    }
+
+    // MARK: Spec review
+
+    /// Publishes a workflow run's spec from its anchor session: commits the pending changes as `message` (nothing when
+    /// clean), reads the reviews the open draft has (before pushing, so they belong to the earlier rounds; a failed
+    /// read counts none; with `seenBefore`, only those submitted by then), pushes, and opens a draft request when the
+    /// session has no open one. Returns the request's URL and those review ids.
+    public func publishSpec(_ id: UUID, title: String, body: String, message: String,
+                            seenBefore: Date? = nil) async throws -> (url: String, seen: [String]) {
+        try await commitPending(id, message: message)
+        let rec = try record(id)
+        let open = rec.reviewPhase == .inReview ? rec.pr : nil
+        let b = try await requestBackend(rec, pushed: false)
+        var seen: [String] = []
+        if let open {
+            let all = (try? await b.reviews(number: open.number)) ?? []
+            // A review with no time (GitLab reviewers) is taken as seen.
+            seen = all.filter { r in seenBefore.map { limit in r.submittedAt.map { $0 <= limit } ?? true } ?? true }.map(\.id)
+        }
+        let tip = try await push(rec, confirmed: [])
+        manager.recordTip(id, tip)
+        if let open { return (open.url, seen) }
+        let url = try await b.createDraftRequest(title: title, body: body, source: rec.branch, target: requestTarget(rec))
+        guard manager.attachSpecRequest(id, url: url) else {
+            throw fail("Opened \(url), but could not read its number to watch it.")
+        }
+        return (url, [])
     }
 
     // MARK: Local merge

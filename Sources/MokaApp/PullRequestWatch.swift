@@ -12,6 +12,7 @@ extension ProjectWindowController {
         prWatcher?.stop()
         let w = PRWatcher(manager: m, backend: { [weak self] in await self?.pullRequestBackend() })
         w.onEvent = { [weak self] id, e in self?.pullRequestEvent(id, e) }
+        w.onPolled = { [weak self] id, status, backend in await self?.checkSpecGate(anchor: id, status: status, backend: backend) }
         prWatcher = w
         removePRObservers()
         let nc = NotificationCenter.default
@@ -54,6 +55,12 @@ extension ProjectWindowController {
     func pullRequestBackend() async -> ReviewBackend? {
         if let o = prBackendOverride { return o }
         return await ReviewBackendFactory.detect(worktree: project.rootPath, gitlabHost: settings.gitlabHost)
+    }
+
+    /// A poll of session `anchor`'s request: when it is the draft holding a workflow run's spec, its reviews may answer
+    /// the run's approval gate.
+    func checkSpecGate(anchor: UUID, status: PullRequestStatus, backend: ReviewBackend) async {
+        await workflowRunner?.checkSpecGate(anchor: anchor, status: status, backend: backend)
     }
 
     func pullRequestEvent(_ id: UUID, _ e: PREvent) {
