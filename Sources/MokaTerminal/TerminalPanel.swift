@@ -323,6 +323,7 @@ public final class TerminalPanel: NSView {
             if isRoast {
                 let rb = RoastButton(kind: .text(quiet: i == active), title: label, target: self, action: #selector(tabTapped(_:)))
                 rb.tag = i
+                rb.titleColorOverride = s.isProduction ? UI.Status.danger : nil
                 rb.translatesAutoresizingMaskIntoConstraints = false
                 rb.heightAnchor.constraint(equalToConstant: 30).isActive = true
                 rb.menu = tabMenu(i)
@@ -336,7 +337,7 @@ public final class TerminalPanel: NSView {
             let theme = ChromeTheme.current(for: self)
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
                 .font: UI.Font.ui(12, i == active ? .semibold : .regular),
-                .foregroundColor: i == active ? theme.text : theme.secondaryText])
+                .foregroundColor: s.isProduction ? UI.Status.danger : (i == active ? theme.text : theme.secondaryText)])
             if i == active {
                 let line = NSView()
                 line.wantsLayer = true
@@ -371,7 +372,10 @@ public final class TerminalPanel: NSView {
             let session = list[i]
             let title = session.title + (session.isRunning ? "" : " (exited)")
             button.title = title
-            if button is RoastButton { continue }   // a RoastButton draws its own title
+            if let rb = button as? RoastButton {   // a RoastButton draws its own title
+                rb.titleColorOverride = session.isProduction ? UI.Status.danger : nil
+                continue
+            }
             button.attributedTitle = NSAttributedString(string: title, attributes: [
                 .font: UI.Font.ui(12, i == active ? .semibold : .regular),
                 .foregroundColor: session.isProduction ? UI.Status.danger : (i == active ? theme.text : theme.secondaryText),

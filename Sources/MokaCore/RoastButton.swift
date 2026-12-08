@@ -17,6 +17,9 @@ public enum ButtonKind {
     /// An enamel image drawn before the title of a Roast text or primary button (16 pt, 8 pt gap). Ignored by the
     /// native look and by icon buttons.
     public var leadingImage: NSImage? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    /// Title colour of a Roast text or primary button instead of the kind's own (e.g. the danger colour of a
+    /// production terminal tab).
+    public var titleColorOverride: NSColor? { didSet { needsDisplay = true } }
     static let leadingImageSize: CGFloat = 16
     private var leadingWidth: CGFloat { leadingImage == nil ? 0 : Self.leadingImageSize + 8 }
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
@@ -84,6 +87,7 @@ public enum ButtonKind {
     }
 
     private var iconValue: ToolIcon { if case .icon(let i, _) = kind { return i }; return .agents }
+    private var isIcon: Bool { if case .icon = kind { return true }; return false }
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -109,6 +113,7 @@ public enum ButtonKind {
 
     func titleColor(for dark: Bool) -> NSColor {
         let c = ThemeRegistry.shared.resolvedChrome(dark: dark)
+        if let titleColorOverride, !isIcon { return titleColorOverride }
         switch kind {
         case .primary: return dark ? Self.primaryDarkText : Self.primaryLightText
         case .text(let quiet): return quiet ? c.text : c.secondaryText
