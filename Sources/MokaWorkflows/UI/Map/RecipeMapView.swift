@@ -83,10 +83,10 @@ import MokaCore
     func content(of id: String) -> RecipeMapNode? { content[id] }
 
     /// A box fits its text, between 96 and 160 pt wide.
-    static func boxSize(title: String, detail: String) -> CGSize {
+    static func boxSize(title: String, detail: String, gate: Bool = false) -> CGSize {
         let t = (title as NSString).size(withAttributes: [.font: titleFont]).width
         let d = (detail as NSString).size(withAttributes: [.font: detailFont]).width
-        return CGSize(width: min(160, max(96, ceil(max(t, d)) + 24)), height: boxHeight)
+        return CGSize(width: min(160, max(96, ceil(max(t, d)) + (gate ? 32 : 24))), height: boxHeight)
     }
 
     private static var titleFont: NSFont { WF.text(12.5, .medium) }
@@ -108,9 +108,17 @@ import MokaCore
         let width = max(scroll.contentSize.width, bounds.width > 0 ? 0 : 600)
         guard force || abs(width - laidOutWidth) > 0.5 else { return }
         laidOutWidth = width
-        layoutResult = RecipeMapLayout.make(recipe.steps, width: max(width - 2 * Self.inset, 1)) { [content] node in
+        let header: (WorkflowNode) -> CGFloat = { [content] node in
             let c = content[node.id]
-            return Self.boxSize(title: c?.title ?? node.displayTitle, detail: c?.detail ?? "")
+            let title = ((c?.title ?? node.displayTitle) as NSString).size(withAttributes: [.font: WF.mono(11, .medium)]).width
+            let detail = ((c?.detail ?? "") as NSString).size(withAttributes: [.font: WF.text(11)]).width
+            return ceil(title + detail) + 12
+        }
+        layoutResult = RecipeMapLayout.make(recipe.steps, width: max(width - 2 * Self.inset, 1), header: header) { [content] node in
+            let c = content[node.id]
+            var gate = false
+            if case .approval = node { gate = true }
+            return Self.boxSize(title: c?.title ?? node.displayTitle, detail: c?.detail ?? "", gate: gate)
         }
         let height = recipe.steps.isEmpty ? 56 : layoutResult.size.height + 2 * Self.inset
         let size = NSSize(width: max(width, layoutResult.size.width + 2 * Self.inset), height: ceil(height))

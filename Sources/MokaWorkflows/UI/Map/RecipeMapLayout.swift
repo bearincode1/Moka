@@ -43,11 +43,13 @@ struct RecipeMapLayout: Equatable {
 
     /// Lays `nodes` out in `width`. `measure` gives the size of a step, review, command or gate box. A box wider than
     /// `width` keeps its size (the picture is then wider than asked).
+    /// `header` gives the width of a loop's corner text: the group is at least wide enough to show it.
     static func make(_ nodes: [WorkflowNode], width: CGFloat, metrics: Metrics = Metrics(),
+                     header: @escaping (WorkflowNode) -> CGFloat = { _ in 0 },
                      measure: (WorkflowNode) -> CGSize) -> RecipeMapLayout {
         guard !nodes.isEmpty else { return .empty }
         let piece = withoutActuallyEscaping(measure) { measure in
-            Builder(metrics: metrics, measure: measure).chain(nodes, width: max(width, 1), depth: 0)
+            Builder(metrics: metrics, measure: measure, header: header).chain(nodes, width: max(width, 1), depth: 0)
         }
         return RecipeMapLayout(size: piece.size, blocks: piece.blocks, lines: piece.lines)
     }
@@ -75,6 +77,7 @@ private struct Piece {
 private struct Builder {
     let metrics: RecipeMapLayout.Metrics
     let measure: (WorkflowNode) -> CGSize
+    let header: (WorkflowNode) -> CGFloat
 
     /// A row of items joined by connectors, wrapping at `width`. An item that does not fit in what is left of a row
     /// starts a new one; one wider than a whole row is laid out again at the row's width, so a group wraps inside.
@@ -142,7 +145,7 @@ private struct Builder {
         case .loop(let loop):
             let inner = loop.steps.isEmpty ? Piece(size: m.emptySize)
                 : chain(loop.steps, width: max(width - 2 * m.groupPadding, 1), depth: depth + 1)
-            let size = CGSize(width: inner.size.width + 2 * m.groupPadding,
+            let size = CGSize(width: max(inner.size.width, min(header(node), max(width - 2 * m.groupPadding, 1))) + 2 * m.groupPadding,
                               height: inner.size.height + m.groupHeader + m.groupPadding)
             let placed = inner.moved(m.groupPadding, m.groupHeader)
             return Piece(size: size, blocks: [block(.loop, size)] + placed.blocks, lines: placed.lines)

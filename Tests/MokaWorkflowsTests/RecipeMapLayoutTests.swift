@@ -125,3 +125,12 @@ final class RecipeMapLayoutTests: XCTestCase {
         XCTAssertNil(l.block(at: CGPoint(x: 900, y: 900)))
     }
 }
+
+extension RecipeMapLayoutTests {
+    func testLoopIsWideEnoughForItsCornerText() {
+        let l = RecipeMapLayout.make([mapLoop("loop", step("a"))], width: 1000, header: { _ in 180 }) { _ in CGSize(width: 100, height: 40) }
+        XCTAssertEqual(l.block("loop")?.frame.width, 200)
+        let narrow = RecipeMapLayout.make([mapLoop("loop", step("a"))], width: 150, header: { _ in 180 }) { _ in CGSize(width: 100, height: 40) }
+        XCTAssertEqual(narrow.block("loop")?.frame.width, 150)
+    }
+}
