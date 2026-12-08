@@ -29,7 +29,7 @@ Optional tools that turn on more intelligence (Moka shows what's missing in **Se
   Search, Settings), tool window stripes on both edges, and docked tool windows with PhpStorm's layout:
   - Left: Project ⌘1, Commit ⌘0, Pull Requests. Structure ⌘7 expands or collapses below the Project file list.
   - Bottom: Terminal ⌥F12, Run ⌘4, Debug ⌘5, Problems ⌘6, Find ⌘3.
-  - Right: Agents ⌘9, Database ⌘8.
+  - Right: Agents ⌘9, Database ⌘8, Containers ⌃⌥K (Kubernetes & Docker plugin).
   - ⇧⌘F12 hides all tool windows.
 - **Status bar:** breadcrumbs on the left; position, line separator, encoding, indentation and language on the right.
 - **Colours:** New UI Dark and Light themes for both the chrome and the editor, plus more built-in themes (see Themes below).
@@ -222,6 +222,24 @@ explore-plan-build, tdd, openspec-change, openspec-cli, bugfix, quick-fix, goal 
 or quick-fix (plan → approve → implement ⇄ review). The run view shows tokens per step and for the whole run.
 Workflows replaced Flows: your Flows agent choices became the planner, coder and reviewer roles' defaults.
 Enable it in Settings › Plugins. See **[docs/workflows.md](docs/workflows.md)** for the full guide.
+
+## Kubernetes & Docker
+
+The **Containers** tool window (⌃⌥K, right stripe) opens a shell in a pod or container without leaving Moka. It is
+off by default: turn on **Kubernetes & Docker** in Settings › Plugins, and turn it off per project there too.
+
+- **Kubernetes:** pick a context and a namespace (type to search; if you can't list namespaces, type one and press
+  Return). Pods are grouped by Deployment (or StatefulSet, DaemonSet, Job) with their status, ready containers and
+  age. Moka remembers the last context and namespace per project.
+- **Docker:** the running containers of your current Docker context (OrbStack, Docker Desktop).
+- **Open Shell:** double-click, Return or the context menu. It opens a new Terminal tab running
+  `kubectl exec -it … -- sh -c '… bash || sh'` (or `docker exec -it`). A pod with several containers asks which one.
+  Leaving the remote shell ends the tab.
+- **Production:** a context with `prod` in its name is marked in red, asks before opening a shell (Cancel is the
+  default), and its tab is titled `PROD · <pod>` in red.
+- **Your own tools:** it runs your `kubectl` and `docker` with your login shell's environment (PATH, KUBECONFIG, the
+  GKE auth plugin), always with an explicit `--context`. It never changes your current kubectl context or reads
+  credentials. Lists load when the window opens, when you change context or namespace, and on ⟳. Nothing polls.
 
 ## Task Manager and Jira
 
