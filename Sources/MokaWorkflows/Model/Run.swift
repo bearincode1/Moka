@@ -98,6 +98,11 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     public var draftComments: [GateComment]?
     /// A review's tokens, as its agent last reported them (a review runs in the review engine, not a session).
     public var tokens: TokenUsage?
+    /// Approval gates reviewed in a draft PR: its URL, the reviews it already had when this round was pushed (they do
+    /// not answer the round) and when the round opened (comments before it are not this round's).
+    public var specPR: String?
+    public var specSeenReviews: [String]?
+    public var specRoundStart: Date?
 
     public init(key: String, nodeID: String, state: NodeState = .pending, needs: NeedsUserReason? = nil,
                 sessionID: UUID? = nil, launchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
@@ -141,6 +146,9 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         replyBaseline = try c.decodeIfPresent(String.self, forKey: .replyBaseline)
         tokens = try c.decodeIfPresent(TokenUsage.self, forKey: .tokens)
         draftComments = try c.decodeIfPresent([GateComment].self, forKey: .draftComments)
+        specPR = try c.decodeIfPresent(String.self, forKey: .specPR)
+        specSeenReviews = try c.decodeIfPresent([String].self, forKey: .specSeenReviews)
+        specRoundStart = try c.decodeIfPresent(Date.self, forKey: .specRoundStart)
     }
 }
 
@@ -215,6 +223,9 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
     /// it is given back. A relaunch reads it to know which worktrees to restore. Nil for runs saved before it existed
     /// (unknown).
     public var worktreeProtected: Bool?
+    /// Whether the run's approval gates are reviewed in a draft pull/merge request (chosen at launch). Nil for runs
+    /// saved before it existed (local).
+    public var specReviewInPR: Bool?
 
     public init(id: UUID = UUID(), title: String, slug: String, recipe: WorkflowRecipe, recipeText: String,
                 recipeScope: WorkflowScope, inputs: [String: String], agents: [String: ResolvedAgent],
@@ -223,14 +234,14 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
                 executions: [String: NodeExecution] = [:], latest: [String: String] = [:],
                 artifacts: [String: String] = [:], approvals: [ApprovalRecord] = [],
                 stepSessions: [String: UUID] = [:], revisions: [String: Int] = [:], events: [RunEvent] = [],
-                roles: [String: WorkflowRole]? = nil, worktreeProtected: Bool? = nil) {
+                roles: [String: WorkflowRole]? = nil, worktreeProtected: Bool? = nil, specReviewInPR: Bool? = nil) {
         self.id = id; self.title = title; self.slug = slug; self.recipe = recipe; self.recipeText = recipeText
         self.recipeScope = recipeScope; self.inputs = inputs; self.agents = agents; self.baseCommit = baseCommit
         self.branch = branch; self.worktree = worktree; self.anchorSession = anchorSession
         self.taskOrigin = taskOrigin; self.createdAt = createdAt; self.updatedAt = updatedAt; self.status = status
         self.executions = executions; self.latest = latest; self.artifacts = artifacts; self.approvals = approvals
         self.stepSessions = stepSessions; self.revisions = revisions; self.events = events
-        self.roles = roles; self.worktreeProtected = worktreeProtected
+        self.roles = roles; self.worktreeProtected = worktreeProtected; self.specReviewInPR = specReviewInPR
     }
 
     /// The run's identity, recipe and status are required; collections and fields added later may be missing (a run
@@ -262,6 +273,7 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
         events = try c.decodeIfPresent([RunEvent].self, forKey: .events) ?? []
         roles = try c.decodeIfPresent([String: WorkflowRole].self, forKey: .roles)
         worktreeProtected = try c.decodeIfPresent(Bool.self, forKey: .worktreeProtected)
+        specReviewInPR = try c.decodeIfPresent(Bool.self, forKey: .specReviewInPR)
     }
 }
 
@@ -273,10 +285,13 @@ public struct LaunchRequest: Sendable {
     public var inputs: [String: String]
     public var agents: [String: ResolvedAgent]
     public var taskOrigin: TaskOrigin?
+    /// Review the run's approval gates in a draft pull/merge request.
+    public var specReviewInPR: Bool
 
     public init(recipe: WorkflowRecipe, recipeText: String, scope: WorkflowScope, title: String,
-                inputs: [String: String], agents: [String: ResolvedAgent], taskOrigin: TaskOrigin? = nil) {
+                inputs: [String: String], agents: [String: ResolvedAgent], taskOrigin: TaskOrigin? = nil,
+                specReviewInPR: Bool = false) {
         self.recipe = recipe; self.recipeText = recipeText; self.scope = scope; self.title = title
-        self.inputs = inputs; self.agents = agents; self.taskOrigin = taskOrigin
+        self.inputs = inputs; self.agents = agents; self.taskOrigin = taskOrigin; self.specReviewInPR = specReviewInPR
     }
 }
