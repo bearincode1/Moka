@@ -122,6 +122,23 @@ final class ClientTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 3)
     }
 
+    /// The child exits but leaves a background job holding its pipes (a `.zshrc` that runs `(job &)`): the run must
+    /// still end by its deadline, or the login-environment capture never returns and every listing waits on it.
+    func testProcessRunnerEndsWhenABackgroundJobHoldsThePipes() async {
+        let done = expectation(description: "returned")
+        let start = Date()
+        let outcome = OutcomeBox()
+        Task {
+            do { _ = try await ProcessRunner.launch("/bin/sh", ["-c", "sleep 6 & echo hi"],
+                                                    environment: ProcessInfo.processInfo.environment, timeout: 0.5) }
+            catch { outcome.error = error }
+            done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 4)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 4)
+        XCTAssertEqual(outcome.error as? ContainersError, .timedOut)
+    }
+
     func testProcessRunnerRunsAndResolves() async throws {
         let r = try await ProcessRunner.shared.run("/bin/echo", ["hi"], timeout: 5)
         XCTAssertEqual(r.stdout, "hi\n")
@@ -136,4 +153,10 @@ final class ClientTests: XCTestCase {
         let env = await LoginEnvironment.current()
         XCTAssertNotNil(env["PATH"])
     }
+}
+
+private final class OutcomeBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _error: Error?
+    var error: Error? { get { lock.withLock { _error } } set { lock.withLock { _error = newValue } } }
 }

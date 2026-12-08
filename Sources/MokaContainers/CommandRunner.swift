@@ -109,6 +109,7 @@ public final class ProcessRunner: CommandRunner, @unchecked Sendable {
             p.terminationHandler = { proc in
                 // A killed child's grandchildren may keep the pipes open: don't wait for them after a timeout.
                 let finish = {
+                    guard state.claim() else { return }
                     if state.didTimeOut { cont.resume(throwing: ContainersError.timedOut); return }
                     cont.resume(returning: ShellResult(exitCode: proc.terminationStatus,
                                                        stdout: String(decoding: state.out, as: UTF8.self),
@@ -122,13 +123,17 @@ public final class ProcessRunner: CommandRunner, @unchecked Sendable {
                 cont.resume(throwing: ShellError.launchFailed(error.localizedDescription))
                 return
             }
+            // The deadline ends the run even when the child has exited but a background job it left still holds
+            // the pipes (an rc file's `(job &)`): the output would never reach EOF.
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                guard p.isRunning else { return }
                 state.didTimeOut = true
-                p.terminate()
-                DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
-                    if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+                if p.isRunning {
+                    p.terminate()
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+                        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+                    }
                 }
+                if state.claim() { cont.resume(throwing: ContainersError.timedOut) }
             }
         }
     }
@@ -136,7 +141,9 @@ public final class ProcessRunner: CommandRunner, @unchecked Sendable {
 
 private final class RunState: @unchecked Sendable {
     private let lock = NSLock()
-    private var _out = Data(), _err = Data(), _timedOut = false
+    private var _out = Data(), _err = Data(), _timedOut = false, _claimed = false
+    /// True for the one caller that may resume the continuation.
+    func claim() -> Bool { lock.withLock { defer { _claimed = true }; return !_claimed } }
     var out: Data { get { lock.withLock { _out } } set { lock.withLock { _out = newValue } } }
     var err: Data { get { lock.withLock { _err } } set { lock.withLock { _err = newValue } } }
     var didTimeOut: Bool { get { lock.withLock { _timedOut } } set { lock.withLock { _timedOut = newValue } } }
