@@ -17,6 +17,18 @@ final class TerminalHeaderRoastTests: XCTestCase {
         return p
     }
 
+    func testProductionTabIsMarked() {
+        let p = panel()
+        let before = p.sessionCount(for: NSTemporaryDirectory())
+        p.runInDedicatedTab(named: "api-7f9c…-x2kzq", command: "true", reuse: false, production: true)
+        XCTAssertEqual(p.sessionCount(for: NSTemporaryDirectory()), before + 1)
+        XCTAssertEqual(p.activeSession?.isProduction, true)
+        XCTAssertEqual(p.activeSession?.title, "PROD · api-7f9c…-x2kzq")
+        p.runInDedicatedTab(named: "moka-mysql-1", command: "true", reuse: false)
+        XCTAssertEqual(p.activeSession?.isProduction, false)
+        XCTAssertEqual(p.activeSession?.title, "moka-mysql-1")
+    }
+
     func testRoastHeaderUsesRoastButtons() {
         RoastTestTheme.with(dark: true, roast: true) {
             let p = panel()
