@@ -29,11 +29,10 @@ final class FakeRunner: CommandRunner, @unchecked Sendable {
 
     func run(_ executable: String, _ args: [String], timeout: TimeInterval) async throws -> ShellResult {
         let key = ([(executable as NSString).lastPathComponent] + args).joined(separator: " ")
-        lock.lock()
-        _calls.append(key)
-        let answer = results[key]
-        let delay = delays[key]
-        lock.unlock()
+        let (answer, delay) = lock.withLock { () -> (Answer?, TimeInterval?) in
+            _calls.append(key)
+            return (results[key], delays[key])
+        }
         if let delay { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
         switch answer {
         case .result(let r)?: return r
