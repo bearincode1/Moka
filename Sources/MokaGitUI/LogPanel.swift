@@ -85,7 +85,15 @@ final class FileRowCell: NSTableCellView {
     private var loading = false
     private var generation = 0
     private var detailToken = 0
-    private let pageSize = 300
+    var pageSize = 300
+    /// Page size while revealing a commit: deep history in a few git calls.
+    var revealPageSize = 3000
+    /// Pages the last reveal fetched.
+    private(set) var revealPagesLoaded = 0
+    /// Set while `reveal` pages through history; scrolling and reloads then leave the list alone.
+    private var revealing = false
+    /// File to select once the revealed commit's files load.
+    private var pendingFilePath: String?
     private var selectedRef: String? { branchPopup.selectedItem?.representedObject as? String }
     private lazy var dateFormatter: DateFormatter = {
         let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short; return f
@@ -198,14 +206,17 @@ final class FileRowCell: NSTableCellView {
     @objc private func refreshClicked() { reload() }
 
     func reload() {
-        let ops = ctx.ops
-        let previous = selectedRef
         Task {
-            let branches = (try? await ops.branches()) ?? []
-            remoteNames = Set(branches.filter(\.isRemote).compactMap { $0.name.split(separator: "/").first.map(String.init) }).union(["origin", "upstream"])
-            populatePopup(branches: branches, keep: previous)
-            resetAndLoad()
+            await loadBranches()
+            if !revealing { resetAndLoad() }
         }
+    }
+
+    private func loadBranches() async {
+        let previous = selectedRef
+        let branches = (try? await ctx.ops.branches()) ?? []
+        remoteNames = Set(branches.filter(\.isRemote).compactMap { $0.name.split(separator: "/").first.map(String.init) }).union(["origin", "upstream"])
+        populatePopup(branches: branches, keep: previous)
     }
 
     private func populatePopup(branches: [BranchInfo], keep: String?) {
@@ -232,17 +243,57 @@ final class FileRowCell: NSTableCellView {
     }
 
     private func loadMore() {
-        guard hasMore, !loading else { return }
+        guard !revealing else { return }
+        Task { await loadPage() }
+    }
+
+    /// Fetches the next page into `all`. False when there was nothing to fetch or a reset superseded it.
+    @discardableResult private func loadPage(size: Int? = nil) async -> Bool {
+        guard hasMore, !loading else { return false }
         loading = true
-        let gen = generation, skip = all.count, ops = ctx.ops, ref = selectedRef, size = pageSize
-        Task {
-            let page = (try? await ops.log(limit: size, skip: skip, ref: ref)) ?? []
-            guard gen == generation else { return }
-            loading = false
-            hasMore = page.count == size
-            all += page
-            applyFilter()
+        let gen = generation, skip = all.count, ops = ctx.ops, ref = selectedRef, size = size ?? pageSize
+        let page = (try? await ops.log(limit: size, skip: skip, ref: ref)) ?? []
+        guard gen == generation else { return false }
+        loading = false
+        hasMore = page.count == size
+        all += page
+        applyFilter()
+        return true
+    }
+
+    /// Shows commit `sha` of the current branch (HEAD): clears the filter, pages through history until it is
+    /// loaded, selects and scrolls to it, then selects `path` among its files. False when HEAD's history lacks it.
+    func reveal(sha: String, path: String?) async -> Bool {
+        revealing = true
+        defer { revealing = false }
+        revealPagesLoaded = 0
+        guard await ctx.ops.isAncestor(sha) else { return false }
+        if branchPopup.numberOfItems == 0 { await loadBranches() }
+        if let i = branchPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == "HEAD" }) {
+            branchPopup.selectItem(at: i)
         }
+        filter.stringValue = ""
+        generation += 1
+        all = []; hasMore = true; loading = false
+        applyFilter()
+        while !all.contains(where: { $0.sha == sha }) {
+            guard await loadPage(size: revealPageSize) else { break }
+            revealPagesLoaded += 1
+        }
+        guard let row = shown.firstIndex(where: { $0.sha == sha }) else { return false }
+        pendingFilePath = path
+        table.deselectAll(nil)
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+        return true
+    }
+
+    var selectedCommitSha: String? {
+        table.selectedRow >= 0 && table.selectedRow < shown.count ? shown[table.selectedRow].sha : nil
+    }
+
+    var selectedFilePath: String? {
+        filesTable.selectedRow >= 0 && filesTable.selectedRow < files.count ? files[filesTable.selectedRow].path : nil
     }
 
     private func applyFilter() {
@@ -322,6 +373,11 @@ final class FileRowCell: NSTableCellView {
             files = f
             filesHeader.stringValue = "\(f.count) file\(f.count == 1 ? "" : "s") changed"
             filesTable.reloadData()
+            if let p = pendingFilePath, let i = f.firstIndex(where: { $0.path == p }) {
+                filesTable.selectRowIndexes([i], byExtendingSelection: false)
+                filesTable.scrollRowToVisible(i)
+            }
+            pendingFilePath = nil
         }
     }
 

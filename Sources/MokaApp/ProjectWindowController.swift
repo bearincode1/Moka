@@ -172,6 +172,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var autoSaveObserver: Any?
     var idleSaveTasks: [String: Task<Void, Never>] = [:]
     var blameCache: [String: [Int: BlameLine]] = [:]
+    /// Latest blame request per file; older results are dropped.
+    var blameGeneration: [String: Int] = [:]
+    var blameTasks: [String: Task<Void, Never>] = [:]
+    /// Editor line count of the text each cached blame was made for; an edit that changes it makes the blame stale.
+    var blameLineCount: [String: Int] = [:]
+    /// Files whose cached blame no longer lines up with the buffer: no annotations or status until the next blame.
+    var blameStale: Set<String> = []
 
     init(project: ProjectRecord, environment: AppEnvironment? = nil) {
         let environment = environment ?? .shared
@@ -1527,6 +1534,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         agentSettingsChanged()
         codeReviewSettingsChanged()
         taskManagerSettingsChanged()
+        applyBlameAnnotationsToAllEditors()
         updateStatusBar()
     }
 

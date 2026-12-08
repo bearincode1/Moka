@@ -119,13 +119,13 @@ import MokaGit
     @objc private func showDetails() { ctx.showDetails(title: errorTitle, text: errorText) }
     @objc private func dismissStatus() { statusLabel.role = .secondary; detailsLink.isHidden = true; hideStatus() }
 
-    private func showTab(_ i: Int) {
+    private func showTab(_ i: Int, reload: Bool = true) {
         currentTab = i
         commitPanel.isHidden = i != 0
         logPanel.isHidden = i != 1
         branchesPanel.isHidden = i != 2
         if tabBar.selectedIndex != i { tabBar.select(i, notify: false) }
-        reloadVisible(includeCommit: false)
+        if reload { reloadVisible(includeCommit: false) }
     }
 
     public func setWorktree(_ path: String) {
@@ -138,6 +138,22 @@ import MokaGit
     public func showCommitTab() { showTab(0) }
     public func showLogTab() { showTab(1) }
     public func showBranchesTab() { showTab(2) }
+
+    private static let commitNotFound = "Commit not found in current history"
+
+    /// Opens the Log on commit `sha` of HEAD's history, with `path` (relative to the repository) selected among its
+    /// files. False, with a status line, when HEAD's history does not contain it.
+    @discardableResult
+    public func showCommit(sha: String, path: String?) async -> Bool {
+        showTab(1, reload: false)
+        setStatus("Finding commit…", error: false, spinning: true)
+        let found = await logPanel.reveal(sha: sha, path: path)
+        if found { hideStatus() } else { setStatus(Self.commitNotFound, error: false, spinning: false) }
+        return found
+    }
+
+    var logPanelForTests: LogPanel { logPanel }
+    var statusTextForTests: String { statusLabel.stringValue }
 
     public func apply(settings: AppSettings) {
         ctx.settings = settings
