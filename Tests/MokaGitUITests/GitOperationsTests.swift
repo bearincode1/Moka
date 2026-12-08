@@ -162,6 +162,17 @@ final class GitOperationsTests: XCTestCase {
         XCTAssertEqual(viaController.count, 1)
     }
 
+    /// git exits before reading stdin for a path not in HEAD; a large buffer must not kill the app (SIGPIPE / EPIPE).
+    func testBlameOfLargeUntrackedContentsFailsWithoutCrashing() async throws {
+        try await commitFile("a.txt", "a\n", "first")
+        let big = String(repeating: "x\n", count: 600_000)   // ~1.2 MB, far past a pipe buffer
+        try write("big.txt", big)
+        do {
+            _ = try await ops.blame(path: "big.txt", contents: big)
+            XCTFail("an untracked file has no blame")
+        } catch {}
+    }
+
     func testUpstreamAndPushPull() async throws {
         try await commitFile("a.txt", "1\n", "c1")
         let upstream = await ops.currentBranchUpstream()

@@ -83,7 +83,7 @@ extension ProjectWindowController {
             self.refreshLineChanges(doc)
         }
         scheduleLint(doc)
-        scheduleBlame(doc)
+        blameTextChanged(doc)
     }
 
     // MARK: Git gutter

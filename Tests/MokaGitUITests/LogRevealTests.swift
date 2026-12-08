@@ -36,8 +36,9 @@ final class LogRevealTests: XCTestCase {
 
     func testRevealPagesUntilFoundAndSelectsFile() async throws {
         let w = GitToolWindow(worktreePath: dir, settings: AppSettings())
-        w.logPanelForTests.pageSize = 1
+        w.logPanelForTests.revealPageSize = 1
         let found = await w.showCommit(sha: firstSha, path: "a.txt")
+        XCTAssertEqual(w.logPanelForTests.revealPagesLoaded, 3, "pages until the oldest commit is loaded")
         XCTAssertTrue(found)
         XCTAssertEqual(w.logPanelForTests.selectedCommitSha, firstSha)
         try await waitUntil { w.logPanelForTests.selectedFilePath == "a.txt" }
@@ -49,5 +50,6 @@ final class LogRevealTests: XCTestCase {
         let found = await w.showCommit(sha: String(repeating: "f", count: 40), path: nil)
         XCTAssertFalse(found)
         XCTAssertEqual(w.statusTextForTests, "Commit not found in current history")
+        XCTAssertEqual(w.logPanelForTests.revealPagesLoaded, 0, "a commit outside HEAD's history is known without paging")
     }
 }

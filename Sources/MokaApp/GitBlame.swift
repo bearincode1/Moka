@@ -44,13 +44,26 @@ extension ProjectWindowController {
 
     func loadBlame(_ doc: Document) {
         guard blameEnabled, repository != nil else { return }
-        let path = doc.path, text = doc.text
+        let path = doc.path, text = doc.text, lineCount = doc.editor.lineCount
         let generation = (blameGeneration[path] ?? 0) + 1
         blameGeneration[path] = generation
         Task {
             let lines = try? await BlameController.blame(path: path, contents: text)
-            applyBlameResult(path: path, generation: generation, lines: lines)
+            applyBlameResult(path: path, generation: generation, lines: lines, lineCount: lineCount)
         }
+    }
+
+    /// After an edit: a blame already running is for older text, so its result is dropped; when lines moved, the
+    /// cached blame is hidden until the next one, which runs once typing pauses.
+    func blameTextChanged(_ doc: Document) {
+        guard blameEnabled else { return }
+        blameGeneration[doc.path, default: 0] += 1
+        if blameCache[doc.path] != nil, blameLineCount[doc.path] != doc.editor.lineCount, !blameStale.contains(doc.path) {
+            blameStale.insert(doc.path)
+            applyBlameAnnotations(doc)
+            if current.activeDocument === doc { updateBlame() }
+        }
+        scheduleBlame(doc)
     }
 
     /// Re-blames `doc` once typing pauses for a second.
@@ -66,8 +79,10 @@ extension ProjectWindowController {
 
     /// Stores a blame result unless a newer request for the same file was made since. nil (not tracked, not in a
     /// repository) clears it.
-    func applyBlameResult(path: String, generation: Int, lines: [BlameLine]?) {
+    func applyBlameResult(path: String, generation: Int, lines: [BlameLine]?, lineCount: Int? = nil) {
         guard blameGeneration[path] == generation else { return }
+        blameStale.remove(path)
+        blameLineCount[path] = lineCount
         if let lines {
             var map: [Int: BlameLine] = [:]
             for l in lines { map[l.line] = l }
@@ -81,7 +96,8 @@ extension ProjectWindowController {
 
     func applyBlameAnnotations(_ doc: Document) {
         let lines = blameEnabled && settings.blameAnnotations ? blameCache[doc.path] : nil
-        let annotations = lines.map { BlameAnnotations.make(Array($0.values)) }
+        let stale = blameStale.contains(doc.path)
+        let annotations = lines.map { stale ? [:] : BlameAnnotations.make(Array($0.values)) }
         doc.allEditors.forEach { $0.gutterAnnotations = annotations }
     }
 
@@ -90,7 +106,8 @@ extension ProjectWindowController {
         for ctx in contexts.values {
             for d in ctx.documents {
                 attachBlame(d)
-                if blameEnabled, settings.blameAnnotations || settings.inlineBlame, blameCache[d.path] == nil { loadBlame(d) }
+                if blameEnabled, settings.blameAnnotations || settings.inlineBlame,
+                   blameCache[d.path] == nil || d.isDirty || blameStale.contains(d.path) { loadBlame(d) }
             }
         }
         updateBlame()
@@ -131,7 +148,7 @@ extension ProjectWindowController {
     }
 
     func updateBlame() {
-        guard blameEnabled, settings.inlineBlame, let d = current.activeDocument,
+        guard blameEnabled, settings.inlineBlame, let d = current.activeDocument, !blameStale.contains(d.path),
               let b = blameCache[d.path]?[d.editor.cursorPosition.line] else {
             statusBar.blame.stringValue = ""
             statusBar.blame.toolTip = nil

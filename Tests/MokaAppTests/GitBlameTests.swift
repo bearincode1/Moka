@@ -39,9 +39,12 @@ final class GitBlameTests: XCTestCase {
         try? FileManager.default.removeItem(at: storeDir)
     }
 
-    /// A window on the repository with its own settings store, so the user's real settings stay untouched.
+    /// A window on the repository with its own settings store, so the user's real settings stay untouched. Agents is
+    /// off: with it on, a window on a git repository leaves xctest's main thread inside a finished task, and the next
+    /// window test in the process aborts ("freed pointer was not the last allocation"), on main too.
     private func controller() async -> ProjectWindowController {
         let environment = AppEnvironment(store: ProjectStore(baseURL: storeDir.appendingPathComponent("app-data")))
+        environment.update { $0.enabledPlugins.remove(.agents) }
         let c = ProjectWindowController(project: ProjectRecord(name: "git-blame", rootPath: root), environment: environment)
         controllers.append(c)
         await c.bootstrapTask?.value
@@ -74,8 +77,7 @@ final class GitBlameTests: XCTestCase {
         XCTAssertNil(a[1])
     }
 
-    /// One window for every repository scenario: a second window on a git repository in the same test process
-    /// crashes xctest ("freed pointer was not the last allocation"), on main too, independent of Git Blame.
+    /// Every scenario in one window on one repository.
     func testBlameInTheProjectWindow() async throws {
         let c = await controller()
         let doc = try open(c, "a.txt")
@@ -112,8 +114,21 @@ final class GitBlameTests: XCTestCase {
         XCTAssertNil(doc.editor.gutterAnnotations?[0])
         XCTAssertNotNil(doc.editor.gutterAnnotations?[1])
 
+        // An edit that shifts lines blanks the column and the status bar until the next blame, and drops any blame
+        // already running for the older text.
+        try await waitFor("annotations") { doc.editor.gutterAnnotations?[1] != nil }
+        c.loadBlame(doc)                                   // in flight for the text before the edit
+        doc.editor.text = "zero\nzero\none\ntwo\n"
+        c.documentTextChanged(doc)
+        XCTAssertEqual(doc.editor.gutterAnnotations, [:], "shifted annotations are not shown")
+        XCTAssertEqual(c.statusBar.blame.stringValue, "")
+        try await Task.sleep(nanoseconds: 600_000_000)      // the older blame has landed; the new one is debounced
+        XCTAssertEqual(doc.editor.gutterAnnotations, [:], "the older blame was dropped")
+        try await waitFor("re-blame after the pause") { doc.editor.gutterAnnotations?[2] != nil }
+        XCTAssertNil(doc.editor.gutterAnnotations?[1])
+
         // Clicking an annotation opens its commit in the Log, with the file selected.
-        c.showBlameCommit(doc, line: 1)
+        c.showBlameCommit(doc, line: 2)
         try await waitFor("commit in Log") { c.gitPanel?.logPanelForTests.selectedCommitSha == self.commitSha }
         try await waitFor("file in commit") { c.gitPanel?.logPanelForTests.selectedFilePath == "a.txt" }
 

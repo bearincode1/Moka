@@ -27,6 +27,9 @@ enum GitRunner {
                 p.currentDirectoryURL = URL(fileURLWithPath: cwd)
                 let out = Pipe(), err = Pipe(), inp = Pipe()
                 p.standardOutput = out; p.standardError = err; p.standardInput = inp
+                // git may exit before reading stdin (blame of a path not in HEAD): a write must then fail with EPIPE,
+                // not kill the IDE with SIGPIPE or raise an Objective-C exception.
+                _ = fcntl(inp.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
                 do { try p.run() } catch {
                     cont.resume(throwing: GitError.commandFailed(command: "git", message: error.localizedDescription))
                     return
@@ -37,7 +40,7 @@ enum GitRunner {
                 DispatchQueue.global().async { box.out = out.fileHandleForReading.readDataToEndOfFile(); group.leave() }
                 group.enter()
                 DispatchQueue.global().async { box.err = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-                if let stdin { inp.fileHandleForWriting.write(Data(stdin.utf8)) }
+                if let stdin { try? inp.fileHandleForWriting.write(contentsOf: Data(stdin.utf8)) }
                 try? inp.fileHandleForWriting.close()
                 p.waitUntilExit()
                 group.wait()

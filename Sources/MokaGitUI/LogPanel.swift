@@ -86,6 +86,10 @@ final class FileRowCell: NSTableCellView {
     private var generation = 0
     private var detailToken = 0
     var pageSize = 300
+    /// Page size while revealing a commit: deep history in a few git calls.
+    var revealPageSize = 3000
+    /// Pages the last reveal fetched.
+    private(set) var revealPagesLoaded = 0
     /// Set while `reveal` pages through history; scrolling and reloads then leave the list alone.
     private var revealing = false
     /// File to select once the revealed commit's files load.
@@ -244,10 +248,10 @@ final class FileRowCell: NSTableCellView {
     }
 
     /// Fetches the next page into `all`. False when there was nothing to fetch or a reset superseded it.
-    @discardableResult private func loadPage() async -> Bool {
+    @discardableResult private func loadPage(size: Int? = nil) async -> Bool {
         guard hasMore, !loading else { return false }
         loading = true
-        let gen = generation, skip = all.count, ops = ctx.ops, ref = selectedRef, size = pageSize
+        let gen = generation, skip = all.count, ops = ctx.ops, ref = selectedRef, size = size ?? pageSize
         let page = (try? await ops.log(limit: size, skip: skip, ref: ref)) ?? []
         guard gen == generation else { return false }
         loading = false
@@ -262,6 +266,8 @@ final class FileRowCell: NSTableCellView {
     func reveal(sha: String, path: String?) async -> Bool {
         revealing = true
         defer { revealing = false }
+        revealPagesLoaded = 0
+        guard await ctx.ops.isAncestor(sha) else { return false }
         if branchPopup.numberOfItems == 0 { await loadBranches() }
         if let i = branchPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == "HEAD" }) {
             branchPopup.selectItem(at: i)
@@ -271,7 +277,8 @@ final class FileRowCell: NSTableCellView {
         all = []; hasMore = true; loading = false
         applyFilter()
         while !all.contains(where: { $0.sha == sha }) {
-            guard await loadPage() else { break }
+            guard await loadPage(size: revealPageSize) else { break }
+            revealPagesLoaded += 1
         }
         guard let row = shown.firstIndex(where: { $0.sha == sha }) else { return false }
         pendingFilePath = path

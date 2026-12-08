@@ -484,6 +484,8 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         get { gutter.annotations }
         set { if gutter.annotations != newValue { gutter.annotations = newValue } }
     }
+    /// Lines in the text, counting the empty line after a final newline.
+    public var lineCount: Int { lineTable.lineCount }
     /// Left click in the annotation column, with its zero-based line.
     public var onGutterAnnotationClicked: ((Int) -> Void)?
     /// Builds the menu for a right click in the gutter: the zero-based line, and whether it was on an annotation.

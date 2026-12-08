@@ -146,9 +146,9 @@ import MokaGit
     @discardableResult
     public func showCommit(sha: String, path: String?) async -> Bool {
         showTab(1, reload: false)
+        setStatus("Finding commit…", error: false, spinning: true)
         let found = await logPanel.reveal(sha: sha, path: path)
-        if !found { setStatus(Self.commitNotFound, error: false, spinning: false) }
-        else if statusLabel.stringValue == Self.commitNotFound { hideStatus() }
+        if found { hideStatus() } else { setStatus(Self.commitNotFound, error: false, spinning: false) }
         return found
     }
 
