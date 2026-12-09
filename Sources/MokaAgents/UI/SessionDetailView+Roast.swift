@@ -67,7 +67,10 @@ extension SessionDetailView {
     /// Shows the Roast buttons in place of today's and mirrors title, tooltip and enabled state onto them.
     func syncRoastControls() {
         let roast = isRoastLayout
-        let session = externalSession == nil
+        // A chat-only session (the SQL assistant) has no worktree: nothing to review, finish or manage.
+        let chatOnly = record?.conversationOnly == true
+        let session = externalSession == nil && !chatOnly
+        if chatOnly { divider.isHidden = true; moreButton.isHidden = true }
         // Finish belongs to whoever owns the worktree: a workflow step session's run has its own Finish.
         let finishes = session && !compactHeader && (record.map { Self.allowsFinishAndDelete($0, canFinish, workflowSessionOwned) } ?? true)
         reviewButton.isHidden = roast || !session

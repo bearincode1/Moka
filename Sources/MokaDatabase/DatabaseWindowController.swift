@@ -17,7 +17,7 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
     private var assistantAllowed = true
     private var assistantHidden = false
     private var assistantWidth: NSLayoutConstraint?
-    private static let assistantItem = NSToolbarItem.Identifier("idem.db.assistant")
+    private static let assistantItem = NSToolbarItem.Identifier("moka.db.assistant")
     let panel: DatabasePanel
     private static let newDataSourceItem = NSToolbarItem.Identifier("moka.db.newDataSource")
 

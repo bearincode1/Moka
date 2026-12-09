@@ -39,7 +39,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         let end = editor.sqlText.position(ofUTF16Offset: NSMaxRange(range) - 1).line + 1
         let name = consoleFile?.url.lastPathComponent ?? "Console"
         let lines = start == end ? "L\(start)" : "L\(start)–\(end)"
-        let uri = consoleFile?.url.absoluteString ?? "idem:sql-console"
+        let uri = consoleFile?.url.absoluteString ?? "moka:sql-console"
         return Attachment(kind: .selection, label: "\(name) · \(lines)",
                           block: .resource(uri: uri + "#" + lines, text: sql.substring(with: range), mimeType: "text/sql"))
     }

@@ -60,4 +60,33 @@ final class LookAuditSnapshots: XCTestCase {
             }
         }
     }
+
+    /// The results grid with its search bar, and the explorer window with the SQL assistant beside it.
+    func testResultsGridAndAssistant() async {
+        _ = NSApplication.shared
+        DatabaseWindowController.orderFront = false
+        defer { DatabaseWindowController.orderFront = true }
+        for v in Self.variants {
+            RoastTestTheme.with(dark: v.dark, roast: v.roast) {
+                let grid = ResultsGridView(frame: NSRect(x: 0, y: 0, width: 760, height: 300))
+                grid.show(QueryResult(columns: ["id", "name", "email"],
+                                      rows: [["1", "Alice", "alice@example.test"], ["2", "Bob", nil], ["3", "Carol", "carol@example.test"]]))
+                shoot(grid, NSSize(width: 760, height: 300), dark: v.dark, "audit-db-grid-\(v.tag)")
+
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                let store = ConnectionStore(fileURL: dir.appendingPathComponent("db.json"))
+                let cfg = ConnectionConfig(name: "offline", kind: .clickhouse, host: "127.0.0.1", port: 1)
+                store.upsert(cfg)
+                let controller = DatabaseWindowController.controller(store: store, projectRoot: nil, settings: AppSettings(), title: "Explorer \(v.tag)")
+                controller.panel.openConsoleFile(store.consoleFiles.create(connection: cfg.id, database: nil, sql: "SELECT 12;\nSELECT 99;"))
+                if let root = controller.window?.contentView {
+                    controller.window?.appearance = NSAppearance(named: v.dark ? .darkAqua : .aqua)
+                    settle(root)
+                    ViewSnapshot.write(root, size: root.frame.size, dark: v.dark, name: "audit-db-window-\(v.tag)")
+                }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            await DatabaseWindowController.closeAll()
+        }
+    }
 }

@@ -150,6 +150,15 @@ final class AgentsUITests: XCTestCase {
         XCTAssertFalse(manager.isLive(id))
         let detail = SessionDetailView(manager: manager, settings: AppSettings())
         detail.show(id)
+        for dark in [true, false] {   // under the Roast look and the plain one
+            RoastTestTheme.with(dark: dark, roast: dark) {
+                detail.show(id)
+                let titles = allViews(detail).compactMap { $0 as? NSButton }.filter { !$0.isHidden }.map(\.title)
+                XCTAssertFalse(titles.contains { $0.hasPrefix("Finish") || $0 == "Changes" || $0 == "Review" }, "a chat has nothing to review or finish: \(titles)")
+            }
+        }
+        XCTAssertFalse(SessionDetailView.headerSubtitle(try XCTUnwrap(manager.sessions.first), agent: "Fake", inPlace: true, model: nil, cost: nil, changedFiles: 0)
+            .contains("Current checkout"), "a chat has no checkout")
         detail.suggestions = [.selection(path: "/console.sql", root: nil, text: "SELECT 12", startLine: 2, endLine: 2)]
         let attach = try XCTUnwrap(detail.chipsForTesting.onAddSuggestion)
         attach(0)

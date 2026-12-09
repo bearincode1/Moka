@@ -41,7 +41,7 @@ enum GridEditability {
 @MainActor
 final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
     private var presentation = ResultPresentation()
-    private let filter = NSSearchField()
+    private let filter = ChromeSearchField()
     private let browseBar = NSStackView()
     private let countLabel = NSTextField(labelWithString: "")
     private lazy var transposeButton = NSButton(checkboxWithTitle: "Transpose", target: self, action: #selector(changeOrientation))
@@ -141,11 +141,12 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         filter.sendsSearchStringImmediately = true
         filter.target = self
         filter.action = #selector(filterChanged)
-        filter.controlSize = .small
         filter.setContentHuggingPriority(.defaultLow, for: .horizontal)
         filter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         countLabel.font = UI.Font.ui(UI.Font.caption)
         countLabel.textColor = DBChrome.secondary
+        transposeButton.font = UI.Font.ui(UI.Font.caption)
+        transposeButton.contentTintColor = DBChrome.secondary
         browseBar.orientation = .horizontal
         browseBar.alignment = .centerY
         browseBar.spacing = 6

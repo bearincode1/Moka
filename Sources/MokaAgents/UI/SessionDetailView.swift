@@ -154,7 +154,7 @@ import MokaTasks
     /// Send answers to ⌘↵ (a bare Return sends too, from the text view), so ⌘↵ is the shortcut it shows.
     let roastSendButton = RoastButton(kind: .primary(shortcut: "⌘↵"), title: "Send", target: nil, action: nil)
     let glow = ComposerGlowView()
-    private let moreButton: ToolbarIconButton
+    let moreButton: ToolbarIconButton
     private let inspectorButton: ToolbarIconButton
     /// Shows or hides the details sidebar beside the conversation (the host owns it); nil (detached windows) hides
     /// the button.
@@ -171,7 +171,7 @@ import MokaTasks
     private let worktreeButton: ToolbarIconButton
     private let stopButton: ToolbarIconButton
     private let windowButton: ToolbarIconButton
-    private var divider: ThemedView!
+    var divider: ThemedView!
     private let placeholder = oneLineLabel(size: 13, color: .secondaryLabelColor)
     private let headerBox = ThemedView()
     private let content: ThemedView = { let v = ThemedView(); v.fill = { $0.editor }; return v }()
@@ -583,9 +583,6 @@ import MokaTasks
         let changed = manager.pendingFiles(rec.id).filter(\.isLastTurn).count
         subtitleLabel.stringValue = Self.headerSubtitle(rec, agent: agent, inPlace: manager.isInPlace(rec), model: modelName(rec.id),
                                                         cost: rec.costUSD, changedFiles: changed) + task
-        if rec.conversationOnly == true {
-            for control in [reviewButton, finishButton, divider, moreButton] as [NSView] { control.isHidden = true }
-        }
         headerBadge.profileID = rec.profileID; headerBadge.symbol = profile?.icon ?? "sparkles"; headerBadge.muted = rec.status == .done
         if rec.status == .working || rec.status == .starting { headerSpinner.startAnimation(nil) } else { headerSpinner.stopAnimation(nil) }
         headerPill.toolTip = "\(rec.title)\n\(rec.worktreePath)"
@@ -730,7 +727,7 @@ import MokaTasks
                                changedFiles: Int) -> String {
         var parts = [agent]
         if let model, !model.isEmpty { parts.append(model) }
-        parts.append(inPlace ? "Current checkout" : r.branch)
+        if r.conversationOnly != true { parts.append(inPlace ? "Current checkout" : r.branch) }
         if let phase = SessionFormat.phaseText(r), let pr = r.pr { parts.append("\(phase) #\(pr.number)") }
         if let cost { parts.append(SessionFormat.cost(cost)) }
         if changedFiles > 0 { parts.append("\(changedFiles) file\(changedFiles == 1 ? "" : "s")") }
