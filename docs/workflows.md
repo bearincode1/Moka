@@ -255,7 +255,7 @@ makes a project copy that takes precedence, and **Revert to built-in** removes i
 4. your default agent.
 
 A level that names an agent not installed on this machine is skipped, and the launch sheet says so. Any agent works,
-including Codex and Xal (read-only roles run Xal in its plan mode).
+including Codex.
 
 **A read-only step can't write**, for two reasons. Its session runs with the read-only permission policy, and the
 run's worktree files are made unwritable whenever only read-only work is active. Write access returns for write steps,
