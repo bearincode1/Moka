@@ -180,7 +180,6 @@ final class TokenUsageBox: @unchecked Sendable {
     private var tracker = TokenUsageTracker()
 
     func apply(cumulative: TokenUsage) { lock.lock(); tracker.apply(cumulative: cumulative); lock.unlock() }
-    func apply(turn: TokenUsage) { lock.lock(); tracker.apply(turn: turn); lock.unlock() }
     var total: TokenUsage { lock.lock(); defer { lock.unlock() }; return tracker.total }
 }
 

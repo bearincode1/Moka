@@ -94,9 +94,7 @@ public struct ReviewEngine: Sendable {
         self.projectID = projectID
         self.profile = profile
         self.model = model
-        self.runner = runner ?? (profile.runner == .xalHeadless
-            ? XalReviewAgent(profile: profile, model: model)
-            : ACPReviewAgent(profile: profile, model: model))
+        self.runner = runner ?? ACPReviewAgent(profile: profile, model: model)
         self.store = store
         self.guidelines = guidelines ?? ReviewGuidelines.load()
         self.batchBudget = batchBudget

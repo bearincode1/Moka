@@ -251,14 +251,6 @@ final class EngineTests: XCTestCase {
       "confidence":0.8,"excerpt":"$a = 1;"}]}
     """
 
-    func testXalReviewsRunThroughXalItself() {
-        let engine = ReviewEngine(backend: nil, projectRoot: repo, projectID: "project",
-                                  profile: AgentProfile(id: "xal", name: "Xal", icon: "x", command: "xal", runner: .xalHeadless),
-                                  model: "model-x",
-                                  store: ReviewStore(directory: URL(fileURLWithPath: root + "/store")))
-        XCTAssertEqual((engine.runner as? XalReviewAgent)?.model, "model-x")
-    }
-
     func testEnginePassesTheChosenModelToItsAgent() {
         let engine = ReviewEngine(backend: nil, projectRoot: repo, projectID: "project",
                                   profile: AgentProfile(id: "stub", name: "Stub agent", icon: "x", command: "true"),

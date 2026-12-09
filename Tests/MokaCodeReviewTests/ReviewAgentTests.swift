@@ -90,22 +90,6 @@ final class ReviewAgentTests: XCTestCase {
         XCTAssertEqual(reply.risk, 0)
     }
 
-    func testXalReviewRunsInPlanModeAndReturnsTheFinalMessage() async throws {
-        let script = #"printf '%s\n' '{"type":"tool_started","callId":"1","tool":"read","title":"Read a.php","readOnly":true}' '{"type":"assistant_message","text":"thinking"}' "{\"type\":\"assistant_message\",\"text\":\"final: $*\"}""#
-        let profile = AgentProfile(id: "xal", name: "Xal", icon: "x", command: "/bin/sh", args: ["-c", script, "sh"],
-                                   runner: .xalHeadless)
-        let progress = TextBuffer()
-        let session = try await XalReviewAgent(profile: profile, model: "m1").open(cwd: dir, tools: nil) { progress.append($0) }
-        defer { session.close() }
-        let text = try await session.ask("review this")
-        XCTAssertTrue(text.hasPrefix("final: run --format jsonl --mode plan --model m1"), text)
-        XCTAssertEqual(progress.text, "Read a.php")
-        let model = await session.model
-        XCTAssertEqual(model, "m1")
-        let reads = await session.observedReads
-        XCTAssertEqual(reads, 1, "Xal's own read-only tool calls count as repository reads")
-    }
-
     func testAcpSessionReportsWhatTheAgentSpentOnEveryPrompt() async throws {
         let session = try await agent("review").open(cwd: dir, tools: nil) { _ in }
         defer { session.close() }
@@ -115,20 +99,6 @@ final class ReviewAgentTests: XCTestCase {
         _ = try await session.ask("review it again")
         let second = await session.usage
         XCTAssertEqual(second, TokenUsage(input: 1000, output: 100, cachedInput: 0))
-    }
-
-    func testXalSessionAddsUpEachRunsCounts() async throws {
-        let script = #"printf '%s\n' '{"type":"assistant_message","text":"final"}' '{"type":"turn_ended","usage":{"totalInputTokens":120,"cacheReadInputTokens":80,"outputTokens":15}}'"#
-        let profile = AgentProfile(id: "xal", name: "Xal", icon: "x", command: "/bin/sh", args: ["-c", script, "sh"],
-                                   runner: .xalHeadless)
-        let session = try await XalReviewAgent(profile: profile).open(cwd: dir, tools: nil) { _ in }
-        defer { session.close() }
-        _ = try await session.ask("review this")
-        let first = await session.usage
-        XCTAssertEqual(first, TokenUsage(input: 120, output: 15, cachedInput: 80))
-        _ = try await session.ask("review it again")
-        let second = await session.usage
-        XCTAssertEqual(second, TokenUsage(input: 240, output: 30, cachedInput: 160))
     }
 
     func testChosenModelIsSelectedWhenTheAgentAdvertisesIt() async throws {
