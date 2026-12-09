@@ -60,6 +60,30 @@ public enum TaskPriority: String, Codable, CaseIterable, Sendable {
     case high = "High"
 }
 
+/// An image attached to a task: the file's name and its bytes, stored with the record in the local store.
+public struct TaskImage: Codable, Identifiable, Hashable, Sendable {
+    public var id: UUID
+    public var filename: String
+    public var data: Data
+
+    public init(id: UUID = UUID(), filename: String, data: Data) {
+        self.id = id
+        self.filename = filename
+        self.data = data
+    }
+
+    /// The most image bytes one task may carry. The board loads every task with the store, so the total stays bounded.
+    public static let budgetBytes = 5 * 1024 * 1024
+
+    /// The bytes `images` add up to.
+    public static func totalBytes(_ images: [TaskImage]) -> Int { images.reduce(0) { $0 + $1.data.count } }
+
+    /// Throws when `images` do not fit a task's budget.
+    public static func validate(_ images: [TaskImage]) throws {
+        guard totalBytes(images) <= budgetBytes else { throw TaskProviderError.imagesTooLarge }
+    }
+}
+
 public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
     public var key: String
@@ -77,11 +101,13 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public var sprint: String?
     public var priority: TaskPriority?
     public var linkedSessionID: UUID?
+    public var images: [TaskImage]
 
     public init(id: UUID = UUID(), key: String? = nil, title: String, description: String = "",
                 status: TaskStatus = .todo, source: TaskSource = .local, sourceURL: URL? = nil,
                 sourceStatusID: String? = nil, sourceStatusName: String? = nil, statusMappingMissing: Bool = false,
-                createdAt: Date = Date(), updatedAt: Date = Date(), linkedSessionID: UUID? = nil) {
+                createdAt: Date = Date(), updatedAt: Date = Date(), linkedSessionID: UUID? = nil,
+                images: [TaskImage] = []) {
         self.id = id
         self.key = key ?? String(id.uuidString.prefix(8))
         self.title = title
@@ -95,6 +121,34 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.linkedSessionID = linkedSessionID
+        self.images = images
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, key, title, description, status, source, sourceURL, sourceStatusID, sourceStatusName
+        case statusMappingMissing, createdAt, updatedAt, assignee, sprint, priority, linkedSessionID, images
+    }
+
+    /// Records saved before images existed decode with none.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        key = try container.decode(String.self, forKey: .key)
+        title = try container.decode(String.self, forKey: .title)
+        description = try container.decode(String.self, forKey: .description)
+        status = try container.decode(TaskStatus.self, forKey: .status)
+        source = try container.decode(TaskSource.self, forKey: .source)
+        sourceURL = try container.decodeIfPresent(URL.self, forKey: .sourceURL)
+        sourceStatusID = try container.decodeIfPresent(String.self, forKey: .sourceStatusID)
+        sourceStatusName = try container.decodeIfPresent(String.self, forKey: .sourceStatusName)
+        statusMappingMissing = try container.decode(Bool.self, forKey: .statusMappingMissing)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        assignee = try container.decodeIfPresent(String.self, forKey: .assignee)
+        sprint = try container.decodeIfPresent(String.self, forKey: .sprint)
+        priority = try container.decodeIfPresent(TaskPriority.self, forKey: .priority)
+        linkedSessionID = try container.decodeIfPresent(UUID.self, forKey: .linkedSessionID)
+        images = try container.decodeIfPresent([TaskImage].self, forKey: .images) ?? []
     }
 
     public var origin: TaskOrigin {
@@ -106,12 +160,14 @@ public enum TaskProviderError: LocalizedError, Sendable {
     case invalidTitle
     case notFound
     case unavailable(String)
+    case imagesTooLarge
 
     public var errorDescription: String? {
         switch self {
         case .invalidTitle: return "A task title is required."
         case .notFound: return "This task is no longer available."
         case .unavailable(let message): return message
+        case .imagesTooLarge: return "A task holds up to \(TaskImage.budgetBytes / 1_048_576) MB of images."
         }
     }
 }

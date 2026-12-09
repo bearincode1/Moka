@@ -500,6 +500,7 @@ private struct TaskWorkspace: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                         .background(look.quietFill.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    if task.source == .local, !task.images.isEmpty { images(task, look: look) }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 16)
             }.frame(maxHeight: 360).fixedSize(horizontal: false, vertical: true)
             Rectangle().fill(look.rim.opacity(0.7)).frame(height: 1)
@@ -529,6 +530,29 @@ private struct TaskWorkspace: View {
             }.padding(14)
         }
         .background(look.panel)
+    }
+
+    /// The task's images under its description: thumbnails that keep their aspect inside a bounded box, each named for
+    /// VoiceOver.
+    private func images(_ task: TaskRecord, look: TaskBoardLook) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(task.images) { image in
+                    if let bitmap = NSImage(data: image.data) {
+                        Image(nsImage: bitmap)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 120, height: 120)
+                            .background(look.quietFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(look.rim.opacity(0.6), lineWidth: 1)
+                            }
+                            .accessibilityLabel(image.filename)
+                    }
+                }
+            }
+        }
     }
 
     private func field(_ name: String, _ value: String, look: TaskBoardLook) -> some View {
