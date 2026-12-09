@@ -230,6 +230,9 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
     /// Whether the run's approval gates are reviewed in a draft pull/merge request (chosen at launch). Nil for runs
     /// saved before it existed (local).
     public var specReviewInPR: Bool?
+    /// The project values captured at launch (`{{project.testCommand}}`), so a resumed run uses what it started with.
+    /// Nil for runs saved before it existed (read as empty).
+    public var project: [String: String]?
 
     public init(id: UUID = UUID(), title: String, slug: String, recipe: WorkflowRecipe, recipeText: String,
                 recipeScope: WorkflowScope, inputs: [String: String], agents: [String: ResolvedAgent],
@@ -278,6 +281,7 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
         roles = try c.decodeIfPresent([String: WorkflowRole].self, forKey: .roles)
         worktreeProtected = try c.decodeIfPresent(Bool.self, forKey: .worktreeProtected)
         specReviewInPR = try c.decodeIfPresent(Bool.self, forKey: .specReviewInPR)
+        project = try c.decodeIfPresent([String: String].self, forKey: .project)
     }
 }
 

@@ -16,9 +16,11 @@ public struct ValidationIssue: Equatable, Sendable {
 public enum RecipeValidator {
     public static let maxRunnableNodes = 50
     public static let maxDepth = 8
-    public static let reservedIDs: Set<String> = ["previous", "artifacts", "run", "loop", "steps"]
+    public static let reservedIDs: Set<String> = ["previous", "artifacts", "run", "loop", "steps", "project"]
     public static let runKeys: Set<String> = ["dir", "slug", "branch", "baseCommit"]
     public static let loopKeys: Set<String> = ["iteration", "max"]
+    /// The project values a run captures at launch (`{{project.<key>}}`).
+    public static let projectKeys: Set<String> = ["testCommand"]
 
     public static func validate(_ r: WorkflowRecipe, role: (String) -> WorkflowRole?) -> [ValidationIssue] {
         let tree = Tree(r)
@@ -72,6 +74,12 @@ public enum RecipeValidator {
                     error(id, "Artifact \"\(key)\" of \"\(id)\" must be a relative path inside the worktree, without \"..\".")
                 }
                 checkText(s.prompt, allowed: .all, at: e, tree, r, error)
+                if let command = s.command {
+                    if tree.insideParallel(e.index) {
+                        error(id, "Step \"\(id)\" runs a command and cannot run inside a parallel.")
+                    }
+                    checkText(command, allowed: .shell, at: e, tree, r, error)
+                }
                 for key in s.artifacts.keys.sorted() {
                     checkText(s.artifacts[key] ?? "", allowed: .pathOnly, at: e, tree, r, error)
                 }
@@ -79,7 +87,7 @@ public enum RecipeValidator {
                 if tree.insideParallel(e.index) {
                     error(id, "Command \"\(id)\" cannot run inside a parallel.")
                 }
-                checkText(c.run, allowed: .all, at: e, tree, r, error)
+                checkText(c.run, allowed: .shell, at: e, tree, r, error)
             case .review(let rv):
                 if role(rv.role) == nil { error(id, "Review \"\(id)\" uses unknown role \"\(rv.role)\".") }
                 for check in rv.checks {
@@ -147,8 +155,12 @@ public enum RecipeValidator {
                 candidates += s.artifacts.keys.sorted().filter { tree.artifactOwner[$0] == e.index }.map { .artifact($0) }
             }
         }
-        candidates += runKeys.sorted().map { .run($0) } + loopKeys.sorted().map { .loop($0) }
-        return candidates.filter { referenceProblem($0, at: tree.entries[at], tree, r) == nil }
+        candidates += runKeys.sorted().map { .run($0) } + projectKeys.sorted().map { .project($0) }
+            + loopKeys.sorted().map { .loop($0) }
+        let entry = tree.entries[at]
+        let shell: Bool
+        if case .command = entry.node { shell = true } else { shell = false }
+        return candidates.filter { referenceProblem($0, at: entry, shell: shell, tree, r) == nil }
     }
 
     /// The nodes a review at `nodeID` may name in `checks`: runnable nodes whose output it can see, in recipe order.
@@ -169,7 +181,9 @@ public enum RecipeValidator {
 
     // MARK: - Checks
 
-    private enum Allowed { case all, pathOnly }
+    /// What a text may reference: anything (a prompt), only the user's own values (a shell command), or only input,
+    /// run and loop values (an artifact path).
+    private enum Allowed { case all, shell, pathOnly }
 
     private static func checkText(_ text: String, allowed: Allowed, at e: Tree.Entry, _ tree: Tree,
                                   _ r: WorkflowRecipe, _ error: (String?, String) -> Void) {
@@ -183,7 +197,7 @@ public enum RecipeValidator {
                     continue
                 }
             }
-            if let problem = referenceProblem(ref, at: e, tree, r) { error(id, problem) }
+            if let problem = referenceProblem(ref, at: e, shell: allowed == .shell, tree, r) { error(id, problem) }
         }
     }
 
@@ -191,11 +205,11 @@ public enum RecipeValidator {
     /// the validator and `visibleReferences` (the editor's Insert reference menu) follow. Outputs and verdicts of
     /// nodes later in an enclosing repeat's body are visible (their previous pass); artifacts must be declared by a step
     /// that runs strictly before.
-    private static func referenceProblem(_ ref: TemplateRef, at e: Tree.Entry, _ tree: Tree,
+    private static func referenceProblem(_ ref: TemplateRef, at e: Tree.Entry, shell: Bool, _ tree: Tree,
                                          _ r: WorkflowRecipe) -> String? {
         let id = e.node.id
-        // An agent's reply is not to be run by a shell; inputs and run values are the user's own.
-        if case .command = e.node {
+        // An agent's reply is not to be run by a shell; inputs, run and project values are the user's own.
+        if shell {
             switch ref {
             case .output, .previousOutput, .verdict:
                 return "Agent output can't be used in a shell command: \"\(id)\" uses \(TemplateRenderer.template(ref))."
@@ -220,6 +234,8 @@ public enum RecipeValidator {
                 ? nil : "\"\(id)\" references artifact \"\(key)\", which is not declared by a node that runs before it."
         case .run(let key):
             return runKeys.contains(key) ? nil : "\"\(id)\" references unknown run value \"\(key)\"."
+        case .project(let key):
+            return projectKeys.contains(key) ? nil : "\"\(id)\" references unknown project value \"\(key)\"."
         case .loop(let key):
             if !loopKeys.contains(key) { return "\"\(id)\" references unknown loop value \"\(key)\"." }
             return tree.insideLoop(e.index) ? nil : "\"\(id)\" uses loop.\(key) outside a repeat."

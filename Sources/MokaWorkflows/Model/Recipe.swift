@@ -182,19 +182,28 @@ public struct StepNode: Codable, Equatable, Sendable {
     public var continueSession: Bool
     public var captureOutput: Bool
     public var allowQuestions: Bool
+    /// A shell command that does the step instead of an agent when it renders to non-empty text (inputs, run and
+    /// project values only); empty: the agent runs the step as written.
+    public var command: String?
+    /// The command's timeout; nil: `defaultCommandTimeout`.
+    public var commandTimeoutSec: Int?
+
+    public static let defaultCommandTimeout = 600
 
     public init(id: String, title: String? = nil, description: String? = nil, role: String, prompt: String,
                 profile: String? = nil, model: String? = nil, artifacts: [String: String] = [:],
-                continueSession: Bool = false, captureOutput: Bool = true, allowQuestions: Bool = false) {
+                continueSession: Bool = false, captureOutput: Bool = true, allowQuestions: Bool = false,
+                command: String? = nil, commandTimeoutSec: Int? = nil) {
         self.id = id; self.title = title; self.description = description
         self.role = role; self.prompt = prompt; self.profile = profile; self.model = model
         self.artifacts = artifacts; self.continueSession = continueSession
         self.captureOutput = captureOutput; self.allowQuestions = allowQuestions
+        self.command = command; self.commandTimeoutSec = commandTimeoutSec
     }
 
     private enum Keys: String, CodingKey {
         case id, title, description, role, prompt, profile, model, artifacts
-        case continueSession, captureOutput, allowQuestions
+        case continueSession, captureOutput, allowQuestions, command, commandTimeoutSec
     }
 
     public init(from decoder: Decoder) throws {
@@ -210,6 +219,8 @@ public struct StepNode: Codable, Equatable, Sendable {
         continueSession = try c.decodeIfPresent(Bool.self, forKey: .continueSession) ?? false
         captureOutput = try c.decodeIfPresent(Bool.self, forKey: .captureOutput) ?? true
         allowQuestions = try c.decodeIfPresent(Bool.self, forKey: .allowQuestions) ?? false
+        command = try c.decodeIfPresent(String.self, forKey: .command)
+        commandTimeoutSec = try c.decodeIfPresent(Int.self, forKey: .commandTimeoutSec)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -225,6 +236,8 @@ public struct StepNode: Codable, Equatable, Sendable {
         if continueSession { try c.encode(continueSession, forKey: .continueSession) }
         if !captureOutput { try c.encode(captureOutput, forKey: .captureOutput) }
         if allowQuestions { try c.encode(allowQuestions, forKey: .allowQuestions) }
+        try c.encodeIfPresent(command, forKey: .command)
+        try c.encodeIfPresent(commandTimeoutSec, forKey: .commandTimeoutSec)
     }
 }
 

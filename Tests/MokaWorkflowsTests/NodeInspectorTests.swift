@@ -227,7 +227,8 @@ final class NodeInspectorTests: XCTestCase {
         XCTAssertEqual(editor.inspector.referenceTitles, visible.map(TemplateRenderer.template))
         XCTAssertEqual(editor.inspector.referenceTitles, [
             "{{task}}", "{{a.output}}", "{{a.verdict}}", "{{artifacts.plan}}", "{{c.output}}", "{{c.verdict}}",
-            "{{run.baseCommit}}", "{{run.branch}}", "{{run.dir}}", "{{run.slug}}", "{{loop.iteration}}", "{{loop.max}}",
+            "{{run.baseCommit}}", "{{run.branch}}", "{{run.dir}}", "{{run.slug}}", "{{project.testCommand}}", "{{loop.iteration}}",
+            "{{loop.max}}",
         ])
         XCTAssertFalse(editor.inspector.referenceTitles.contains("{{later.output}}"))
 

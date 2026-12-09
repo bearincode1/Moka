@@ -541,7 +541,8 @@ extension WorkflowRunner {
                       "baseCommit": run.baseCommit]
         let inputs = run.recipe.inputs.compactMapValues(\.defaultValue).merging(run.inputs) { $1 }
         return TemplateContext(inputs: inputs, outputs: outputs, verdicts: verdicts, artifacts: run.artifacts,
-                               run: values, loop: loop.map { (iteration: $0.0, max: $0.1) }, previousID: previousID)
+                               run: values, loop: loop.map { (iteration: $0.0, max: $0.1) }, previousID: previousID,
+                               project: run.project ?? [:])
     }
 
     static func describe(_ error: Error) -> String {

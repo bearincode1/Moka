@@ -82,6 +82,8 @@ public final class WorkflowRunner {
     let log = Logger(subsystem: "Moka", category: "WorkflowRunner")
     /// The project's review level, for review nodes that set none (Settings › Code Review).
     public var reviewLevel: () -> ReviewLevel = { .balanced }
+    /// The project values a run captures at launch (`{{project.<key>}}`): the project's test command.
+    public var projectValues: () -> [String: String] = { [:] }
     /// Opens the draft PR of a run launched with `specReviewInPR`. Without one, its gates wait locally with a warning.
     public var specPublisher: WorkflowSpecPublisher?
 
@@ -160,6 +162,7 @@ public final class WorkflowRunner {
             worktree: workspace.worktree, anchorSession: workspace.anchorSession, taskOrigin: r.taskOrigin,
             createdAt: t, updatedAt: t, status: .running, roles: snapshot, worktreeProtected: false)
         if r.specReviewInPR { run.specReviewInPR = true }
+        run.project = projectValues()
         let runDir = URL(fileURLWithPath: workspace.worktree).appendingPathComponent(Self.runDir(run.slug))
         do { try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true) } catch {
             log.error("Could not create the run's folder: \(error.localizedDescription)")

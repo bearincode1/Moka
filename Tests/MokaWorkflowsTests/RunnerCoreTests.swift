@@ -19,6 +19,30 @@ final class RunnerCoreTests: XCTestCase {
         XCTAssertEqual(runner.output(id, key: "b"), "B-out")
     }
 
+    func testLaunchCapturesTheProjectValues() async throws {
+        let (runner, host, _, _, _, store) = makeRunner()
+        var command = "swift test"
+        runner.projectValues = { ["testCommand": command] }
+        let id = try await runner.launch(request(recipe(step("a", prompt: "Test command: {{project.testCommand}}"))))
+        await settle()
+        command = "make test" // a later change of the setting does not reach the run
+        XCTAssertEqual(runner.run(id)?.project, ["testCommand": "swift test"])
+        XCTAssertTrue(host.starts[0].prompt.contains("Test command: swift test"), host.starts[0].prompt)
+        XCTAssertEqual(store.loadAll().first?.project, ["testCommand": "swift test"], "saved with the run")
+    }
+
+    func testARunWithoutCapturedProjectValuesReadsThemAsEmpty() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("a", prompt: "[{{project.testCommand}}]"))))
+        await settle()
+        XCTAssertEqual(runner.run(id)?.project, [:])
+        XCTAssertTrue(host.starts[0].prompt.contains("[]"))
+        var run = try XCTUnwrap(runner.run(id))
+        run.project = nil
+        let json = try JSONEncoder().encode(run)
+        XCTAssertNil(try JSONDecoder().decode(WorkflowRun.self, from: json).project, "an older run decodes without it")
+    }
+
     func testLaunchRecordsWorkspaceAndEvents() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(step("a"))))
