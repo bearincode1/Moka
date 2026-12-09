@@ -49,6 +49,9 @@ struct TurnFile: Equatable {
         layer?.cornerRadius = roast ? 16 : UI.Radius.large
         if roast { layer?.cornerCurve = .continuous }
         title.translatesAutoresizingMaskIntoConstraints = false
+        // The title gives way in a narrow pane (it truncates) so the row never sets the pane's minimum width.
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         allChanges.target = self; allChanges.action = #selector(openReview)
         allChanges.translatesAutoresizingMaskIntoConstraints = false
         list.orientation = .vertical; list.alignment = .leading; list.spacing = 5

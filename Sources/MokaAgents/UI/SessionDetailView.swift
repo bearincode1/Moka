@@ -47,6 +47,8 @@ import MokaTasks
 /// The composer's single rounded box; the border turns accent-coloured while the text has focus.
 @MainActor final class ComposerFrame: NSView {
     var focused = false { didSet { refresh() } }
+    /// Draws as a form field (raised fill, field radius, input rim) instead of the chat composer's own surface.
+    var isField = false { didSet { refresh() } }
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -58,6 +60,14 @@ import MokaTasks
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
     func refresh() {
         let t = ChromeTheme.current(for: self)
+        if isField {
+            layer?.cornerRadius = FieldStyle.radius
+            layer?.cornerCurve = .continuous
+            layer?.backgroundColor = t.inputFill.cgColor
+            layer?.borderWidth = focused ? 1.5 : 1
+            layer?.borderColor = (focused ? t.accent : t.inputRim).cgColor
+            return
+        }
         if IconCatalog.isRoast(for: self) {
             // Roast: radius 16 on the composer colour, a hairline rim that turns plum (the accent) with focus.
             layer?.cornerRadius = 16
@@ -215,7 +225,7 @@ import MokaTasks
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); themeChanged() }
 
     private var editorFont: NSFont {
-        NSFont(name: settings.fontName, size: max(10, settings.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, settings.fontSize - 1), weight: .regular) // font-sweep: allow editor-derived code font
+        NSFont(name: settings.fontName, size: max(10, settings.fontSize - 1)) ?? UI.Font.monoUI(max(10, settings.fontSize - 1))
     }
 
     private func build() {
@@ -289,7 +299,7 @@ import MokaTasks
             strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: UI.Space.s), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -UI.Space.xs),
         ])
 
-        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) }) // font-sweep: allow transcript code font
+        transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: UI.Font.monoUI(UI.Font.body), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
         transcriptView.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(transcriptView)
         for v in [startingPot, startingLabel] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
@@ -776,8 +786,9 @@ import MokaTasks
     var subtitleText: String { subtitleLabel.stringValue }
 
     /// Below this width (a narrow window or detached panel) the header keeps Changes, ⋯ and the details toggle; Finish
-    /// moves into the ⋯ menu.
-    static let compactHeaderWidth: CGFloat = 520
+    /// moves into the ⋯ menu. It must stay above the full header's own minimum width (about 540 in the app's
+    /// monospaced face), or the view could never get narrow enough to switch.
+    static let compactHeaderWidth: CGFloat = 600
     private(set) var compactHeader = false
     private weak var pillMin: NSLayoutConstraint?
 

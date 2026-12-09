@@ -13,7 +13,7 @@ final class ThemePreviewView: NSView {
     /// The highlighted snippet, recoloured whenever `theme` changes.
     private(set) var snippet: NSAttributedString
 
-    static let font = NSFont.monospacedSystemFont(ofSize: 9, weight: .regular) // font-sweep: allow code sample in theme preview
+    static let font = UI.Font.monoUI(9)
     static let code = """
     <?php
     namespace App\\Http;

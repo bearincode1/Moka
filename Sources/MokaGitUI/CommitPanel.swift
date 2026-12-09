@@ -324,7 +324,7 @@ final class ChangeCell: NSTableCellView {
     func applySettings() {
         let t = ChromeTheme.current(for: self)
         message.font = monospaced
-            ? (NSFont(name: ctx.settings.fontName, size: 12) ?? .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular)) // font-sweep: allow commit message editor font
+            ? (NSFont(name: ctx.settings.fontName, size: 12) ?? UI.Font.monoUI(UI.Font.body))
             : UI.Font.ui(UI.Font.base)
         message.textColor = t.text
         message.insertionPointColor = t.text
@@ -403,6 +403,8 @@ final class ChangeCell: NSTableCellView {
             n.children.forEach { c in if !collapsed.contains(n.key) { expand(c) } }
         }
         groups.forEach(expand)
+        // Now, not on the refit the expansions schedule: until then the column fits only the collapsed tree.
+        outline.fitColumnToContent()
         if !selectedPaths.isEmpty {
             var rows = IndexSet()
             for r in 0..<outline.numberOfRows {

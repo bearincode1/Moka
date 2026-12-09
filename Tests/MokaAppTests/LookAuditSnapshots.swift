@@ -9,6 +9,11 @@ import MokaCore
 /// can be reviewed side by side. Writes PNGs to `MOKA_SNAPSHOT_DIR`; asserts nothing about pixels.
 @MainActor
 final class LookAuditSnapshots: XCTestCase {
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] != nil,
+                          "writes pictures for review and checks nothing: set MOKA_SNAPSHOT_DIR to run it")
+    }
+
     static let variants: [(tag: String, dark: Bool, roast: Bool)] = [("dark-roast", true, true), ("light-roast", false, true), ("moka-dark", true, false)]
 
     private func settle(_ view: NSView?) {

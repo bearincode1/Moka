@@ -158,6 +158,7 @@ struct ConnectionEditorForm: View {
             .padding(.bottom, 20)
         }
         .background(Color(nsColor: theme.panel))
+        .font(Font(UI.Font.ui(UI.Font.base)))
         .tint(Color(nsColor: theme.accent))
         .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
     }

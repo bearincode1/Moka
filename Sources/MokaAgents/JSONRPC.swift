@@ -252,7 +252,9 @@ public final class JSONRPCConnection: @unchecked Sendable {
         let tail = String(decoding: stderrTail, as: UTF8.self)
         lock.unlock()
         _ = probeGroup()   // latch groupGone as soon as the process ends
-        for (_, c) in waiting { c.resume(throwing: JSONRPCError(code: -32000, message: "agent exited")) }
+        // Exit first: a caller whose request fails may stop the client at once, and a stopped client ignores the
+        // exit, so failing the requests first could lose the exit and the agent's stderr.
         onExit?(status, tail)
+        for (_, c) in waiting { c.resume(throwing: JSONRPCError(code: -32000, message: "agent exited")) }
     }
 }

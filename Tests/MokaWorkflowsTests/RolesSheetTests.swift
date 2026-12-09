@@ -315,12 +315,12 @@ extension RolesSheetTests {
         RoastTestTheme.with(dark: true, roast: true) {
             let s = sheet()
             XCTAssertTrue(s.dialogButtonsForTesting.allSatisfy { $0 is RoastButton })
-            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName == "Fraunces" })
+            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName == "JetBrains Mono" })
         }
         RoastTestTheme.with(dark: true, roast: false) {
             let s = sheet()
             XCTAssertTrue(s.dialogButtonsForTesting.allSatisfy { !($0 is RoastButton) })
-            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName != "Fraunces" })
+            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName == "JetBrains Mono" })
         }
     }
 }

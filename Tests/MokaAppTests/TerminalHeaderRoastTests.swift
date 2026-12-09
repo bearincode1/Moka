@@ -1,6 +1,6 @@
 import XCTest
 import AppKit
-import MokaCore
+@testable import MokaCore
 @testable import MokaTerminal
 @testable import MokaApp
 
@@ -15,6 +15,42 @@ final class TerminalHeaderRoastTests: XCTestCase {
         p.newSession()
         p.layoutSubtreeIfNeeded()
         return p
+    }
+
+    func testProductionTabIsMarked() {
+        let p = panel()
+        let before = p.sessionCount(for: NSTemporaryDirectory())
+        p.runInDedicatedTab(named: "api-7f9c…-x2kzq", command: "true", reuse: false, production: true)
+        XCTAssertEqual(p.sessionCount(for: NSTemporaryDirectory()), before + 1)
+        XCTAssertEqual(p.activeSession?.isProduction, true)
+        XCTAssertEqual(p.activeSession?.title, "PROD · api-7f9c…-x2kzq")
+        p.runInDedicatedTab(named: "moka-mysql-1", command: "true", reuse: false)
+        XCTAssertEqual(p.activeSession?.isProduction, false)
+        XCTAssertEqual(p.activeSession?.title, "moka-mysql-1")
+    }
+
+    /// Seen in the app under Light Roast: the "PROD ·" tab was drawn in the normal text colour.
+    func testProductionTabIsRedUnderRoast() {
+        RoastTestTheme.with(dark: false, roast: true) {
+            let p = panel()
+            p.runInDedicatedTab(named: "api-x2kzq", command: "true", reuse: false, production: true)
+            p.applyRoastHeader()
+            let tabs = p.tabButtonsForTesting.compactMap { $0 as? RoastButton }
+            XCTAssertEqual(tabs.count, 3)
+            XCTAssertEqual(tabs[2].titleColorOverride, UI.Status.danger)
+            XCTAssertEqual(tabs[2].titleColor(for: false), UI.Status.danger)
+            XCTAssertNil(tabs[1].titleColorOverride)
+        }
+    }
+
+    func testProductionTabIsRedWithoutRoast() {
+        RoastTestTheme.with(dark: false, roast: false) {
+            let p = panel()
+            p.runInDedicatedTab(named: "api-x2kzq", command: "true", reuse: false, production: true)
+            p.applyRoastHeader()
+            let tab = p.tabButtonsForTesting[2]
+            XCTAssertEqual(tab.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, UI.Status.danger)
+        }
     }
 
     func testRoastHeaderUsesRoastButtons() {

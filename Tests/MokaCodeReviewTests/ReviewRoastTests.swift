@@ -3,7 +3,7 @@ import XCTest
 @testable import MokaCodeReview
 import MokaCore
 
-/// The review brief under the Roast themes: enamel status colours, sans labels, Fraunces headings, soft shapes.
+/// The review brief under the Roast themes: enamel status colours, the app typeface, soft shapes.
 @MainActor
 final class ReviewRoastTests: XCTestCase {
     private func sample() -> (StoredReview, ReviewScorecard) {
@@ -41,18 +41,18 @@ final class ReviewRoastTests: XCTestCase {
     }
     private func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
 
-    func testRoastUsesEnamelsSansLabelsAndFrauncesHeadings() {
+    func testRoastUsesEnamelsAndTheAppTypeface() {
         for dark in [false, true] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let chrome = ThemeRegistry.shared.resolvedChrome(dark: dark)
                 var green = RV.green
                 NSApp.effectiveAppearance.performAsCurrentDrawingAppearance { green = RV.green.usingColorSpace(.sRGB)! }
                 XCTAssertEqual(green, chrome.enamel(.meadow).usingColorSpace(.sRGB))
-                XCTAssertNotEqual(RV.label(12).fontName, RV.mono(12).fontName, "labels are sans under a Roast")
+                XCTAssertEqual(RV.label(12).familyName, "JetBrains Mono", "labels use the app typeface")
                 let v = overview()
                 let views = all(v)
                 let word = views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Looks good" }
-                XCTAssertEqual(word?.font?.familyName, "Fraunces")
+                XCTAssertEqual(word?.font?.familyName, "JetBrains Mono")
                 let tag = views.compactMap { $0 as? TagView }.first { $0.text == "Needs attention" }
                 XCTAssertNotNil(tag, "the verdict tag is in sentence case")
                 XCTAssertEqual(views.compactMap { $0 as? ReviewIsland }.first?.layer?.cornerRadius, 16)

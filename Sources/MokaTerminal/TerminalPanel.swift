@@ -10,6 +10,8 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
     public private(set) var isRunning = false
     /// When set, the tab title stays fixed (e.g. "Run", "claude").
     public var fixedTitle: String? { didSet { if let fixedTitle { title = fixedTitle } } }
+    /// A shell in a production pod: the tab's title starts with "PROD ·" and is drawn in the danger colour.
+    public var isProduction = false
     public var onChange: (() -> Void)?
 
     private let shell: String
@@ -244,8 +246,9 @@ public final class TerminalPanel: NSView {
     }
 
     /// Runs a command in a named tab (created if needed). With `reuse`, an existing tab of that name
-    /// receives the command (Ctrl-C first, so a previous run is interrupted).
-    public func runInDedicatedTab(named name: String, command: String, reuse: Bool = true) {
+    /// receives the command (Ctrl-C first, so a previous run is interrupted). A `production` tab is marked
+    /// (see `TerminalSession.isProduction`); a reused tab keeps its mark.
+    public func runInDedicatedTab(named name: String, command: String, reuse: Bool = true, production: Bool = false) {
         guard let path = currentPath else { return }
         if reuse, let list = groups[path], let i = list.firstIndex(where: { $0.fixedTitle == name && $0.isRunning }) {
             activeIndex[path] = i
@@ -257,7 +260,8 @@ public final class TerminalPanel: NSView {
         }
         newSession()
         guard let s = activeSession else { return }
-        s.fixedTitle = name
+        s.isProduction = production
+        s.fixedTitle = production ? "PROD · \(name)" : name
         s.onChange?()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { s.view.send(txt: command + "\n") }
     }
@@ -319,6 +323,7 @@ public final class TerminalPanel: NSView {
             if isRoast {
                 let rb = RoastButton(kind: .text(quiet: i == active), title: label, target: self, action: #selector(tabTapped(_:)))
                 rb.tag = i
+                rb.titleColorOverride = s.isProduction ? UI.Status.danger : nil
                 rb.translatesAutoresizingMaskIntoConstraints = false
                 rb.heightAnchor.constraint(equalToConstant: 30).isActive = true
                 rb.menu = tabMenu(i)
@@ -332,7 +337,7 @@ public final class TerminalPanel: NSView {
             let theme = ChromeTheme.current(for: self)
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
                 .font: UI.Font.ui(12, i == active ? .semibold : .regular),
-                .foregroundColor: i == active ? theme.text : theme.secondaryText])
+                .foregroundColor: s.isProduction ? UI.Status.danger : (i == active ? theme.text : theme.secondaryText)])
             if i == active {
                 let line = NSView()
                 line.wantsLayer = true
@@ -367,10 +372,13 @@ public final class TerminalPanel: NSView {
             let session = list[i]
             let title = session.title + (session.isRunning ? "" : " (exited)")
             button.title = title
-            if button is RoastButton { continue }   // a RoastButton draws its own title
+            if let rb = button as? RoastButton {   // a RoastButton draws its own title
+                rb.titleColorOverride = session.isProduction ? UI.Status.danger : nil
+                continue
+            }
             button.attributedTitle = NSAttributedString(string: title, attributes: [
                 .font: UI.Font.ui(12, i == active ? .semibold : .regular),
-                .foregroundColor: i == active ? theme.text : theme.secondaryText,
+                .foregroundColor: session.isProduction ? UI.Status.danger : (i == active ? theme.text : theme.secondaryText),
             ])
         }
     }

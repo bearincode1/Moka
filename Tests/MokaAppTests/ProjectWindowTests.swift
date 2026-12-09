@@ -26,6 +26,36 @@ final class ProjectWindowTests: XCTestCase {
         XCTAssertEqual(controller.gitRefreshCount, before + 1)
     }
 
+    /// A window's toolbar is its own. AppKit keeps toolbars that share an identifier in step, so New Session, added
+    /// when a window finds its repository, also appeared in every other project window (closed ones included).
+    func testNewSessionButtonStaysInItsOwnWindow() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("moka-window-\(UUID())")
+        let plain = temp.appendingPathComponent("plain")
+        let root = temp.appendingPathComponent("repository")
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        _ = try await Shell.output("git", ["init", "-b", "main"], cwd: root.path)
+        func open(_ name: String, _ path: URL) -> ProjectWindowController {
+            let store = ProjectStore(baseURL: temp.appendingPathComponent("app-data-\(name)"))
+            return ProjectWindowController(project: ProjectRecord(name: name, rootPath: path.path),
+                                           environment: AppEnvironment(store: store))
+        }
+        func items(_ c: ProjectWindowController) -> [NSToolbarItem.Identifier] {
+            c.window?.toolbar?.items.map(\.itemIdentifier) ?? []
+        }
+        let other = open("Plain", plain)
+        defer { other.close() }
+        await other.bootstrapTask?.value
+        XCTAssertFalse(items(other).contains(ProjectWindowController.newSessionItemID))
+
+        let controller = open("Repository", root)
+        defer { controller.close() }
+        await controller.bootstrapTask?.value
+        XCTAssertTrue(items(controller).contains(ProjectWindowController.newSessionItemID))
+        XCTAssertFalse(items(other).contains(ProjectWindowController.newSessionItemID))
+    }
+
     /// Opening a project must survive the window setup. The review banner and the inline review cards both run there,
     /// and both used to read the active worktree before it existed.
     func testOpeningAProjectBuildsTheWindow() {

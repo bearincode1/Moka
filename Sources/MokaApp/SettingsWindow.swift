@@ -182,7 +182,7 @@ struct SettingsView: View {
                 .padding(UI.Space.s)
             }
             .accessibilityLabel("Settings categories")
-            .frame(width: 188)
+            .frame(width: 216)   // fits "Language Servers" in the app's monospaced face
             .background(Color(nsColor: chrome.panel))
             Rectangle().fill(Color(nsColor: chrome.border)).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
@@ -219,102 +219,117 @@ struct SettingsView: View {
     }
 
     private var editorTab: some View {
-        Form {
-            Section("Typography") {
-                TextField("Font (PostScript name)", text: $model.settings.fontName)
-                Stepper("Font size: \(Int(model.settings.fontSize))", value: $model.settings.fontSize, in: 8...32)
+        SettingsPage {
+            SettingsSection("Typography") {
+                SettingsRow("Font", caption: "PostScript name") {
+                    FieldText("Font (PostScript name)", text: $model.settings.fontName, label: "Font")
+                }
+                SettingsRow("Font size", controlWidth: 140) {
+                    FieldStepper(value: Binding(get: { Int(model.settings.fontSize) }, set: { model.settings.fontSize = Double($0) }),
+                                 range: 8...32, label: "Font size", unit: "pt")
+                }
             }
-            Section("Indentation") {
-                Stepper("Tab width: \(model.settings.tabWidth)", value: $model.settings.tabWidth, in: 1...8)
-                Toggle("Indent with spaces", isOn: $model.settings.insertSpaces)
+            SettingsSection("Indentation") {
+                SettingsRow("Tab width", controlWidth: 140) {
+                    FieldStepper(value: $model.settings.tabWidth, range: 1...8, label: "Tab width")
+                }
+                SettingsSwitch("Indent with spaces", isOn: $model.settings.insertSpaces)
             }
-            Section("Editing") {
-                Toggle("Save files automatically (when switching tabs, windows or apps)", isOn: $model.settings.autoSave)
-                Toggle("Show git blame for the current line in the status bar", isOn: $model.settings.inlineBlame)
+            SettingsSection("Editing") {
+                SettingsSwitch("Save files automatically", caption: "When switching tabs, windows or apps.", isOn: $model.settings.autoSave)
+                SettingsSwitch("Show git blame for the current line", caption: "In the status bar. Needs the Git Blame plugin.",
+                               isOn: $model.settings.inlineBlame)
                     .disabled(!model.settings.isEnabled(.gitBlame))
             }
-            Section("Environment") {
-                TextField("Terminal shell", text: $model.settings.terminalShell)
-                TextField("Excluded folders (comma separated)", text: Binding(
-                    get: { model.settings.excludedFolders.joined(separator: ", ") },
-                    set: { model.settings.excludedFolders = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }))
+            SettingsSection("Environment") {
+                SettingsRow("Terminal shell") { FieldText("Terminal shell", text: $model.settings.terminalShell) }
+                SettingsRow("Excluded folders", caption: "Comma separated") {
+                    FieldText("Excluded folders", text: Binding(
+                        get: { model.settings.excludedFolders.joined(separator: ", ") },
+                        set: { model.settings.excludedFolders = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }),
+                              commitsOnEnd: true)
+                }
             }
         }
-        .formStyle(.grouped)
     }
 
     private var pluginsTab: some View {
-        Form {
-            Section("Built-in plugins") {
+        SettingsPage {
+            SettingsSection("Built-in plugins") {
                 ForEach(PluginID.allCases) { p in
-                    Toggle(isOn: model.binding(p)) {
+                    HStack(alignment: .center, spacing: UI.Space.l) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.title).font(Font(UI.Font.ui(UI.Font.base, .medium)))
                             Text(p.summary).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                             Text("Cost: \(p.cost)").font(Font(UI.Font.ui(10))).foregroundStyle(.tertiary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
+                        Spacer(minLength: UI.Space.s)
+                        Toggle(p.title, isOn: model.binding(p)).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
-                    .toggleStyle(.switch)
-                    .padding(.vertical, UI.Space.xs)
                 }
             }
         }
-        .formStyle(.grouped)
     }
 
     private var serversTab: some View {
-        Form {
-            Section("PHP") {
-                Picker("Server", selection: $model.settings.phpServer) {
-                    Text("Intelephense").tag(LanguageServerCommand.intelephense)
-                    Text("Phpactor").tag(LanguageServerCommand.phpactor)
+        SettingsPage {
+            SettingsSection("PHP") {
+                SettingsRow("Server") {
+                    SettingsChoice(options: [(LanguageServerCommand.intelephense, "Intelephense"), (LanguageServerCommand.phpactor, "Phpactor")],
+                                   selection: $model.settings.phpServer, label: "PHP server")
                 }
                 status(model.settings.phpServer.executable,
                        install: model.settings.phpServer == .intelephense ? "npm install -g intelephense" : "composer global require phpactor/phpactor")
-                SecureField("Intelephense licence key (optional, enables premium features)", text: Binding(
-                    get: { model.settings.intelephenseLicenceKey ?? "" },
-                    set: { model.settings.intelephenseLicenceKey = $0.isEmpty ? nil : $0 }))
+                SettingsRow("Intelephense licence key", caption: "Optional, enables premium features.") {
+                    FieldText("Licence key", text: Binding(
+                        get: { model.settings.intelephenseLicenceKey ?? "" },
+                        set: { model.settings.intelephenseLicenceKey = $0.isEmpty ? nil : $0 }),
+                              label: "Intelephense licence key", secure: true)
+                }
                 status("php", install: "brew install php")
             }
-            Section("Python") {
-                Picker("Server", selection: $model.settings.pythonServer) {
-                    Text("Pyright").tag(LanguageServerCommand.pyright)
-                    Text("python-lsp-server").tag(LanguageServerCommand.pylsp)
+            SettingsSection("Python") {
+                SettingsRow("Server") {
+                    SettingsChoice(options: [(LanguageServerCommand.pyright, "Pyright"), (LanguageServerCommand.pylsp, "python-lsp-server")],
+                                   selection: $model.settings.pythonServer, label: "Python server")
                 }
                 status(model.settings.pythonServer.executable,
                        install: model.settings.pythonServer == .pyright ? "npm install -g pyright" : "pip3 install python-lsp-server")
             }
-            Section("JavaScript / TypeScript") {
+            SettingsSection("JavaScript / TypeScript") {
                 status(model.settings.jsServer.executable, install: "npm install -g typescript typescript-language-server")
             }
-            Section("Swift") {
+            SettingsSection("Swift") {
                 status(model.settings.swiftServer.executable, install: "xcode-select --install")
             }
-            Section("Tools") {
+            SettingsSection("Tools") {
                 status("rg", install: "brew install ripgrep")
             }
         }
-        .formStyle(.grouped)
     }
 
     @ViewBuilder
     private func status(_ exe: String, install: String) -> some View {
-        HStack {
+        HStack(spacing: UI.Space.s) {
             Image(systemName: model.installed[exe] == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(model.installed[exe] == true ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.warning))
-            Text(exe).font(.system(.body, design: .monospaced))
+            Text(exe).font(Font(UI.Font.monoUI(UI.Font.base)))
                 .fixedSize(horizontal: false, vertical: true)
             if model.installed[exe] != true {
                 Spacer(minLength: UI.Space.s)
-                Text(install).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                Button("Copy") {
+                Text(install).font(Font(UI.Font.monoUI(UI.Font.caption))).foregroundStyle(.secondary).textSelection(.enabled)
+                KitButton("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(install, forType: .string)
                 }
             } else {
-                Text("installed").foregroundStyle(.secondary)
+                Text("installed").font(Font(UI.Font.ui(UI.Font.body))).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
             }
         }
+        .frame(minHeight: 30)
     }
 }
 
@@ -348,10 +363,10 @@ struct LinesEditor: View {
     var body: some View {
         let chrome = ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark)
         let box = RoundedRectangle(cornerRadius: FieldStyle.radius, style: .continuous)
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(Font(UI.Font.ui(12, .medium))).foregroundStyle(Color(nsColor: chrome.secondaryText))
             TextEditor(text: $text)
-                .font(.system(.body, design: .monospaced))
+                .font(Font(UI.Font.monoUI(UI.Font.base)))
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 6).padding(.vertical, 6)
                 .frame(height: 62)
@@ -369,58 +384,70 @@ struct AgentsSettingsView: View {
     @State private var results: [String: String] = [:]
 
     var body: some View {
-        Form {
-            Section("Defaults") {
-                Picker("Default agent", selection: $model.settings.defaultAgentProfileID) {
-                    ForEach(model.settings.effectiveAgentProfiles) { Text($0.name).tag($0.id) }
+        SettingsPage {
+            SettingsSection("Defaults") {
+                SettingsRow("Default agent") {
+                    SettingsChoice(options: model.settings.effectiveAgentProfiles.map { ($0.id, $0.name) },
+                                   selection: $model.settings.defaultAgentProfileID, label: "Default agent")
                 }
-                Stepper("Run at most \(model.settings.maxConcurrentAgents) agents at once", value: $model.settings.maxConcurrentAgents, in: 1...32)
-                Toggle("Notify about agent sessions and recipe runs", isOn: $model.settings.agentNotifications)
-                Toggle("Resume interrupted sessions when a project opens", isOn: $model.settings.resumeAgentsOnOpen)
-                Picker("Default finish action", selection: $model.settings.defaultFinishAction) {
-                    Text("Open merge request").tag("mr")
-                    Text("Merge locally").tag("merge")
+                SettingsRow("Agents at once", caption: "The most agents that run at the same time.", controlWidth: 140) {
+                    FieldStepper(value: $model.settings.maxConcurrentAgents, range: 1...32, label: "Agents at once")
+                }
+                SettingsSwitch("Notify about agent sessions and recipe runs", isOn: $model.settings.agentNotifications)
+                SettingsSwitch("Resume interrupted sessions when a project opens", isOn: $model.settings.resumeAgentsOnOpen)
+                SettingsRow("Default finish action") {
+                    SettingsChoice(options: [("mr", "Open merge request"), ("merge", "Merge locally")],
+                                   selection: $model.settings.defaultFinishAction, label: "Default finish action")
                 }
             }
             ProjectInstructionsSection(model: model.projectInstructions)
-            Section("Agent profiles") {
+            SettingsSection("Agent profiles") {
                 ForEach(model.settings.effectiveAgentProfiles) { p in
                     profileEditor(p)
                 }
-                Button("Reset to built-in profiles") { model.resetProfiles() }
+                KitButton("Reset to built-in profiles") { model.resetProfiles() }
                     .disabled(model.settings.agentProfiles == nil)
             }
         }
-        .formStyle(.grouped)
     }
 
     @ViewBuilder
     private func profileEditor(_ p: AgentProfile) -> some View {
-        VStack(alignment: .leading, spacing: UI.Space.s) {
-            TextField("Name", text: Binding(get: { p.name }, set: { v in model.updateProfile(p.id) { $0.name = v } }))
-                .font(Font(UI.Font.ui(UI.Font.base, .semibold)))
-            TextField("Command", text: Binding(get: { p.command }, set: { v in model.updateProfile(p.id) { $0.command = v } }))
-                .font(.system(.body, design: .monospaced))
-            LinesEditor(title: "Arguments (one per line)", initial: ProfileText.formatArgs(p.args)) { v in
-                model.updateProfile(p.id) { $0.args = ProfileText.parseArgs(v) }
+        SettingsCard {
+            HStack(alignment: .top, spacing: UI.Space.m) {
+                KitField("Name") {
+                    FieldText("Name", text: Binding(get: { p.name }, set: { v in model.updateProfile(p.id) { $0.name = v } }),
+                              label: "\(p.name) name")
+                }
+                KitField("Command") {
+                    FieldText("Command", text: Binding(get: { p.command }, set: { v in model.updateProfile(p.id) { $0.command = v } }),
+                              label: "\(p.name) command")
+                }
             }
-            .id("\(p.id)-args-\(model.profilesResetGeneration)")
-            LinesEditor(title: "Environment (one KEY=value per line)", initial: ProfileText.formatEnv(p.env)) { v in
-                model.updateProfile(p.id) { $0.env = ProfileText.parseEnv(v) }
+            HStack(alignment: .top, spacing: UI.Space.m) {
+                LinesEditor(title: "Arguments (one per line)", initial: ProfileText.formatArgs(p.args)) { v in
+                    model.updateProfile(p.id) { $0.args = ProfileText.parseArgs(v) }
+                }
+                .id("\(p.id)-args-\(model.profilesResetGeneration)")
+                LinesEditor(title: "Environment (one KEY=value per line)", initial: ProfileText.formatEnv(p.env)) { v in
+                    model.updateProfile(p.id) { $0.env = ProfileText.parseEnv(v) }
+                }
+                .id("\(p.id)-env-\(model.profilesResetGeneration)")
             }
-            .id("\(p.id)-env-\(model.profilesResetGeneration)")
-            LinesEditor(title: "Reads natively (one file per line)",
-                        initial: p.effectiveNativeInstructions.files.joined(separator: "\n")) { v in
-                model.updateProfile(p.id) { $0.nativeInstructions = Self.native($0, files: v, fallback: nil) }
+            HStack(alignment: .top, spacing: UI.Space.m) {
+                LinesEditor(title: "Reads natively (one file per line)",
+                            initial: p.effectiveNativeInstructions.files.joined(separator: "\n")) { v in
+                    model.updateProfile(p.id) { $0.nativeInstructions = Self.native($0, files: v, fallback: nil) }
+                }
+                .id("\(p.id)-native-\(model.profilesResetGeneration)")
+                LinesEditor(title: "…only when none of those exist",
+                            initial: p.effectiveNativeInstructions.fallback.joined(separator: "\n")) { v in
+                    model.updateProfile(p.id) { $0.nativeInstructions = Self.native($0, files: nil, fallback: v) }
+                }
+                .id("\(p.id)-native-fallback-\(model.profilesResetGeneration)")
             }
-            .id("\(p.id)-native-\(model.profilesResetGeneration)")
-            LinesEditor(title: "…only when none of those exist",
-                        initial: p.effectiveNativeInstructions.fallback.joined(separator: "\n")) { v in
-                model.updateProfile(p.id) { $0.nativeInstructions = Self.native($0, files: nil, fallback: v) }
-            }
-            .id("\(p.id)-native-fallback-\(model.profilesResetGeneration)")
-            HStack {
-                Button(checking.contains(p.id) ? "Checking…" : "Check") { check(p) }
+            HStack(spacing: UI.Space.s) {
+                KitButton(checking.contains(p.id) ? "Checking…" : "Check") { check(p) }
                     .disabled(checking.contains(p.id))
                 if let r = results[p.id] {
                     Image(systemName: r == "OK" ? "checkmark.circle.fill" : "xmark.octagon.fill")
@@ -429,7 +456,6 @@ struct AgentsSettingsView: View {
                 }
             }
         }
-        .padding(.vertical, UI.Space.xs)
     }
 
     /// The profile's native list with one side replaced by the editor's lines (blank lines dropped).
@@ -477,55 +503,51 @@ struct ReviewSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section("AI review") {
-                Picker("Review agent", selection: Binding(
-                    get: { model.settings.reviewAgentProfileID ?? "" },
-                    set: { model.settings.reviewAgentProfileID = $0.isEmpty ? nil : $0 })) {
-                    Text("Default agent").tag("")
-                    ForEach(model.settings.effectiveAgentProfiles) { Text($0.name).tag($0.id) }
+        SettingsPage {
+            SettingsSection("AI review") {
+                SettingsRow("Review agent") {
+                    SettingsChoice(options: [("", "Default agent")] + model.settings.effectiveAgentProfiles.map { ($0.id, $0.name) },
+                                   selection: Binding(get: { model.settings.reviewAgentProfileID ?? "" },
+                                                      set: { model.settings.reviewAgentProfileID = $0.isEmpty ? nil : $0 }),
+                                   label: "Review agent")
                 }
-                TextField("Default model", text: reviewModel, prompt: Text("Agent default"))
-                    .autocorrectionDisabled()
-                HStack(spacing: UI.Space.s) {
-                    Button(loadingModels ? "Loading Models…" : "Load Models from Agent") { loadModels() }
-                        .disabled(loadingModels)
-                    Text("Asks the review agent which models it offers.")
-                        .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+                SettingsRow("Default model") {
+                    FieldText("Agent default", text: reviewModel, label: "Default model", commitsOnEnd: true)
                 }
                 if !offered.isEmpty {
-                    Picker("Model", selection: reviewModel) {
-                        Text("Agent default").tag("")
-                        ForEach(offered, id: \.self) { Text($0).tag($0) }
+                    SettingsRow("Model", caption: "The models the review agent offers.") {
+                        SettingsChoice(options: [("", "Agent default")] + offered.map { ($0, $0) }, selection: reviewModel, label: "Model")
                     }
                 }
-                Text("A review runs the agent read-only in a temporary worktree of the request's head revision. It reads the repository through Moka's review tools and runs no builds or tests: CI's results are part of its brief. Nothing is posted unless you post it. The default model is preselected when a review starts; pick another one there to use it for that review only. A model the agent does not advertise is ignored.")
-                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+                HStack(spacing: UI.Space.s) {
+                    KitButton(loadingModels ? "Loading Models…" : "Load Models from Agent") { loadModels() }
+                        .disabled(loadingModels)
+                    SettingsNote("Asks the review agent which models it offers.")
+                }
+                SettingsNote("A review runs the agent read-only in a temporary worktree of the request's head revision. It reads the repository through Moka's review tools and runs no builds or tests: CI's results are part of its brief. Nothing is posted unless you post it. The default model is preselected when a review starts; pick another one there to use it for that review only. A model the agent does not advertise is ignored.")
             }
             ReviewLevelSection(model: model.reviewLevel)
-            Section("Self-hosted GitLab") {
-                TextField("GitLab host", text: $model.settings.gitlabHost, prompt: Text("gitlab.example.com"))
-                    .autocorrectionDisabled()
-                Text("Set this when the repository's origin is a self-hosted GitLab. It is passed to glab as GITLAB_HOST; sign in first with: glab auth login --hostname <host>. Leave empty to detect it from the remote.")
-                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+            SettingsSection("Self-hosted GitLab") {
+                SettingsRow("GitLab host") {
+                    FieldText("gitlab.example.com", text: $model.settings.gitlabHost, label: "GitLab host")
+                }
+                SettingsNote("Set this when the repository's origin is a self-hosted GitLab. It is passed to glab as GITLAB_HOST; sign in first with: glab auth login --hostname <host>. Leave empty to detect it from the remote.")
             }
-            Section("Review guidelines") {
+            SettingsSection("Review guidelines") {
                 Text(ReviewGuidelines.fileURL.path)
                     .fixedSize(horizontal: false, vertical: true)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(Font(UI.Font.monoUI(UI.Font.caption)))
                     .textSelection(.enabled)
                 HStack(spacing: UI.Space.s) {
-                    Button("Open in Editor") { NSWorkspace.shared.open(ReviewGuidelines.fileURL) }
-                    Button("Reset to Default") {
+                    KitButton("Open in Editor") { NSWorkspace.shared.open(ReviewGuidelines.fileURL) }
+                    KitButton("Reset to Default") {
                         try? ReviewGuidelines.resetToDefault()
                         NSWorkspace.shared.activateFileViewerSelecting([ReviewGuidelines.fileURL])
                     }
                 }
-                Text("Sent with every review prompt. Edit it to change what the reviewer flags and how it writes.")
-                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+                SettingsNote("Sent with every review prompt. Edit it to change what the reviewer flags and how it writes.")
             }
         }
-        .formStyle(.grouped)
         .onAppear { _ = ReviewGuidelines.load(); models = advertised; model.refreshWorkflowRoles() }
         .onChange(of: model.settings.reviewAgentProfileID) { _, _ in models = advertised }
     }
@@ -647,23 +669,21 @@ struct WorkflowsSettingsView: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Form {
-            Section("Launching") {
-                Toggle("Suggest a different model for reviewers", isOn: $model.settings.suggestReviewerModel)
-                Text("Applies to you, in every project. When a role that reviews runs on the same agent and model as a "
-                     + "role that writes, the launch sheet says so and offers another agent or model.")
-                    .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        SettingsPage {
+            SettingsSection("Launching") {
+                SettingsSwitch("Suggest a different model for reviewers",
+                               caption: "Applies to you, in every project. When a role that reviews runs on the same agent and model as a "
+                                   + "role that writes, the launch sheet says so and offers another agent or model.",
+                               isOn: $model.settings.suggestReviewerModel)
             }
             if let roles = model.workflowRoles {
                 WorkflowRoleRows(roles: roles)
             } else {
-                Section("Role agents") {
-                    Text("Open a project to choose which agent runs each recipe role.")
-                        .foregroundStyle(.secondary)
+                SettingsSection("Role agents") {
+                    SettingsNote("Open a project to choose which agent runs each recipe role.")
                 }
             }
         }
-        .formStyle(.grouped)
         .onAppear { model.refreshWorkflowRoles() }
     }
 }
@@ -672,39 +692,36 @@ private struct WorkflowRoleRows: View {
     @ObservedObject var roles: WorkflowRoleSettingsModel
 
     var body: some View {
-        Section("Role agents · \(roles.projectName)") {
+        SettingsSection("Role agents · \(roles.projectName)") {
             ForEach(roles.roles, id: \.id) { role in
-                LabeledContent {
+                SettingsRow(roles.label(role), controlWidth: nil) {
                     HStack(spacing: UI.Space.s) {
-                        Picker("Profile", selection: Binding(get: { roles.profileID(role.id) },
-                                                             set: { roles.setProfile($0, for: role.id) })) {
-                            ForEach(roles.profileOptions(role.id), id: \.id) { Text($0.name).tag($0.id) }
-                        }
-                        .labelsHidden()
-                        .frame(width: 170)
-                        modelCombo(role.id)
+                        SettingsChoice(options: roles.profileOptions(role.id).map { ($0.id, $0.name) },
+                                       selection: Binding(get: { roles.profileID(role.id) }, set: { roles.setProfile($0, for: role.id) }),
+                                       label: "\(role.name) profile")
+                            .frame(width: 170)
+                        modelCombo(role)
                     }
-                } label: {
-                    Text(roles.label(role))
                 }
             }
             if let error = roles.saveError {
-                Text(error).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.danger)).textSelection(.enabled)
+                SettingsNote(error, color: UI.Status.danger)
             }
-            Text("Saved in this project's .moka/project.json. A step's own profile or model wins over this table; Default uses the role file's agent, else the default agent. A profile this machine does not have is skipped at launch.")
-                .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+            SettingsNote("Saved in this project's .moka/project.json. A step's own profile or model wins over this table; Default uses the role file's agent, else the default agent. A profile this machine does not have is skipped at launch.")
         }
     }
 
     /// A model field with a menu of the profile's advertised models; disabled for Default.
-    private func modelCombo(_ role: String) -> some View {
-        let isDefault = roles.profileID(role).isEmpty
-        let offered = roles.models(for: role)
+    private func modelCombo(_ role: WorkflowRole) -> some View {
+        let isDefault = roles.profileID(role.id).isEmpty
+        let offered = roles.models(for: role.id)
         return HStack(spacing: 2) {
-            WorkflowModelField(saved: roles.model(role)) { roles.setModel($0, for: role) }
+            // Saved (and trimmed) once, on Return or when the field loses focus, not on every keystroke.
+            FieldText("Agent default", text: Binding(get: { roles.model(role.id) }, set: { roles.setModel($0, for: role.id) }),
+                      label: "\(role.name) model", commitsOnEnd: true)
             Menu {
-                Button("Agent default") { roles.setModel("", for: role) }
-                ForEach(offered, id: \.self) { m in Button(m) { roles.setModel(m, for: role) } }
+                Button("Agent default") { roles.setModel("", for: role.id) }
+                ForEach(offered, id: \.self) { m in Button(m) { roles.setModel(m, for: role.id) } }
             } label: {
                 Image(systemName: "chevron.down")
             }
@@ -715,26 +732,7 @@ private struct WorkflowRoleRows: View {
         }
         .frame(width: 200)
         .disabled(isDefault)
-    }
-}
-
-/// A role's model, edited as a draft: saved (and trimmed) once, on Return or when the field loses focus, not on every
-/// keystroke. Follows the saved model while not being edited (the menu, another profile).
-private struct WorkflowModelField: View {
-    let saved: String
-    let commit: (String) -> Void
-    @State private var draft = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        TextField("Model", text: $draft, prompt: Text("Agent default"))
-            .labelsHidden()
-            .autocorrectionDisabled()
-            .focused($focused)
-            .onSubmit { commit(draft) }
-            .onChange(of: focused) { _, isFocused in if !isFocused { commit(draft) } }
-            .onChange(of: saved) { _, value in if !focused { draft = value } }
-            .onAppear { draft = saved }
+        .opacity(isDefault ? 0.5 : 1)
     }
 }
 

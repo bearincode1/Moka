@@ -9,10 +9,17 @@ public struct FieldText: NSViewRepresentable {
     let label: String
     let secure: Bool
     let leadingSymbol: String?
+    let commitsOnEnd: Bool
+    let dictation: Bool
 
+    /// `commitsOnEnd`: the binding is written once, on Return or when the field loses focus, and the field keeps its
+    /// own text meanwhile. For bindings that reformat what they are given (lists, trimmed values) or save on every write.
+    /// `dictation` puts a microphone in the box.
     public init(_ placeholder: String, text: Binding<String>, label: String? = nil, focusOnAppear: Bool = false, secure: Bool = false,
-                leadingSymbol: String? = nil) {
+                leadingSymbol: String? = nil, commitsOnEnd: Bool = false, dictation: Bool = false) {
+        self.dictation = dictation
         self.leadingSymbol = leadingSymbol
+        self.commitsOnEnd = commitsOnEnd
         self.placeholder = placeholder
         _text = text
         self.label = label ?? placeholder
@@ -26,6 +33,7 @@ public struct FieldText: NSViewRepresentable {
         box.field.setAccessibilityLabel(label)
         box.field.delegate = context.coordinator
         box.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        if dictation { box.enableDictation() }
         if focusOnAppear {
             DispatchQueue.main.async { [weak box] in if let box { box.window?.makeFirstResponder(box.field) } }
         }
@@ -33,16 +41,24 @@ public struct FieldText: NSViewRepresentable {
     }
     public func updateNSView(_ box: FieldTextBox, context: Context) {
         context.coordinator.text = $text
+        if commitsOnEnd, box.field.currentEditor() != nil { return }   // the draft is the user's until it is committed
         if box.field.stringValue != text { box.field.stringValue = text }
     }
-    public func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    public func makeCoordinator() -> Coordinator { Coordinator(text: $text, commitsOnEnd: commitsOnEnd) }
 
     public final class Coordinator: NSObject, NSTextFieldDelegate {
         var text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
+        let commitsOnEnd: Bool
+        init(text: Binding<String>, commitsOnEnd: Bool = false) { self.text = text; self.commitsOnEnd = commitsOnEnd }
         public func controlTextDidChange(_ note: Notification) {
-            guard let field = note.object as? NSTextField else { return }
+            guard !commitsOnEnd, let field = note.object as? NSTextField else { return }
             text.wrappedValue = field.stringValue
+        }
+        public func controlTextDidEndEditing(_ note: Notification) {
+            guard commitsOnEnd, let field = note.object as? NSTextField else { return }
+            if text.wrappedValue != field.stringValue { text.wrappedValue = field.stringValue }
+            // Show what was kept, which may be a tidied form of what was typed.
+            if field.stringValue != text.wrappedValue { field.stringValue = text.wrappedValue }
         }
     }
 }
@@ -79,9 +95,11 @@ public struct FieldLongText: NSViewRepresentable {
     @Binding var text: String
     let height: CGFloat
     let label: String
+    let dictation: Bool
 
-    public init(text: Binding<String>, height: CGFloat = 120, label: String) {
-        _text = text; self.height = height; self.label = label
+    /// `dictation` puts a microphone in the box.
+    public init(text: Binding<String>, height: CGFloat = 120, label: String, dictation: Bool = false) {
+        _text = text; self.height = height; self.label = label; self.dictation = dictation
     }
 
     public func makeNSView(context: Context) -> FieldTextArea {
@@ -89,6 +107,7 @@ public struct FieldLongText: NSViewRepresentable {
         area.textView.string = text
         area.textView.delegate = context.coordinator
         area.textView.setAccessibilityLabel(label)
+        if dictation { area.enableDictation() }
         return area
     }
     public func updateNSView(_ area: FieldTextArea, context: Context) {

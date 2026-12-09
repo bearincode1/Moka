@@ -30,6 +30,8 @@ public final class ACPClient: @unchecked Sendable {
     public var onExit: ((String) -> Void)?
     public var readFile: ((String) -> String?)?
     public var writeFile: ((String, String) -> Void)?
+    /// How long the agent gets to answer `initialize` before `start()` gives up.
+    public var initializeTimeout: TimeInterval = 15
     public private(set) var supportsLoad = false
     public private(set) var modes: [(id: String, name: String)] = []
     /// Review mode: no file writes are advertised or served, and permission requests are answered automatically —
@@ -77,9 +79,11 @@ public final class ACPClient: @unchecked Sendable {
             "clientInfo": ["name": "Moka", "version": version],
         ]
         do {
-            let r = try await raceTimeout(15, onTimeout: { [weak conn] in
+            let limit = initializeTimeout
+            let shown = limit == limit.rounded() ? String(Int(limit)) : String(limit)
+            let r = try await raceTimeout(limit, onTimeout: { [weak conn] in
                 let tail = conn?.stderrText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                return JSONRPCError(code: -32001, message: "Agent did not respond to initialize within 15 s"
+                return JSONRPCError(code: -32001, message: "Agent did not respond to initialize within \(shown) s"
                                     + (tail.isEmpty ? "" : ": \(tail)"))
             }) { try await conn.request("initialize", params) }
             let caps = (r as? [String: Any])?["agentCapabilities"] as? [String: Any]

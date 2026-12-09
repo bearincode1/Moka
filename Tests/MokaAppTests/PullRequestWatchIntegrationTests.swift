@@ -115,7 +115,7 @@ final class PullRequestWatchIntegrationTests: XCTestCase {
         let backend = StatusBackend(PullRequestStatus(state: .open, title: "T", isDraft: false, reviewDecision: nil,
                                                       checksStatus: nil, hasConflicts: false, headSHA: "h", unresolvedThreads: 0))
         let (c, _, _, _) = setUpWatch(backend)
-        try await waitFor("start poll") { backend.calls == 1 }
+        try await waitFor("start poll") { backend.calls == 1 && c.prWatcher?.isPolling == false }
         c.pullRequestsNeedRefresh()
         try await waitFor("focus poll") { backend.calls == 2 }
     }
@@ -129,5 +129,12 @@ final class PullRequestWatchIntegrationTests: XCTestCase {
         XCTAssertEqual(AgentCenter.pullRequestBody(.merged, number: 4, base: "main"), "#4 was merged")
         XCTAssertEqual(AgentCenter.pullRequestBody(.closed, number: 4, base: "main"), "#4 was closed")
         XCTAssertNil(AgentCenter.pullRequestBody(.approved, number: 4, base: "main"))
+    }
+
+    func testPullRequestBodiesForFixes() {
+        XCTAssertEqual(AgentCenter.pullRequestBody(.fixesReady("2 comments"), number: 4, base: "main"), "Fixes ready on #4 · 2 comments")
+        XCTAssertEqual(AgentCenter.pullRequestBody(.fixesPushed("a1b2c3d"), number: 4, base: "main"), "Pushed review fixes to #4 (a1b2c3d)")
+        XCTAssertEqual(AgentCenter.pullRequestBody(.needsYou("Conflict markers left in a.php."), number: 4, base: "main"),
+                       "#4 needs you: Conflict markers left in a.php.")
     }
 }

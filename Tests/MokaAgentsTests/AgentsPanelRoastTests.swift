@@ -217,11 +217,11 @@ final class AgentsPanelRoastTests: XCTestCase {
             XCTAssertFalse(panel.searchFieldForTesting.isHiddenOrHasHiddenAncestor)
             XCTAssertTrue(panel.bottomBarForTesting.isHidden)
             XCTAssertEqual(panel.titleFontForTesting.pointSize, 13)
-            XCTAssertEqual(panel.titleFontForTesting, NSFont.systemFont(ofSize: 13, weight: .semibold))
+            XCTAssertEqual(panel.titleFontForTesting, UI.Font.ui(13, .semibold))
             XCTAssertFalse(panel.headerPlusForTesting.isHidden)
             XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton, "today's sources filter")
             showOutside(panel)
-            XCTAssertEqual(panel.groupHeaderForTesting("Outside Moka")?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, NSFont.systemFont(ofSize: 11, weight: .medium))
+            XCTAssertEqual(panel.groupHeaderForTesting("Outside Moka")?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, UI.Font.ui(11, .medium))
         }
     }
 
@@ -273,7 +273,7 @@ final class AgentsPanelRoastTests: XCTestCase {
             XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend ▾")
             XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton)
             XCTAssertTrue(panel.bottomBarForTesting.isHidden)
-            XCTAssertEqual(panel.titleFontForTesting, NSFont.systemFont(ofSize: 13, weight: .semibold))
+            XCTAssertEqual(panel.titleFontForTesting, UI.Font.ui(13, .semibold))
             XCTAssertFalse(panel.headerPlusForTesting.isHidden)
             panel.listMode = .history
             setTheme(roast: true, panel)

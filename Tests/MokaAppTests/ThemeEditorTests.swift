@@ -31,6 +31,12 @@ final class ThemeEditorTests: XCTestCase {
         try JSONDecoder().decode(Theme.self, from: Data(contentsOf: dir.appendingPathComponent("\(id).json")))
     }
     private func spin(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+    /// Runs the main run loop until `done`, for at most `timeout`. Work left by earlier tests in the bundle can hold
+    /// the main thread for most of a second, so a fixed spin can end before a debounce fires.
+    private func spin(until done: () -> Bool, timeout: TimeInterval = 5) {
+        let end = Date().addingTimeInterval(timeout)
+        while !done() && Date() < end { spin(0.05) }
+    }
 
     func testEditingAColourUpdatesPreviewAndSavesDebounced() throws {
         let copy = try mochaCopy()
@@ -45,7 +51,8 @@ final class ThemeEditorTests: XCTestCase {
         XCTAssertEqual(try onDisk(copy.id).editor["background"], before)
         XCTAssertEqual(reapplies, 0)
 
-        spin(0.6)
+        spin(until: { reapplies > 0 })
+        spin(0.6)   // long enough for a second save, if the two edits had scheduled two
         XCTAssertEqual(try onDisk(copy.id).editor["background"], "#0000FF")
         XCTAssertEqual(registry.theme(id: copy.id)?.editor["background"], "#0000FF")
         XCTAssertEqual(reapplies, 1, "two quick edits save (and re-apply) once")

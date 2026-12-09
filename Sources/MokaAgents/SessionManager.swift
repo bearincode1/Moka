@@ -78,6 +78,8 @@ public final class SessionManager {
         var turnStart: [String: String]?
         var transcript = Transcript()
         var transcriptLoaded = false
+        /// The running turn carries the project instructions and has not delivered them yet.
+        var instructionsInFlight = false
         var client: ACPClient?
         var xalRunner: XalRunner?
         var xalProvider: String?
@@ -136,6 +138,12 @@ public final class SessionManager {
             if loaded[i].status.isActive {
                 loaded[i].status = rt.review.pending.isEmpty ? .idle : .doneUnreviewed
                 loaded[i].interrupted = true
+                repaired = true
+            }
+            if let round = loaded[i].pr?.round, round.phase == .running {
+                // Moka quit while a review round waited for the agent: nothing will finish it now.
+                loaded[i].pr?.round?.phase = .stopped
+                loaded[i].pr?.attention = "Moka quit during review round \(round.number)."
                 repaired = true
             }
             runtimes[loaded[i].id] = rt
@@ -241,6 +249,25 @@ public final class SessionManager {
             }
         }
         return reply
+    }
+
+    /// How many times the user (or the app) asked each session to stop; a review round compares it around its turn.
+    public private(set) var stops: [UUID: Int] = [:]
+
+    /// Text of the agent messages of the turn that starts at transcript item `start`: from the first prompt there to
+    /// the next one, oldest first.
+    public func agentReplies(_ id: UUID, from start: Int) -> [String] {
+        let items = transcript(id).items
+        var replies: [String] = []
+        var prompts = 0
+        for item in items.dropFirst(start) {
+            switch item {
+            case .user: prompts += 1; if prompts > 1 { return replies }
+            case .agent(_, let t): if prompts == 1 { replies.append(t) }
+            default: break
+            }
+        }
+        return replies
     }
 
     /// Text of every agent message after the last user prompt, oldest first.
@@ -599,8 +626,10 @@ public final class SessionManager {
         }
         // The first prompt's instructions count as sent only once the prompt reaches the agent; a turn that
         // fails or is stopped before that leaves them for the next prompt, restored before the turn reports its end.
-        var delivered = turn.instructions == nil
-        func keepInstructions() { if !delivered { delivered = true; restoreInstructions(id) } }
+        // In the runtime, not a local: an agent exit can fail the session before this turn sees its error, and
+        // handleExit keeps them first.
+        rt.instructionsInFlight = turn.instructions != nil
+        func keepInstructions() { if rt.instructionsInFlight { rt.instructionsInFlight = false; restoreInstructions(id) } }
         defer { keepInstructions() }
         do {
             if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
@@ -616,7 +645,7 @@ public final class SessionManager {
             rt.turnStart = rt.review.pending.mapValues(\.version)
             guard !isShutDown else { return }
             if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
-            delivered = true
+            rt.instructionsInFlight = false
             let reason = try await client.prompt(blocks)
             guard !isShutDown else { return }
             await finishTurn(id, rt, reason)
@@ -921,6 +950,8 @@ public final class SessionManager {
         rt.client = nil
         answerAllPending(id, rt)
         guard let s = status(id) else { return }
+        // Before the status: whoever sees the session fail must see the undelivered instructions kept.
+        if rt.instructionsInFlight { rt.instructionsInFlight = false; restoreInstructions(id) }
         if s.isActive {
             record(id, .error(text: msg))
             setStatus(id, nextStatus(s, .processExited, hasChanges: false))
@@ -1004,6 +1035,7 @@ public final class SessionManager {
     }
 
     public func stop(_ id: UUID) {
+        stops[id, default: 0] += 1
         guard let rt = runtimes[id] else { return }
         rt.stopRequested = true
         answerAllPending(id, rt)
@@ -1158,6 +1190,46 @@ public final class SessionManager {
     /// The commit Moka last pushed (or saved) for the session's branch.
     public func recordTip(_ id: UUID, _ sha: String) {
         mutate(id, save: true, touch: false) { $0.tipCommit = sha }
+    }
+
+    /// Waits for the turn a message just started (queued or running) to end; returns the session's status then. nil
+    /// when the session goes away, or no turn started or ended within `timeout`.
+    public func awaitTurnEnd(_ id: UUID, timeout: TimeInterval = 3600) async -> SessionStatus? {
+        let deadline = Date().addingTimeInterval(timeout)
+        var started = false
+        while Date() < deadline {
+            guard let s = status(id) else { return nil }
+            let busy = s.isActive || runtimes[id]?.turnActive == true || queuedCount(id) > 0
+            if busy { started = true } else if started { return s }
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+        return nil
+    }
+
+    /// How review feedback is fixed for the session's request. Counts as the user acting: the automatic-round count
+    /// and any stop reason are cleared.
+    public func setFixMode(_ id: UUID, _ mode: FixMode) {
+        updateFixes(id) { p in p.fixMode = mode; p.autoRounds = 0; p.attention = nil }
+    }
+
+    /// The user pushed to the session's open request (Push Fixes, the Finish sheet): a round waiting to be pushed or
+    /// stopped is settled by it, and the automatic-round count and any stop reason are cleared.
+    public func userPushed(_ id: UUID, tip: String) {
+        updateFixes(id) { p in
+            if let phase = p.round?.phase, phase == .ready || phase == .stopped {
+                p.round?.phase = .pushed; p.round?.pushedSHA = tip
+            }
+            p.autoRounds = 0; p.attention = nil; p.lastAutoFailures = nil
+        }
+    }
+
+    /// Changes the review-fix state of the session's request (saved; observers told; not counted as activity).
+    func updateFixes(_ id: UUID, _ change: (inout SessionPullRequest) -> Void) {
+        mutate(id, save: true, touch: false) { r in
+            guard var p = r.pr else { return }
+            change(&p)
+            r.pr = p
+        }
     }
 
     /// Stops polling a session's PR (the user let go of it); the PR record stays.

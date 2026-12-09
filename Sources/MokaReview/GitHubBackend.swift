@@ -35,6 +35,13 @@ public struct GitHubBackend: ReviewBackend {
     }
     static func checkoutArguments(_ n: Int) -> [String] { ["pr", "checkout", String(n)] }
     static func reviewCommentsArguments(_ n: Int) -> [String] { ["api", "repos/{owner}/{repo}/pulls/\(n)/comments", "--paginate"] }
+    /// The logins of bots among the conversation's commenters and reviewers: `gh pr view` gives bots' logins without
+    /// the "[bot]" the REST API (and the inline comments) carry.
+    static func botsArguments(_ n: Int) -> [[String]] {
+        ["issues/\(n)/comments", "pulls/\(n)/reviews"].map {
+            ["api", "repos/{owner}/{repo}/\($0)", "--paginate", "--jq", ".[] | select(.user.type == \"Bot\") | .user.login"]
+        }
+    }
     static func headShaArguments(_ n: Int) -> [String] { ["pr", "view", String(n), "--json", "headRefOid", "-q", ".headRefOid"] }
     static func lineCommentArguments(_ n: Int, sha: String, path: String, line: Int, body: String) -> [String] {
         ["api", "-X", "POST", "repos/{owner}/{repo}/pulls/\(n)/comments",
@@ -109,7 +116,8 @@ public struct GitHubBackend: ReviewBackend {
             comments.append(ReviewComment(
                 id: asString(r["id"]) ?? UUID().uuidString,
                 author: ((r["author"] as? [String: Any])?["login"] as? String) ?? "",
-                body: label + body, createdAt: ReviewDates.parse((r["submittedAt"] as? String) ?? (r["createdAt"] as? String))))
+                body: label + body, createdAt: ReviewDates.parse((r["submittedAt"] as? String) ?? (r["createdAt"] as? String)),
+                reviewID: asString(r["id"])))
         }
         var files: [ChangedPRFile] = []
         for f in (o["files"] as? [[String: Any]]) ?? [] {
@@ -135,7 +143,9 @@ public struct GitHubBackend: ReviewBackend {
                 author: ((c["user"] as? [String: Any])?["login"] as? String) ?? "",
                 body: (c["body"] as? String) ?? "", path: c["path"] as? String,
                 line: (c["line"] as? NSNumber)?.intValue ?? (c["original_line"] as? NSNumber)?.intValue,
-                createdAt: ReviewDates.parse(c["created_at"] as? String))
+                createdAt: ReviewDates.parse(c["created_at"] as? String),
+                threadID: asString(c["in_reply_to_id"]) ?? asString(c["id"]),
+                reviewID: asString(c["pull_request_review_id"]))
         }
     }
 
@@ -154,8 +164,21 @@ public struct GitHubBackend: ReviewBackend {
 
     public func details(number: Int) async throws -> PullRequestDetails {
         var d = try Self.parseDetails(try await cli.run(Self.viewArguments(number)))
+        var bots = Set<String>()
+        for args in Self.botsArguments(number) {
+            guard let out = try? await cli.run(args) else { continue }
+            for login in out.split(separator: "\n") {
+                bots.insert(login.hasSuffix("[bot]") ? String(login.dropLast("[bot]".count)) : String(login))
+            }
+        }
+        for i in d.comments.indices where bots.contains(d.comments[i].author) { d.comments[i].author += "[bot]" }
         if let extra = try? await cli.run(Self.reviewCommentsArguments(number)) {
-            d.comments += Self.parseReviewComments(extra)
+            var inline = Self.parseReviewComments(extra)
+            if let threads = try? await cli.run(Self.threadsArguments(number)), Self.parseUnresolvedThreads(threads) != nil {
+                let resolved = Self.resolvedCommentIDs(threads)
+                for i in inline.indices { inline[i].isResolved = resolved.contains(inline[i].id) }
+            }
+            d.comments += inline
         }
         return d
     }
@@ -211,7 +234,7 @@ public struct GitHubBackend: ReviewBackend {
     // MARK: Status
 
     static let statusFields = "state,title,isDraft,reviewDecision,statusCheckRollup,mergeable,headRefOid"
-    static let threadsQuery = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved}}}}}"
+    static let threadsQuery = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved comments(first:100){nodes{databaseId}}}}}}}"
     static func threadsArguments(_ n: Int) -> [String] {
         ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", "number=\(n)", "-f", "query=\(threadsQuery)"]
     }
@@ -235,6 +258,32 @@ public struct GitHubBackend: ReviewBackend {
               let pr = ((o["data"] as? [String: Any])?["repository"] as? [String: Any])?["pullRequest"] as? [String: Any],
               let nodes = (pr["reviewThreads"] as? [String: Any])?["nodes"] as? [[String: Any]] else { return nil }
         return nodes.filter { ($0["isResolved"] as? Bool) == false }.count
+    }
+
+    /// The review comments in resolved threads.
+    static func resolvedCommentIDs(_ json: String) -> Set<String> {
+        guard let o = (try? jsonObject(json)) as? [String: Any],
+              let pr = ((o["data"] as? [String: Any])?["repository"] as? [String: Any])?["pullRequest"] as? [String: Any],
+              let nodes = (pr["reviewThreads"] as? [String: Any])?["nodes"] as? [[String: Any]] else { return [] }
+        var ids = Set<String>()
+        for t in nodes where (t["isResolved"] as? Bool) == true {
+            for c in ((t["comments"] as? [String: Any])?["nodes"] as? [[String: Any]]) ?? [] {
+                if let id = asString(c["databaseId"]) { ids.insert(id) }
+            }
+        }
+        return ids
+    }
+
+    static func replyArguments(_ n: Int, thread: String, body: String) -> [String] {
+        ["api", "-X", "POST", "repos/{owner}/{repo}/pulls/\(n)/comments/\(thread)/replies", "-f", "body=\(body)"]
+    }
+
+    public func postReply(number: Int, to comment: ReviewComment, body: String) async throws {
+        if comment.path != nil, let thread = comment.threadID {
+            _ = try await cli.run(Self.replyArguments(number, thread: thread, body: body))
+        } else {
+            try await self.comment(number: number, body: ReviewReply.quoted(comment, body))
+        }
     }
 
     public func status(number: Int) async throws -> PullRequestStatus {

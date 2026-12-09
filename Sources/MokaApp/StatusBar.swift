@@ -12,6 +12,7 @@ final class StatusBar: ThemedView {
         case terminal = "Terminal", find = "Find", problems = "Problems", tests = "Run", debug = "Debug"
         case database = "Database", agents = "Agents", taskManager = "Task Manager"
         case workflows = "Recipes"
+        case containers = "Containers"
 
         /// The tool a saved title names. A title saved before its tool was renamed still finds the tool.
         init?(savedTitle: String) {

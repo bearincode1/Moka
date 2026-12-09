@@ -43,7 +43,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private let table = GridTableView()
     private(set) var result = QueryResult()
     var tableNameHint: String = "table_name"
-    private var font: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular) // font-sweep: allow result-grid data font
+    private var font: NSFont = UI.Font.monoUI(12)
     private var popover: NSPopover?
 
     // Editing
@@ -136,7 +136,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     func applySettings(_ s: AppSettings) {
-        font = NSFont(name: s.fontName, size: max(10, s.fontSize - 1)) ?? .monospacedSystemFont(ofSize: max(10, s.fontSize - 1), weight: .regular) // font-sweep: allow result-grid data font
+        font = NSFont(name: s.fontName, size: max(10, s.fontSize - 1)) ?? UI.Font.monoUI(max(10, s.fontSize - 1))
         table.rowHeight = max(24, ceil(font.boundingRectForFont.height) + 6)
         table.reloadData()
     }
@@ -223,7 +223,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             }
         case .modified:
             cell.stringValue = text
-            cell.font = NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .bold) // font-sweep: allow result-grid data font
+            cell.font = UI.Font.monoUI(font.pointSize, .bold)
             cell.textColor = UI.Status.info
             cell.drawsBackground = true
             cell.backgroundColor = UI.Status.info.withAlphaComponent(0.10)

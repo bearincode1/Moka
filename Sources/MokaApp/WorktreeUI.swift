@@ -47,10 +47,10 @@ extension ProjectWindowController {
             }
             item.keyEquivalentModifierMask = [.command]
             item.state = wt.path == current.path ? .on : .off
-            let title = NSMutableAttributedString(string: wt.displayName, attributes: [.font: NSFont.menuFont(ofSize: 13)])
+            let title = NSMutableAttributedString(string: wt.displayName, attributes: [.font: UI.Font.ui(13)])
             if !detail.isEmpty {
                 title.append(NSAttributedString(string: "   " + detail.joined(separator: " · "),
-                                                attributes: [.font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+                                                attributes: [.font: UI.Font.ui(11), .foregroundColor: NSColor.secondaryLabelColor]))
             }
             item.attributedTitle = title
             item.toolTip = wt.path
@@ -105,7 +105,7 @@ extension ProjectWindowController {
                 self.window?.endSheet(sheet)
                 self.createWorktree(request, copyFiles: copyFiles, setupCommand: setup, saveDefaults: saveDefaults)
             }
-            sheet.contentViewController = NSHostingController(rootView: NewWorktreeView(model: model))
+            sheet.contentViewController = NSHostingController(rootView: NewWorktreeView(model: model).font(Font(UI.Font.ui(UI.Font.base))))
             window?.beginSheet(sheet, completionHandler: nil)
         }
     }

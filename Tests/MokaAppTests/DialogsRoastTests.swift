@@ -166,7 +166,7 @@ final class DialogsRoastTests: XCTestCase {
 
     func testRoastHeadingFontHelper() {
         RoastTestTheme.with(dark: true, roast: true) {
-            XCTAssertEqual(DialogRoast.headingNSFont(dark: true, size: 17)?.familyName, "Fraunces")
+            XCTAssertEqual(DialogRoast.headingNSFont(dark: true, size: 17)?.familyName, "JetBrains Mono")
             XCTAssertEqual(DialogRoast.headingNSFont(dark: true, size: 21)?.pointSize, 21)
         }
         RoastTestTheme.with(dark: true, roast: false) {

@@ -40,6 +40,8 @@ public struct Finisher {
     let manager: SessionManager
     let mainWorktree: String
     let backend: ReviewBackend?
+    /// A Full auto review round pushing, not the user: its push keeps the automatic-round count.
+    var automatic = false
 
     /// `backend == nil` detects GitHub/GitLab from the session worktree's `origin` when needed.
     public init(manager: SessionManager, mainWorktree: String, backend: ReviewBackend? = nil) {
@@ -358,6 +360,7 @@ public struct Finisher {
             }
             let tip = try await push(rec, confirmed: confirmed)
             manager.recordTip(id, tip)
+            if !automatic { manager.userPushed(id, tip: tip) }
             return (.mrOpened(pr.url), warnings)
         case .pushAndMarkReady(let title, let body):
             guard let pr = rec.pr, rec.reviewPhase == .inReview, pr.specDraft == true else {
@@ -415,10 +418,26 @@ public struct Finisher {
         }
         let wt = GitOperations(root: rec.worktreePath)
         if !(try await pendingPaths(rec)).isEmpty { throw fail("Commit the pending changes before pushing.") }
+        try await mergeOthersPush(rec)
         let tip = try await branchTip(rec)
         try await assertPublishable(rec, scope: .push, tip: tip, confirmed: confirmed)
         try await wt.run(["push", "-u", "origin", "\(tip):refs/heads/\(rec.branch)"])
         return tip
+    }
+
+    /// Someone else pushed to the session's branch (a teammate, the forge's update button): their commits are merged in
+    /// here, never rebased or overwritten. A conflict aborts the merge and pushes nothing.
+    private func mergeOthersPush(_ rec: AgentSessionRecord) async throws {
+        let wt = GitOperations(root: rec.worktreePath)
+        _ = try? await wt.run(["fetch", "origin", rec.branch])
+        guard let remote = (try? await wt.run(["rev-parse", "-q", "--verify", "refs/remotes/origin/\(rec.branch)"]))?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !remote.isEmpty,
+              (try? await wt.run(["merge-base", "--is-ancestor", remote, "HEAD"])) == nil else { return }
+        do { _ = try await wt.run(["merge", "--no-edit", remote]) }
+        catch {
+            _ = try? await wt.run(["merge", "--abort"])
+            throw fail("Someone else pushed to '\(rec.branch)' and their commits conflict with the ones here. Nothing was pushed.")
+        }
     }
 
     private func openRequest(_ rec: AgentSessionRecord, title: String, body: String) async throws -> String {

@@ -21,7 +21,7 @@ import AppKit
             XCTAssertEqual(d.dialogButtons.confirm.visible.keyEquivalent, "\r")
             XCTAssertEqual(d.dialogButtons.confirm.visible.keyEquivalentModifierMask, [.command])
             XCTAssertEqual(d.dialogButtons.cancel?.visible.keyEquivalent, "", "the composer owns Escape")
-            XCTAssertEqual(d.heading.font?.familyName, "Fraunces")
+            XCTAssertEqual(d.heading.font?.familyName, "JetBrains Mono")
         }
     }
 
@@ -29,7 +29,23 @@ import AppKit
         RoastTestTheme.with(dark: true, roast: false) {
             let d = draft()
             XCTAssertTrue(d.dialogButtons.visibleButtons.allSatisfy { $0 is FlatButton })
-            XCTAssertNotEqual(d.heading.font?.familyName, "Fraunces")
+            XCTAssertEqual(d.heading.font?.familyName, "JetBrains Mono")
+        }
+    }
+
+    /// The prompt box is an input like the pickers above it: the raised fill, the field radius and the input rim.
+    func testComposerIsAFieldBox() {
+        for (dark, roast) in [(true, true), (false, true), (true, false)] {
+            RoastTestTheme.with(dark: dark, roast: roast) {
+                let d = draft()
+                let frame = d.composerFrameForTesting
+                let t = ChromeTheme.current(for: frame)
+                XCTAssertEqual(frame.layer?.backgroundColor, t.inputFill.cgColor, "dark \(dark) roast \(roast)")
+                XCTAssertEqual(frame.layer?.borderColor, t.inputRim.cgColor)
+                XCTAssertEqual(frame.layer?.cornerRadius, FieldStyle.radius)
+                frame.focused = true
+                XCTAssertEqual(frame.layer?.borderColor, t.accent.cgColor)
+            }
         }
     }
 }

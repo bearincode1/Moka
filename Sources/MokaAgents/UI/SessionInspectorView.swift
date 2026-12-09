@@ -14,6 +14,14 @@ import MokaGitUI
     public var onRefreshPullRequests: (() -> Void)?
     /// Clean Up in the Pull request block (merged or closed): the host asks, then cleans up.
     public var onCleanUp: ((UUID) -> Void)?
+    // Review fixes in the Pull request block.
+    public var onSetFixMode: ((UUID, FixMode) -> Void)?
+    public var onSendFixes: ((UUID, [String]) -> Void)?
+    public var onPushFixes: ((UUID) -> Void)?
+    /// Send a drafted reply: session, comment id, text.
+    public var onSendReply: ((UUID, String, String) -> Void)?
+    public var onEditReply: ((UUID, String) -> Void)?
+    public var onSkipReply: ((UUID, String) -> Void)?
     /// A changed file of a session whose worktree is gone, opened from its kept history.
     public var onOpenHistoryFile: ((UUID, HistoryFile) -> Void)?
     public private(set) var sessionID: UUID?
@@ -148,6 +156,12 @@ import MokaGitUI
             section.onRefresh = { [weak self] in self?.onRefreshPullRequests?() }
             section.onOpen = { NSWorkspace.shared.open($0) }
             section.onCleanUp = { [weak self] in self?.onCleanUp?(id) }
+            section.onSetFixMode = { [weak self] in self?.onSetFixMode?(id, $0) }
+            section.onSendFixes = { [weak self] in self?.onSendFixes?(id, $0) }
+            section.onPushFixes = { [weak self] in self?.onPushFixes?(id) }
+            section.onSendReply = { [weak self] in self?.onSendReply?(id, $0, $1) }
+            section.onEditReply = { [weak self] in self?.onEditReply?(id, $0) }
+            section.onSkipReply = { [weak self] in self?.onSkipReply?(id, $0) }
             add(section)
         }
 

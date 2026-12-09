@@ -176,7 +176,7 @@ struct ThemeEditorView: View {
             .padding(16)
             Divider()
             HStack {
-                if let e = model.lastError { Text(e).font(.caption).foregroundStyle(.red) }
+                if let e = model.lastError { Text(e).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.danger)) }
                 Spacer()
                 if model.canReset {
                     Button("Reset to original") { model.resetToOriginal() }
@@ -191,7 +191,7 @@ struct ThemeEditorView: View {
 
     private func section(_ title: String, _ s: ThemeEditorModel.Section, _ keys: [String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
+            Text(title).font(Font(UI.Font.ui(UI.Font.base, .semibold)))
             LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
                 ForEach(keys, id: \.self) { k in
                     HStack(spacing: 6) {
@@ -216,13 +216,13 @@ struct ThemeEditorView: View {
             if model.backdrop != nil {
                 Button("Use derived") { model.setBackdrop(nil) }.controlSize(.small)
             } else {
-                Text("derived").font(.caption).foregroundStyle(.secondary)
+                Text("derived").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
             }
         }
     }
 
     private func warning(_ s: String) -> some View {
         Label(s, systemImage: "exclamationmark.triangle.fill")
-            .font(.caption).foregroundStyle(.orange)
+            .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.warning))
     }
 }

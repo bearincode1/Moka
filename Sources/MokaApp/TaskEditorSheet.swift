@@ -66,8 +66,8 @@ private struct TaskForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
-            field("Title") { FieldText("Task title", text: $record.title, focusOnAppear: true) }
-            field("Description") { FieldLongText(text: $record.description, height: 120, label: "Description") }
+            field("Title") { FieldText("Task title", text: $record.title, focusOnAppear: true, dictation: true) }
+            field("Description") { FieldLongText(text: $record.description, height: 120, label: "Description", dictation: true) }
             HStack(alignment: .top, spacing: UI.Space.m) {
                 field("Status") { statusPicker }
                 field("Priority") { priorityPicker }
@@ -83,6 +83,7 @@ private struct TaskForm: View {
         .padding(.top, 22)
         .padding(.bottom, 20)
         .frame(width: 520)
+        .font(Font(UI.Font.ui(UI.Font.base)))
         .background(Color(nsColor: chrome.panel))
         .tint(Color(nsColor: chrome.accent))
         .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
@@ -94,7 +95,7 @@ private struct TaskForm: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(isNew ? "New Task" : "Edit Task")
-                .font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 20).map { Font($0) } ?? .system(size: 16, weight: .semibold))
+                .font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 20).map { Font($0) } ?? Font(UI.Font.ui(16, .semibold)))
                 .foregroundStyle(Color(nsColor: chrome.text))
             Text(isNew ? "Saved to this project's \(board) board." : "\(board) task · \(record.key)")
                 .font(Font(UI.Font.ui(13)))
@@ -151,7 +152,7 @@ private struct TaskForm: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(Color(nsColor: UI.Status.danger))
             Text(message)
-                .font(.system(size: UI.Font.body))
+                .font(Font(UI.Font.ui(UI.Font.body)))
                 .foregroundStyle(Color(nsColor: UI.Status.danger))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -165,6 +166,7 @@ private struct TaskForm: View {
     // MARK: Actions
 
     private func save() {
+        DictationController.shared.stop()   // what is saved is what is shown
         guard canSave else { return }
         let hadError = errorText != nil
         isSaving = true
@@ -182,6 +184,7 @@ private struct TaskForm: View {
     }
 
     private func cancel() {
+        DictationController.shared.stop()
         Task { @MainActor in _ = try? await commit(nil) }
     }
 

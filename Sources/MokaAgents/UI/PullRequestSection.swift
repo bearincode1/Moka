@@ -9,7 +9,27 @@ import MokaReview
     var onRefresh: (() -> Void)?
     var onOpen: ((URL) -> Void)?
     var onCleanUp: (() -> Void)?
+    // Review fixes.
+    var onSetFixMode: ((FixMode) -> Void)?
+    var onSendFixes: (([String]) -> Void)?
+    var onPushFixes: (() -> Void)?
+    /// Send a drafted reply: the comment's id and the text.
+    var onSendReply: ((String, String) -> Void)?
+    var onEditReply: ((String) -> Void)?
+    var onSkipReply: ((String) -> Void)?
     private let url: URL?
+    private var modePopup: FieldPopUpButton?
+    private var itemBoxes: [(id: String, box: NSButton)] = []
+    private var sendButton: NSButton?
+    private var pushButton: NSButton?
+    private var replies: [FixReply] = []
+    private var replyButtons: [String: (send: NSButton, edit: NSButton, skip: NSButton)] = [:]
+    private(set) var inboxRowTexts: [String] = []
+    private(set) var roundLineText: String?
+    private(set) var attentionText: String?
+    private(set) var replyTexts: [String] = []
+    var fixModeTitles: [String] { modePopup?.itemTitles ?? [] }
+    var selectedFixMode: FixMode? { modePopup.map { FixMode.allCases[$0.indexOfSelectedItem] } }
 
     init(record r: AgentSessionRecord, style: TranscriptStyle, now: Date = Date()) {
         url = r.pr.flatMap { URL(string: $0.url) }
@@ -56,6 +76,8 @@ import MokaReview
             addArrangedSubview(l)
         }
 
+        if Self.showsFixes(r) { addFixes(pr, style) }
+
         var links: [NSButton] = []
         if pr.watching { links.append(link("Refresh", #selector(refreshTapped), style)) }
         if let phase = r.reviewPhase, phase != .inReview, !r.worktreeRemoved {
@@ -67,6 +89,152 @@ import MokaReview
         }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: Review fixes
+
+    static let fixModeLabels: [FixMode: String] = [.manual: "Manual", .prepare: "Prepare fixes", .auto: "Full auto"]
+
+    /// Review fixes are offered for a plain session's own open request while its worktree is there.
+    static func showsFixes(_ r: AgentSessionRecord) -> Bool {
+        guard let pr = r.pr, pr.watching, r.reviewPhase == .inReview, pr.specDraft != true else { return false }
+        return r.origin != .workflow && !r.worktreeRemoved
+    }
+
+    /// "ana on a.php:3: Rename this." (first line, 80 characters); "Failing check: lint"; "Conflicts with main".
+    static func itemText(_ i: FixItem) -> String {
+        switch i.kind {
+        case .check: return "Failing check: \(i.text)"
+        case .conflict: return i.text
+        case .comment:
+            var first = i.text.split(separator: "\n").first.map(String.init) ?? ""
+            if first.count > 80 { first = String(first.prefix(80)) + "…" }
+            return "\(i.author ?? "someone")\(place(i)): \(first)"
+        }
+    }
+
+    private static func place(_ i: FixItem) -> String {
+        guard let path = i.path else { return "" }
+        return " on \(path)" + (i.line.map { ":\($0)" } ?? "")
+    }
+
+    static func roundText(_ round: FixRound) -> String {
+        switch round.phase {
+        case .running: return "Round \(round.number) · agent working"
+        case .ready: return "Round \(round.number) · fixes ready · \(FixRoundText.summary(round.items))"
+        case .pushed: return "Round \(round.number) pushed \(String((round.pushedSHA ?? "").prefix(7)))"
+        case .nothingToPush: return "Round \(round.number) · no code changes"
+        case .stopped: return "Round \(round.number) stopped"
+        }
+    }
+
+    private func addFixes(_ pr: SessionPullRequest, _ style: TranscriptStyle) {
+        let roast = style.roast != nil
+        let popup = FieldPopUpButton()
+        for m in FixMode.allCases { popup.addItem(withTitle: Self.fixModeLabels[m] ?? m.rawValue) }
+        popup.selectItem(at: FixMode.allCases.firstIndex(of: pr.mode) ?? 1)
+        popup.target = self; popup.action = #selector(modeChosen)
+        popup.controlSize = .small
+        modePopup = popup
+        let label = caption("Review fixes:", style)
+        let modeRow = NSStackView(views: [label, popup]); modeRow.spacing = UI.Space.xs
+        addArrangedSubview(modeRow)
+
+        if let a = pr.attention, !a.isEmpty {
+            attentionText = a
+            let l = caption(a, style)
+            l.textColor = roast ? style.chrome.enamel(.poppy) : UI.Status.danger
+            addArrangedSubview(l)
+        }
+        if let round = pr.round {
+            let text = Self.roundText(round)
+            roundLineText = text
+            var views: [NSView] = [caption(text, style)]
+            if round.phase == .ready || round.phase == .stopped {
+                let b = link("Push Fixes", #selector(pushTapped), style)
+                pushButton = b; views.append(b)
+            }
+            let row = NSStackView(views: views); row.spacing = UI.Space.m
+            addArrangedSubview(row)
+        }
+        let inbox = pr.inbox ?? []
+        if !inbox.isEmpty {
+            inboxRowTexts = inbox.map(Self.itemText)
+            if pr.mode == .manual {
+                for (item, text) in zip(inbox, inboxRowTexts) {
+                    let box = NSButton(checkboxWithTitle: text, target: self, action: #selector(itemToggled))
+                    box.state = .on
+                    box.font = roast ? UI.Font.ui(12) : UI.Font.ui(UI.Font.caption)
+                    box.lineBreakMode = .byTruncatingTail
+                    box.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                    itemBoxes.append((item.id, box))
+                    addArrangedSubview(box)
+                }
+                let busy = pr.round?.phase == .running || pr.round?.phase == .ready
+                let b = link("Send to Agent", #selector(sendTapped), style)
+                b.isEnabled = !busy
+                sendButton = b
+                addArrangedSubview(b)
+            } else {
+                addArrangedSubview(caption("Waiting for the next round", style))
+                for t in inboxRowTexts { addArrangedSubview(caption("· " + t, style)) }
+            }
+        }
+        replies = pr.replies ?? []
+        for r in replies {
+            let title = "Reply to \(r.comment.author ?? "someone")\(Self.place(r.comment))"
+            replyTexts.append(title)
+            addArrangedSubview(caption(title, style))
+            let body = NSTextField(wrappingLabelWithString: r.body)
+            body.font = roast ? UI.Font.ui(12) : UI.Font.ui(UI.Font.caption)
+            if roast { body.textColor = style.chrome.text }
+            addArrangedSubview(body)
+            let send = link("Send", #selector(replyAction(_:)), style)
+            let edit = link("Edit…", #selector(replyAction(_:)), style)
+            let skip = link("Skip", #selector(replyAction(_:)), style)
+            for b in [send, edit, skip] { b.identifier = NSUserInterfaceItemIdentifier(r.comment.id) }
+            replyButtons[r.comment.id] = (send, edit, skip)
+            let row = NSStackView(views: [send, edit, skip]); row.spacing = UI.Space.m
+            addArrangedSubview(row)
+        }
+    }
+
+    @objc private func modeChosen() {
+        guard let p = modePopup, FixMode.allCases.indices.contains(p.indexOfSelectedItem) else { return }
+        onSetFixMode?(FixMode.allCases[p.indexOfSelectedItem])
+    }
+
+    @objc private func itemToggled() {
+        sendButton?.isEnabled = sendButton != nil && itemBoxes.contains { $0.box.state == .on }
+    }
+
+    @objc private func sendTapped() {
+        let ids = itemBoxes.filter { $0.box.state == .on }.map(\.id)
+        if !ids.isEmpty { onSendFixes?(ids) }
+    }
+
+    @objc private func pushTapped() { onPushFixes?() }
+
+    @objc private func replyAction(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, let b = replyButtons[id] else { return }
+        if sender === b.send, let r = replies.first(where: { $0.comment.id == id }) { onSendReply?(id, r.body) }
+        else if sender === b.edit { onEditReply?(id) }
+        else if sender === b.skip { onSkipReply?(id) }
+    }
+
+    // Test hooks.
+    func chooseFixMode(_ m: FixMode) {
+        modePopup?.selectItem(at: FixMode.allCases.firstIndex(of: m) ?? 1)
+        modeChosen()
+    }
+    func toggleItem(_ id: String) {
+        guard let b = itemBoxes.first(where: { $0.id == id })?.box else { return }
+        b.state = b.state == .on ? .off : .on
+        itemToggled()
+    }
+    func tapSendFixes() { if sendButton?.isEnabled == true { sendTapped() } }
+    func tapPushFixes() { if pushButton != nil { pushTapped() } }
+    func tapSendReply(_ id: String) { if let b = replyButtons[id]?.send { replyAction(b) } }
+    func tapSkipReply(_ id: String) { if let b = replyButtons[id]?.skip { replyAction(b) } }
 
     /// The review facts worth a glance, problems flagged: draft, checks, decision, unresolved threads, conflicts.
     static func marks(_ s: PullRequestStatus?) -> [(text: String, problem: Bool)] {
@@ -132,6 +300,25 @@ import MokaReview
         a.addButton(withTitle: "Clean Up")
         a.addButton(withTitle: "Cancel")
         return (a, box)
+    }
+
+    /// Edit… on a drafted reply: the text, editable; first button sends it.
+    public static func editReply(_ body: String) -> (alert: NSAlert, text: NSTextView) {
+        let a = NSAlert()
+        a.messageText = "Edit the reply"
+        a.informativeText = "Moka posts it on the pull/merge request as you."
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 380, height: 140))
+        scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
+        let text = NSTextView(frame: scroll.bounds)
+        text.string = body
+        text.isRichText = false
+        text.font = UI.Font.ui(UI.Font.body)
+        text.autoresizingMask = [.width]
+        scroll.documentView = text
+        a.accessoryView = scroll
+        a.addButton(withTitle: "Send")
+        a.addButton(withTitle: "Cancel")
+        return (a, text)
     }
 
     /// Asked before deleting or discarding a session whose request is still open; nil when it has none open.

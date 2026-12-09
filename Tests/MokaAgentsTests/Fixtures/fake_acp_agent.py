@@ -62,6 +62,37 @@ def prompt_basic(rid):
     respond(rid, {"stopReason": "end_turn"})
 
 
+fix_count = 0
+
+
+def prompt_fixer(rid, msg):
+    """A review-round agent: appends a line to a.php on every prompt and drafts a reply to comment c2. A prompt
+    containing WAIT works until the client cancels; REPLYONLY only drafts the reply; TOOLAFTER runs a tool after
+    drafting it."""
+    global fix_count
+    blocks = (msg.get("params") or {}).get("prompt") or []
+    text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+    fix_count += 1
+    if "REPLYONLY" not in text:
+        path = os.path.join(cwd, "a.php")
+        with open(path, "a") as f:
+            f.write("\n// fix %d" % fix_count)
+    if "WAIT" in text:
+        chunk("Working...")
+        while True:
+            m = read_msg()
+            if m.get("method") == "session/cancel":
+                respond(rid, {"stopReason": "cancelled"})
+                return
+    chunk("Fixed.\n```reply c2\nI'd keep it.\n```")
+    if "TOOLAFTER" in text:
+        update({"sessionUpdate": "tool_call", "toolCallId": "t9", "title": "Run tests", "kind": "execute",
+                "status": "pending"})
+        update({"sessionUpdate": "tool_call_update", "toolCallId": "t9", "status": "completed"})
+        chunk("Done.")
+    respond(rid, {"stopReason": "end_turn"})
+
+
 def prompt_permission(rid):
     resp = call_client("session/request_permission", {
         "sessionId": "s1",
@@ -228,7 +259,7 @@ def main():
             chunk(first)
             respond(rid, {"stopReason": "end_turn"})
         elif method == "session/prompt":
-            {"permission": prompt_permission, "escape": prompt_escape, "flood": prompt_flood, "usage": prompt_usage,
+            {"permission": prompt_permission, "escape": prompt_escape, "fixer": lambda r: prompt_fixer(r, msg), "flood": prompt_flood, "usage": prompt_usage,
              "readonly-write": prompt_readonly_write, "readonly-permission": prompt_readonly_permission,
              "readonly-mcp": prompt_readonly_mcp}.get(
                 scenario, prompt_basic)(rid)
