@@ -425,4 +425,113 @@ final class FixRoundsTests: SessionGitTestCase {
         await comments(mock, f, m, id, [comment("c2", author: "bo", body: "Why? TOOLAFTER")])
         XCTAssertEqual(pr(m, id)?.replies?.map(\.comment.id), ["c2"])
     }
+    func testAwaitTurnEndCountsATurnThatEndedBeforeTheFirstLook() async throws {
+        let m = try fixer(); let mock = MockBackend(); let id = try await inReview(m, mock)
+        let ended = m.turnsEnded[id] ?? 0
+        await m.send(id, prompt: "quick", attachments: [])
+        try await waitFor("turn ended") { (m.turnsEnded[id] ?? 0) > ended && m.sessions.first { $0.id == id }?.status.isActive == false }
+        let missed = await m.awaitTurnEnd(id, timeout: 0.3)
+        XCTAssertNil(missed, "without `since`, a turn already over is not seen")
+        let end = await m.awaitTurnEnd(id, since: ended, timeout: 2)
+        XCTAssertNotNil(end)
+    }
+
+    // MARK: Workflow runs (4b)
+
+    final class FakeRunHooks: FixRoundRunHooks {
+        var anchor: UUID?
+        var target: UUID?
+        var prepareError: String?
+        var findings: String?
+        var verifyFailure: String?
+        var ended: [(FixRound.Phase, String?)] = []
+        var reviewBases: [String] = []
+        struct Failure: LocalizedError { let errorDescription: String? }
+        func isRunInReview(anchor: UUID) -> Bool { anchor == self.anchor }
+        func roundSession(anchor: UUID) -> UUID? { target }
+        func prepareRound(anchor: UUID, number: Int) async throws -> UUID {
+            if let prepareError { throw Failure(errorDescription: prepareError) }
+            return target ?? anchor
+        }
+        func reviewRound(anchor: UUID, number: Int, base: String) async -> String? {
+            reviewBases.append(base)
+            defer { findings = nil }
+            return findings
+        }
+        func verifyRound(anchor: UUID, number: Int) async -> String? { verifyFailure }
+        func roundEnded(anchor: UUID, round: FixRound, reason: String?) { ended.append((round.phase, reason)) }
+    }
+
+    /// A run in review: its anchor holds request #4; its coder works in place in the anchor's worktree.
+    private func run(_ m: SessionManager, _ mock: MockBackend) async throws -> (anchor: UUID, step: UUID, hooks: FakeRunHooks, f: FixRounds) {
+        let anchor = try await inReview(m, mock, origin: .workflow)
+        // As the run's steps do: started with its prompt (the fixer adds a line, which the run's work keeps).
+        let step = try await m.start(title: "apply", prompt: "REPLYONLY", attachments: [], profileID: "fake", isolate: false,
+                                     inPlaceRoot: wt(m, anchor), origin: .workflow)
+        try await waitFor("step done") { self.rec(m, step)?.status.isActive == false && self.rec(m, step)?.status != .starting }
+        let hooks = FakeRunHooks(); hooks.anchor = anchor; hooks.target = step
+        let f = rounds(m); f.runs = { hooks }
+        return (anchor, step, hooks, f)
+    }
+
+    func testRunRoundGoesToStepSession() async throws {
+        let m = try fixer(); let mock = MockBackend()
+        let (anchor, step, hooks, f) = try await run(m, mock)
+        await comments(mock, f, m, anchor, [comment("c1")])
+        XCTAssertEqual(userTexts(m, step).last?.hasPrefix("Review round 1: 1 comment"), true)
+        XCTAssertFalse(userTexts(m, anchor).contains { $0.hasPrefix("Review round") })
+        XCTAssertEqual(pr(m, anchor)?.round?.phase, .ready)
+        XCTAssertEqual(hooks.ended.map(\.0), [.ready])
+    }
+
+    func testRunReviewFindingsGetOneMoreTurn() async throws {
+        let m = try fixer(); let mock = MockBackend()
+        let (anchor, step, hooks, f) = try await run(m, mock)
+        let tip = try XCTUnwrap(rec(m, anchor)?.tipCommit)
+        hooks.findings = "a.php:1 [high] Wrong name"
+        await comments(mock, f, m, anchor, [comment("c1")])
+        let texts = userTexts(m, step).filter { $0.hasPrefix("Review round 1") }
+        XCTAssertEqual(texts.count, 2)
+        XCTAssertEqual(texts.last, FixRoundText.findings(number: 1, findings: "a.php:1 [high] Wrong name"))
+        XCTAssertEqual(hooks.reviewBases, [tip])
+    }
+
+    func testRunVerificationFailureStops() async throws {
+        let m = try fixer(); let mock = MockBackend()
+        let (anchor, _, hooks, f) = try await run(m, mock)
+        m.setFixMode(anchor, .auto)
+        let pushed = try await originTip(m, anchor)
+        hooks.verifyFailure = "run-tests failed after review round 1."
+        await comments(mock, f, m, anchor, [comment("c1")])
+        XCTAssertEqual(pr(m, anchor)?.round?.phase, .stopped)
+        XCTAssertEqual(pr(m, anchor)?.attention, "run-tests failed after review round 1.")
+        let now = try await originTip(m, anchor)
+        XCTAssertEqual(now, pushed)
+        XCTAssertEqual(hooks.ended.last?.1, "run-tests failed after review round 1.")
+    }
+
+    func testRunRoundWaitsForStepTurn() async throws {
+        let m = try fixer(); let mock = MockBackend()
+        let (anchor, step, _, f) = try await run(m, mock)
+        mock.comments = []
+        await poll(f, m, anchor, mock)
+        await m.send(step, prompt: "HOLD REPLYONLY", attachments: [])
+        try await waitFor("working") { self.rec(m, step)?.status == .working }
+        mock.comments = [comment("c1")]
+        await poll(f, m, anchor, mock)
+        XCTAssertNil(pr(m, anchor)?.round)
+        try "".write(toFile: wt(m, anchor) + "/.release", atomically: true, encoding: .utf8)
+        try await waitFor("turn over") { self.rec(m, step)?.status.isActive == false }
+        await poll(f, m, anchor, mock)
+        XCTAssertEqual(pr(m, anchor)?.round?.phase, .ready)
+    }
+
+    func testPrepareRoundErrorStops() async throws {
+        let m = try fixer(); let mock = MockBackend()
+        let (anchor, _, hooks, f) = try await run(m, mock)
+        hooks.prepareError = "This run has no step that writes code."
+        await comments(mock, f, m, anchor, [comment("c1")])
+        XCTAssertEqual(pr(m, anchor)?.round?.phase, .stopped)
+        XCTAssertEqual(pr(m, anchor)?.attention, "This run has no step that writes code.")
+    }
 }

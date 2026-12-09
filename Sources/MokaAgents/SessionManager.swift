@@ -245,6 +245,8 @@ public final class SessionManager {
 
     /// How many times the user (or the app) asked each session to stop; a review round compares it around its turn.
     public private(set) var stops: [UUID: Int] = [:]
+    /// How many turns each session has ended; `awaitTurnEnd(_:since:)` compares it.
+    public private(set) var turnsEnded: [UUID: Int] = [:]
 
     /// Text of the agent messages of the turn that starts at transcript item `start`: from the first prompt there to
     /// the next one, oldest first.
@@ -702,6 +704,7 @@ public final class SessionManager {
     }
 
     private func endTurn(_ id: UUID, _ rt: Runtime) {
+        turnsEnded[id, default: 0] += 1
         rt.turnStart = nil
         rt.turnActive = false
         rt.stopRequested = false
@@ -1054,12 +1057,15 @@ public final class SessionManager {
 
     /// Waits for the turn a message just started (queued or running) to end; returns the session's status then. nil
     /// when the session goes away, or no turn started or ended within `timeout`.
-    public func awaitTurnEnd(_ id: UUID, timeout: TimeInterval = 3600) async -> SessionStatus? {
+    /// `since`: `turnsEnded[id]` read before the message was sent; with it, a turn that ends before the first look still
+    /// counts.
+    public func awaitTurnEnd(_ id: UUID, since: Int? = nil, timeout: TimeInterval = 3600) async -> SessionStatus? {
         let deadline = Date().addingTimeInterval(timeout)
         var started = false
         while Date() < deadline {
             guard let s = status(id) else { return nil }
             let busy = s.isActive || runtimes[id]?.turnActive == true || queuedCount(id) > 0
+            if let since, (turnsEnded[id] ?? 0) > since { started = true }
             if busy { started = true } else if started { return s }
             try? await Task.sleep(nanoseconds: 40_000_000)
         }

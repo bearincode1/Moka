@@ -77,6 +77,10 @@ def prompt_fixer(rid, msg):
         path = os.path.join(cwd, "a.php")
         with open(path, "a") as f:
             f.write("\n// fix %d" % fix_count)
+    if "HOLD" in text:
+        # Works until the test creates .release in the worktree.
+        while not os.path.exists(os.path.join(cwd, ".release")):
+            time.sleep(0.05)
     if "WAIT" in text:
         chunk("Working...")
         while True:

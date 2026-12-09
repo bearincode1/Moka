@@ -46,4 +46,13 @@ final class FixRoundTextTests: XCTestCase {
     func testCommitMessage() {
         XCTAssertEqual(FixRoundText.commitMessage([c1, lint]), "Address review: 1 comment, 1 failing check")
     }
+    func testFindingsMessage() {
+        XCTAssertEqual(FixRoundText.findings(number: 1, findings: "a.php:1 [high] Wrong name"), """
+        Review round 1: the run's reviewer found problems in this round's changes.
+
+        a.php:1 [high] Wrong name
+
+        Fix what you agree with. Do not commit, push, rebase or edit git history.
+        """)
+    }
 }

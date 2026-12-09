@@ -396,6 +396,18 @@ final class FinishingTests: XCTestCase {
         XCTAssertFalse(sheet.removeOptionVisible)
     }
 
+    func testFinishSheetHidesFixModeForRuns() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        let m = try manager()
+        let id = try await m.start(title: "Run", prompt: "go", attachments: [], profileID: "fake", origin: .workflow)
+        try await waitFor("done") { m.sessions.first { $0.id == id }?.status == .doneUnreviewed }
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: MockBackend(), defaultAction: "mr")
+        try await waitFor("request option") { sheet.selectedOption == .request }
+        XCTAssertFalse(sheet.fixModeVisible)
+    }
+
     func testFinishSheetFixMode() async throws {
         let bare = tempRoot + "/origin.git"
         _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)

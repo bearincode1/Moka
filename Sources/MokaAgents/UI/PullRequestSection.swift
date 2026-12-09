@@ -97,7 +97,7 @@ import MokaReview
     /// Review fixes are offered for a plain session's own open request while its worktree is there.
     static func showsFixes(_ r: AgentSessionRecord) -> Bool {
         guard let pr = r.pr, pr.watching, r.reviewPhase == .inReview, pr.specDraft != true else { return false }
-        return r.origin != .workflow && !r.worktreeRemoved
+        return !r.worktreeRemoved   // a workflow session with a request of its own is a run's anchor
     }
 
     /// "ana on a.php:3: Rename this." (first line, 80 characters); "Failing check: lint"; "Conflicts with main".

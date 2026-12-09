@@ -85,7 +85,7 @@ final class FixRoundsUITests: XCTestCase {
     }
 
     func testHiddenForWorkflowAndSpecDraft() {
-        XCTAssertTrue(section(record(origin: .workflow)).fixModeTitles.isEmpty)
+        XCTAssertFalse(section(record(origin: .workflow)).fixModeTitles.isEmpty, "a run's anchor holds its request")
         XCTAssertTrue(section(record { $0.specDraft = true }).fixModeTitles.isEmpty)
         XCTAssertTrue(section(record { $0.status = .mock(.merged) }).fixModeTitles.isEmpty)
     }

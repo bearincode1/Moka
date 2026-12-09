@@ -65,5 +65,11 @@ enum FixRoundText {
         return out
     }
 
+    /// A workflow run's reviewer found blocking problems in the round's changes: the one more turn it gets.
+    public static func findings(number: Int, findings: String) -> String {
+        "Review round \(number): the run's reviewer found problems in this round's changes.\n\n\(findings)\n\n"
+            + "Fix what you agree with. Do not commit, push, rebase or edit git history."
+    }
+
     static func commitMessage(_ items: [FixItem]) -> String { "Address review: \(summary(items))" }
 }

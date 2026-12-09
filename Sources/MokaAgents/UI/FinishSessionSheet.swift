@@ -217,7 +217,8 @@ public final class FinishSessionSheet: NSObject {
         fixModeRow.orientation = .horizontal; fixModeRow.spacing = 8
         fixModeRow.addArrangedSubview(fieldLabel("Review fixes"))
         fixModeRow.addArrangedSubview(fixModePopup)
-        fixModeRow.isHidden = specDraft
+        // A run's mode was chosen at launch and goes to its anchor when the run enters review.
+        fixModeRow.isHidden = specDraft || record?.origin == .workflow
         for view in [titleLabel, titleBox, descriptionRow, bodyScroll, writerNoteLabel, fixModeRow] as [NSView] {
             requestFields.addArrangedSubview(view)
         }
