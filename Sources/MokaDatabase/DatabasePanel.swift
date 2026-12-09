@@ -1,10 +1,13 @@
 import AppKit
 import SwiftUI
 import MokaCore
+import MokaAgents
 
 /// The "Database" tool window: connections tree on the left, SQL consoles on the right.
 @MainActor
 public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDelegate {
+    var onSelectionChange: (() -> Void)?
+    var selectionAttachment: Attachment? { tabBar.selectedID.flatMap(console(for:))?.selectionAttachment }
     private let store: ConnectionStore
     private let projectRoot: String?
     private var settings: AppSettings
@@ -332,7 +335,14 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         consoles.append(console)
         consoleIDs[ObjectIdentifier(console)] = tabID
         tabBar.add(.init(id: tabID, title: console.title))
-        console.onTitleChange = { [weak self] t in self?.tabBar.setTitle(t, for: tabID) }
+        console.onSelectionChange = { [weak self] in
+            guard let self, self.tabBar.selectedID == tabID else { return }
+            self.onSelectionChange?()
+        }
+        console.onTitleChange = { [weak self] title in
+            self?.tabBar.setTitle(title, for: tabID)
+            if self?.tabBar.selectedID == tabID { self?.onSelectionChange?() }
+        }
         showConsole(id: tabID)
         Task {
             do {
@@ -352,6 +362,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         for c in consoles { c.isHidden = consoleIDs[ObjectIdentifier(c)] != id }
         emptyLabel.isHidden = !consoles.isEmpty
         if let c = console(for: id) { c.focusEditor() }
+        onSelectionChange?()
     }
 
     private func closeConsole(id: UUID) {
@@ -362,7 +373,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         consoles.removeAll { $0 === c }
         consoleIDs[ObjectIdentifier(c)] = nil
         tabBar.remove(id)
-        if let sel = tabBar.selectedID { showConsole(id: sel) } else { emptyLabel.isHidden = false }
+        if let sel = tabBar.selectedID { showConsole(id: sel) } else { emptyLabel.isHidden = false; onSelectionChange?() }
     }
 
     // MARK: Tree delegate

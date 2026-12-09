@@ -336,6 +336,26 @@ public final class FieldTextArea: NSView {
     private let scroll = NSScrollView()
     private var observer: NSObjectProtocol?
     private var viewportObserver: NSObjectProtocol?
+    /// The microphone in the box's bottom trailing corner, once `enableDictation` has added it.
+    public private(set) var dictationButton: DictationButton?
+
+    /// Adds a microphone that dictates into the text. Does nothing where dictation cannot be offered.
+    public func enableDictation(controller: DictationController? = nil) {
+        let controller = controller ?? .shared
+        guard dictationButton == nil, textView.isEditable, controller.isAvailable else { return }
+        let button = DictationButton(controller: controller)
+        button.editor = { [weak self] in
+            guard let self, let window = self.window else { return nil }
+            if window.firstResponder !== self.textView, !window.makeFirstResponder(self.textView) { return nil }
+            return self.textView
+        }
+        addSubview(button)
+        NSLayoutConstraint.activate([
+            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            button.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+        ])
+        dictationButton = button
+    }
 
     /// - Parameter textView: a text view of the caller's own (e.g. one with a placeholder); a plain one by default.
     public init(editable: Bool, mono: Bool, height: CGFloat, textView custom: NSTextView? = nil) {

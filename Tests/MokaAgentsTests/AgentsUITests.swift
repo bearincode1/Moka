@@ -139,6 +139,44 @@ final class AgentsUITests: XCTestCase {
         }
     }
 
+    func testStandaloneChatSendsPinnedExcerptOnceWithoutGit() async throws {
+        let profile = try fakeProfile("sql", "echo-context")
+        let manager = SessionManager(projectRoot: tempRoot + "/console-workspace",
+                                     store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
+                                     settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [profile])
+        managers.append(manager)
+        let id = try manager.conversation(title: "SQL Assistant", profileID: profile.id)
+        XCTAssertEqual(try manager.conversation(title: "SQL Assistant", profileID: profile.id), id)
+        XCTAssertFalse(manager.isLive(id))
+        let detail = SessionDetailView(manager: manager, settings: AppSettings())
+        detail.show(id)
+        for dark in [true, false] {   // under the Roast look and the plain one
+            RoastTestTheme.with(dark: dark, roast: dark) {
+                detail.show(id)
+                let titles = allViews(detail).compactMap { $0 as? NSButton }.filter { !$0.isHidden }.map(\.title)
+                XCTAssertFalse(titles.contains { $0.hasPrefix("Finish") || $0 == "Changes" || $0 == "Review" }, "a chat has nothing to review or finish: \(titles)")
+            }
+        }
+        XCTAssertFalse(SessionDetailView.headerSubtitle(try XCTUnwrap(manager.sessions.first), agent: "Fake", inPlace: true, model: nil, cost: nil, changedFiles: 0)
+            .contains("Current checkout"), "a chat has no checkout")
+        detail.suggestions = [.selection(path: "/console.sql", root: nil, text: "SELECT 12", startLine: 2, endLine: 2)]
+        let attach = try XCTUnwrap(detail.chipsForTesting.onAddSuggestion)
+        attach(0)
+        detail.suggestions = [.selection(path: "/console.sql", root: nil, text: "SELECT 99", startLine: 3, endLine: 3)]
+        detail.composerText = "Explain this"
+        detail.send()
+        func replies() -> [String] {
+            manager.transcript(id).items.compactMap { if case .agent(_, let text) = $0 { return text }; return nil }
+        }
+        try await waitFor("pinned SQL") { replies().count == 1 && manager.sessions.first?.status == .idle }
+        XCTAssertTrue(replies()[0].contains("SELECT 12"))
+        XCTAssertFalse(replies()[0].contains("SELECT 99"))
+        detail.composerText = "Next question"
+        detail.send()
+        try await waitFor("follow-up") { replies().count == 2 && manager.sessions.first?.status == .idle }
+        XCTAssertFalse(replies()[1].contains("SELECT"))
+    }
+
     private func seedSet() -> ([AgentSessionRecord], [UUID: [TranscriptEvent]]) {
         let a = record("Fix the login redirect when the session expires and the user is sent to a very long URL", .doneUnreviewed,
                        ago: 130, stat: DiffStat(added: 42, removed: 7, files: 3), unread: true)
@@ -495,5 +533,24 @@ final class AgentsUITests: XCTestCase {
         clip.scroll(to: NSPoint(x: 0, y: t.documentHeight - clip.bounds.height)); t.scrollView.reflectScrolledClipView(clip); settle(t)
         t.update(items(35)); settle(t)
         XCTAssertTrue(atBottom(), "back at bottom: sticks again")
+    }
+
+    /// Dictation is for drafts: the conversation's own message box has no microphone, even where dictation is on.
+    func testConversationComposerHasNoMic() throws {
+        final class Engine: DictationEngine {
+            func start(onEvent: @escaping @MainActor (DictationEvent) -> Void) {}
+            func stop() {}
+        }
+        let saved = DictationController.shared
+        DictationController.shared = DictationController(engine: Engine(), isAvailable: { true })
+        defer { DictationController.shared = saved }
+        let m = try makeManager(seed: [record("Fix login", .idle)])
+        let detail = SessionDetailView(manager: m, settings: AppSettings())
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        win.contentView = detail
+        windows.append(win)
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        XCTAssertTrue(all(detail).contains { $0 is ComposerTextView }, "the conversation has its composer")
+        XCTAssertFalse(all(detail).contains { $0 is DictationButton })
     }
 }

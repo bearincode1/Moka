@@ -19,7 +19,7 @@ let package = Package(
         .target(name: "MokaLSP", dependencies: ["MokaCore"]),
         .target(name: "MokaIndex", dependencies: ["MokaCore"]),
         .target(name: "MokaGit", dependencies: ["MokaCore"]),
-        .target(name: "MokaDatabase", dependencies: ["MokaCore", "MokaEditor", .product(name: "MySQLNIO", package: "mysql-nio")]),
+        .target(name: "MokaDatabase", dependencies: ["MokaCore", "MokaEditor", "MokaAgents", .product(name: "MySQLNIO", package: "mysql-nio")]),
         .target(name: "MokaGitUI", dependencies: ["MokaCore", "MokaGit", "MokaEditor", "MokaSyntax"]),
         .target(name: "MokaDebug", dependencies: ["MokaCore"]),
         .target(name: "MokaReview", dependencies: ["MokaCore", "MokaGit", "MokaGitUI"]),

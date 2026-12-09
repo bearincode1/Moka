@@ -113,11 +113,15 @@ public final class FieldTextBox: NSView {
     public var trailingPadding: CGFloat = FieldStyle.paddingH { didSet { trailing.constant = -trailingPadding } }
 
     private let leadingIcon: NSImageView?
+    /// The microphone at the box's trailing edge, once `enableDictation` has added it.
+    public private(set) var dictationButton: DictationButton?
+    private let isSecure: Bool
 
     /// `leadingSymbol` draws a symbol before the text (a magnifier for a search box); `secure` hides what is typed.
     public init(placeholder: String, height: CGFloat = FieldStyle.height, leadingSymbol: String? = nil, secure: Bool = false) {
         field = secure ? NSSecureTextField() : NSTextField()
         leadingIcon = leadingSymbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }.map { NSImageView(image: $0) }
+        isSecure = secure
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         field.placeholderString = placeholder
@@ -162,6 +166,35 @@ public final class FieldTextBox: NSView {
     }
     @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    /// Adds a microphone that dictates into the field. Does nothing where dictation cannot be offered, or in a
+    /// box that hides what is typed.
+    public func enableDictation(controller: DictationController? = nil) {
+        let controller = controller ?? .shared
+        guard dictationButton == nil, !isSecure, controller.isAvailable else { return }
+        let button = DictationButton(controller: controller)
+        button.singleLine = true
+        button.editor = { [weak self] in
+            guard let self, let window = self.window else { return nil }
+            if let editing = self.field.currentEditor() as? NSTextView { return editing }
+            guard window.makeFirstResponder(self.field), let editing = self.field.currentEditor() as? NSTextView else { return nil }
+            // Focusing a field selects all of it; dictation adds to what is there.
+            editing.setSelectedRange(NSRange(location: (editing.string as NSString).length, length: 0))
+            return editing
+        }
+        addSubview(button)
+        NSLayoutConstraint.activate([
+            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            button.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        trailingPadding = 6 + DictationButton.side + 4
+        dictationButton = button
+        // The field editor moves on to the next field: a run must not follow it there.
+        observers.append(NotificationCenter.default.addObserver(forName: NSControl.textDidEndEditingNotification, object: field,
+                                                                queue: nil) { [weak button] _ in
+            MainActor.assumeIsolated { button?.stopIfActive() }
+        })
+    }
 
     /// True while the field is being edited (its field editor is the window's first responder).
     public var isFocused: Bool { field.currentEditor() != nil && window?.isKeyWindow == true }

@@ -714,11 +714,22 @@ extension ProjectWindowController {
         popover.contentViewController = host
         var started = false
         draft.onCancel = { [weak popover] in popover?.close() }
+        // macOS's permission prompt takes the focus; a transient popover would close under it.
+        draft.onDictationStarting = { [weak popover] starting in popover?.behavior = starting ? .applicationDefined : .transient }
         draft.onStart = { [weak self, weak popover] request in
             guard !started else { return }
             started = true
             popover?.close()
             self?.startAgentSession(request)
+        }
+        // A closed popover keeps its views in its window, so the microphone would stay live behind it.
+        var closeObserver: NSObjectProtocol?
+        closeObserver = NotificationCenter.default.addObserver(forName: NSPopover.willCloseNotification, object: popover,
+                                                               queue: nil) { [weak draft] _ in
+            MainActor.assumeIsolated {
+                draft?.stopDictation()
+                if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            }
         }
         toolbarSessionPopover = popover
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)

@@ -268,7 +268,9 @@ Auto-save (on tab, window or app switch, and after 15 s idle; can be turned off)
 ## Development
 
 ```sh
-swift build && swift test          # 300+ tests (run it to see the current count)
+scripts/test-fast.sh               # everyday run: all tests but the slow classes in scripts/slow-tests.txt
+swift build && swift test          # every test, before a merge (about 2,000; over ten minutes)
+MOKA_SNAPSHOT_DIR=/tmp/moka-shots swift test --filter Snapshots   # the review pictures, which are skipped otherwise
 MOKA_LIVE_REVIEW=1 swift test --filter LiveReviewTests   # one review with a real agent (spends quota)
 swift run Moka ~/code/project      # debug build
 ```

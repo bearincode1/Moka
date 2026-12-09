@@ -355,6 +355,25 @@ public final class SessionManager {
         canonicalPath(rec.worktreePath) == canonicalPath(projectRoot) || rec.branch == rec.baseBranch
     }
 
+    /// Opens a persistent chat in the host's session store. Launches the agent on the first message.
+    public func conversation(title: String, profileID: String) throws -> UUID {
+        guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
+        guard profile(profileID) != nil else { throw SessionManagerError.unknownProfile(profileID) }
+        if let existing = sessions.first(where: { $0.conversationOnly == true && $0.profileID == profileID }) {
+            return existing.id
+        }
+        try FileManager.default.createDirectory(atPath: projectRoot, withIntermediateDirectories: true)
+        var record = AgentSessionRecord(title: title, profileID: profileID, worktreePath: projectRoot,
+                                       branch: "", baseBranch: "", status: .idle)
+        record.conversationOnly = true
+        record.readOnly = true
+        runtimes[record.id] = Runtime()
+        sessions.append(record)
+        persist()
+        changed(record.id)
+        return record.id
+    }
+
     public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
                       isolate: Bool = true, inPlaceRoot: String? = nil, taskOrigin: TaskOrigin? = nil,
                       origin: SessionOrigin = .agents,
@@ -1165,7 +1184,7 @@ public final class SessionManager {
     public func refreshReview(_ id: UUID) async { await updateReview(id, start: nil) }
 
     private func updateReview(_ id: UUID, start: [String: String]?) async {
-        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
+        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved, rec.conversationOnly != true else { return }
         for attempt in 0..<4 {
             guard !isShutDown, runtimes[id] === rt else { return }
             let revision = rt.reviewRevision
@@ -1297,6 +1316,7 @@ public final class SessionManager {
 
     public func refreshDiffStat(_ id: UUID) async {
         guard let rec = sessions.first(where: { $0.id == id }), !rec.worktreeRemoved else { return }
+        guard rec.conversationOnly != true else { return }
         var added = 0, removed = 0, files = 0
         if let out = try? await Shell.output("git", ["diff", "--numstat", await mergeBase(rec) ?? rec.baseBranch], cwd: rec.worktreePath) {
             for line in out.split(separator: "\n") {

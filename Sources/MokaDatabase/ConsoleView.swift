@@ -1,5 +1,6 @@
 import AppKit
 import MokaCore
+import MokaAgents
 
 /// One SQL console: editor + run controls + results grid + status line.
 @MainActor
@@ -29,6 +30,22 @@ final class ConsoleView: NSView, NSMenuDelegate {
     private let split = ThemedSplitView()
     private var runTask: Task<Void, Never>?
     private var running = false { didSet { updateRunButtons() } }
+    var onSelectionChange: (() -> Void)?
+    var selectionAttachment: Attachment? {
+        let range = editor.sqlSelection
+        let sql = editor.sqlText as NSString
+        guard range.length > 0, range.location != NSNotFound, NSMaxRange(range) <= sql.length else { return nil }
+        let start = editor.sqlText.position(ofUTF16Offset: range.location).line + 1
+        let end = editor.sqlText.position(ofUTF16Offset: NSMaxRange(range) - 1).line + 1
+        let name = consoleFile?.url.lastPathComponent ?? "Console"
+        let lines = start == end ? "L\(start)" : "L\(start)–\(end)"
+        let uri = consoleFile?.url.absoluteString ?? "moka:sql-console"
+        return Attachment(kind: .selection, label: "\(name) · \(lines)",
+                          block: .resource(uri: uri + "#" + lines, text: sql.substring(with: range), mimeType: "text/sql"))
+    }
+
+    @objc private func selectionChanged() { onSelectionChange?() }
+
     var onTitleChange: ((String) -> Void)?
     /// Persistent console file (DataGrip-style). nil for throwaway consoles (e.g. "Open Table Data").
     private(set) var consoleFile: ConsoleFile?
@@ -82,6 +99,9 @@ final class ConsoleView: NSView, NSMenuDelegate {
         editor.sqlText = initialSQL
         reloadConnections()
         wireCompletion()
+        for name in [NSTextView.didChangeSelectionNotification, NSText.didChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged), name: name, object: editor.sqlTextView)
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 

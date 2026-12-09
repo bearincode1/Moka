@@ -349,6 +349,30 @@ final class AgentsLeftDockTests: XCTestCase {
         c.toolbarSessionPopover?.performClose(nil)
     }
 
+    /// A popover closed by a click elsewhere keeps its views in its window: the microphone must not stay live behind it.
+    func testClosingTheToolbarDraftStopsDictation() async throws {
+        @MainActor final class Engine: DictationEngine {
+            var stops = 0
+            var onEvent: (@MainActor (DictationEvent) -> Void)?
+            func start(onEvent: @escaping @MainActor (DictationEvent) -> Void) { self.onEvent = onEvent }
+            func stop() { stops += 1 }
+        }
+        let engine = Engine()
+        let saved = DictationController.shared
+        DictationController.shared = DictationController(engine: engine, isAvailable: { true })
+        defer { DictationController.shared = saved }
+        let (c, primary) = try await toolbarController()
+        c.presentToolbarSessionDraft(profileID: try otherAgent(c).id, anchor: primary)
+        let popover = try XCTUnwrap(c.toolbarSessionPopover)
+        let draft = try XCTUnwrap(popover.contentViewController?.view as? NewSessionDraftView)
+        try XCTUnwrap(draft.dictationButtonForTesting).click()
+        engine.onEvent?(.started)
+        XCTAssertEqual(DictationController.shared.state(for: try XCTUnwrap(draft.dictationButtonForTesting)), .listening)
+        popover.performClose(nil)
+        try await waitUntilClosed(popover)
+        XCTAssertEqual(engine.stops, 1)
+    }
+
     func testDismissingTheToolbarDraftStartsNothing() async throws {
         let (c, primary) = try await toolbarController()
         c.startRequestsForTesting = []

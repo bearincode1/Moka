@@ -21,7 +21,7 @@ public enum ResultExport {
     public static func csv(_ r: QueryResult, rows: [Int]? = nil, header: Bool = true) -> String {
         func esc(_ s: String?) -> String {
             guard let s else { return "" }
-            if s.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" }) {
+            if s.rangeOfCharacter(from: CharacterSet(charactersIn: ",\"\n\r")) != nil {
                 return "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
             }
             return s
@@ -39,15 +39,7 @@ public enum ResultExport {
     }
 
     private static func looksNumeric(_ s: String) -> Bool {
-        guard !s.isEmpty else { return false }
-        var seenDigit = false, seenDot = false
-        for (i, ch) in s.enumerated() {
-            if ch.isASCII, ch.isNumber { seenDigit = true }
-            else if ch == "-" && i == 0 { continue }
-            else if ch == "." && !seenDot { seenDot = true }
-            else { return false }
-        }
-        return seenDigit
+        s.range(of: #"^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil
     }
 
     static func jsonString(_ s: String) -> String {

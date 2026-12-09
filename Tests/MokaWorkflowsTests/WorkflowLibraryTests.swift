@@ -176,6 +176,21 @@ final class WorkflowLibraryTests: XCTestCase {
         XCTAssertEqual(lib.recipes.filter { $0.name == "investigate" }.map(\.isShadowed), [false, true])
     }
 
+    func testDeleteRefusesAFolderThatTookARecipesName() throws {
+        let (lib, project, _) = try makeLibrary()
+        let folder = project.appendingPathComponent("archive.workflow.json", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let inside = folder.appendingPathComponent("notes.md")
+        try Data("keep me".utf8).write(to: inside)
+        lib.reload()
+        XCTAssertNotNil(lib.recipes.first { $0.id == "project/archive" }?.error, "a folder is listed as an invalid recipe")
+
+        XCTAssertThrowsError(try lib.deleteRecipe(id: "project/archive"))
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path), "the folder stays")
+        XCTAssertEqual(try String(contentsOf: inside, encoding: .utf8), "keep me", "and what is in it")
+    }
+
     func testDeleteRemovesAMalformedRecipeFile() throws {
         let (lib, project, _) = try makeLibrary()
         let url = project.appendingPathComponent("broken.workflow.json")

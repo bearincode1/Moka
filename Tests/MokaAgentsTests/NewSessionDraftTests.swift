@@ -189,4 +189,105 @@ final class NewSessionDraftTests: XCTestCase {
         XCTAssertTrue(p.draftViewForTesting === first, "the open draft keeps what was typed")
         XCTAssertEqual(first.attachmentLabels, ["b.php"], "a new draft's attachments join the open one")
     }
+
+    // MARK: Dictation
+
+    /// A draft in a window with dictation on, driven by a fake engine.
+    private func dictatingDraft() -> (NewSessionDraftView, FakeDraftDictationEngine, NSWindow) {
+        let engine = FakeDraftDictationEngine()
+        let d = NewSessionDraftView(profiles: [claude, codex], defaultProfileID: "claude", isolationDefault: (false, nil),
+                                    prefill: DraftPrefill(), dictation: DictationController(engine: engine, isAvailable: { true }))
+        d.isInstalled = { _ in true }
+        d.projectRoot = "/p"
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 440), styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        win.contentView = d
+        d.layoutSubtreeIfNeeded()
+        return (d, engine, win)
+    }
+
+    func testDraftHasTheMicWhenAvailable() {
+        let (d, _, win) = dictatingDraft(); defer { win.close() }
+        XCTAssertNotNil(d.dictationButtonForTesting)
+        XCTAssertTrue(d.dictationButtonForTesting?.isDescendant(of: d.composerFrameForTesting) ?? false)
+    }
+
+    func testDraftHasNoMicWhenUnavailable() {
+        XCTAssertNil(draft().dictationButtonForTesting)
+    }
+
+    func testDictatedTextBecomesThePrompt() {
+        let (d, engine, win) = dictatingDraft(); defer { win.close() }
+        d.dictationButtonForTesting?.click()
+        engine.send(.started)
+        engine.send(.partial("add a retry"))
+        XCTAssertEqual(d.request?.prompt, "add a retry")
+        XCTAssertTrue(win.firstResponder === d.composerForTesting)
+    }
+
+    func testStartStopsDictationAndSendsWhatIsShown() {
+        let (d, engine, win) = dictatingDraft(); defer { win.close() }
+        var got: [NewSessionRequest] = []
+        d.onStart = { got.append($0) }
+        d.dictationButtonForTesting?.click()
+        engine.send(.started)
+        engine.send(.partial("add a retry"))
+        d.clickSend()
+        XCTAssertEqual(engine.stopCount, 1)
+        XCTAssertEqual(got.map(\.prompt), ["add a retry"])
+        engine.send(.partial("ghost"))
+        XCTAssertEqual(d.promptText, "add a retry")
+    }
+
+    func testDictationNeverStartsTheSession() {
+        let (d, engine, win) = dictatingDraft(); defer { win.close() }
+        var starts = 0
+        d.onStart = { _ in starts += 1 }
+        d.dictationButtonForTesting?.click()
+        engine.send(.started)
+        engine.send(.partial("add a retry"))
+        engine.send(.final("add a retry\n"))
+        XCTAssertEqual(starts, 0)
+    }
+
+    func testEscapeStopsDictation() {
+        let (d, engine, win) = dictatingDraft(); defer { win.close() }
+        var cancels = 0
+        d.onCancel = { cancels += 1 }
+        d.dictationButtonForTesting?.click()
+        engine.send(.started)
+        d.pressEscape()
+        XCTAssertEqual(engine.stopCount, 1)
+        XCTAssertEqual(cancels, 1)
+    }
+
+    func testStopDictationEndsTheRunAndKeepsTheText() {
+        let (d, engine, win) = dictatingDraft(); defer { win.close() }
+        d.dictationButtonForTesting?.click()
+        engine.send(.started)
+        engine.send(.partial("add a retry"))
+        d.stopDictation()
+        XCTAssertEqual(engine.stopCount, 1)
+        XCTAssertEqual(d.promptText, "add a retry")
+    }
+
+    /// The toolbar's popover holds itself open while macOS asks for permission.
+    func testReportsWhileDictationIsStarting() {
+        let (d, engine, win) = dictatingDraft(); defer { win.close() }
+        var reports: [Bool] = []
+        d.onDictationStarting = { reports.append($0) }
+        d.dictationButtonForTesting?.click()
+        XCTAssertEqual(reports, [true])
+        engine.send(.started)
+        XCTAssertEqual(reports, [true, false])
+    }
+}
+
+/// A dictation engine the tests drive by hand.
+@MainActor private final class FakeDraftDictationEngine: DictationEngine {
+    private(set) var stopCount = 0
+    private var onEvent: (@MainActor (DictationEvent) -> Void)?
+    func start(onEvent: @escaping @MainActor (DictationEvent) -> Void) { self.onEvent = onEvent }
+    func stop() { stopCount += 1 }
+    func send(_ event: DictationEvent) { onEvent?(event) }
 }
