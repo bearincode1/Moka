@@ -24,13 +24,12 @@ public enum AgentBadgeImage {
     }
 }
 
-/// The agent's stripe: Claude Tangerine, Codex Meadow, Copilot Plum, Xal Marigold, anything else Lagoon.
+/// The agent's stripe: Claude Tangerine, Codex Meadow, Copilot Plum, anything else Lagoon.
 func stripe(forProvider id: String) -> ChromeTheme.Stripe {
     switch id {
     case "claude": return .tangerine
     case "codex": return .meadow
     case "copilot": return .plum
-    case "xal": return .marigold
     default: return .lagoon
     }
 }
@@ -113,8 +112,8 @@ struct StatusDot: Equatable {
     }
 
     var stripe: ChromeTheme.Stripe { MokaAgents.stripe(forProvider: provider) }
-    /// The glyph drawn in the disc: a template image (Xal's mark is redrawn as one), else the SF Symbol fallback.
-    var glyph: NSImage? { ProviderArtwork.glyph(profileID: provider, symbol: symbol) }
+    /// The glyph drawn in the disc: the provider's template mark, else the profile's SF Symbol.
+    var glyph: NSImage? { ProviderArtwork.image(profileID: provider, symbol: symbol) }
 
     private var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
     var roastStyleInEffect: RoastStyle? { RoastStyle.for(ThemeRegistry.shared.resolvedTheme(dark: isDark)) }
@@ -127,7 +126,6 @@ struct StatusDot: Equatable {
         case "claude": return "Claude"
         case "codex": return "Codex"
         case "copilot": return "Copilot"
-        case "xal": return "Xal"
         default: return id
         }
     }
@@ -137,7 +135,7 @@ struct StatusDot: Equatable {
         let enamel = chrome.enamel(MokaAgents.stripe(forProvider: provider))
         BadgeColours.disc(enamel).setFill()
         NSBezierPath(ovalIn: disc).fill()
-        guard let glyph = ProviderArtwork.glyph(profileID: provider, symbol: symbol) else { return }
+        guard let glyph = ProviderArtwork.image(profileID: provider, symbol: symbol) else { return }
         let side = disc.width * 0.54
         var rect = NSRect(x: disc.midX - side / 2, y: disc.midY - side / 2, width: side, height: side)
         let aspect = glyph.size.width / max(1, glyph.size.height)

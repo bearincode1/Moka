@@ -41,7 +41,7 @@ public final class SessionManager {
     public func removeObserver(_ t: ObserverToken) { observers.removeAll { $0.token === t } }
     public var fileProvider: ((String) -> String?)?
     public var fileWritten: ((String) -> Void)?
-    /// Called with a profile id once an agent of that profile connected (ACP) or completed a run (Xal).
+    /// Called with a profile id once an agent of that profile connected.
     public var onProfileVerified: ((String) -> Void)?
 
     /// Unsent composer text and attachments per session, so switching sessions (or windows) keeps what was typed.
@@ -81,17 +81,9 @@ public final class SessionManager {
         /// The running turn carries the project instructions and has not delivered them yet.
         var instructionsInFlight = false
         var client: ACPClient?
-        var xalRunner: XalRunner?
-        var xalProvider: String?
-        var xalModel: String?
         var acpModel: String?
         /// Apply `acpModel` on the next connect even when the agent restores the session with `session/load`.
         var forceAcpModel = false
-        var xalFailedMessage: String?
-        var xalFailureRecorded = false
-        /// Earlier exchanges, replayed into each new headless run because `xal run` keeps no session between invocations.
-        var xalHistory: [(user: String, reply: String)] = []
-        var xalReply = ""
         /// Token counts per turn, from what the agent reports (seeded with the record's totals after a relaunch).
         var usage = TokenUsageTracker()
         var connecting: Task<ACPClient, Error>?
@@ -308,7 +300,7 @@ public final class SessionManager {
     public func discoverModels(profileID: String) async -> [AgentConfigChoice] {
         let cached = advertisedModels(profileID: profileID)
         guard cached.isEmpty, !isShutDown, let profile = profile(profileID),
-              profile.runner != .xalHeadless, !profilesWithoutModels.contains(profile) else { return cached }
+              !profilesWithoutModels.contains(profile) else { return cached }
         if let lookup = modelLookups[profile] { return await lookup.value }
 
         let lookup = Task<[AgentConfigChoice], Never> { @MainActor in
@@ -366,7 +358,7 @@ public final class SessionManager {
     public func start(title: String?, prompt: String, attachments: [ContentBlock], profileID: String,
                       isolate: Bool = true, inPlaceRoot: String? = nil, taskOrigin: TaskOrigin? = nil,
                       origin: SessionOrigin = .agents,
-                      branchTitle: String? = nil, provider: String? = nil, model: String? = nil,
+                      branchTitle: String? = nil,
                       readOnly: Bool = false, acpModel: String? = nil, baseCommit: String? = nil,
                       initialDraft: Draft? = nil, attachmentNames: [String]? = nil,
                       contextPaths: [String] = []) async throws -> UUID {
@@ -418,8 +410,6 @@ public final class SessionManager {
         let runtime = Runtime()
         runtime.contextPaths = contextPaths
         runtime.acpModel = acpModel
-        runtime.xalProvider = provider
-        runtime.xalModel = model
         runtimes[rec.id] = runtime
         sessions.append(rec)
         persist()
@@ -620,10 +610,6 @@ public final class SessionManager {
 
     private func runTurn(_ id: UUID, _ rt: Runtime, _ turn: inout PendingTurn) async {
         if turn.connectOnly { await runConnectOnly(id, rt); return }
-        if sessions.first(where: { $0.id == id }).flatMap({ profile($0.profileID)?.runner }) == .xalHeadless {
-            await runXalTurn(id, rt, turn)
-            return
-        }
         // The first prompt's instructions count as sent only once the prompt reaches the agent; a turn that
         // fails or is stopped before that leaves them for the next prompt, restored before the turn reports its end.
         // In the runtime, not a local: an agent exit can fail the session before this turn sees its error, and
@@ -668,140 +654,6 @@ public final class SessionManager {
             await updateReview(id, start: rt.turnStart)
             endTurn(id, rt)
         }
-    }
-
-    private func runXalTurn(_ id: UUID, _ rt: Runtime, _ turn: PendingTurn) async {
-        guard let rec = sessions.first(where: { $0.id == id }),
-              let profile = profile(rec.profileID) else {
-            record(id, .error(text: "Xal profile is no longer configured."))
-            setStatus(id, .failed)
-            endTurn(id, rt)
-            return
-        }
-        guard !rt.stopRequested, !isShutDown else { await finishTurn(id, rt, .cancelled); return }
-        // A read-only session (a flow's planner) runs in Xal's plan mode, which withholds every file-modifying tool.
-        var args = profile.args + ["run", "--format", "jsonl", "--mode", rec.readOnly == true ? "plan" : "normal"]
-        if let provider = rt.xalProvider?.trimmingCharacters(in: .whitespacesAndNewlines), !provider.isEmpty {
-            args += ["--provider", provider]
-        }
-        if let model = rt.xalModel?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
-            args += ["--model", model]
-        }
-        // Each Xal run is a new process, so every run gets the session's block again (it is in the transcript, which
-        // survives a relaunch, unlike `xalHistory`).
-        let preamble = instructions(id).map { $0.text + "\n\n" } ?? ""
-        args.append(Self.xalPrompt(preamble + Self.xalContext(rt.xalHistory) + turn.text, attachments: turn.attachments))
-        rt.xalReply = ""
-        let runner = XalRunner(command: profile.command, arguments: args, cwd: rec.worktreePath)
-        rt.xalRunner = runner
-        rt.xalFailedMessage = nil
-        rt.xalFailureRecorded = false
-        await refreshReview(id)
-        guard !rt.stopRequested, !isShutDown else { await finishTurn(id, rt, .cancelled); return }
-        rt.turnStart = rt.review.pending.mapValues(\.version)
-        do {
-            let status = try await runner.run { [weak self, weak rt] line in
-                guard let self, let rt else { return }
-                self.consumeXalLine(line, id: id, runtime: rt)
-            }
-            rt.xalRunner = nil
-            if isShutDown { return }
-            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
-            if let message = rt.xalFailedMessage { throw SessionManagerError.failed(message) }
-            guard status == 0 else {
-                let stderr = runner.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
-                throw SessionManagerError.failed("Xal exited with code \(status)" + (stderr.isEmpty ? "" : ": \(stderr)"))
-            }
-            rt.xalHistory.append((turn.text, rt.xalReply))
-            onProfileVerified?(profile.id)
-            await finishTurn(id, rt, .end_turn)
-        } catch {
-            rt.xalRunner = nil
-            guard !isShutDown else { return }
-            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
-            if !rt.xalFailureRecorded { record(id, .error(text: error.localizedDescription)) }
-            await updateReview(id, start: rt.turnStart)
-            setStatus(id, .failed)
-            endTurn(id, rt)
-        }
-    }
-
-    private func consumeXalLine(_ line: String, id: UUID, runtime rt: Runtime) {
-        do {
-            switch try XalJSONLParser.parseLine(line) {
-            case .assistantMessage(let text), .textDelta(let text):
-                rt.xalReply += text
-                record(id, .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": text]]))
-            case .reasoning(let text):
-                record(id, .update(["sessionUpdate": "agent_thought_chunk", "content": ["type": "text", "text": text]]))
-            case .toolStarted(let callID, let tool, let title, _):
-                record(id, .update(["sessionUpdate": "tool_call", "toolCallId": callID, "title": title,
-                                    "kind": Self.xalToolKind(tool), "status": "in_progress"]))
-            case .toolFinished(let callID, _, _, let output, _):
-                record(id, .update(["sessionUpdate": "tool_call_update", "toolCallId": callID, "status": "completed",
-                                    "content": [["type": "content", "content": ["type": "text", "text": output]]]]))
-            case .turnFailed(let message, let usage, let context):
-                rt.xalFailedMessage = message
-                rt.xalFailureRecorded = true
-                applyXalUsage(usage, context: context, id: id, runtime: rt)
-                record(id, .error(text: message))
-            case .error(let message):
-                rt.xalFailedMessage = message
-                rt.xalFailureRecorded = true
-                record(id, .error(text: message))
-            case .turnEnded(let usage, let context):
-                applyXalUsage(usage, context: context, id: id, runtime: rt)
-            case .sessionStarted, .userMessage, .stateChanged, .turnInterrupted, .ignored:
-                break
-            }
-        } catch {
-            record(id, .error(text: error.localizedDescription))
-        }
-    }
-
-    /// A Xal turn's own counts (reported even when the turn failed) and the context-window occupancy of its last
-    /// provider request, kept apart: only the former is work done.
-    private func applyXalUsage(_ usage: TokenUsage?, context: ContextUsage?, id: UUID, runtime rt: Runtime) {
-        guard usage != nil || context != nil else { return }
-        if let usage { rt.usage.apply(turn: usage) }
-        mutate(id, save: true, touch: false) { r in
-            r.tokenUsage = rt.usage.total
-            if let context { r.contextUsage = context }
-        }
-    }
-
-    /// The conversation so far as a preface, so a follow-up continues the same work (files are already in the worktree).
-    private static func xalContext(_ history: [(user: String, reply: String)]) -> String {
-        guard !history.isEmpty else { return "" }
-        let body = history.suffix(6).map { "User: \($0.user.prefix(4000))\nAssistant: \($0.reply.prefix(4000))" }
-            .joined(separator: "\n\n")
-        return "Earlier in this conversation (the work is already in the working directory):\n\n\(body)\n\nNew message from the user:\n"
-    }
-
-    private static func xalToolKind(_ name: String) -> String {
-        let value = name.lowercased()
-        if value.contains("read") || value.contains("grep") || value.contains("glob") { return "read" }
-        if value.contains("edit") || value.contains("write") || value.contains("patch") { return "edit" }
-        if value.contains("delete") || value.contains("remove") { return "delete" }
-        if value.contains("move") || value.contains("rename") { return "move" }
-        if value.contains("search") { return "search" }
-        if value.contains("bash") || value.contains("shell") || value.contains("command") { return "execute" }
-        return "other"
-    }
-
-    private static func xalPrompt(_ prompt: String, attachments: [ContentBlock]) -> String {
-        var parts = [prompt]
-        for attachment in attachments {
-            switch attachment {
-            case .text(let text):
-                parts.append("Attached context:\n\(text)")
-            case .resourceLink(let uri, let name):
-                parts.append("Attached file \(name): \(uri)")
-            case .resource(let uri, let text, _):
-                parts.append("Attached context from \((URL(string: uri)?.lastPathComponent).flatMap { $0.isEmpty ? nil : $0 } ?? uri):\n\(text)")
-            }
-        }
-        return parts.joined(separator: "\n\n")
     }
 
     private func finishTurn(_ id: UUID, _ rt: Runtime, _ reason: StopReason) async {
@@ -960,9 +812,6 @@ public final class SessionManager {
 
     public func resume(_ id: UUID) async throws {
         guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }) else { throw SessionManagerError.unknownSession }
-        if profile(rec.profileID)?.runner == .xalHeadless {
-            throw SessionManagerError.failed("Xal headless sessions run one prompt at a time and cannot be resumed.")
-        }
         if rec.worktreeRemoved { throw SessionManagerError.failed("This session's worktree was removed; start a new session to continue.") }
         mutate(id, save: true) { $0.interrupted = false }
         if rt.client != nil || rt.turnActive { return }
@@ -1025,12 +874,7 @@ public final class SessionManager {
     public func cancel(_ id: UUID) {
         guard let rt = runtimes[id] else { return }
         answerAllPending(id, rt)
-        if let runner = rt.xalRunner {
-            rt.stopRequested = true
-            runner.cancel()
-        } else {
-            rt.client?.cancel()
-        }
+        rt.client?.cancel()
         dropQueued(id, rt)
     }
 
@@ -1040,7 +884,6 @@ public final class SessionManager {
         rt.stopRequested = true
         answerAllPending(id, rt)
         dropQueued(id, rt)
-        rt.xalRunner?.cancel()
         rt.connecting = nil
         if let c = rt.connectingClient { rt.connectingClient = nil; c.stop() }
         guard let client = rt.client else {
@@ -1083,8 +926,6 @@ public final class SessionManager {
             rt.client?.cancel()
             rt.client?.stop()
             rt.client = nil
-            rt.xalRunner?.cancel()
-            rt.xalRunner = nil
             rt.connectingClient?.stop()
             rt.connectingClient = nil
             rt.connecting = nil

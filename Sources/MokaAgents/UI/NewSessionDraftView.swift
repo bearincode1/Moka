@@ -109,7 +109,7 @@ public final class NewSessionDraftView: ThemedView {
         guard let p = selectedProfile else { return nil }
         let prompt = composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         return NewSessionRequest(prompt: prompt, attachments: attachments, profileID: p.id, isolate: isolate, mode: nil,
-                                 provider: nil, model: selectedModel, root: projectRoot,
+                                 model: selectedModel, root: projectRoot,
                                  initialTitle: initialTitle, branchTitle: branchTitle, taskOrigin: taskOrigin)
     }
 
@@ -258,7 +258,7 @@ public final class NewSessionDraftView: ThemedView {
             modelPopUp.lastItem?.toolTip = c.description
             modelValues.append(c.value)
         }
-        if choices.isEmpty, p.runner != .xalHeadless, isInstalled(p), let loadModels, !loadingModelsFor.contains(p.id) {
+        if choices.isEmpty, isInstalled(p), let loadModels, !loadingModelsFor.contains(p.id) {
             loadingModelsFor.insert(p.id)
             modelPopUp.addItem(withTitle: Self.loadingModelsTitle)
             modelPopUp.lastItem?.isEnabled = false

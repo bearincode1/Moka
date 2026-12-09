@@ -27,9 +27,8 @@ public enum AgentModelCatalog {
     }
 
     /// Uses an ACP session with no prompt, transcript or worktree to obtain the profile's advertised models, and
-    /// remembers them. Empty when the agent advertises none, does not start, or is not an ACP agent.
+    /// remembers them. Empty when the agent advertises none or does not start.
     public static func discover(profile: AgentProfile, cwd: String) async -> [AgentConfigChoice] {
-        guard profile.runner != .xalHeadless else { return [] }
         let client = ACPClient(profile: profile, cwd: cwd)
         client.readOnly = true
         defer { client.stop() }

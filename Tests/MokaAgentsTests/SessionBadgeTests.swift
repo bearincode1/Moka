@@ -30,10 +30,19 @@ final class SessionBadgeTests: XCTestCase {
         XCTAssertEqual(stripe(forProvider: "claude"), .tangerine)
         XCTAssertEqual(stripe(forProvider: "codex"), .meadow)
         XCTAssertEqual(stripe(forProvider: "copilot"), .plum)
-        XCTAssertEqual(stripe(forProvider: "xal"), .marigold)
         XCTAssertEqual(stripe(forProvider: "gemini"), .lagoon)
         XCTAssertEqual(stripe(forProvider: "something-new"), .lagoon)
         XCTAssertEqual(stripe(forProvider: ""), .lagoon)
+    }
+
+    /// Xal was a built-in once; a session it left behind shows like any agent Moka has no mark for.
+    func testXalIsAnOrdinaryUnknownProvider() {
+        XCTAssertEqual(stripe(forProvider: "xal"), .lagoon)
+        RoastTestTheme.with(dark: true, roast: true) {
+            let badge = SessionBadgeView(provider: "xal", status: .idle, symbol: "star")
+            XCTAssertEqual(badge.glyph?.tiffRepresentation, SessionFormat.symbol("star")?.tiffRepresentation)
+            XCTAssertEqual(badge.accessibilityLabel(), "xal, Idle")
+        }
     }
 
     func testStatusDots() {
@@ -71,9 +80,6 @@ final class SessionBadgeTests: XCTestCase {
             XCTAssertNotNil(v.glyph)
             XCTAssertEqual(v.glyph?.isTemplate, true)
             XCTAssertEqual(v.accessibilityLabel(), "brand-new-agent, Working")
-        }
-        RoastTestTheme.with(dark: true, roast: true) {
-            XCTAssertTrue(SessionBadgeView(provider: "xal", status: .idle).glyph?.isTemplate == true, "Xal glyph is a template under a roast")
         }
     }
 
@@ -117,7 +123,7 @@ final class SessionBadgeTests: XCTestCase {
         let pad = Int(SessionBadgeView.glowPad)
         let cases: [(String, String, SessionStatus)] = [
             ("claude", "sparkles", .working), ("codex", "sparkles", .done), ("copilot", "sparkles", .idle),
-            ("xal", "sparkles", .working), ("custom-agent", "star", .failed), ("gemini", "bolt", .done)]
+            ("custom-agent", "star", .failed), ("gemini", "bolt", .done)]
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: false) {
                 for (id, symbol, status) in cases {
@@ -140,7 +146,7 @@ final class SessionBadgeTests: XCTestCase {
     }
 
     func testSnapshotsOfEveryProviderAndStatus() {
-        let providers = ["claude", "codex", "copilot", "xal", "gemini"]
+        let providers = ["claude", "codex", "copilot", "gemini"]
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let grid = NSView()

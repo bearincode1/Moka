@@ -598,8 +598,7 @@ import MokaTasks
         reviewButton.isEnabled = true  // Files and Info remain available without pending changes.
         worktreeButton.isEnabled = !rec.worktreeRemoved
         stopButton.isEnabled = rec.status.isActive
-        let isXal = manager.profile(rec.profileID)?.runner == .xalHeadless
-        modeButton.isEnabled = !rec.worktreeRemoved && !isXal
+        modeButton.isEnabled = !rec.worktreeRemoved
         applyComposerState(rec)
         finishButton.isEnabled = !rec.worktreeRemoved && (rec.finish == .none || rec.status != .done)
         let active = rec.status.isActive

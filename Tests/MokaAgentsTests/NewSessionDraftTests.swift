@@ -60,7 +60,7 @@ final class NewSessionDraftTests: XCTestCase {
         d.onStart = { got = $0 }
         d.clickSend()
         XCTAssertEqual(got, NewSessionRequest(prompt: "Refactor this", attachments: [sel], profileID: "codex", isolate: false,
-                                              mode: nil, provider: nil, model: "gpt-5", root: "/p"))
+                                              mode: nil, model: "gpt-5", root: "/p"))
         if case .resource(let uri, let text, _) = sel.block {
             XCTAssertEqual(uri, "file:///p/app/User.php"); XCTAssertEqual(text, "class User {}")
         } else { XCTFail("selection must be a resource block") }
@@ -96,18 +96,18 @@ final class NewSessionDraftTests: XCTestCase {
     }
 
     func testAgentPickerShowsEveryAgentWithItsIconAndInstallState() {
-        let xal = AgentProfile(id: "xal", name: "Xal", icon: "xmark", command: "xal", runner: .xalHeadless)
-        let d = draft(profiles: [claude, codex, xal], defaultProfile: "codex")
+        let custom = AgentProfile(id: "custom", name: "Custom", icon: "xmark", command: "custom-agent")
+        let d = draft(profiles: [claude, codex, custom], defaultProfile: "codex")
         d.isInstalled = { $0.id != "codex" }
-        XCTAssertEqual(d.agentNames, ["Claude Code", "Codex", "Xal"])
+        XCTAssertEqual(d.agentNames, ["Claude Code", "Codex", "Custom"])
         XCTAssertEqual(d.installedStates, [true, false, true])
         XCTAssertEqual(d.selectedAgentName, "Codex")
         let popUp = d.agentPopUpForTesting
-        XCTAssertEqual(popUp.itemArray.map { $0.representedObject as? String }, ["claude", "codex", "xal"])
+        XCTAssertEqual(popUp.itemArray.map { $0.representedObject as? String }, ["claude", "codex", "custom"])
         XCTAssertTrue(popUp.itemArray.allSatisfy { $0.image != nil }, "each agent shows its badge")
         XCTAssertNotNil(popUp.itemArray[1].attributedTitle, "a missing agent is marked")
-        d.selectProfile("xal")
-        XCTAssertEqual(d.request?.profileID, "xal")
+        d.selectProfile("custom")
+        XCTAssertEqual(d.request?.profileID, "custom")
     }
 
     func testModelPopUpOffersTheAdvertisedModelsAndLoadsMissingOnes() async {

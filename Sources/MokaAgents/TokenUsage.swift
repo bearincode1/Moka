@@ -56,9 +56,8 @@ public struct ContextUsage: Codable, Equatable, Hashable, Sendable {
 /// Turns what a provider reports into the counts of one turn.
 ///
 /// An ACP `usage_update` is a snapshot of the whole session (the protocol documents its cost as cumulative), so the
-/// turn's share is what the snapshot gained since the previous one, and a repeated snapshot adds nothing. A Xal
-/// `turn_ended` / `turn_failed` carries the turn's own counts, which are taken as they are. Counts that dropped mean
-/// the agent's counters restarted, so all of the new value belongs to the turn that reported it.
+/// turn's share is what the snapshot gained since the previous one, and a repeated snapshot adds nothing. Counts
+/// that dropped mean the agent's counters restarted, so all of the new value belongs to the turn that reported it.
 public struct TokenUsageTracker: Equatable, Sendable {
     /// The last cumulative snapshot; kept across turns and relaunches so a resumed session does not count its past.
     public private(set) var snapshot: TokenUsage?
@@ -91,10 +90,6 @@ public struct TokenUsageTracker: Equatable, Sendable {
 
     /// A snapshot to start from without counting it (history replayed by `session/load`).
     public mutating func rebase(_ cumulative: TokenUsage) { snapshot = cumulative }
-
-    /// Counts that belong to the turn itself.
-    @discardableResult
-    public mutating func apply(turn counts: TokenUsage) -> TokenUsage { add(counts) }
 
     private mutating func add(_ delta: TokenUsage) -> TokenUsage {
         turn = turn + delta

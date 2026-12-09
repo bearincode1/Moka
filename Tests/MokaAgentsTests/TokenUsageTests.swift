@@ -48,16 +48,6 @@ final class TokenUsageTests: XCTestCase {
                        TokenUsage(input: 500, output: 50, cachedInput: 200))
     }
 
-    func testPerTurnCountsAreTakenAsTheyAre() {
-        var tracker = TokenUsageTracker()
-        tracker.beginTurn()
-        tracker.apply(turn: TokenUsage(input: 120, output: 15, cachedInput: 80))
-        tracker.beginTurn()
-        tracker.apply(turn: TokenUsage(input: 60, output: 5, cachedInput: 20))
-        XCTAssertEqual(tracker.turn, TokenUsage(input: 60, output: 5, cachedInput: 20))
-        XCTAssertEqual(tracker.total, TokenUsage(input: 180, output: 20, cachedInput: 100))
-    }
-
     func testUsageUpdateReportsContextCostAndCounts() throws {
         guard case .usage(let report) = SessionUpdate.parse([
             "sessionUpdate": "usage_update", "used": 53000, "size": 200000,
@@ -88,12 +78,14 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(huge + huge, huge, "a sum past Int.max saturates rather than trapping")
         XCTAssertEqual(huge.total, .max)
 
-        var tracker = TokenUsageTracker(snapshot: huge)
+        // Counters that restart count in full, on top of what the turn already has.
+        var tracker = TokenUsageTracker()
         tracker.beginTurn()
-        tracker.apply(turn: huge)
-        tracker.apply(turn: huge)
+        tracker.apply(cumulative: huge)
+        tracker.apply(cumulative: TokenUsage(input: 1, output: 1, cachedInput: 1))
         XCTAssertEqual(tracker.turn, huge)
         XCTAssertEqual(tracker.total, huge)
+        tracker.apply(cumulative: huge)
         // A snapshot that repeats one at the limit gains nothing rather than wrapping around.
         XCTAssertEqual(tracker.apply(cumulative: huge), TokenUsage())
     }

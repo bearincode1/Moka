@@ -270,7 +270,7 @@ final class SessionRowRoastTests: XCTestCase {
             (needs, nil, nil, false), (working, "Editing LoginForm.swift", nil, true),
             (record("Ready to review caching", .doneUnreviewed, profile: "copilot", age: 600), nil, nil, false)]
         let titles = ["Spike: websocket reconnect", "Rename telemetry events", "Docs for flows", "Try new diff viewer", "Old CI experiment", "Cleanup scripts", "Archive notes"]
-        for (i, t) in titles.enumerated() { out.append((record(t, .idle, profile: ["claude", "codex", "xal", "gemini"][i % 4], age: 3600 * Double(i + 1)), nil, i, false)) }
+        for (i, t) in titles.enumerated() { out.append((record(t, .idle, profile: ["claude", "codex", "copilot", "gemini"][i % 4], age: 3600 * Double(i + 1)), nil, i, false)) }
         return out
     }
 

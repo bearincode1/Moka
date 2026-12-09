@@ -279,22 +279,6 @@ final class AgentsUITests: XCTestCase {
         try await waitFor("model change") { m.configOptions(id).first { $0.id == "model" }?.currentValue == "model-a" }
     }
 
-    func testXalSessionComposerAcceptsFollowUps() throws {
-        let xal = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "xal", runner: .xalHeadless)
-        let rec = record("One shot", .idle, profile: "xal")
-        let m = try makeManager(seed: [rec], profiles: [xal])
-        let detail = SessionDetailView(manager: m, settings: AppSettings())
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
-        win.contentView = detail
-        detail.frame = NSRect(x: 0, y: 0, width: 720, height: 900)
-        windows.append(win)
-        detail.show(rec.id)
-        settle(detail)
-
-        XCTAssertTrue(detail.composerEnabledForTesting)
-        XCTAssertFalse(detail.composerPlaceholderForTesting.contains("one task per session"))
-    }
-
     func testFileChangeStyleColoursByKind() {
         let font = NSFont.systemFont(ofSize: 12)
         let del = FileChangeStyle.attributed(path: "a.php", oldPath: nil, kind: .deleted, font: font)

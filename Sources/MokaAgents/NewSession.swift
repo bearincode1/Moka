@@ -59,17 +59,16 @@ public struct NewSessionRequest: Equatable {
     public var profileID: String
     public var isolate: Bool
     public var mode: String?
-    public var provider: String?
     public var model: String?
     /// The worktree the user is viewing: where a "current worktree" (non-isolated) session works.
     public var root: String?
     public var initialTitle: String?
     public var branchTitle: String?
     public var taskOrigin: TaskOrigin?
-    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil, provider: String? = nil, model: String? = nil, root: String? = nil,
+    public init(prompt: String, attachments: [Attachment], profileID: String, isolate: Bool = true, mode: String? = nil, model: String? = nil, root: String? = nil,
                 initialTitle: String? = nil, branchTitle: String? = nil, taskOrigin: TaskOrigin? = nil) {
         self.prompt = prompt; self.attachments = attachments; self.profileID = profileID; self.isolate = isolate; self.mode = mode
-        self.provider = provider; self.model = model
+        self.model = model
         self.root = root; self.initialTitle = initialTitle; self.branchTitle = branchTitle; self.taskOrigin = taskOrigin
     }
 }

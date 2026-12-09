@@ -7,9 +7,6 @@ import MokaCore
         images[profileID] ?? SessionFormat.symbol(symbol)
     }
 
-    /// Providers that ship a full-colour mark of their own (drawn as is, instead of a white glyph on a tinted tile).
-    static func brand(profileID: String) -> NSImage? { brands[profileID] }
-
     private static let images: [String: NSImage] = [
         // Copilot's helmet, split goggles and earpieces.
         "copilot": #"<path fill-rule="evenodd" d="M4 13V9C4 4 7 2 12 2s8 2 8 7v4h2v5l-3 2c-4 3-10 3-14 0l-3-2v-5zm2-6v3q0 2 2 2h1q2 0 2-3V6q-3-1-5 1zm7-1v3q0 3 2 3h1q2 0 2-2V7q-2-2-5-1zM7 14v4q5 4 10 0v-4q-5 2-10 0z"/>"#,
@@ -23,29 +20,9 @@ import MokaCore
         image?.isTemplate = true
         return image
     }
-
-    /// Xal's app icon, as published on https://xal.sh (`/icon-dark.svg`): the off-white X and its gold cursor bar on
-    /// the near-black tile.
-    private static let brands: [String: NSImage] = [
-        "xal": ##"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160"><rect width="160" height="160" rx="36" fill="#0D1117"/><path transform="translate(35.1 121) scale(0.088 0.088)" fill="#EDEAE0" d="M26 0 216 285 39 550H206L274 440A282 427 289.0 411.0Q296 395 300 385Q304 395 311.0 411.0Q318 427 326 440Q394 550H561Q385 285 574 0H407Q327 130Q319 144 311.5 159.5Q304 175 300 185Q296 175 289.0 159.5Q282 144 274 130L193 0Z"/><rect x="103" y="44" width="24" height="72" rx="4" fill="#F0B429"/></svg>"##,
-    ].compactMapValues { svg in NSImage(data: Data(svg.utf8)) }
 }
 
 extension ProviderArtwork {
-    /// The provider's glyph as a template image for the faded-print badge: the built-in marks, Xal's X and cursor bar
-    /// redrawn as a template, else the profile's SF Symbol (or a generic one).
-    static func glyph(profileID: String, symbol: String) -> NSImage? {
-        if let xal = xalGlyph, profileID == "xal" { return xal }
-        return image(profileID: profileID, symbol: symbol)
-    }
-
-    private static let xalGlyph: NSImage? = {
-        let svg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="17" viewBox="31 40 100 85"><path transform="translate(35.1 121) scale(0.088 -0.088)" d="M26 0 216 285 39 550H206L274 440A282 427 289.0 411.0Q296 395 300 385Q304 395 311.0 411.0Q318 427 326 440Q394 550H561Q385 285 574 0H407Q327 130Q319 144 311.5 159.5Q304 175 300 185Q296 175 289.0 159.5Q282 144 274 130L193 0Z"/><rect x="103" y="44" width="24" height="72" rx="4"/></svg>"##
-        let image = NSImage(data: Data(svg.utf8))
-        image?.isTemplate = true
-        return image
-    }()
-
     /// Brand-ish tile colour per provider; other agents use the theme accent.
     static func tint(profileID: String, theme: ChromeTheme) -> NSColor {
         switch profileID {
@@ -78,11 +55,6 @@ extension ProviderArtwork {
 
     /// Today's tile, shared with `SessionBadgeView` for non-Roast themes.
     static func drawToday(in bounds: NSRect, profileID: String, symbol: String, muted: Bool, theme t: ChromeTheme) {
-        if let brand = ProviderArtwork.brand(profileID: profileID) {
-            // The provider's own app icon (tile included); dimmed like the tinted tiles of finished sessions.
-            brand.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: muted ? 0.55 : 1)
-            return
-        }
         let base = ProviderArtwork.tint(profileID: profileID, theme: t)
         let r = bounds.width * 0.26
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: r, yRadius: r)

@@ -769,8 +769,6 @@ extension ProjectWindowController {
     func startAgentSession(_ req: NewSessionRequest, onCreated: ((UUID) -> Void)? = nil) {
         if startRequestsForTesting != nil { startRequestsForTesting?.append(req); return }
         guard let m = ensureAgentManager() else { return }
-        // The sheet's model goes to Xal's command line, or to an ACP agent's session settings.
-        let isXal = settings.effectiveAgentProfiles.first { $0.id == req.profileID }?.runner == .xalHeadless
         Task { @MainActor in
             do {
                 // A message sends at once; without one the session opens with the attachments in its composer.
@@ -779,8 +777,7 @@ extension ProjectWindowController {
                                            attachments: sendsNow ? req.attachments.map(\.block) : [],
                                            profileID: req.profileID, isolate: req.isolate, inPlaceRoot: req.root ?? current?.path,
                                            taskOrigin: req.taskOrigin, branchTitle: req.branchTitle,
-                                           provider: req.provider, model: isXal ? req.model : nil,
-                                           acpModel: isXal ? nil : req.model,
+                                           acpModel: req.model,
                                            initialDraft: sendsNow ? nil : .init(text: "", attachments: req.attachments.map { ($0.label, $0.block) }))
                 onCreated?(id)
                 if let repo = repository { worktrees = (await loadWorktrees(repo)) ?? worktrees }

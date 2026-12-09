@@ -259,31 +259,29 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(status(restored, id), .doneUnreviewed)
     }
 
-    func testXalHeadlessSessionRejectsResumeButRunsFollowUpPrompts() async throws {
-        let script = try XCTUnwrap(Bundle.module.path(forResource: "fake_xal", ofType: "py", inDirectory: "Fixtures"))
-        let xal = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "/usr/bin/env",
-                               args: ["python3", script, "success"], runner: .xalHeadless)
-        var settings = AppSettings()
-        settings.maxConcurrentAgents = 1
-        let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
-                               settings: settings, projectSettings: ProjectSettings(), profiles: [xal])
-        managers.append(m)
+    /// A session stored under a profile that no longer exists (Xal, once) is listed and readable, and cannot be
+    /// continued.
+    func testSessionOfARemovedProfileIsReadOnly() async throws {
+        var session = savedSession()
+        session.profileID = "xal"
+        let store = SessionStore(directory: URL(fileURLWithPath: storeDir))
+        store.save([session])
+        store.appendTranscript(TranscriptEvent.user(text: "say hello", attachments: []).data(), session: session.id)
+        store.appendTranscript(TranscriptEvent.update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "hello from Xal"]]).data(), session: session.id)
+        let m = try manager("basic")
 
-        let id = try await m.start(title: nil, prompt: "say hello", attachments: [], profileID: "xal",
-                                   isolate: false, inPlaceRoot: repo, provider: "fake-provider", model: "fake-model")
-        try await waitFor("Xal completion") { self.status(m, id) == .idle }
-        XCTAssertEqual(texts(m.transcript(id)).agentText, "hello from Xal")
-
+        XCTAssertEqual(m.sessions.map(\.id), [session.id])
+        XCTAssertEqual(texts(m.transcript(session.id)).agentText, "hello from Xal")
         do {
-            try await m.resume(id)
-            XCTFail("Xal sessions are one-shot and should not resume")
-        } catch { XCTAssertTrue(error.localizedDescription.contains("cannot be resumed")) }
-
-        let userCount = texts(m.transcript(id)).user
-        await m.send(id, prompt: "another task", attachments: [])
-        XCTAssertEqual(texts(m.transcript(id)).user, userCount + 1)
-        try await waitFor("Xal follow-up") { self.status(m, id) == .idle && texts(m.transcript(id)).agentText.contains("hello from Xal") && m.transcript(id).items.filter { if case .agent = $0 { return true } else { return false } }.count == 2 }
-        XCTAssertTrue(texts(m.transcript(id)).errors.isEmpty)
+            try await m.resume(session.id)
+            XCTFail("a session whose agent is gone should not resume")
+        } catch SessionManagerError.unknownProfile(let profile) {
+            XCTAssertEqual(profile, "xal")
+        }
+        await m.send(session.id, prompt: "another task", attachments: [])
+        try await waitFor("the refused turn") { !texts(m.transcript(session.id)).errors.isEmpty && !(self.status(m, session.id)?.isActive ?? true) }
+        XCTAssertEqual(texts(m.transcript(session.id)).errors, ["Unknown agent profile: xal"])
+        XCTAssertEqual(texts(m.transcript(session.id)).agentText, "hello from Xal", "nothing answered")
     }
 
     func testLaterTurnGroupsPreviouslyPendingFilesAndKeepsGitUntouched() async throws {
@@ -698,16 +696,6 @@ final class SessionManagerTests: XCTestCase {
         return m
     }
 
-    private func xalManager(_ scenario: String) throws -> SessionManager {
-        let path = try XCTUnwrap(Bundle.module.path(forResource: "fake_xal", ofType: "py", inDirectory: "Fixtures"))
-        let profile = AgentProfile(id: "xal", name: "Xal", icon: "terminal", command: "/usr/bin/env",
-                                   args: ["python3", path, scenario], runner: .xalHeadless)
-        let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
-                               settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [profile])
-        managers.append(m)
-        return m
-    }
-
     private func turnEnded(_ m: SessionManager, _ id: UUID) -> Bool { !(status(m, id)?.isActive ?? true) }
 
     func testTurnEndingOnAQuestionNeedsInput() async throws {
@@ -767,29 +755,6 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertNil(m.turnUsage(id))
         XCTAssertNil(m.tokenUsage(id))
         XCTAssertNil(m.contextUsage(id))
-    }
-
-    func testXalTurnReportsItsOwnCounts() async throws {
-        let m = try xalManager("success")
-        let id = try await m.start(title: nil, prompt: "say hello", attachments: [], profileID: "xal",
-                                   isolate: false, inPlaceRoot: repo)
-        try await waitFor("first run") { self.status(m, id) == .idle }
-        XCTAssertEqual(m.turnUsage(id), TokenUsage(input: 120, output: 15, cachedInput: 80))
-        XCTAssertEqual(m.contextUsage(id), ContextUsage(used: 135, size: nil))
-
-        await m.send(id, prompt: "again", attachments: [])
-        try await waitFor("second run") { self.status(m, id) == .idle && texts(m.transcript(id)).user == 2 }
-        XCTAssertEqual(m.turnUsage(id), TokenUsage(input: 120, output: 15, cachedInput: 80))
-        XCTAssertEqual(m.tokenUsage(id), TokenUsage(input: 240, output: 30, cachedInput: 160))
-    }
-
-    func testXalFailedTurnStillReportsWhatItSpent() async throws {
-        let m = try xalManager("fail")
-        let id = try await m.start(title: nil, prompt: "say hello", attachments: [], profileID: "xal",
-                                   isolate: false, inPlaceRoot: repo)
-        try await waitFor("failure") { self.status(m, id) == .failed }
-        XCTAssertEqual(m.turnUsage(id), TokenUsage(input: 60, output: 5, cachedInput: 20))
-        XCTAssertEqual(m.tokenUsage(id), TokenUsage(input: 60, output: 5, cachedInput: 20))
     }
 
     // MARK: Project instructions
@@ -885,18 +850,6 @@ final class SessionManagerTests: XCTestCase {
         json.removeValue(forKey: "instructionsPending")
         let decoded = try JSONDecoder().decode(AgentSessionRecord.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertNil(decoded.instructionsPending)
-    }
-
-    func testXalFirstRunCarriesInstructions() async throws {
-        try "Use Pest.".write(toFile: repo + "/AGENTS.md", atomically: true, encoding: .utf8)
-        try await commitAll()
-        let m = try xalManager("echo")
-        let id = try await m.start(title: nil, prompt: "say hello", attachments: [], profileID: "xal",
-                                   isolate: false, inPlaceRoot: repo)
-        try await waitFor("run") { self.status(m, id) == .idle && m.lastAgentReply(id) != nil }
-        let reply = try XCTUnwrap(m.lastAgentReply(id))
-        XCTAssertTrue(reply.hasPrefix("<project-instructions source=\"Moka\">"))
-        XCTAssertTrue(reply.hasSuffix("say hello"))
     }
 
     func testTurningProjectInstructionsOffAppliesToTheNextSession() async throws {
