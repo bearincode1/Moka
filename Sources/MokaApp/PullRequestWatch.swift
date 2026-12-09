@@ -21,6 +21,7 @@ extension ProjectWindowController {
             case .needsYou(let why): self?.pullRequestEvent(id, .needsYou(why))
             }
         }
+        fixes.runs = { [weak self] in self?.workflowRunner }
         w.fixRounds = fixes
         prWatcher = w
         removePRObservers()

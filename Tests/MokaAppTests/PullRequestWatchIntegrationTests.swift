@@ -4,6 +4,7 @@ import UserNotifications
 import MokaCore
 import MokaAgents
 import MokaReview
+import MokaWorkflows
 @testable import MokaApp
 
 private final class StatusBackend: ReviewBackend, @unchecked Sendable {
@@ -97,6 +98,18 @@ final class PullRequestWatchIntegrationTests: XCTestCase {
         try XCTSkipUnless(c.agentsEnabled, "the agents plugin is switched off in Settings")
         XCTAssertNotNil(c.agentManager)
         XCTAssertNotNil(c.prWatcher)
+    }
+
+    func testWatcherGivesRoundsTheRunner() throws {
+        let backend = StatusBackend(PullRequestStatus(state: .open, title: "T", isDraft: false, reviewDecision: nil,
+                                                      checksStatus: nil, hasConflicts: false, headSHA: "h", unresolvedThreads: 0))
+        let (c, _, _, _) = setUpWatch(backend)
+        XCTAssertNotNil(c.prWatcher?.fixRounds?.runs, "rounds can ask the window's runner")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let r = WorkflowRunner(store: WorkflowStore(directory: dir), sessions: FakeHost(), reviewer: FakeReviewer(),
+                               git: FakeGit(), commands: FakeCommands(), roles: { _ in nil })
+        c.workflowRunner = r
+        XCTAssertTrue((c.prWatcher?.fixRounds?.runs?() as? WorkflowRunner) === r)
     }
 
     func testMergedEventNotifiesAndMarksDone() async throws {

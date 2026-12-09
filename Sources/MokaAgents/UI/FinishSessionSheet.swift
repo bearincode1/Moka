@@ -213,7 +213,7 @@ public final class FinishSessionSheet: NSObject {
         descriptionRow.orientation = .horizontal; descriptionRow.spacing = 6
         for m in FixMode.allCases { fixModePopup.addItem(withTitle: PullRequestSection.fixModeLabels[m] ?? m.rawValue) }
         fixModePopup.selectItem(at: FixMode.allCases.firstIndex(of: .prepare) ?? 1)
-        fixModePopup.toolTip = "What Moka does when the request gets review comments, failing checks or a conflict: only collect them (Manual), have the agent prepare fixes for you to push (Prepare fixes), or prepare and push them (Full auto)."
+        fixModePopup.toolTip = PullRequestSection.fixModeTip
         fixModeRow.orientation = .horizontal; fixModeRow.spacing = 8
         fixModeRow.addArrangedSubview(fieldLabel("Review fixes"))
         fixModeRow.addArrangedSubview(fixModePopup)

@@ -171,7 +171,14 @@ own, and never pushes unless you opted in for that run.
 
 Review fix rounds (the agent fixing review comments, failing checks and conflicts on the request) work for plain agent
 sessions: pick **Review fixes** at Finish (Manual, Prepare fixes, Full auto) and follow them in the session's Pull
-request details. Runs don't get them yet.
+request details.
+
+Runs get them too. Pick **Review fixes** when you launch the run (Prepare fixes by default); the request takes that mode
+when the run enters review, unless you already set one on it. Each round goes to the session of the step that wrote
+the code in the run's code loop (a new session, told what that step reported, if it was deleted). Then the loop's
+review step reviews what the round changed, and blocking findings get the agent one more turn. The loop's commands and
+checks run again before anything is pushed, and a failure stops the round for you. Each round ends with a line in the
+run's Activity log: what it fixed and whether it pushed, has fixes ready, changed nothing or stopped.
 
 ## Built-in recipes
 

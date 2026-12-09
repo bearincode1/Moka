@@ -212,7 +212,7 @@ extension ProjectWindowController {
     private func workflowSessionChanged(_ id: UUID) {
         guard let runner = workflowRunner,
               let record = agentManager?.sessions.first(where: { $0.id == id }) else { return }
-        Self.mirrorFinish(of: record, into: runner)
+        Self.mirrorFinish(of: record, into: runner, setFixMode: { [weak self] in self?.agentManager?.setFixMode($0, $1) })
     }
 
     /// Where a run stands for its anchor session: in review (the PR's URL) while the PR it opened is open, finished
@@ -234,12 +234,17 @@ extension ProjectWindowController {
     }
 
     /// Moves the runs anchored by the session along with it: in review while its PR is open, finished once it is done.
-    static func mirrorFinish(of record: AgentSessionRecord, into runner: WorkflowRunner) {
+    /// Entering review, the anchor's request takes the fix mode chosen at launch unless it already has one.
+    static func mirrorFinish(of record: AgentSessionRecord, into runner: WorkflowRunner,
+                             setFixMode: ((UUID, FixMode) -> Void)? = nil) {
         let outcome = workflowOutcome(record)
         for run in runner.runs where run.anchorSession == record.id {
             if case .finished = run.status { continue }
             if let finished = outcome.finished { runner.markFinished(run.id, outcome: finished) }
-            else if let url = outcome.inReview { runner.markInReview(run.id, url: url) }
+            else if let url = outcome.inReview {
+                runner.markInReview(run.id, url: url)
+                if record.pr?.fixMode == nil, let mode = run.fixMode { setFixMode?(record.id, mode) }
+            }
         }
     }
 

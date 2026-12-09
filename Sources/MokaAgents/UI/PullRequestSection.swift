@@ -92,6 +92,7 @@ import MokaReview
 
     // MARK: Review fixes
 
+    static let fixModeTip = "What Moka does when the request gets review comments, failing checks or a conflict: only collect them (Manual), have the agent prepare fixes for you to push (Prepare fixes), or prepare and push them (Full auto)."
     static let fixModeLabels: [FixMode: String] = [.manual: "Manual", .prepare: "Prepare fixes", .auto: "Full auto"]
 
     /// Review fixes are offered for a plain session's own open request while its worktree is there.
@@ -334,4 +335,10 @@ import MokaReview
         a.addButton(withTitle: "Cancel")
         return a
     }
+}
+
+/// The fix mode's name and explanation as the pop-ups show them (the Finish sheet, the PR section, the launch sheet).
+public extension FixMode {
+    var title: String { PullRequestSection.fixModeLabels[self] ?? rawValue }
+    static var tip: String { PullRequestSection.fixModeTip }
 }

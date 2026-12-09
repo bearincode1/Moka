@@ -97,6 +97,24 @@ final class WorkflowsIntegrationTests: XCTestCase {
                            status: status)
     }
 
+    func testRunEntersReviewWithLaunchFixMode() throws {
+        let url = "https://github.com/o/r/pull/3"
+        let anchor = UUID(), other = UUID()
+        var a = run("A"); a.anchorSession = anchor; a.fixMode = .auto
+        var b = run("B"); b.anchorSession = other; b.fixMode = .auto
+        let r = try runner([a, b])
+        var set: [(UUID, FixMode)] = []
+        ProjectWindowController.mirrorFinish(of: anchorRecord(anchor, .mrOpened(url), pr: .open), into: r,
+                                             setFixMode: { set.append(($0, $1)) })
+        XCTAssertEqual(set.map(\.0), [anchor])
+        XCTAssertEqual(set.map(\.1), [.auto])
+        var manual = anchorRecord(other, .mrOpened(url), pr: .open); manual.pr?.fixMode = .manual
+        set = []
+        ProjectWindowController.mirrorFinish(of: manual, into: r, setFixMode: { set.append(($0, $1)) })
+        XCTAssertTrue(set.isEmpty, "a mode already chosen on the request stays")
+        XCTAssertEqual(r.run(b.id)?.status, .inReview(url))
+    }
+
     private func runner(_ runs: [WorkflowRun], host: FakeHost? = nil) throws -> WorkflowRunner {
         let store = WorkflowStore(directory: storeDir)
         for r in runs { try store.save(r) }

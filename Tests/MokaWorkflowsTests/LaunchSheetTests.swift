@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import MokaAgents
 import MokaCore
 import MokaTasks
 @testable import MokaWorkflows
@@ -155,6 +156,17 @@ final class LaunchSheetTests: XCTestCase {
         let (_, r) = try investigate()
         let entry = RecipeEntry(name: "broken", scope: .project, url: nil, text: "{", recipe: nil, error: "bad")
         XCTAssertEqual(makeSheet(entry, r).mapNodeIDs, [])
+    }
+
+    func testReviewFixesChoice() throws {
+        let gated = try builtInRecipe("openspec-change")
+        let entry = RecipeEntry(name: "openspec-change", scope: .builtIn, url: nil, text: "", recipe: gated, error: nil)
+        let sheet = makeSheet(entry, gated)
+        XCTAssertEqual(sheet.fixModeTitles, ["Manual", "Prepare fixes", "Full auto"])
+        for name in sheet.inputNames { sheet.setInput(name, "x") }
+        XCTAssertEqual(sheet.request?.fixMode, .prepare)
+        sheet.chooseFixModeForTesting(.auto)
+        XCTAssertEqual(sheet.request?.fixMode, .auto)
     }
 
     func testLaunchToggle() throws {

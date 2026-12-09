@@ -1,4 +1,5 @@
 import AppKit
+import MokaAgents
 import MokaCodeReview
 import MokaCore
 import MokaTasks
@@ -61,6 +62,18 @@ public struct LaunchCarry: Equatable, Sendable {
     /// For a recipe with an approval gate: its specs are reviewed in a draft pull/merge request instead of only in Moka.
     /// On by default when a gate of the recipe says `reviewIn: draftPR`.
     private let specReviewSwitch = WorkflowSwitch(title: "Review the spec in a draft PR", target: nil, action: nil)
+    /// How review feedback on the run's request will be fixed; the anchor gets it when the run enters review.
+    private let fixModePopup: NSPopUpButton = {
+        let p = NSPopUpButton(frame: .zero, pullsDown: false)
+        for m in FixMode.allCases { p.addItem(withTitle: m.title) }
+        p.selectItem(at: FixMode.allCases.firstIndex(of: .prepare) ?? 0)
+        p.toolTip = FixMode.tip
+        return p
+    }()
+    private var fixMode: FixMode {
+        let i = fixModePopup.indexOfSelectedItem
+        return FixMode.allCases.indices.contains(i) ? FixMode.allCases[i] : .prepare
+    }
     private let hasGate: Bool
     private static var presented: [LaunchSheet] = []
 
@@ -158,7 +171,7 @@ public struct LaunchCarry: Equatable, Sendable {
         guard plan.canStart else { return nil }
         return LaunchRequest(recipe: recipe, recipeText: entry.text, scope: entry.scope, title: title(recipe, inputs),
                              inputs: inputs, agents: plan.agents, taskOrigin: taskOrigin,
-                             specReviewInPR: hasGate && specReviewSwitch.state == .on)
+                             specReviewInPR: hasGate && specReviewSwitch.state == .on, fixMode: fixMode)
     }
 
     /// Starting from a task: its title, its text in the input named `task` (else the first prompt input), its origin.
@@ -226,6 +239,8 @@ public struct LaunchCarry: Equatable, Sendable {
     var visibleButtonsForTesting: [NSButton] { [cancelTwin.visible, startTwin.visible] }
     var headingFontForTesting: NSFont { heading.font ?? RV.sans(12) }
     var rootForTesting: NSView { root }
+    var fixModeTitles: [String] { fixModePopup.itemTitles }
+    func chooseFixModeForTesting(_ mode: FixMode) { fixModePopup.selectItem(at: FixMode.allCases.firstIndex(of: mode) ?? 0) }
     var specReviewVisible: Bool { hasGate && !specReviewSwitch.isHidden }
     var specReviewTitle: String { specReviewSwitch.title }
     var specReviewOn: Bool {
@@ -389,6 +404,8 @@ public struct LaunchCarry: Equatable, Sendable {
                 "Its reviews approve the gate or request changes; Finish marks it ready once the code is in."
             views.append(specReviewSwitch)
         }
+        fixModePopup.setAccessibilityLabel("Review fixes")
+        views.append(labelled("Review fixes", fixModePopup))
 
         issuesStack.orientation = .vertical
         issuesStack.alignment = .leading
