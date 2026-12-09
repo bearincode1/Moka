@@ -31,4 +31,17 @@ final class TemplateRendererTests: XCTestCase {
         XCTAssertTrue(out.contains("…[truncated 10000 characters]"))
         XCTAssertLessThan(out.count, 50_100)
     }
+
+    func testProjectReferences() throws {
+        XCTAssertEqual(TemplateRenderer.references(in: "{{project.testCommand}}"), [.project("testCommand")])
+        XCTAssertEqual(TemplateRenderer.template(.project("testCommand")), "{{project.testCommand}}")
+        var ctx = TemplateContext(inputs: [:], outputs: [:], verdicts: [:], artifacts: [:], run: [:], loop: nil,
+                                  previousID: nil, project: ["testCommand": "swift test"])
+        XCTAssertEqual(try TemplateRenderer.render("run {{project.testCommand}}", ctx), "run swift test")
+        ctx.project = [:]
+        XCTAssertEqual(try TemplateRenderer.render("[{{project.testCommand}}]", ctx), "[]", "a known value not captured is empty")
+        XCTAssertThrowsError(try TemplateRenderer.render("{{project.lint}}", ctx)) { error in
+            XCTAssertEqual(error as? TemplateError, .unknown("project.lint"))
+        }
+    }
 }

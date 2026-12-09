@@ -44,9 +44,118 @@ final class BuiltInRecipeTests: XCTestCase {
         }
         XCTAssertEqual(Set(reviewed), ["bugfix", "explore-plan-build", "feature-pipeline", "openspec-change", "openspec-cli",
                                        "quick-fix", "tdd"])
-        // A loop's aggregator turns failing tests into must-fix findings.
-        guard case .step(let aggregate)? = try builtInRecipe("feature-pipeline").allNodes.first(where: { $0.id == "code-aggregate" }) else { return XCTFail() }
-        XCTAssertTrue(aggregate.prompt.contains("{{run-tests.output}}"), aggregate.prompt)
+        // Without an aggregator, feature-pipeline's coder reads both reviews and the tests' result itself.
+        guard case .step(let implement)? = try builtInRecipe("feature-pipeline").allNodes.first(where: { $0.id == "implement" }) else { return XCTFail() }
+        for ref in ["{{review-correctness.output}}", "{{review-tests.output}}", "{{run-tests.output}}"] {
+            XCTAssertTrue(implement.prompt.contains(ref), ref)
+        }
+    }
+
+    // MARK: - Lean steps
+
+    /// Every step that runs the tests runs the project's test command when there is one, with a long timeout.
+    func testTestStepsRunTheProjectCommand() throws {
+        let expected = [("quick-fix", "run-tests"), ("feature-pipeline", "run-tests"), ("bugfix", "run-tests"),
+                        ("openspec-change", "run-tests"), ("openspec-cli", "run-tests"), ("tdd", "green")]
+        for (name, id) in expected {
+            guard case .step(let s)? = try builtInRecipe(name).allNodes.first(where: { $0.id == id }) else { XCTFail("\(name): \(id)"); continue }
+            XCTAssertEqual(s.command, "{{project.testCommand}}", "\(name): \(id)")
+            XCTAssertEqual(s.commandTimeoutSec, 1800, "\(name): \(id)")
+            XCTAssertEqual(s.role, "validator", "\(name): \(id) falls back to the validator agent")
+        }
+        guard case .step(let check)? = try builtInRecipe("explore-plan-build").allNodes.first(where: { $0.id == "check" }) else { return XCTFail() }
+        XCTAssertEqual(check.command, "{{checkCommand}}")
+        XCTAssertEqual(check.commandTimeoutSec, 1800)
+        // Steps that judge stay agents: confirm-red judges why the tests fail.
+        guard case .step(let red)? = try builtInRecipe("tdd").allNodes.first(where: { $0.id == "confirm-red" }) else { return XCTFail() }
+        XCTAssertNil(red.command)
+        // The launch input went: the project's setting replaces it.
+        XCTAssertNil(try builtInRecipe("bugfix").inputs["testCommand"])
+        XCTAssertNil(try builtInRecipe("tdd").inputs["testCommand"])
+        for name in Self.names {
+            for node in try builtInRecipe(name).allNodes {
+                guard case .step(let s) = node else { continue }
+                XCTAssertFalse(s.prompt.contains("{{testCommand}}"), "\(name): \(s.id)")
+                XCTAssertFalse(s.prompt.contains("Reply with a short summary of what changed"), "\(name): \(s.id)")
+            }
+        }
+        // Agent steps that run or depend on the tests are told the command.
+        let told = [("goal", "check"), ("feature-pipeline", "validate"), ("bugfix", "verify"), ("bugfix", "fix"),
+                    ("tdd", "write-test"), ("tdd", "confirm-red"), ("tdd", "implement"), ("quick-fix", "run-tests")]
+        for (name, id) in told {
+            guard case .step(let s)? = try builtInRecipe(name).allNodes.first(where: { $0.id == id }) else { XCTFail("\(name): \(id)"); continue }
+            XCTAssertTrue(s.prompt.contains("Test command: {{project.testCommand}} (empty: use the project's usual one)"), "\(name): \(id)")
+        }
+    }
+
+    /// The planning steps ask for acceptance criteria in one line format, each naming its check.
+    func testPlanningPromptsAskForAcceptanceCriteria() throws {
+        for (name, id) in [("quick-fix", "plan"), ("explore-plan-build", "plan"), ("bugfix", "analyze"), ("feature-pipeline", "requirements")] {
+            guard case .step(let s)? = try builtInRecipe(name).allNodes.first(where: { $0.id == id }) else { XCTFail("\(name): \(id)"); continue }
+            XCTAssertTrue(s.prompt.contains("## Acceptance criteria") || name == "feature-pipeline", "\(name): \(id)")
+            XCTAssertTrue(s.prompt.contains("AC-1: <something a person or a test can observe> — check: <"), "\(name): \(id)")
+        }
+    }
+
+    /// quick-fix and explore-plan-build ask for the same document, word for word.
+    func testSharedSpecShapeIsIdentical() throws {
+        func plan(_ name: String) throws -> String {
+            guard case .step(let s)? = try builtInRecipe(name).allNodes.first(where: { $0.id == "plan" }) else { throw CocoaError(.fileNoSuchFile) }
+            return s.prompt
+        }
+        func block(_ name: String) throws -> String {
+            let prompt = try plan(name)
+            let start = try XCTUnwrap(prompt.range(of: "# <the change, in at most 8 words>"), name)
+            let end = try XCTUnwrap(prompt.range(of: "Leave out Out of scope and Open questions when they are empty."), name)
+            return String(prompt[start.lowerBound..<end.upperBound])
+        }
+        let quick = try block("quick-fix")
+        XCTAssertEqual(quick, try block("explore-plan-build"))
+        for text in ["## Acceptance criteria", "## Approach", "## Changes", "## Pointers", "## Out of scope", "## Open questions",
+                     "2 to 6 acceptance criteria", "names its check", "must keep working", "works correctly", "At most 8 pointers",
+                     "line number"] {
+            XCTAssertTrue(quick.contains(text), text)
+        }
+        for name in ["quick-fix", "explore-plan-build"] {
+            let prompt = try plan(name)
+            XCTAssertTrue(prompt.contains("at most 60 lines"), name)
+            XCTAssertFalse(prompt.contains("## Goal"), name)
+            XCTAssertFalse(prompt.contains("## Risks"), name)
+            XCTAssertFalse(prompt.contains("## Tests"), name)
+            XCTAssertFalse(prompt.contains("How we'll know it works"), name)
+        }
+    }
+
+    /// Later steps name the criteria instead of describing the work again.
+    func testDownstreamStepsNameTheCriteria() throws {
+        for (name, id, doc) in [("quick-fix", "implement", "{{artifacts.spec}}"), ("explore-plan-build", "build", "{{artifacts.plan}}"),
+                                ("bugfix", "fix", "{{artifacts.bugfix}}"), ("feature-pipeline", "implement", "{{artifacts.requirements}}")] {
+            guard case .step(let s)? = try builtInRecipe(name).allNodes.first(where: { $0.id == id }) else { XCTFail("\(name): \(id)"); continue }
+            XCTAssertTrue(s.prompt.contains("Done means every acceptance criterion in \(doc) holds."), "\(name): \(id)")
+            XCTAssertTrue(s.prompt.contains("Name the ids you could not meet on the PROBLEMS line."), "\(name): \(id)")
+        }
+        let reviewer = try XCTUnwrap(builtInRole("reviewer")).instructions
+        XCTAssertTrue(reviewer.contains("acceptance criterion"), reviewer)
+        XCTAssertTrue(reviewer.contains("high"), reviewer)
+        XCTAssertTrue(reviewer.contains("cite its id"), reviewer)
+        XCTAssertTrue(try XCTUnwrap(builtInRole("test-reviewer")).instructions.contains("every acceptance criterion has a test or its stated manual check"))
+        for (name, id) in [("feature-pipeline", "validate"), ("bugfix", "verify")] {
+            guard case .step(let s)? = try builtInRecipe(name).allNodes.first(where: { $0.id == id }) else { XCTFail("\(name): \(id)"); continue }
+            XCTAssertTrue(s.prompt.contains("`AC-n: pass` or `AC-n: fail — <evidence>`"), "\(name): \(id)")
+        }
+    }
+
+    /// Roles ask for compact results: the contract says the rest.
+    func testRolesAskForCompactResults() throws {
+        XCTAssertFalse(try XCTUnwrap(builtInRole("coder")).instructions.contains("say what you changed"))
+        for id in ["reviewer", "design-reviewer", "test-reviewer"] {
+            let text = try XCTUnwrap(builtInRole(id)).instructions
+            XCTAssertTrue(text.contains("Report findings only"), id)
+            XCTAssertTrue(text.contains("No findings."), id)
+        }
+        let validator = try XCTUnwrap(builtInRole("validator")).instructions
+        XCTAssertTrue(validator.contains("at most 40 lines per failure"), validator)
+        XCTAssertNotNil(builtInRole("aggregator"), "the aggregator stays in the library")
     }
 
     /// A repeat that stops on a step's verdict only stops if that step is told to end with the verdict line.
@@ -86,9 +195,9 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(gate.reviseStep, "design-draft")
 
         guard case .loop(let code) = r.steps[4] else { return XCTFail("code-loop is not a repeat") }
-        XCTAssertEqual(code.steps.map(\.id), ["implement", "run-tests", "reviews", "code-aggregate"])
+        XCTAssertEqual(code.steps.map(\.id), ["implement", "run-tests", "reviews"], "no aggregator")
         XCTAssertEqual(code.maxIterations, 3)
-        guard case .verdict(.approved, of: "code-aggregate")? = code.stopCondition else { return XCTFail("code-loop stop") }
+        guard case .verdict(.approved, of: "reviews")? = code.stopCondition else { return XCTFail("code-loop stop") }
         guard case .step(let implement) = code.steps[0] else { return XCTFail("implement is not a step") }
         XCTAssertTrue(implement.continueSession)
         guard case .parallel(let reviews) = code.steps[2] else { return XCTFail("reviews is not a parallel") }
@@ -115,11 +224,11 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertTrue(requirements.readOnly)
         XCTAssertTrue(requirements.prompt.contains("Add coupons"))
         XCTAssertTrue(requirements.prompt.contains("## Questions"), "the spec writer may ask questions")
-        try await finish(host, "requirements", "# Requirements\nAC-1 a coupon lowers the total")
+        try await finish(host, "requirements", "# Requirements\nAC-1: a coupon lowers the total — check: CouponTests")
 
         try writeArtifact(runner, id, "design.md", "# Design")
         try await finish(host, "design-draft", "wrote design.md")
-        try await finish(host, "design-review", "Sound.\nVERDICT: APPROVED")
+        try await finish(host, "design-review", "No findings.\nVERDICT: APPROVED")
         XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
 
         XCTAssertTrue(runner.approve(id, key: "approve-spec"))
@@ -128,46 +237,97 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertTrue(try start(host, "plan").readOnly)
         try await finish(host, "plan", "# Tasks\n1. Coupon model (AC-1)")
 
-        // Pass 1: the correctness review finds a blocker, the aggregate asks for changes.
+        // Pass 1: the correctness review finds a blocker, so the reviews ask for changes. No test command: an agent runs the tests.
         let implement = try start(host, "implement")
         XCTAssertFalse(implement.readOnly)
-        try await finish(host, "implement", "implemented")
-        try await finish(host, "run-tests", "swift test: 12 passed\nVERDICT: PASSED")
+        try await finish(host, "implement", "STATUS: done\nCHANGED: Coupon.swift\nPROBLEMS: none")
+        let tests = try start(host, "run-tests")
+        XCTAssertTrue(tests.prompt.contains("Test command:  (empty: use the project's usual one)"), tests.prompt)
+        try await finish(host, "run-tests", "STATUS: done\nswift test: pass\nVERDICT: PASSED")
         XCTAssertEqual(reviewer.briefs.first?.checks.map(\.name), ["run-tests"], "the review sees the tests' result")
-        try await finish(host, "review-tests", "AC-1 covered.\nVERDICT: APPROVED")
-        let aggregate1 = try start(host, "code-aggregate")
-        XCTAssertTrue(aggregate1.prompt.contains("<<<output of review-correctness"), aggregate1.prompt)
-        XCTAssertTrue(aggregate1.prompt.contains("<<<output of run-tests\nswift test: 12 passed"), aggregate1.prompt)
-        XCTAssertTrue(aggregate1.prompt.contains("Crash on empty cart"))
-        try await finish(host, "code-aggregate", "Fix the crash.\nVERDICT: CHANGES_REQUESTED")
+        try await finish(host, "review-tests", "No findings.\nVERDICT: APPROVED")
+        XCTAssertEqual(runner.run(id)?.executions["code-loop[1]/reviews"]?.verdict, .changesRequested)
 
-        // Pass 2: the coder's session continues with the findings; the aggregate approves.
+        // Pass 2: the coder's session continues with both reviews and the tests' result; the reviews approve.
         XCTAssertEqual(host.sends.map(\.id), [implement.id])
-        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of code-aggregate\nFix the crash."))
-        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of run-tests"), "the coder sees the last test run")
-        host.complete(implement.id, "fixed the crash"); await settle()
-        try await finish(host, "run-tests", "swift test: 13 passed\nVERDICT: PASSED")
-        try await finish(host, "review-tests", "VERDICT: APPROVED")
-        try await finish(host, "code-aggregate", "Nothing left.\nVERDICT: APPROVED")
+        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of review-correctness"), host.sends[0].prompt)
+        XCTAssertTrue(host.sends[0].prompt.contains("Crash on empty cart"))
+        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of review-tests\nNo findings."))
+        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of run-tests\nSTATUS: done\nswift test: pass"), "the coder sees the last test run")
+        host.complete(implement.id, "STATUS: done\nCHANGED: Cart.swift\nPROBLEMS: none"); await settle()
+        try await finish(host, "run-tests", "STATUS: done\nswift test: pass\nVERDICT: PASSED")
+        try await finish(host, "review-tests", "No findings.\nVERDICT: APPROVED")
 
-        try await finish(host, "validate", "All tests pass. AC-1: pass\nVERDICT: PASSED")
+        let validate = try start(host, "validate")
+        XCTAssertTrue(validate.prompt.contains("`AC-n: pass` or `AC-n: fail — <evidence>`"), validate.prompt)
+        try await finish(host, "validate", "STATUS: done\nAC-1: pass\nVERDICT: PASSED")
 
         let run = try XCTUnwrap(runner.run(id))
         XCTAssertEqual(run.status, .completed)
         XCTAssertEqual(host.starts.map(\.title).map { $0.replacingOccurrences(of: "My run · ", with: "") }, [
             "requirements", "design-draft", "design-review", "plan", "implement", "run-tests", "review-tests",
-            "code-aggregate", "run-tests", "review-tests", "code-aggregate", "validate",
+            "run-tests", "review-tests", "validate",
         ])
         XCTAssertEqual(run.executions["design-loop[1]/design-review"]?.verdict, .approved)
         XCTAssertEqual(run.executions["code-loop[1]/reviews/review-correctness"]?.verdict, .changesRequested)
-        XCTAssertEqual(run.executions["code-loop[1]/code-aggregate"]?.verdict, .changesRequested)
         XCTAssertEqual(run.executions["code-loop[2]/reviews/review-correctness"]?.verdict, .approved)
-        XCTAssertEqual(run.executions["code-loop[2]/code-aggregate"]?.verdict, .approved)
+        XCTAssertEqual(run.executions["code-loop[2]/reviews"]?.verdict, .approved)
         XCTAssertEqual(run.executions["code-loop"]?.pass, 2)
         XCTAssertEqual(run.executions["validate-gate[1]/validate"]?.verdict, .passed)
         XCTAssertEqual(reviewer.calls.count, 2)
-        XCTAssertEqual(try artifact(runner, id, "requirements.md"), "# Requirements\nAC-1 a coupon lowers the total")
+        XCTAssertEqual(try artifact(runner, id, "requirements.md"), "# Requirements\nAC-1: a coupon lowers the total — check: CouponTests")
         XCTAssertEqual(try artifact(runner, id, "tasks.md"), "# Tasks\n1. Coupon model (AC-1)")
+    }
+
+    /// With a test command set, a one-pass run starts 7 agent sessions: the tests run as a command.
+    func testFeaturePipelineRunsTheProjectsTestCommand() async throws {
+        let (runner, host, _, reviewer, commands, _) = makeRunner()
+        runner.projectValues = { ["testCommand": "swift build && swift test"] }
+        reviewer.results = [.success([])]
+        commands.enqueue(CommandResult(exitCode: 0, output: "Executed 12 tests, with 0 failures", timedOut: false))
+        let id = try await runner.launch(request(try builtInRecipe("feature-pipeline"), inputs: ["task": "Add coupons"]))
+        await settle()
+        try await finish(host, "requirements", "# Requirements\nAC-1: a coupon lowers the total — check: CouponTests")
+        try writeArtifact(runner, id, "design.md", "# Design")
+        try await finish(host, "design-draft", "wrote design.md")
+        try await finish(host, "design-review", "No findings.\nVERDICT: APPROVED")
+        XCTAssertTrue(runner.approve(id, key: "approve-spec"))
+        await settle()
+        try await finish(host, "plan", "# Tasks\n1. Coupon model (AC-1)")
+        try await finish(host, "implement", "STATUS: done\nCHANGED: Coupon.swift\nPROBLEMS: none")
+        try await waitFor("review-tests") { host.starts.contains { $0.title == "My run · review-tests" } }
+        XCTAssertEqual(commands.calls.map(\.command), ["swift build && swift test"])
+        XCTAssertEqual(commands.calls.map(\.timeoutSec), [1800])
+        XCTAssertEqual(reviewer.briefs.first?.checks.first?.state, "passed")
+        try await finish(host, "review-tests", "No findings.\nVERDICT: APPROVED")
+
+        let validate = try start(host, "validate")
+        XCTAssertTrue(validate.prompt.contains("Test command: swift build && swift test (empty: use the project's usual one)"), validate.prompt)
+        try await finish(host, "validate", "STATUS: done\nAC-1: pass\nVERDICT: PASSED")
+
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.status, .completed)
+        XCTAssertEqual(run.executions["code-loop[1]/run-tests"]?.verdict, .passed)
+        XCTAssertEqual(host.starts.map(\.title).map { $0.replacingOccurrences(of: "My run · ", with: "") }, [
+            "requirements", "design-draft", "design-review", "plan", "implement", "review-tests", "validate",
+        ])
+    }
+
+    /// With a test command set, a one-pass quick-fix starts 2 agent sessions: plan and implement.
+    func testQuickFixRunsTheProjectsTestCommand() async throws {
+        let (runner, host, _, reviewer, commands, _) = makeRunner()
+        runner.projectValues = { ["testCommand": "make test"] }
+        reviewer.results = [.success([])]
+        let id = try await runner.launch(request(try builtInRecipe("quick-fix"), inputs: ["task": "Trim the search query"]))
+        await settle()
+        try await finish(host, "plan", "# Trim the query\n## Acceptance criteria\n- AC-1: x — check: y")
+        XCTAssertTrue(runner.approve(id, key: "approve-spec"))
+        await settle()
+        try await finish(host, "implement", "STATUS: done\nCHANGED: Search.swift\nPROBLEMS: none")
+        try await waitFor("the run to end") { runner.run(id)?.status == .completed }
+        XCTAssertEqual(commands.calls.map(\.command), ["make test"])
+        XCTAssertEqual(host.starts.map(\.title), ["My run · plan", "My run · implement"])
+        XCTAssertEqual(runner.run(id)?.executions["code-loop[1]/review"]?.verdict, .approved)
     }
 
     func testQuickFixMirrorsFlows() async throws {
@@ -177,11 +337,12 @@ final class BuiltInRecipeTests: XCTestCase {
 
         let plan = try start(host, "plan")
         XCTAssertTrue(plan.readOnly)
-        for heading in ["## Goal", "## Approach", "## Changes", "## Tests", "## Open questions", "## Questions"] {
+        for heading in ["# <the change", "## Acceptance criteria", "## Approach", "## Changes", "## Pointers", "## Out of scope",
+                        "## Open questions", "## Questions"] {
             XCTAssertTrue(plan.prompt.contains(heading), heading)
         }
         XCTAssertTrue(plan.prompt.contains("Trim the search query"))
-        let spec = "## Goal\nTrim it.\n## Approach\nIn the query builder.\n## Changes\nSearch.swift\n## Tests\nOne."
+        let spec = "# Trim the search query\nQueries match without surrounding spaces.\n## Acceptance criteria\n- AC-1: \" a \" finds a — check: SearchTests\n## Changes\nSearch.swift"
         try await finish(host, "plan", spec)
         XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
         XCTAssertTrue(runner.approve(id, key: "approve-spec"))
@@ -190,7 +351,7 @@ final class BuiltInRecipeTests: XCTestCase {
 
         let implement = try start(host, "implement")
         XCTAssertFalse(implement.readOnly)
-        XCTAssertTrue(implement.prompt.contains(".moka/specs/my-run/spec.md"))
+        XCTAssertTrue(implement.prompt.contains("Done means every acceptance criterion in .moka/specs/my-run/spec.md holds."), implement.prompt)
         try await finish(host, "implement", "trimmed")
         try await finish(host, "run-tests", "swift test: all passed\nVERDICT: PASSED")
 
@@ -212,7 +373,7 @@ final class BuiltInRecipeTests: XCTestCase {
 
         let analyze = try start(host, "analyze")
         XCTAssertTrue(analyze.readOnly)
-        for section in ["Current behavior", "Expected behavior", "Unchanged behavior", "Root cause", "## Questions"] {
+        for section in ["Current behavior", "Expected behavior", "Unchanged behavior", "Root cause", "## Acceptance criteria", "## Questions"] {
             XCTAssertTrue(analyze.prompt.contains(section), section)
         }
         try await finish(host, "analyze", "## Current behavior\n…\n## Root cause\nRounding.")
@@ -264,7 +425,9 @@ final class BuiltInRecipeTests: XCTestCase {
     }
 
     func testExplorePlanBuildBuildsUntilThePlansCheckPasses() async throws {
-        let (runner, host, _, reviewer, _, _) = makeRunner()
+        let (runner, host, _, reviewer, commands, _) = makeRunner()
+        commands.enqueue(CommandResult(exitCode: 1, output: "Test Case 'SearchTests.testCache' failed\n1 failure", timedOut: false))
+        commands.enqueue(CommandResult(exitCode: 0, output: "all pass", timedOut: false))
         let inputs = ["task": "Cache the search index", "checkCommand": "swift test --filter Search"]
         let id = try await runner.launch(request(try builtInRecipe("explore-plan-build"), inputs: inputs))
         await settle()
@@ -278,42 +441,36 @@ final class BuiltInRecipeTests: XCTestCase {
         let plan = try start(host, "plan")
         XCTAssertTrue(plan.readOnly)
         XCTAssertTrue(plan.prompt.contains("<<<output of explore\nThe index is rebuilt"), plan.prompt)
-        for text in ["## Goal", "## Approach", "## Changes", "## How we'll know it works", "## Risks", "## Questions",
-                     "swift test --filter Search"] {
+        for text in ["## Acceptance criteria", "## Approach", "## Changes", "## Pointers", "## Questions", "swift test --filter Search"] {
             XCTAssertTrue(plan.prompt.contains(text), text)
         }
-        let planText = "## Goal\nCache it.\n## How we'll know it works\nswift test --filter Search passes"
+        let planText = "# Cache the search index\n## Acceptance criteria\n- AC-1: cached — check: swift test --filter Search"
         try await finish(host, "plan", planText)
         XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
         XCTAssertTrue(runner.approve(id, key: "approve-plan"))
         XCTAssertEqual(runner.run(id)?.approvals.map(\.artifact), ["plan"])
         await settle()
 
-        // Pass 1: the check fails; the builder's session continues with the evidence.
+        // Pass 1: the check command fails; the builder's session continues with its digest.
         let build = try start(host, "build")
         XCTAssertFalse(build.readOnly)
-        XCTAssertTrue(build.prompt.contains(".moka/specs/my-run/plan.md"))
-        try await finish(host, "build", "cached the index")
-        let check = try start(host, "check")
-        XCTAssertTrue(check.prompt.contains(".moka/specs/my-run/plan.md"))
-        XCTAssertTrue(check.prompt.contains("swift test --filter Search"))
-        XCTAssertTrue(check.prompt.contains("Do not change any file."), check.prompt)
-        try await finish(host, "check", "$ swift test --filter Search\n1 failure\nVERDICT: FAILED")
+        XCTAssertTrue(build.prompt.contains("Done means every acceptance criterion in .moka/specs/my-run/plan.md holds."), build.prompt)
+        try await finish(host, "build", "STATUS: done\nCHANGED: Search.swift\nPROBLEMS: none")
+        try await waitFor("the builder's second turn") { host.sends.count == 1 }
         XCTAssertEqual(host.sends.map(\.id), [build.id], "the builder's session continues")
-        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of check\n$ swift test --filter Search\n1 failure"))
-        host.complete(build.id, "fixed the stale entry"); await settle()
-        try await finish(host, "check", "$ swift test --filter Search\nall pass\nVERDICT: PASSED")
+        XCTAssertTrue(host.sends[0].prompt.contains("<<<output of check\nfailed (exit 1) · swift test --filter Search"), host.sends[0].prompt)
+        XCTAssertTrue(host.sends[0].prompt.contains("SearchTests.testCache' failed"))
+        host.complete(build.id, "STATUS: done\nCHANGED: Search.swift\nPROBLEMS: none")
+        try await waitFor("the run to end") { runner.run(id)?.status == .completed }
 
         let run = try XCTUnwrap(runner.run(id))
-        XCTAssertEqual(run.status, .completed)
+        XCTAssertEqual(commands.calls.map(\.command), ["swift test --filter Search", "swift test --filter Search"])
         XCTAssertEqual(run.executions["build-loop[1]/check"]?.verdict, .failed)
         XCTAssertEqual(run.executions["build-loop[2]/check"]?.verdict, .passed)
         XCTAssertEqual(run.executions["build-loop"]?.pass, 2)
         XCTAssertEqual(run.executions["review"]?.verdict, .approved)
         XCTAssertEqual(reviewer.calls.count, 1)
-        XCTAssertEqual(host.starts.map(\.title), [
-            "My run · explore", "My run · plan", "My run · build", "My run · check", "My run · check",
-        ])
+        XCTAssertEqual(host.starts.map(\.title), ["My run · explore", "My run · plan", "My run · build"], "no session for the check")
         XCTAssertEqual(try artifact(runner, id, "plan.md"), planText)
     }
 
@@ -535,16 +692,17 @@ final class BuiltInRecipeTests: XCTestCase {
         try await finish(host, "explore", "Explored.")
 
         let plan = try start(host, "plan")
-        XCTAssertTrue(plan.prompt.contains("Check command (may be empty): \n\nReply with the plan"), plan.prompt)
-        XCTAssertTrue(plan.prompt.contains("the check command above if given, else the test command or the exact steps to run"))
-        try await finish(host, "plan", "## How we'll know it works\nswift test")
+        XCTAssertTrue(plan.prompt.contains("Check command (may be empty): \n"), plan.prompt)
+        XCTAssertTrue(plan.prompt.contains("the check command above if given"), plan.prompt)
+        try await finish(host, "plan", "# Cache it\n## Acceptance criteria\n- AC-1: cached — check: swift test")
         XCTAssertTrue(runner.approve(id, key: "approve-plan"))
         await settle()
         try await finish(host, "build", "built")
 
+        // No check command: the validator agent runs each criterion's check.
         let check = try start(host, "check")
-        XCTAssertTrue(check.prompt.contains("Check command (may be empty; when given, run exactly this): \nReport the command"),
-                      check.prompt)
+        XCTAssertTrue(check.prompt.contains("Run the check of each acceptance criterion in .moka/specs/my-run/plan.md"), check.prompt)
+        XCTAssertTrue(check.prompt.contains("Test command:  (empty: use the project's usual one)"), check.prompt)
         XCTAssertNil(runner.run(id)?.executions["build-loop[1]/check"]?.error, "an empty input renders without an error")
     }
 
@@ -570,6 +728,15 @@ final class BuiltInRecipeTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private func waitFor(_ what: String, _ condition: () -> Bool) async throws {
+        for _ in 0..<400 {
+            if condition() { return }
+            await settle()
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTFail("timed out waiting for \(what)")
+    }
 
     /// The latest session started for step `id`.
     private func start(_ host: FakeSessionHost, _ id: String) throws -> FakeSessionHost.Start {

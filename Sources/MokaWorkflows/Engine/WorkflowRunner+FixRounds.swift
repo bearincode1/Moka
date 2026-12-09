@@ -90,6 +90,22 @@ extension WorkflowRunner: FixRoundRunHooks {
                 update(run.id, event: ("Review round \(number): \(c.id) passed", "ok")) { _ in }
             case .step(let step):
                 guard isCheck(step, run), run.latest[step.id] != nil else { continue }
+                // A check that runs a command (the project's test command) runs it again, as the run did.
+                if let template = step.command {
+                    let command: String
+                    do { command = try TemplateRenderer.render(template, context(run, previousID: nil, loop: nil)) } catch {
+                        return logged(run.id, "\(step.id) could not run after review round \(number): \(Self.describe(error))")
+                    }
+                    if !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let result = await commands.run(command, cwd: worktree,
+                                                        timeoutSec: step.commandTimeoutSec ?? StepNode.defaultCommandTimeout)
+                        if result.exitCode != 0 || result.timedOut {
+                            return logged(run.id, "\(step.id) failed after review round \(number) (exit \(result.exitCode)).")
+                        }
+                        update(run.id, event: ("Review round \(number): \(step.id) passed", "ok")) { _ in }
+                        continue
+                    }
+                }
                 guard let key = run.latest[step.id],
                       let prompt = store.prompt(run: run.id, key: key),
                       let agent = run.agents["step:\(step.id)"] ?? run.agents[step.role] else {

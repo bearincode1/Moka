@@ -33,6 +33,27 @@ final class RepeatTests: XCTestCase {
         XCTAssertTrue(run.events.map(\.text).contains("● l pass 2"))
     }
 
+    func testALoopStopsOnAParallelsVerdict() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let reviews = WorkflowNode.parallel(ParallelNode(id: "reviews", branches: [step("ra", role: "reviewer"),
+                                                                                    step("rb", role: "reviewer")]))
+        let id = try await runner.launch(request(recipe(
+            loop([step("impl"), reviews], max: 3, until: .verdict(.approved, of: "reviews")))))
+        let sid = { (title: String) in host.starts.last { $0.title == "My run · \(title)" }!.id }
+        await settle(); host.complete(sid("impl"), "STATUS: done"); await settle()
+        host.complete(sid("ra"), "VERDICT: APPROVED"); await settle()
+        host.complete(sid("rb"), "VERDICT: CHANGES_REQUESTED"); await settle()
+        XCTAssertEqual(runner.run(id)?.executions["l"]?.pass, 2, "one branch asked for changes")
+        host.complete(sid("impl"), "STATUS: done"); await settle()
+        host.complete(sid("ra"), "VERDICT: APPROVED"); await settle()
+        host.complete(sid("rb"), "VERDICT: APPROVED"); await settle()
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.status, .completed)
+        XCTAssertEqual(run.executions["l"]?.pass, 2)
+        XCTAssertEqual(run.executions["l"]?.verdict, .approved)
+        XCTAssertEqual(run.latest["reviews"], "l[2]/reviews")
+    }
+
     func testLaterSiblingOutputReachesNextPass() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(

@@ -16,13 +16,13 @@
         {
           "continueSession": true,
           "id": "work",
-          "prompt": "Make progress toward this goal. This is pass {{loop.iteration}} of at most {{loop.max}}: pick the most useful next piece, implement it and run the relevant tests.\n\nGoal:\n{{goal}}\n\nFeedback from the last check (may be empty):\n{{check.output}}",
+          "prompt": "Make progress toward this goal. This is pass {{loop.iteration}} of at most {{loop.max}}: pick the most useful next piece, implement it and run the relevant tests.\n\nGoal:\n{{goal}}\n\nFeedback from the last check (may be empty):\n{{check.output}}\n\nTest command: {{project.testCommand}} (empty: use the project's usual one)",
           "role": "coder",
           "type": "step"
         },
         {
           "id": "check",
-          "prompt": "Judge whether this goal is fully met by the current worktree. Build and run the tests to check.\n\nGoal:\n{{goal}}\n\nIf it is not fully met, list concretely what is missing or broken. PASSED means the goal is fully met; anything less is FAILED.",
+          "prompt": "Judge whether this goal is fully met by the current worktree. Build and run the tests to check.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\n\nGoal:\n{{goal}}\n\nIf it is not fully met, list concretely what is missing or broken. PASSED means the goal is fully met; anything less is FAILED.",
           "role": "validator",
           "type": "step"
         }

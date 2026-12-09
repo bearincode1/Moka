@@ -50,6 +50,34 @@ final class LaunchSheetTests: XCTestCase {
         XCTAssertEqual(req.scope, .builtIn)
     }
 
+    func testTestCommandLine() throws {
+        XCTAssertEqual(LaunchSheet.testCommandLine("swift test"), "Tests run as swift test")
+        XCTAssertEqual(LaunchSheet.testCommandLine("  "), "No test command: the validator agent will run the tests.")
+        let quick = WorkflowRecipe(version: 1, name: "tested", description: nil, inputs: [:], steps: [
+            .step(StepNode(id: "run-tests", role: "validator", prompt: "Run the tests.", command: "{{project.testCommand}}")),
+        ])
+        XCTAssertTrue(LaunchSheet.usesTestCommand(quick))
+        XCTAssertFalse(LaunchSheet.usesTestCommand(try builtInRecipe("investigate")))
+        XCTAssertTrue(LaunchSheet.usesTestCommand(try builtInRecipe("quick-fix")))
+        // Only a step that runs the project's command counts: a prompt that merely mentions it does not.
+        XCTAssertFalse(LaunchSheet.usesTestCommand(try builtInRecipe("goal")), "an agent always runs goal's check")
+        XCTAssertFalse(LaunchSheet.usesTestCommand(try builtInRecipe("explore-plan-build")), "its check runs {{checkCommand}}")
+
+        let (entry, r) = try investigate()
+        XCTAssertNil(makeSheet(entry, r).testCommandText, "a recipe that does not run the tests says nothing")
+
+        let quickEntry = RecipeEntry(name: "tested", scope: .project, url: nil, text: "", recipe: quick, error: nil)
+        var asked = 0
+        let unset = makeSheet(quickEntry, quick, onSetTestCommand: { asked += 1 })
+        XCTAssertEqual(unset.testCommandText, "No test command: the validator agent will run the tests.")
+        XCTAssertTrue(unset.setTestCommandShown)
+        unset.tapSetTestCommand()
+        XCTAssertEqual(asked, 1)
+        let set = makeSheet(quickEntry, quick, testCommand: "swift build && swift test")
+        XCTAssertEqual(set.testCommandText, "Tests run as swift build && swift test")
+        XCTAssertFalse(set.setTestCommandShown)
+    }
+
     func testSheetRefitsWhenIssueLinesComeAndGo() throws {
         let (entry, r) = try investigate()
         let sheet = makeSheet(entry, r)
@@ -201,14 +229,16 @@ final class LaunchSheetTests: XCTestCase {
     }
 
     private func makeSheet(_ entry: RecipeEntry, _ r: WorkflowRecipe, projectSettings: [String: FlowStageChoice] = [:],
-                           recipes: [RecipeEntry] = [], isDirty: @escaping () async -> Bool = { false }) -> LaunchSheet {
+                           recipes: [RecipeEntry] = [], isDirty: @escaping () async -> Bool = { false },
+                           testCommand: String = "", onSetTestCommand: (() -> Void)? = nil) -> LaunchSheet {
         LaunchSheet(entry: entry, recipes: recipes, planner: { inputs, choices in
             LaunchPlanner.plan(recipe: r, inputs: inputs, role: builtInRole,
                                projectSettings: projectSettings.merging(choices) { $1 }, defaultProfile: "claude",
                                profileExists: { ["claude", "codex"].contains($0) },
                                profileName: { id in Self.profiles.first { $0.id == id }?.name ?? id })
         }, role: builtInRole, profiles: Self.profiles,
-           advertisedModels: { $0 == "codex" ? ["gpt-5", "o3"] : [] }, isDirty: isDirty, baseCommit: "abc1234def567")
+           advertisedModels: { $0 == "codex" ? ["gpt-5", "o3"] : [] }, isDirty: isDirty, baseCommit: "abc1234def567",
+           testCommand: testCommand, onSetTestCommand: onSetTestCommand)
     }
 
     private func waitFor(_ cond: @escaping () -> Bool) async throws {

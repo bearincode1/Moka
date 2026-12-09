@@ -174,8 +174,18 @@ extension WorkflowRunner {
         let outcome = try await join(node, key: key, run: id, loop: loop)
         try Task.checkCancellation() // stopped while the cancelled branches unwound: `stop` owns the run's state
         switch outcome {
-        case .done:
-            updateExecution(id, key: key, nodeID: node.id) { $0.state = .done; $0.endedAt = now() }
+        case .done(let winner):
+            // The verdict of the branches in this pass (under `any`, the winner's); a loop may stop on it.
+            let branches = winner.map { [node.branches[$0]] } ?? node.branches
+            let verdict = run(id).flatMap { r in
+                Self.parallelVerdict(branches.map { r.executions["\(key)/\($0.id)"]?.verdict })
+            }
+            update(id) { r in
+                r.executions[key]?.state = .done
+                r.executions[key]?.verdict = verdict
+                r.executions[key]?.endedAt = now()
+                r.latest[node.id] = key
+            }
         case .failed(let message):
             updateExecution(id, key: key, nodeID: node.id, event: ("└ \(node.id) failed · \(message)", "error")) { e in
                 e.state = .failed
@@ -228,7 +238,7 @@ extension WorkflowRunner {
                 guard decided == nil else { continue } // a cancelled branch unwinding
                 switch error {
                 case nil:
-                    if node.joinPolicy == .any { decided = .done }
+                    if node.joinPolicy == .any { decided = .done(winner: i) }
                 case WalkStop.awaitingUser(let reason)?:
                     waiting[i] = reason
                 case is CancellationError:
@@ -249,7 +259,7 @@ extension WorkflowRunner {
                 return failure()
             }
             if let first = waiting.keys.min(), let reason = waiting[first] { return .awaitingUser(reason) }
-            return .done
+            return .done(winner: nil)
         }
     }
 
@@ -273,6 +283,13 @@ extension WorkflowRunner {
             Self.settleBusyExecutions(&r, as: .cancelled, at: t, where: within)
             Self.endSessionWait(&r)
         }
+    }
+
+    /// A completed parallel's verdict from its branches' verdicts: changes requested if any branch requested them,
+    /// else failed if any failed, else approved if any approved, else passed if any passed; nil when none gave one.
+    static func parallelVerdict(_ verdicts: [Verdict?]) -> Verdict? {
+        for v in [Verdict.changesRequested, .failed, .approved, .passed] where verdicts.contains(v) { return v }
+        return nil
     }
 
     private static func message(_ error: Error) -> String {
@@ -446,6 +463,11 @@ extension WorkflowRunner {
         }
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
+        // A blocked revise turn changes nothing: the gate fails with the step's reason.
+        if case .blocked(let reason) = StepText.status(in: reply) {
+            launches[ref] = nil
+            throw fail(reason.isEmpty ? "\(step.id) is blocked" : "\(step.id) is blocked: \(reason)")
+        }
         // A read-only step's reply is its revised artifact and output; a write step revised its files.
         let readOnly = role.access == .readOnly
         let artifacts = step.artifacts.keys.sorted().compactMap { name in run.artifacts[name].map { (name: name, path: $0) } }
@@ -523,6 +545,15 @@ extension WorkflowRunner {
         do { command = try TemplateRenderer.render(node.run, context(run, previousID: previousID, loop: loop)) } catch {
             throw fail(Self.describe(error))
         }
+        try await runShell(command, nodeID: node.id, timeoutSec: node.timeoutSec, asStep: false, key: key,
+                           worktree: worktree, run: id, ref: ref, token: token, fail: fail)
+    }
+
+    /// Runs a rendered command for a command node or a step (`asStep`) in the writable worktree and records it. A command
+    /// node's output is what the command printed (after `(timed out after N s)` when it timed out); a step's is the
+    /// digest (`CommandDigest`), with what the command printed stored apart.
+    func runShell(_ command: String, nodeID: String, timeoutSec: Int, asStep: Bool, key: String, worktree: String,
+                  run id: UUID, ref: ExecutionRef, token: UUID, fail: (String) -> RunnerError) async throws {
         do { try await ensureWritable(id, true) } catch {
             guard launches[ref] == token, !(error is CancellationError) else { throw CancellationError() }
             throw fail(error.localizedDescription)
@@ -532,21 +563,32 @@ extension WorkflowRunner {
         do { try store.writePrompt(command, run: id, key: key) } catch {
             log.error("Could not save command: \(error.localizedDescription)")
         }
-        update(id, event: ("● \(node.id) started · \(command)", "info")) { r in
-            Self.begin(&r, key: key, nodeID: node.id, at: now())
+        update(id, event: ("● \(nodeID) started · \(command)", "info")) { r in
+            Self.begin(&r, key: key, nodeID: nodeID, at: now())
+            r.executions[key]?.ranCommand = asStep
         }
-        let result = await commands.run(command, cwd: worktree, timeoutSec: node.timeoutSec)
+        let result = await commands.run(command, cwd: worktree, timeoutSec: timeoutSec)
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
-        let output = result.timedOut ? "(timed out after \(node.timeoutSec) s)\n" + result.output : result.output
+        let output: String
+        if asStep {
+            output = CommandDigest.make(command: command, exitCode: result.exitCode, timedOut: result.timedOut,
+                                        timeoutSec: timeoutSec, output: result.output)
+            do { try store.writeFullOutput(result.output, run: id, key: key) } catch {
+                log.error("Could not save the full output: \(error.localizedDescription)")
+            }
+        } else {
+            output = result.timedOut ? "(timed out after \(timeoutSec) s)\n" + result.output : result.output
+        }
         let hasOutput = save(output, run: id, key: key)
         let verdict: Verdict = result.exitCode == 0 ? .passed : .failed
         let outcome = result.timedOut ? "timed out" : "exit \(result.exitCode)"
         launches[ref] = nil
-        update(id, event: ("└ \(node.id) \(verdict.rawValue) · \(outcome)", verdict == .passed ? "ok" : "warn")) { r in
+        update(id, event: ("└ \(nodeID) \(verdict.rawValue) · \(outcome)", verdict == .passed ? "ok" : "warn")) { r in
             r.executions[key]?.exitCode = result.exitCode
             r.executions[key]?.timedOut = result.timedOut
-            Self.finish(&r, key: key, nodeID: node.id, verdict: verdict, hasOutput: hasOutput, at: now())
+            r.executions[key]?.ranCommand = asStep
+            Self.finish(&r, key: key, nodeID: nodeID, verdict: verdict, hasOutput: hasOutput, at: now())
         }
     }
 
@@ -699,6 +741,8 @@ extension WorkflowRunner {
         e.error = nil
         e.exitCode = nil
         e.timedOut = false
+        e.ranCommand = false
+        e.sessionID = nil
         e.reviewKey = nil
         r.executions[key] = e
     }
@@ -717,7 +761,8 @@ extension WorkflowRunner {
 
 /// How a parallel's branches joined.
 private enum JoinOutcome {
-    case done
+    /// Under `any`, the branch that completed it.
+    case done(winner: Int?)
     case failed(String)
     case awaitingUser(NeedsUserReason)
 }

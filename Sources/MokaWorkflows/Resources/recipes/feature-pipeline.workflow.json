@@ -14,7 +14,7 @@
         "requirements": "{{run.dir}}/requirements.md"
       },
       "id": "requirements",
-      "prompt": "Write requirements for this task as user stories with acceptance criteria numbered AC-1, AC-2…\n\n{{task}}",
+      "prompt": "Write requirements for this task as user stories, each with its acceptance criteria. Number the criteria across the document and write each on one line:\n- AC-1: <something a person or a test can observe> — check: <the test to add, the command to run, or the manual step>\nEach criterion passes or fails and names its check. When the change touches existing behavior, one criterion says what must keep working. No criterion like \"works correctly\".\n\n{{task}}",
       "role": "spec-writer",
       "type": "step"
     },
@@ -71,13 +71,15 @@
         {
           "continueSession": true,
           "id": "implement",
-          "prompt": "Implement {{artifacts.tasks}} following {{artifacts.design}}.\nFindings to address (may be empty):\n{{code-aggregate.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}",
+          "prompt": "Implement {{artifacts.tasks}} following {{artifacts.design}}. Done means every acceptance criterion in {{artifacts.requirements}} holds. Name the ids you could not meet on the PROBLEMS line.\n\nCorrectness review to address (may be empty):\n{{review-correctness.output}}\n\nTest review to address (may be empty):\n{{review-tests.output}}\n\nTest results from the last pass (may be empty; failing tests are must-fix):\n{{run-tests.output}}\n\nTest command: {{project.testCommand}} (empty: use the project's usual one)",
           "role": "coder",
           "type": "step"
         },
         {
+          "command": "{{project.testCommand}}",
+          "commandTimeoutSec": 1800,
           "id": "run-tests",
-          "prompt": "Build the project and run its tests and linters. Do not change any file.\nReport the commands you ran and their output as evidence. PASSED only if everything passes; anything else is FAILED.",
+          "prompt": "Build the project and run its tests and linters. Do not change any file.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nList each command with pass or fail; quote output only for failures, at most 40 lines per failure. PASSED only if everything passes; anything else is FAILED.",
           "role": "validator",
           "type": "step"
         },
@@ -93,7 +95,7 @@
             },
             {
               "id": "review-tests",
-              "prompt": "Check the diff against {{run.baseCommit}} covers every AC in {{artifacts.requirements}} with tests.",
+              "prompt": "Check that the diff against {{run.baseCommit}} gives every acceptance criterion in {{artifacts.requirements}} a test or its stated manual check.",
               "role": "test-reviewer",
               "type": "step"
             }
@@ -101,16 +103,10 @@
           "id": "reviews",
           "joinPolicy": "allSettled",
           "type": "parallel"
-        },
-        {
-          "id": "code-aggregate",
-          "prompt": "Merge these reviews into one list of must-fix findings. Failing tests are must-fix.\n{{review-correctness.output}}\n{{review-tests.output}}\nTest results:\n{{run-tests.output}}",
-          "role": "aggregator",
-          "type": "step"
         }
       ],
       "stopCondition": {
-        "of": "code-aggregate",
+        "of": "reviews",
         "verdict": "approved"
       },
       "type": "repeat"
@@ -122,7 +118,7 @@
       "steps": [
         {
           "id": "validate",
-          "prompt": "Run the tests. For each AC in {{artifacts.requirements}} report pass/fail with evidence. Fix trivial failures.",
+          "prompt": "Validate the work against {{artifacts.requirements}}. Run the tests and each criterion's check. Fix trivial failures.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nGive one line per criterion, `AC-n: pass` or `AC-n: fail — <evidence>`, then the verdict.",
           "role": "validator",
           "type": "step"
         }

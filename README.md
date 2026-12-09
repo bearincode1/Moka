@@ -212,7 +212,8 @@ Run multi-step agent recipes in the background, such as requirements → design 
 reviews → validation, in one worktree per run. Recipes are JSON files in `.moka/workflows/`, edited as an outline
 that is also the live run view. Steps run as roles (spec-writer, coder, reviewer…) with read-only access enforced.
 Spec documents are written to `.moka/specs/<run>/` and approved at gates, and loops repeat until a review approves or
-a check passes. Runs survive quitting and resume where they stopped. There are 9 built-in recipes: feature-pipeline,
+a check passes. Set the project's test command (Settings › Recipes) and recipes run the tests as a shell command
+instead of an agent session. Runs survive quitting and resume where they stopped. There are 9 built-in recipes: feature-pipeline,
 explore-plan-build, tdd, openspec-change, openspec-cli, bugfix, quick-fix, goal and investigate.
 **Run Recipe…** (Code menu, or a Task Manager task) opens the launch sheet at once with the recipe you last started,
 or quick-fix (plan → approve → implement ⇄ review). The run view shows tokens per step and for the whole run.

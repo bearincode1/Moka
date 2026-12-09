@@ -76,6 +76,8 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     /// Command executions: the exit code, and whether the command was killed at its timeout.
     public var exitCode: Int32?
     public var timedOut = false
+    /// A step that ran its command instead of an agent: its output is the digest, its full output stored apart.
+    public var ranCommand = false
     /// Repeat executions: the current pass and the passes the user added after the cap.
     public var pass: Int?
     public var extraPasses = 0
@@ -138,6 +140,7 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         reviewKey = try c.decodeIfPresent(String.self, forKey: .reviewKey)
         exitCode = try c.decodeIfPresent(Int32.self, forKey: .exitCode)
         timedOut = try c.decodeIfPresent(Bool.self, forKey: .timedOut) ?? false
+        ranCommand = try c.decodeIfPresent(Bool.self, forKey: .ranCommand) ?? false
         pass = try c.decodeIfPresent(Int.self, forKey: .pass)
         extraPasses = try c.decodeIfPresent(Int.self, forKey: .extraPasses) ?? 0
         questions = try c.decodeIfPresent([WorkflowQuestion].self, forKey: .questions)
@@ -237,6 +240,9 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
     public var fixSession: UUID?
     /// Every session review rounds started (the coder's replacement, the checks): deleted with the run.
     public var fixSessions: [UUID]?
+    /// The project values captured at launch (`{{project.testCommand}}`), so a resumed run uses what it started with.
+    /// Nil for runs saved before it existed (read as empty).
+    public var project: [String: String]?
 
     public init(id: UUID = UUID(), title: String, slug: String, recipe: WorkflowRecipe, recipeText: String,
                 recipeScope: WorkflowScope, inputs: [String: String], agents: [String: ResolvedAgent],
@@ -288,6 +294,7 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
         fixMode = try c.decodeIfPresent(FixMode.self, forKey: .fixMode)
         fixSession = try c.decodeIfPresent(UUID.self, forKey: .fixSession)
         fixSessions = try c.decodeIfPresent([UUID].self, forKey: .fixSessions)
+        project = try c.decodeIfPresent([String: String].self, forKey: .project)
     }
 }
 

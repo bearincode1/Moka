@@ -49,8 +49,10 @@
           "type": "step"
         },
         {
+          "command": "{{project.testCommand}}",
+          "commandTimeoutSec": 1800,
           "id": "run-tests",
-          "prompt": "Build the project and run its tests and linters. Do not change any file.\nReport the commands you ran and their output as evidence. PASSED only if everything passes; anything else is FAILED.",
+          "prompt": "Build the project and run its tests and linters. Do not change any file.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nList each command with pass or fail; quote output only for failures, at most 40 lines per failure. PASSED only if everything passes; anything else is FAILED.",
           "role": "validator",
           "type": "step"
         },

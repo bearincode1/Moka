@@ -82,6 +82,8 @@ public final class WorkflowRunner {
     let log = Logger(subsystem: "Moka", category: "WorkflowRunner")
     /// The project's review level, for review nodes that set none (Settings › Code Review).
     public var reviewLevel: () -> ReviewLevel = { .balanced }
+    /// The project values a run captures at launch (`{{project.<key>}}`): the project's test command.
+    public var projectValues: () -> [String: String] = { [:] }
     /// Opens the draft PR of a run launched with `specReviewInPR`. Without one, its gates wait locally with a warning.
     public var specPublisher: WorkflowSpecPublisher?
 
@@ -161,6 +163,7 @@ public final class WorkflowRunner {
             createdAt: t, updatedAt: t, status: .running, roles: snapshot, worktreeProtected: false)
         if r.specReviewInPR { run.specReviewInPR = true }
         run.fixMode = r.fixMode
+        run.project = projectValues()
         let runDir = URL(fileURLWithPath: workspace.worktree).appendingPathComponent(Self.runDir(run.slug))
         do { try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true) } catch {
             log.error("Could not create the run's folder: \(error.localizedDescription)")
@@ -187,6 +190,9 @@ public final class WorkflowRunner {
 
     /// The captured output of an execution.
     public func output(_ id: UUID, key: String) -> String? { store.output(run: id, key: key) }
+
+    /// What a step that ran as a command printed, as the command runner kept it (its digest is the output).
+    public func fullOutput(_ id: UUID, key: String) -> String? { store.fullOutput(run: id, key: key) }
 
     /// The prompt an execution's session was started with.
     public func prompt(_ id: UUID, key: String) -> String? { store.prompt(run: id, key: key) }

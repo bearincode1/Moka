@@ -37,6 +37,41 @@ final class RecipeModelTests: XCTestCase {
         XCTAssertEqual(try RecipeCoding.encode(try RecipeCoding.decode(data)), data)
     }
 
+    func testStepCommandRoundTripsAndIsOmittedWhenUnset() throws {
+        let plain = WorkflowRecipe(version: 1, name: "t", description: nil, inputs: [:],
+                                   steps: [.step(StepNode(id: "a", role: "validator", prompt: "p"))])
+        let text = String(decoding: try RecipeCoding.encode(plain), as: UTF8.self)
+        XCTAssertFalse(text.contains("command"), text)
+        let set = WorkflowRecipe(version: 1, name: "t", description: nil, inputs: [:], steps: [
+            .step(StepNode(id: "a", role: "validator", prompt: "p", command: "{{project.testCommand}}", commandTimeoutSec: 1800)),
+        ])
+        let data = try RecipeCoding.encode(set)
+        XCTAssertEqual(try RecipeCoding.decode(data), set)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#""commandTimeoutSec" : 1800"#))
+        XCTAssertEqual(StepNode.defaultCommandTimeout, 600)
+    }
+
+    /// A recipe file Moka wrote before steps had a command keeps its bytes when Moka writes it again.
+    func testRecipesWithoutCommandsKeepTheirBytes() throws {
+        for item in try BuiltInResources.recipes() {
+            var r = try RecipeCoding.decode(Data(item.text.utf8))
+            r.steps = r.steps.map(Self.withoutCommands)
+            let written = try RecipeCoding.encode(r)
+            XCTAssertEqual(try RecipeCoding.encode(try RecipeCoding.decode(written)), written, item.name)
+            XCTAssertFalse(String(decoding: written, as: UTF8.self).contains("\"command\" :"), item.name)
+        }
+    }
+
+    private static func withoutCommands(_ node: WorkflowNode) -> WorkflowNode {
+        switch node {
+        case .step(var s): s.command = nil; s.commandTimeoutSec = nil; return .step(s)
+        case .sequence(var n): n.steps = n.steps.map(withoutCommands); return .sequence(n)
+        case .parallel(var n): n.branches = n.branches.map(withoutCommands); return .parallel(n)
+        case .loop(var n): n.steps = n.steps.map(withoutCommands); return .loop(n)
+        default: return node
+        }
+    }
+
     func testReviewChecksAndLevelRoundTripAndAreOmittedWhenUnset() throws {
         let plain = WorkflowRecipe(version: 1, name: "t", description: nil, inputs: [:],
                                    steps: [.review(ReviewNode(id: "rev", role: "reviewer"))])

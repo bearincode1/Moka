@@ -165,6 +165,37 @@ final class RecipeValidatorTests: XCTestCase {
     func testCommandInParallelIsError() {
         XCTAssertEqual(errors(recipe(parallel("p", command("c")))).first?.nodeID, "c")
     }
+    func testProjectTestCommandIsAcceptedInPromptsAndCommands() {
+        XCTAssertEqual(errors(recipe(step("a", prompt: "Test command: {{project.testCommand}}"),
+                                     command("c", run: "{{project.testCommand}}"))), [])
+        XCTAssertEqual(errors(recipe(step("a", prompt: "{{project.lint}}"))).first?.message,
+                       "\"a\" references unknown project value \"lint\".")
+    }
+    func testProjectIsAReservedID() {
+        XCTAssertEqual(RecipeValidator.idProblem("project"), "Node id \"project\" is reserved.")
+    }
+    func testStepCommandFollowsTheCommandRule() {
+        let ok = StepNode(id: "t", role: "validator", prompt: "run the tests", command: "{{project.testCommand}}")
+        XCTAssertEqual(errors(recipe(.step(ok))), [])
+        let bad = StepNode(id: "t", role: "validator", prompt: "p", command: "echo {{a.output}}")
+        XCTAssertEqual(errors(recipe(step("a"), .step(bad))).map(\.message),
+                       ["Agent output can't be used in a shell command: \"t\" uses {{a.output}}."])
+        let input = StepNode(id: "t", role: "validator", prompt: "p", command: "{{check}}")
+        XCTAssertEqual(errors(recipe([.step(input)], inputs: ["check": WorkflowInput(kind: .string)])), [])
+    }
+    func testStepCommandMayUseOutputsInItsPrompt() {
+        let s = StepNode(id: "t", role: "validator", prompt: "{{a.output}}", command: "make test")
+        XCTAssertEqual(errors(recipe(step("a"), .step(s))), [])
+    }
+    func testStepWithACommandCannotRunInAParallel() {
+        let s = StepNode(id: "t", role: "reviewer", prompt: "p", command: "make test")
+        XCTAssertEqual(errors(recipe(parallel("p", .step(s)))).map(\.message),
+                       ["Step \"t\" runs a command and cannot run inside a parallel."])
+    }
+    func testVisibleReferencesOfferTheProjectTestCommand() {
+        let refs = RecipeValidator.visibleReferences(in: recipe(step("a")), at: "a", role: builtInRole)
+        XCTAssertTrue(refs.contains(.project("testCommand")))
+    }
     func testReadOnlyStepWithTwoArtifacts() {
         XCTAssertEqual(errors(recipe(step("a", role: "planner", artifacts: ["x": "{{run.dir}}/x.md", "y": "{{run.dir}}/y.md"]))).first?.nodeID, "a")
         XCTAssertTrue(errors(recipe(step("a", role: "coder", artifacts: ["x": "x.md", "y": "y.md"]))).isEmpty)

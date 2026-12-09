@@ -2,6 +2,8 @@ import Foundation
 
 public enum TemplateRef: Equatable, Sendable {
     case input(String), previousOutput, output(String), verdict(String), artifact(String), run(String), loop(String)
+    /// A project value the run captured at launch (`{{project.testCommand}}`).
+    case project(String)
 }
 
 public enum TemplateError: Error, Equatable { case unknown(String) }
@@ -14,10 +16,13 @@ public struct TemplateContext {
     public var run: [String: String]
     public var loop: (iteration: Int, max: Int)?
     public var previousID: String?
+    /// The project values the run captured at launch; a known key that is missing reads as "".
+    public var project: [String: String]
 
     public init(inputs: [String: String], outputs: [String: String], verdicts: [String: Verdict],
                 artifacts: [String: String], run: [String: String],
-                loop: (iteration: Int, max: Int)?, previousID: String?) {
+                loop: (iteration: Int, max: Int)?, previousID: String?, project: [String: String] = [:]) {
+        self.project = project
         self.inputs = inputs
         self.outputs = outputs
         self.verdicts = verdicts
@@ -60,6 +65,7 @@ public enum TemplateRenderer {
         case .artifact(let key): token = "artifacts.\(key)"
         case .run(let key): token = "run.\(key)"
         case .loop(let key): token = "loop.\(key)"
+        case .project(let key): token = "project.\(key)"
         }
         return "{{\(token)}}"
     }
@@ -99,6 +105,7 @@ public enum TemplateRenderer {
         case 2 where parts[0] == "artifacts": return .artifact(parts[1])
         case 2 where parts[0] == "run": return .run(parts[1])
         case 2 where parts[0] == "loop": return .loop(parts[1])
+        case 2 where parts[0] == "project": return .project(parts[1])
         case 2 where parts[1] == "output": return .output(parts[0])
         case 2 where parts[1] == "verdict": return .verdict(parts[0])
         case 3 where parts[0] == "steps" && parts[2] == "output": return .output(parts[1])
@@ -122,6 +129,9 @@ public enum TemplateRenderer {
         case .run(let key):
             guard let v = ctx.run[key] else { throw TemplateError.unknown(token) }
             return v
+        case .project(let key):
+            guard RecipeValidator.projectKeys.contains(key) else { throw TemplateError.unknown(token) }
+            return ctx.project[key] ?? ""
         case .loop(let key):
             guard let loop = ctx.loop else { throw TemplateError.unknown(token) }
             switch key {

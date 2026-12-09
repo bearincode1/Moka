@@ -135,6 +135,54 @@ final class ParallelTests: XCTestCase {
         XCTAssertEqual(runner.run(failing)?.executions["p"]?.error, "a: boom; b: bad")
     }
 
+    // MARK: - Verdict
+
+    func testParallelVerdictCombinations() {
+        let v = WorkflowRunner.parallelVerdict
+        XCTAssertEqual(v([.approved, .approved]), .approved)
+        XCTAssertEqual(v([.approved, .changesRequested]), .changesRequested)
+        XCTAssertEqual(v([.failed, .changesRequested]), .changesRequested, "changes requested wins over failed")
+        XCTAssertEqual(v([.approved, .failed]), .failed)
+        XCTAssertEqual(v([.passed, .failed]), .failed)
+        XCTAssertEqual(v([.passed, .approved]), .approved)
+        XCTAssertEqual(v([.passed, nil]), .passed)
+        XCTAssertEqual(v([.approved, nil]), .approved, "a branch with no verdict does not count")
+        XCTAssertNil(v([nil, nil]))
+        XCTAssertNil(v([]))
+    }
+
+    func testACompletedParallelGetsItsBranchesVerdictAndBecomesLatest() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(parallel([review("a"), review("b")]), step("after"))))
+        await settle()
+        host.complete(try session(host, "a"), "VERDICT: APPROVED"); await settle()
+        host.complete(try session(host, "b"), "VERDICT: CHANGES_REQUESTED"); await settle()
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.executions["p"]?.verdict, .changesRequested)
+        XCTAssertEqual(run.latest["p"], "p")
+    }
+
+    func testAnyTakesTheWinningBranchsVerdict() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(parallel([review("a"), review("b")], join: .any))))
+        await settle()
+        host.complete(try session(host, "b"), "VERDICT: APPROVED"); await settle()
+        XCTAssertEqual(runner.run(id)?.executions["p"]?.verdict, .approved)
+        XCTAssertEqual(runner.run(id)?.executions["p/a"]?.state, .cancelled)
+    }
+
+    func testAParallelOfContainersHasNoVerdict() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(parallel([
+            .sequence(SequenceNode(id: "s1", steps: [review("a")])), .sequence(SequenceNode(id: "s2", steps: [review("b")])),
+        ]))))
+        await settle()
+        host.complete(try session(host, "a"), "VERDICT: APPROVED"); await settle()
+        host.complete(try session(host, "b"), "VERDICT: APPROVED"); await settle()
+        XCTAssertEqual(runner.run(id)?.status, .completed)
+        XCTAssertNil(runner.run(id)?.executions["p"]?.verdict)
+    }
+
     func testResumeDoesNotRerunCompletedBranch() async throws {
         let (runner, host, _, _, _, store) = makeRunner()
         let id = try await runner.launch(request(recipe(parallel([review("a"), review("b")]))))

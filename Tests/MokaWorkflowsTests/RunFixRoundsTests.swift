@@ -139,6 +139,25 @@ final class RunFixRoundsTests: XCTestCase {
         XCTAssertNil(passed)
     }
 
+    func testVerifyRunsACheckStepsCommand() async throws {
+        guard case .loop(var loop) = loopRecipe().steps[0], case .step(var check) = loop.steps[1] else {
+            return XCTFail("recipe shape")
+        }
+        check.command = "make test"
+        loop.steps[1] = .step(check)
+        let r = recipe(.loop(loop), step("archive"))
+        let (runner, host, _, _, commands, _, id) = try await inReview(r, replies: ["applied", "archived"])
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        let before = host.starts.count
+        commands.enqueue(CommandResult(exitCode: 1, output: "1 failing", timedOut: false))
+        let failed = await runner.verifyRound(anchor: anchor, number: 1)
+        XCTAssertEqual(failed, "run-tests failed after review round 1 (exit 1).")
+        XCTAssertEqual(commands.calls.last?.command, "make test")
+        XCTAssertEqual(host.starts.count, before, "the command runs instead of an agent")
+        let passed = await runner.verifyRound(anchor: anchor, number: 2)
+        XCTAssertNil(passed)
+    }
+
     func testVerifyStopsWhenItCannotCheck() async throws {
         let (runner, _, _, _, _, _, id) = try await inReview(loopRecipe())
         let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)

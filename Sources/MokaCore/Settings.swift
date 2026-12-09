@@ -343,6 +343,9 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     public var projectInstructions: Bool = true
     /// How picky AI reviews of this project are (Settings › Code Review); shared with the team.
     public var reviewLevel: ReviewLevel = .balanced
+    /// The command recipes run in a run's worktree to test the project (Settings › Recipes); nil or empty: a recipe's
+    /// validator agent runs the tests.
+    public var testCommand: String? = nil
 
     public init() {}
 
@@ -356,6 +359,7 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
         workflowRoleAgents = (try? c.decodeIfPresent([String: FlowStageChoice].self, forKey: .workflowRoleAgents)) ?? [:]
         projectInstructions = (try? c.decodeIfPresent(Bool.self, forKey: .projectInstructions)) ?? true
         reviewLevel = (try? c.decodeIfPresent(ReviewLevel.self, forKey: .reviewLevel)) ?? .balanced
+        testCommand = try? c.decodeIfPresent(String.self, forKey: .testCommand)
         // Flows were removed: their stage agents become the matching roles' unless the user set those.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         let flowAgents = (try? legacy.decodeIfPresent([String: FlowStageChoice].self, forKey: .flowDefaults)) ?? [:]
@@ -368,6 +372,6 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case worktreeSetupCommand, worktreeCopyFiles, worktreeDirectory, excludedFolders, disabledPlugins, workflowRoleAgents,
-             projectInstructions, reviewLevel
+             projectInstructions, reviewLevel, testCommand
     }
 }

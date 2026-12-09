@@ -160,6 +160,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow?.window?.makeKeyAndOrderFront(nil)
     }
 
+    /// Opens Settings at one category (the launch sheet's Set… opens Recipes).
+    func showSettings(at destination: SettingsDestination) {
+        if settingsWindow == nil { settingsWindow = SettingsWindowController() }
+        settingsWindow?.show(destination)
+        settingsWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+
     @objc func openRecent(_ sender: NSMenuItem) {
         if let path = sender.representedObject as? String { openProject(path: path) }
     }

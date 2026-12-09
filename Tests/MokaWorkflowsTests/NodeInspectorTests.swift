@@ -227,7 +227,8 @@ final class NodeInspectorTests: XCTestCase {
         XCTAssertEqual(editor.inspector.referenceTitles, visible.map(TemplateRenderer.template))
         XCTAssertEqual(editor.inspector.referenceTitles, [
             "{{task}}", "{{a.output}}", "{{a.verdict}}", "{{artifacts.plan}}", "{{c.output}}", "{{c.verdict}}",
-            "{{run.baseCommit}}", "{{run.branch}}", "{{run.dir}}", "{{run.slug}}", "{{loop.iteration}}", "{{loop.max}}",
+            "{{run.baseCommit}}", "{{run.branch}}", "{{run.dir}}", "{{run.slug}}", "{{project.testCommand}}", "{{loop.iteration}}",
+            "{{loop.max}}",
         ])
         XCTAssertFalse(editor.inspector.referenceTitles.contains("{{later.output}}"))
 
@@ -492,6 +493,27 @@ final class NodeInspectorTests: XCTestCase {
         inspector.choose("level", "Project's level")
         guard case .review(let r3)? = node("r", editor) else { return XCTFail() }
         XCTAssertNil(r3.level)
+    }
+
+    func testStepCommandFields() throws {
+        try write(step("t", role: "validator", prompt: "run the tests"))
+        let editor = try editor()
+        let inspector = editor.inspector
+        select("t", in: editor)
+        XCTAssertEqual(inspector.text("command"), "")
+        XCTAssertEqual(inspector.text("commandTimeout"), "")
+        inspector.enter("command", "{{project.testCommand}}")
+        inspector.enter("commandTimeout", "1800")
+        guard case .step(let s)? = node("t", editor) else { return XCTFail() }
+        XCTAssertEqual(s.command, "{{project.testCommand}}")
+        XCTAssertEqual(s.commandTimeoutSec, 1800)
+        inspector.enter("commandTimeout", "soon")
+        XCTAssertEqual(inspector.text("commandTimeout"), "1800", "not a number: put back")
+        inspector.enter("commandTimeout", "")
+        inspector.enter("command", "  ")
+        guard case .step(let s2)? = node("t", editor) else { return XCTFail() }
+        XCTAssertNil(s2.command, "empty: the agent runs the step")
+        XCTAssertNil(s2.commandTimeoutSec, "empty: the default")
     }
 
     func testOtherNodeFields() throws {
