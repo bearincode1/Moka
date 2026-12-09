@@ -63,11 +63,11 @@ set. Old flow runs and the sessions they started are no longer shown.
   the spec documents with a ✓ once approved. A document edited after you
   approved it is marked as changed. The buttons are **Pause**, **Resume**, **Stop**, **Retry** (on a failed step), **Finish…** and **Delete
   Run…**.
-- **Cost**: the sum of what the run's agent sessions report (step sessions, follow-ups and the run's main session),
+- **Cost**: the sum of what the run's agent sessions report (step sessions and the run's main session),
   updated as steps finish. It reads `≥ $…` while some step session reports no cost yet, and agents that report none
   (or review steps, which run outside sessions) aren't counted.
 - **Tokens**: the header shows the run's total next to the cost, and a line below lists each step's tokens (step
-  sessions with their follow-ups, and review steps, which report their reviewer's usage). A step whose agent reports no
+  sessions, and review steps, which report their reviewer's usage). A step whose agent reports no
   tokens reads `Unavailable`; while some do and some don't, the total reads `≥ …` and is marked `(partial)`. A run
   whose agents report nothing shows no tokens at all.
 - **Steps** tab: the recipe tree with a status mark on each node (○ pending, ◐ running, ▲ needs you, ✓ done,

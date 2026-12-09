@@ -38,13 +38,13 @@ public protocol WorkflowSessionHost: AnyObject {
     func close(_ id: UUID)
     /// Called with the session id whenever a session's status changes.
     func onSessionChange(_ f: @escaping (UUID) -> Void)
-    /// The run that owned these sessions was deleted: the host drops what it keeps about them (aliases, models).
+    /// The run that owned these sessions was deleted: the host drops what it keeps about them (their models).
     func forget(_ ids: [UUID])
-    /// What this very session's agent reported spending so far, in USD (not its follow-ups'); nil when it reports none.
+    /// What the session's agent reported spending so far, in USD; nil when it reports none.
     func cost(_ id: UUID) -> Double?
     /// The project-instructions block the session's first prompt carried; nil when it carried none.
     func instructions(_ id: UUID) -> InjectedInstructions?
-    /// The tokens the session's agent reported in all, follow-ups not included; nil when it reported none.
+    /// The tokens the session's agent reported in all; nil when it reported none.
     func tokens(_ id: UUID) -> TokenUsage?
 }
 

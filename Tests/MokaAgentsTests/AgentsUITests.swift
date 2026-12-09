@@ -279,6 +279,31 @@ final class AgentsUITests: XCTestCase {
         try await waitFor("model change") { m.configOptions(id).first { $0.id == "model" }?.currentValue == "model-a" }
     }
 
+    /// A session left by an agent that is no longer configured (Xal, once) still lists and opens with its transcript.
+    func testSessionOfARemovedAgentOpensWithItsTranscript() throws {
+        let rec = record("Old Xal work", .idle, profile: "xal")
+        let m = try makeManager(seed: [rec], transcripts: [rec.id: [
+            .user(text: "say hello", attachments: []),
+            .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "hello from Xal"]])]])
+        XCTAssertNil(m.profile("xal"))
+        let panel = AgentsPanel(manager: m, settings: AppSettings())
+        _ = host(panel, 1100, 800)
+        XCTAssertEqual(panel.rowTitlesForTesting, ["Old Xal work"])
+
+        let detail = SessionDetailView(manager: m, settings: AppSettings())
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+        win.contentView = detail
+        detail.frame = NSRect(x: 0, y: 0, width: 720, height: 900)
+        windows.append(win)
+        detail.show(rec.id)
+        settle(detail)
+
+        let shown = allViews(detail).compactMap { ($0 as? NSTextView)?.string ?? ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+        XCTAssertTrue(shown.contains("Old Xal work"), "the header names the session")
+        XCTAssertTrue(shown.contains("say hello"), shown)
+        XCTAssertTrue(shown.contains("hello from Xal"), shown)
+    }
+
     func testFileChangeStyleColoursByKind() {
         let font = NSFont.systemFont(ofSize: 12)
         let del = FileChangeStyle.attributed(path: "a.php", oldPath: nil, kind: .deleted, font: font)

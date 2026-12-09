@@ -53,6 +53,7 @@ final class SettingsTests: XCTestCase {
           {"id":"xal","name":"Xal","icon":"xmark","command":"xal","args":[],"env":{},"installHint":"","runner":"xalHeadless"}],
          "opencodeXalProfilesMigrated":true}
         """)
+        XCTAssertNil(s.agentProfiles, "no edited list is left, so there is nothing to reset")
         XCTAssertEqual(s.effectiveAgentProfiles.map(\.id), ["claude", "codex", "copilot", "gemini", "opencode"])
     }
 

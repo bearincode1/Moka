@@ -228,6 +228,23 @@ final class AdapterTests: XCTestCase {
         XCTAssertNil(host.findSession(title: "Run · Step", startedAfter: Date().addingTimeInterval(60)))
     }
 
+    /// The runner has no polling: it learns that a turn started or ended only from this callback.
+    func testSessionChangesReachTheHostsObservers() async throws {
+        let m = manager([try acpProfile("basic")])
+        let host = host(m)
+        var changes: [UUID] = []
+        host.onSessionChange { changes.append($0) }
+        let info = try await host.createWorkspace(title: "Run", baseCommit: base, taskOrigin: nil)
+        let id = try await host.startSession(title: "Run · Code", prompt: "go", agent: ResolvedAgent(profileID: "fake", model: nil, warning: nil),
+                                             worktree: info.worktree, readOnly: false, taskOrigin: nil)
+        try await waitFor("first turn") { changes.contains(id) && !(host.status(id)?.isActive ?? true) }
+
+        changes = []
+        await host.send(id, prompt: "again")
+        try await waitFor("follow-up turn") { changes.contains(id) && !(host.status(id)?.isActive ?? true) }
+        XCTAssertEqual(Set(changes), [id], "a follow-up is a turn of the same session")
+    }
+
     func testAcpFollowUpReappliesTheStepModel() async throws {
         let m = manager([try acpProfile("config")])
         let host = host(m)
