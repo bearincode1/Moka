@@ -36,16 +36,8 @@ public protocol WorkflowSessionHost: AnyObject {
     func wasInterrupted(_ id: UUID) -> Bool
     func cancel(_ id: UUID)
     func close(_ id: UUID)
-    func isXal(_ profileID: String) -> Bool
     /// Called with the session id whenever a session's status changes.
     func onSessionChange(_ f: @escaping (UUID) -> Void)
-    /// The session answering for `id` now: a Xal step's latest follow-up session, else `id` itself.
-    func currentSession(_ id: UUID) -> UUID
-    /// The id the runner knows a session by: the step's first session for any of its Xal follow-ups (superseded ones
-    /// included), else `id` itself.
-    func logicalSession(_ id: UUID) -> UUID
-    /// Every follow-up session that answered for the step's session `id` (Xal), superseded ones included.
-    func followUps(of id: UUID) -> [UUID]
     /// The run that owned these sessions was deleted: the host drops what it keeps about them (aliases, models).
     func forget(_ ids: [UUID])
     /// What this very session's agent reported spending so far, in USD (not its follow-ups'); nil when it reports none.
@@ -57,10 +49,6 @@ public protocol WorkflowSessionHost: AnyObject {
 }
 
 extension WorkflowSessionHost {
-    /// Hosts without follow-up sessions: every session answers for itself.
-    public func currentSession(_ id: UUID) -> UUID { id }
-    public func logicalSession(_ id: UUID) -> UUID { id }
-    public func followUps(of id: UUID) -> [UUID] { [] }
     public func forget(_ ids: [UUID]) {}
     public func cost(_ id: UUID) -> Double? { nil }
     public func instructions(_ id: UUID) -> InjectedInstructions? { nil }

@@ -38,7 +38,6 @@ final class FakeSessionHost: WorkflowSessionHost {
     /// A cancelled session keeps its status (the agent has not ended the turn yet) until the test ends the turn.
     var holdCancel = false
     var closed: [UUID] = []
-    var xalProfiles: Set<String> = []
     /// What a new session shows when `startSession` returns, as if its first turn had already ended this way.
     var startStatus: SessionStatus = .working
     var startReply: String?
@@ -49,10 +48,6 @@ final class FakeSessionHost: WorkflowSessionHost {
     /// Holds `send` until `releaseSend()`.
     var holdSends = false
     var pendingSends: [CheckedContinuation<Void, Never>] = []
-    /// Xal follow-ups: each follow-up session → the step's first session, and that first session → the follow-up
-    /// answering for it now.
-    var logicalIDs: [UUID: UUID] = [:]
-    var currentIDs: [UUID: UUID] = [:]
     private var callbacks: [(UUID) -> Void] = []
 
     init(workspaceRoot: URL) { self.workspaceRoot = workspaceRoot }
@@ -97,11 +92,7 @@ final class FakeSessionHost: WorkflowSessionHost {
         if !holdCancel { statuses[id] = .idle }
     }
     func close(_ id: UUID) { closed.append(id) }
-    func isXal(_ profileID: String) -> Bool { xalProfiles.contains(profileID) }
     func onSessionChange(_ f: @escaping (UUID) -> Void) { callbacks.append(f) }
-    func currentSession(_ id: UUID) -> UUID { currentIDs[id] ?? id }
-    func logicalSession(_ id: UUID) -> UUID { logicalIDs[id] ?? id }
-    func followUps(of id: UUID) -> [UUID] { logicalIDs.filter { $0.value == id }.map(\.key) }
     /// The sessions the runner asked to forget, in order.
     var forgotten: [[UUID]] = []
     func forget(_ ids: [UUID]) { forgotten.append(ids) }

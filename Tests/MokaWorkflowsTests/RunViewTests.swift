@@ -466,7 +466,7 @@ final class RunViewTests: XCTestCase {
     }
 
     func testDeleteRemovesTheRunThenHandsOverItsSessions() async throws {
-        let (s1, s2, s3, followUp) = (UUID(), UUID(), UUID(), UUID())
+        let (s1, s2, s3) = (UUID(), UUID(), UUID())
         var run = designRun()
         run.executions["requirements"]?.sessionID = s1
         run.executions["design-loop[1]/design-draft"]?.sessionID = s2
@@ -475,7 +475,6 @@ final class RunViewTests: XCTestCase {
         let kept = designRun()
         for r in [run, kept] { try store.save(r) }
         let host = FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws"))
-        host.logicalIDs[followUp] = s1 // a Xal follow-up that answered for the requirements step
         let runner = makeRunner(store: store, host: host)
         let view = RunView(runner: runner, runID: run.id, git: FakeGit())
         var deleted: [(WorkflowRunDeletion, Bool)] = []
@@ -496,14 +495,14 @@ final class RunViewTests: XCTestCase {
         view.tapDelete()
         for _ in 0..<50 where deleted.isEmpty { await settle() }
         XCTAssertNil(runner.run(run.id))
-        let owned = [s1, s2, s3, followUp].sorted { $0.uuidString < $1.uuidString }
+        let owned = [s1, s2, s3].sorted { $0.uuidString < $1.uuidString }
         XCTAssertEqual(deleted.map(\.0), [WorkflowRunDeletion(anchor: anchor, sessions: owned, removeWorktree: true)])
         XCTAssertEqual(deleted.first?.1, true, "the run is deleted before its sessions and worktree")
         XCTAssertEqual(host.forgotten.last, owned, "the host forgets the deleted run's sessions")
     }
 
     func testRunCostAddsUpItsSessionsAndShowsInTheHeader() throws {
-        let (s1, s2, s3, followUp) = (UUID(), UUID(), UUID(), UUID())
+        let (s1, s2, s3) = (UUID(), UUID(), UUID())
         var run = designRun()
         run.executions["requirements"]?.sessionID = s1
         run.executions["design-loop[1]/design-draft"]?.sessionID = s2
@@ -511,7 +510,6 @@ final class RunViewTests: XCTestCase {
         run.stepSessions = ["design-review": s3]
         try store.save(run)
         let host = FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws"))
-        host.logicalIDs[followUp] = s1
         let runner = makeRunner(store: store, host: host)
 
         // No session reports a cost: nothing to show.
@@ -519,8 +517,8 @@ final class RunViewTests: XCTestCase {
         var view = RunView(runner: runner, runID: run.id, git: FakeGit())
         XCTAssertFalse(view.headerDetail.contains("$"))
 
-        // s2 is counted once although two executions used it; the Xal follow-up and the anchor count too; s3 reports none.
-        host.costs = [s1: 0.10, s2: 0.25, followUp: 0.05, anchor: 0.02]
+        // s2 is counted once although two executions used it; the anchor counts too; s3 reports none.
+        host.costs = [s1: 0.15, s2: 0.25, anchor: 0.02]
         let cost = try XCTUnwrap(runner.cost(run.id))
         XCTAssertEqual(cost.usd, 0.42, accuracy: 0.0001)
         XCTAssertFalse(cost.complete, "s3 reported no cost")
@@ -533,10 +531,10 @@ final class RunViewTests: XCTestCase {
         XCTAssertTrue(view.headerDetail.hasSuffix(" · $0.50"), view.headerDetail)
     }
 
-    /// Tokens per step, as Flows showed per stage: a step's sessions (follow-ups included) add up; a session that
+    /// Tokens per step, as Flows showed per stage: a step's sessions add up; a session that
     /// reports no counts makes its step unavailable and the total partial.
     func testRunTokensPerStepAndInTheHeader() throws {
-        let (s1, s2, s3, followUp) = (UUID(), UUID(), UUID(), UUID())
+        let (s1, s2, s3) = (UUID(), UUID(), UUID())
         var run = designRun()
         run.executions["requirements"]?.sessionID = s1
         run.executions["design-loop[1]/design-draft"]?.sessionID = s2
@@ -544,13 +542,12 @@ final class RunViewTests: XCTestCase {
         run.stepSessions = ["design-review": s3]
         try store.save(run)
         let host = FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws"))
-        host.logicalIDs[followUp] = s1
         let runner = makeRunner(store: store, host: host)
         var view = RunView(runner: runner, runID: run.id, git: FakeGit())
         XCTAssertFalse(view.headerDetail.contains("tokens"), "no session reports tokens yet")
         XCTAssertTrue(view.usageText.isEmpty)
 
-        host.tokens = [s1: TokenUsage(input: 1000, output: 200), followUp: TokenUsage(input: 100, output: 50),
+        host.tokens = [s1: TokenUsage(input: 1100, output: 250),
                        s2: TokenUsage(input: 5000, output: 1000), anchor: TokenUsage(input: 9, output: 9)]
         let usage = try XCTUnwrap(runner.usage(run.id))
         XCTAssertEqual(usage.steps.map(\.nodeID), ["requirements", "design-draft", "design-review"])

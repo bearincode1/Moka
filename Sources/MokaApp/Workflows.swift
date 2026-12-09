@@ -201,7 +201,7 @@ extension ProjectWindowController {
         taskManagerController?.updateActivity()
     }
 
-    /// Whether `session` is one of the own sessions (its anchor, or a step's session, a Xal step's follow-ups included)
+    /// Whether `session` is one of the own sessions (its anchor, or a step's session)
     /// of a run the task board lists, which stands for them. Sessions of other runs are listed as sessions.
     static func isListedRunSession(_ session: UUID, runner: WorkflowRunner) -> Bool {
         let id = runner.runAndKey(forSession: session)?.0 ?? runner.runs.first { $0.anchorSession == session }?.id
@@ -363,7 +363,7 @@ extension ProjectWindowController {
         agentReview?.refreshComposerLock()
     }
 
-    /// Whether a run owns `session`: one of its steps' sessions (a Xal step's follow-ups included) or its anchor.
+    /// Whether a run owns `session`: one of its steps' sessions or its anchor.
     static func isWorkflowRunSession(_ session: UUID, runner: WorkflowRunner) -> Bool {
         runner.runAndKey(forSession: session) != nil
             || runner.runs.contains { $0.anchorSession == session || $0.stepSessions.values.contains(session) }

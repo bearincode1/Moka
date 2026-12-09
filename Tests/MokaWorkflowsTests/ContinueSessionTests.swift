@@ -82,15 +82,12 @@ final class ContinueSessionTests: XCTestCase {
         XCTAssertTrue(runner.run(id)?.stepSessions.isEmpty ?? false)
     }
 
-    func testXalStepGetsTheFullComposedPromptOnPass2() async throws {
+    func testContinuedStepGetsTheFullComposedPromptOnPass2() async throws {
         let planner = continuing("impl", role: "planner", prompt: "Plan pass {{loop.iteration}} for {{task}}")
         let (runner, host, store, id, s0) = try await afterPass1(planner) { r in
-            var req = request(r, inputs: ["task": "coupons"])
-            req.agents["planner"] = ResolvedAgent(profileID: "xal", model: nil, warning: nil)
-            return req
+            request(r, inputs: ["task": "coupons"])
         }
-        XCTAssertEqual(host.starts[0].agent.profileID, "xal")
-        XCTAssertTrue(host.starts[0].readOnly, "a read-only role runs Xal read-only")
+        XCTAssertTrue(host.starts[0].readOnly, "a read-only role runs read-only")
         let role = try XCTUnwrap(builtInRole("planner"))
         let composed = StepText.compose(role: role, prompt: "Plan pass 2 for coupons", artifacts: [], allowQuestions: false)
         XCTAssertEqual(host.sends.map(\.id), [s0])

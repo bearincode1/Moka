@@ -132,7 +132,7 @@ extension WorkflowRunner {
     /// `continueSession`: the first execution's session is recorded in `stepSessions`; later executions of the step
     /// (repeat passes, retries, a resume after a stop) send the composed prompt to it once settled, while it exists and
     /// has not failed, and otherwise start a new one that later executions continue instead. The whole composed prompt
-    /// goes every time, so a Xal session (a new aliased session per send, in the host) gets the full context.
+    /// goes every time.
     ///
     /// Clarifying questions: a step with `allowQuestions` whose execution has none yet may reply with questions
     /// (`StepText.questions`). They are stored instead of the output and the run waits for the user, whose answers

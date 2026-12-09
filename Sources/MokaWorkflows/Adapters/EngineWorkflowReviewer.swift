@@ -50,9 +50,7 @@ public final class EngineWorkflowReviewer: WorkflowReviewer {
         }
         let model = agent.model?.trimmingCharacters(in: .whitespacesAndNewlines)
         let chosenModel = model?.isEmpty == false ? model : nil
-        let runner: any ReviewAgentRunner = profile.runner == .xalHeadless
-            ? XalReviewAgent(profile: profile, model: chosenModel)
-            : ACPReviewAgent(profile: profile, model: chosenModel)
+        let runner: any ReviewAgentRunner = ACPReviewAgent(profile: profile, model: chosenModel)
         let engine = ReviewEngine(backend: nil, projectRoot: projectRoot, projectID: projectID, profile: profile,
                                   runner: runner, store: store, toolsExecutable: toolsExecutable, level: level)
         let fullBrief = await completed(brief, base: base, worktree: worktree)

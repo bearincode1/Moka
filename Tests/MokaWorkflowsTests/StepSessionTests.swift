@@ -87,20 +87,6 @@ final class StepSessionTests: XCTestCase {
         XCTAssertFalse(runner.isLiveSession(a))
     }
 
-    func testXalFollowUpSessionMapsToItsExecution() throws {
-        let first = UUID(), fix1 = UUID(), fix2 = UUID()
-        host.logicalIDs = [fix1: first, fix2: first]
-        host.currentIDs = [first: fix2]
-        let (runner, id) = try seeded(.running, [step("code")], [exec("code", .running, first)])
-        for session in [first, fix1, fix2] {
-            XCTAssertEqual(runner.runAndKey(forSession: session)?.0, id)
-            XCTAssertEqual(runner.runAndKey(forSession: session)?.1, "code")
-        }
-        XCTAssertTrue(runner.isLiveSession(fix2), "the follow-up answering for the step now")
-        XCTAssertFalse(runner.isLiveSession(fix1), "superseded: a message there would not reach the step")
-        XCTAssertFalse(runner.isLiveSession(first))
-    }
-
     func testMarkContinuedByUserFlagsAFinishedExecution() throws {
         let done = UUID(), failed = UUID(), skipped = UUID()
         let (runner, id) = try seeded(.paused(nil), [step("a"), step("b"), step("c")], [

@@ -26,7 +26,7 @@ enum WalkStop: Error {
     case awaitingUser(NeedsUserReason)
 }
 
-/// What deleting a run leaves to the app: the sessions the run's steps worked in (Xal follow-ups included), to delete
+/// What deleting a run leaves to the app: the sessions the run's steps worked in, to delete
 /// from Agents, and its anchor, whose deletion removes the worktree and branch when `removeWorktree`. A run deleted
 /// without its worktree keeps its anchor, which then belongs to no run: the Agents tab finishes or deletes it.
 public struct WorkflowRunDeletion: Equatable, Sendable {
@@ -505,14 +505,12 @@ public final class WorkflowRunner {
 
     // MARK: - Step sessions
 
-    /// The run and the execution key whose session is `session`, as the Agents tab lists it (a Xal step's follow-up
-    /// sessions, superseded ones included, resolve to the step's session): the live (running or waiting) execution
-    /// when there is one, else the latest in run order (a `continueSession` step's passes share a session). Nil for a
-    /// session no execution has, such as one started in the Agents tab or a run's anchor.
+    /// The run and the execution key whose session is `session`, as the Agents tab lists it: the live (running or
+    /// waiting) execution when there is one, else the latest in run order (a `continueSession` step's passes share a
+    /// session). Nil for a session no execution has, such as one started in the Agents tab or a run's anchor.
     public func runAndKey(forSession session: UUID) -> (UUID, String)? {
-        let logical = sessions.logicalSession(session)
         for run in runs {
-            let matches = run.executions.values.filter { $0.sessionID == logical || $0.sessionID == session }
+            let matches = run.executions.values.filter { $0.sessionID == session }
             guard !matches.isEmpty else { continue }
             if let live = matches.first(where: { Self.busy.contains($0.state) }) { return (run.id, live.key) }
             let order = Dictionary(run.recipe.allNodes.enumerated().map { ($1.id, $0) }) { first, _ in first }
@@ -523,12 +521,11 @@ public final class WorkflowRunner {
     }
 
     /// Whether `session` is the one a running or waiting execution's turn goes to now: the session the user steers the
-    /// step through while its run is active. A Xal step's superseded follow-ups (and its first session, once followed
-    /// up) are not: a message there would not reach the step.
+    /// step through while its run is active.
     public func isLiveSession(_ session: UUID) -> Bool {
         runs.contains { run in
             run.executions.values.contains { e in
-                Self.busy.contains(e.state) && e.sessionID.map { sessions.currentSession($0) } == session
+                Self.busy.contains(e.state) && e.sessionID == session
             }
         }
     }
@@ -590,15 +587,13 @@ public final class WorkflowRunner {
         return owned
     }
 
-    /// Every session the run's steps worked in: each execution's session and each continued step's, with the Xal
-    /// follow-ups that answered for them. Not the anchor.
+    /// Every session the run's steps worked in: each execution's session and each continued step's. Not the anchor.
     func ownedSessions(_ run: WorkflowRun) -> [UUID] {
-        let logical = Set(run.executions.values.compactMap(\.sessionID)).union(run.stepSessions.values)
-        let all = logical.union(logical.flatMap { sessions.followUps(of: $0) })
+        let all = Set(run.executions.values.compactMap(\.sessionID)).union(run.stepSessions.values)
         return all.subtracting([run.anchorSession].compactMap { $0 }).sorted { $0.uuidString < $1.uuidString }
     }
 
-    /// What the run has cost so far: its step sessions, their Xal follow-ups and its anchor, each counted once. Review
+    /// What the run has cost so far: its step sessions and its anchor, each counted once. Review
     /// nodes run in the review engine, which reports no cost, so they are not included. Nil when no session reports one.
     public func cost(_ id: UUID) -> WorkflowRunCost? {
         guard let run = run(id) else { return nil }
@@ -612,7 +607,7 @@ public final class WorkflowRunner {
     }
 
     /// The run's tokens per step and in all; nil before any agent step or review has run.
-    /// Agent steps add up their sessions (Xal follow-ups included, the anchor not); reviews what their agent reported.
+    /// Agent steps add up their sessions (the anchor not); reviews what their agent reported.
     /// Nil until some of the run's work reports counts.
     public func usage(_ id: UUID) -> WorkflowRunUsage? {
         guard let run = run(id) else { return nil }
@@ -624,8 +619,7 @@ public final class WorkflowRunner {
             var usage = WorkflowUsage()
             switch node {
             case .step:
-                let logical = Set(executions.compactMap(\.sessionID) + [run.stepSessions[node.id]].compactMap { $0 })
-                let all = logical.union(logical.flatMap { sessions.followUps(of: $0) })
+                let all = Set(executions.compactMap(\.sessionID) + [run.stepSessions[node.id]].compactMap { $0 })
                 for s in all.sorted(by: { $0.uuidString < $1.uuidString }) where counted.insert(s).inserted {
                     usage.add(sessions.tokens(s))
                 }

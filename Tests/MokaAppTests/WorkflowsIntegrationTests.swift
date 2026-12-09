@@ -30,7 +30,6 @@ import MokaTasks
     func wasInterrupted(_ id: UUID) -> Bool { false }
     func cancel(_ id: UUID) {}
     func close(_ id: UUID) {}
-    func isXal(_ profileID: String) -> Bool { false }
     func onSessionChange(_ f: @escaping (UUID) -> Void) {}
 }
 
