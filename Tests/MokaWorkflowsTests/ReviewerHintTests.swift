@@ -6,7 +6,7 @@ import MokaCore
 final class ReviewerHintTests: XCTestCase {
     func testReviewingRolesComeFromReviewBlocksAndVerdictLoops() throws {
         let r = try builtInRecipe("feature-pipeline")
-        XCTAssertEqual(ReviewerHint.reviewingRoles(r, role: builtInRole), ["design-reviewer", "reviewer", "test-reviewer", "aggregator"])
+        XCTAssertEqual(ReviewerHint.reviewingRoles(r, role: builtInRole), ["design-reviewer", "reviewer", "test-reviewer"])
         XCTAssertEqual(ReviewerHint.writingRoles(r, role: builtInRole), ["designer", "coder", "validator"])
     }
 

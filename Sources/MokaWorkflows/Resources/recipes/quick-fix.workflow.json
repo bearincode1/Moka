@@ -14,7 +14,7 @@
         "spec": "{{run.dir}}/spec.md"
       },
       "id": "plan",
-      "prompt": "Plan this task. Investigate the codebase freely (read and search), but do not modify anything and do not use the network.\n\nTask:\n{{task}}\n\nReply with the spec in your message. Do not create or write files.\nReply with the spec only, as Markdown, about one screen long, with exactly these sections:\n## Goal (2-3 sentences)\n## Approach (one short paragraph)\n## Changes (one line per file or area)\n## Tests (a few lines)\n## Open questions (only if there are any)\nNo filler, no restating the task, no long lists. Include only what the coder needs.",
+      "prompt": "Plan this task. Investigate the codebase freely (read and search), but do not modify anything and do not use the network.\n\nTask:\n{{task}}\n\nDo not create or write files. Reply with the spec only, as Markdown, about one screen (at most 60 lines), in this shape:\n\n# <the change, in at most 8 words>\n\n<One or two sentences: what is true when this is done. Not the task restated.>\n\n## Acceptance criteria\n- AC-1: <something a person or a test can observe> — check: <the test to add, the command to run, or the manual step>\n- AC-2: …\n\n## Approach\n<At most 4 lines: the decision taken, and the alternative turned down if there was a real one.>\n\n## Changes\n- `path/to/File.ext` — what changes there, naming the types or functions\n\n## Pointers\n- `path/to/File.ext:120` — existing code to follow, reuse or be careful with\n\n## Out of scope\n- <what a reader might expect that this does not do>\n\n## Open questions\n- <only when there are any>\n\nRules: 2 to 6 acceptance criteria. Each passes or fails and names its check. When the change touches existing behavior, one criterion says what must keep working. No criterion like \"works correctly\". At most 8 pointers, each with a line number: they are what you found, so later steps do not search for it again. Leave out Out of scope and Open questions when they are empty.\n\nNo filler and no restating the task: include only what the coder needs.",
       "role": "planner",
       "type": "step"
     },
@@ -34,13 +34,15 @@
         {
           "continueSession": true,
           "id": "implement",
-          "prompt": "Implement this task exactly as the approved spec in {{artifacts.spec}} says.\n\nTask:\n{{task}}\n\nReview findings to address (may be empty):\n{{review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}\n\nRun the project's tests if there are any. Reply with a short summary of what changed and anything left undone.",
+          "prompt": "Implement this task exactly as the approved spec in {{artifacts.spec}} says. Done means every acceptance criterion in {{artifacts.spec}} holds. Name the ids you could not meet on the PROBLEMS line.\n\nTask:\n{{task}}\n\nReview findings to address (may be empty):\n{{review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}\n\nTest command: {{project.testCommand}} (empty: use the project's usual one)",
           "role": "coder",
           "type": "step"
         },
         {
+          "command": "{{project.testCommand}}",
+          "commandTimeoutSec": 1800,
           "id": "run-tests",
-          "prompt": "Build the project and run its tests and linters. Do not change any file.\nReport the commands you ran and their output as evidence. PASSED only if everything passes; anything else is FAILED.",
+          "prompt": "Build the project and run its tests and linters. Do not change any file.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nList each command with pass or fail; quote output only for failures, at most 40 lines per failure. PASSED only if everything passes; anything else is FAILED.",
           "role": "validator",
           "type": "step"
         },
