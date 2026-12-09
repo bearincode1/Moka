@@ -24,6 +24,58 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(empty.workflowRoleAgents, [:])
     }
 
+    private func appSettings(_ json: String) throws -> AppSettings {
+        try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+    }
+
+    /// Xal is gone: a saved Xal profile (the built-in, or the user's own under another id) is dropped when the
+    /// settings load, with its "seen working" mark. A profile with a runner Moka does not know is kept.
+    func testSavedXalProfilesAreDropped() throws {
+        let s = try appSettings("""
+        {"agentProfiles":[
+          {"id":"claude","name":"Claude Code","icon":"sparkles","command":"npx","args":[],"env":{},"installHint":""},
+          {"id":"xal","name":"Xal","icon":"xmark","command":"xal","args":[],"env":{},"installHint":"","runner":"xalHeadless"},
+          {"id":"mine","name":"Mine","icon":"terminal","command":"xal","args":[],"env":{},"installHint":"","runner":"xalHeadless"},
+          {"id":"odd","name":"Odd","icon":"terminal","command":"odd","args":[],"env":{},"installHint":"","runner":"somethingNew"}],
+         "verifiedAgentProfiles":["claude","xal"],
+         "defaultAgentProfileID":"xal","reviewAgentProfileID":"xal","opencodeXalProfilesMigrated":true}
+        """)
+        XCTAssertEqual(s.agentProfiles?.map(\.id), ["claude", "odd"])
+        XCTAssertEqual(s.effectiveAgentProfiles.map(\.id), ["claude", "odd"])
+        XCTAssertEqual(s.verifiedAgentProfiles, ["claude"])
+        XCTAssertEqual(s.reviewAgentProfile?.id, "claude", "the review agent falls back as for any missing profile")
+    }
+
+    /// A list that held only Xal profiles is the same as no edited list: the built-ins.
+    func testOnlyXalProfilesSavedGivesTheBuiltIns() throws {
+        let s = try appSettings("""
+        {"agentProfiles":[
+          {"id":"xal","name":"Xal","icon":"xmark","command":"xal","args":[],"env":{},"installHint":"","runner":"xalHeadless"}],
+         "opencodeXalProfilesMigrated":true}
+        """)
+        XCTAssertEqual(s.effectiveAgentProfiles.map(\.id), ["claude", "codex", "copilot", "gemini", "opencode"])
+    }
+
+    func testProfileMigrationAddsOpenCodeOnly() throws {
+        let s = try appSettings("""
+        {"agentProfiles":[{"id":"claude","name":"Claude Code","icon":"sparkles","command":"npx","args":[],"env":{},"installHint":""}]}
+        """)
+        XCTAssertEqual(s.agentProfiles?.map(\.id), ["claude", "opencode"])
+        XCTAssertTrue(s.opencodeXalProfilesMigrated)
+    }
+
+    func testSavingAProfileWritesNoRunner() throws {
+        let saved = try appSettings("""
+        {"agentProfiles":[
+          {"id":"odd","name":"Odd","icon":"terminal","command":"odd","args":[],"env":{},"installHint":"","runner":"acp"}],
+         "opencodeXalProfilesMigrated":true}
+        """)
+        let written = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
+        XCTAssertTrue(written.contains("\"odd\""))
+        XCTAssertFalse(written.contains("runner"))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(AgentProfile.builtIns), as: UTF8.self).contains("runner"))
+    }
+
     /// A plugin that no longer exists (Flows) is skipped: the other plugins keep their state.
     func testUnknownPluginsAreSkippedNotReset() throws {
         let app = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"enabledPlugins": ["flows", "workflows", "agents"]}"#.utf8))

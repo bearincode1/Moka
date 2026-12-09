@@ -11,7 +11,7 @@ final class ProjectInstructionsTests: XCTestCase {
     }
 
     func testUnknownProfileReadsNothingNatively() {
-        XCTAssertEqual(NativeInstructions.builtIn(for: "xal").native(present: ["AGENTS.md"]), [])
+        XCTAssertEqual(NativeInstructions.builtIn(for: "unknown-agent").native(present: ["AGENTS.md"]), [])
     }
 
     func testEditedNativeListWins() {
@@ -126,7 +126,7 @@ final class ProjectInstructionsTests: XCTestCase {
 
     func testIdenticalContentIsNotInjectedTwice() throws {
         write("AGENTS.md", "Same\n"); write("GEMINI.md", "Same")
-        XCTAssertEqual(block("xal")?.files, ["AGENTS.md"])
+        XCTAssertEqual(block("unknown-agent")?.files, ["AGENTS.md"])
     }
 
     func testPlainLinkStillInjects() throws {
@@ -139,7 +139,7 @@ final class ProjectInstructionsTests: XCTestCase {
         write(".moka/steering/b-always.md", "always")
         write(".moka/steering/a-models.md", "---\ninclusion: fileMatch\nfileMatchPattern: \"app/Models/**\"\ndescription: Models\n---\nmodels")
         write(".moka/steering/c-api.md", "---\ninclusion: fileMatch\nfileMatchPattern: \"routes/**\"\n---\napi")
-        let b = try XCTUnwrap(block("xal", context: ["app/Models/User.php"]))
+        let b = try XCTUnwrap(block("unknown-agent", context: ["app/Models/User.php"]))
         XCTAssertEqual(b.files, ["AGENTS.md", ".moka/steering/b-always.md", ".moka/steering/a-models.md"])
         XCTAssertTrue(b.text.contains("Rules for specific files (read the file before working on matching files):\n- `routes/**` → .moka/steering/c-api.md"))
         XCTAssertFalse(b.text.contains("\napi"))
@@ -147,7 +147,7 @@ final class ProjectInstructionsTests: XCTestCase {
 
     func testOversizedFileBecomesPointerAndBlockStaysUnderCap() throws {
         write("AGENTS.md", String(repeating: "x", count: 40_000)); write(".moka/steering/s.md", "small")
-        let b = try XCTUnwrap(block("xal"))
+        let b = try XCTUnwrap(block("unknown-agent"))
         XCTAssertLessThanOrEqual(b.text.utf8.count, ProjectInstructions.cap)
         XCTAssertEqual(b.files, [".moka/steering/s.md"])
         XCTAssertTrue(b.text.contains("AGENTS.md — not included: too long, read it if relevant"))
@@ -160,7 +160,7 @@ final class ProjectInstructionsTests: XCTestCase {
         XCTAssertEqual(scan.warnings.count, 1); XCTAssertTrue(scan.warnings[0].contains("bad.md"))
     }
 
-    func testEmptyRootGivesNoBlock() { XCTAssertNil(block("xal")) }
+    func testEmptyRootGivesNoBlock() { XCTAssertNil(block("unknown-agent")) }
 
     // MARK: Review fixes
 
@@ -188,7 +188,7 @@ final class ProjectInstructionsTests: XCTestCase {
     func testShimClaudeMdIsNotInjectedIntoAgentsThatReadAgentsMd() throws {
         write("CLAUDE.md", "@AGENTS.md\n"); write("AGENTS.md", "Use Pest.")
         XCTAssertNil(block("codex"), "Codex reads AGENTS.md; CLAUDE.md only points at it")
-        XCTAssertEqual(block("xal")?.files, ["AGENTS.md"])
+        XCTAssertEqual(block("unknown-agent")?.files, ["AGENTS.md"])
         write("CLAUDE.md", "@AGENTS.md\n\nAlso run Pint.")
         XCTAssertEqual(block("codex")?.files, ["CLAUDE.md"], "a shim with its own content still goes")
     }

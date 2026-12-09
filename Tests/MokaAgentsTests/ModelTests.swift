@@ -50,21 +50,19 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(s.defaultFinishAction, "mr")
         XCTAssertTrue(s.isEnabled(.agents))
     }
-    func testOldAgentProfileJSONDefaultsToACP() throws {
-        let profile = try JSONDecoder().decode(AgentProfile.self, from: Data(#"{"id":"custom","name":"Custom","icon":"star","command":"agent","args":[],"env":{},"installHint":""}"#.utf8))
-        XCTAssertNil(profile.runner)
+    /// A profile saved when profiles named their runner still loads; the key is ignored.
+    func testAgentProfileJSONWithARunnerStillDecodes() throws {
+        let profile = try JSONDecoder().decode(AgentProfile.self, from: Data(#"{"id":"custom","name":"Custom","icon":"star","command":"agent","args":[],"env":{},"installHint":"","runner":"acp"}"#.utf8))
+        XCTAssertEqual(profile, AgentProfile(id: "custom", name: "Custom", icon: "star", command: "agent"))
     }
     func testBuiltInProfiles() {
         let p = Dictionary(uniqueKeysWithValues: AgentProfile.builtIns.map { ($0.id, $0) })
-        XCTAssertEqual(AgentProfile.builtIns.map(\.id), ["claude", "codex", "copilot", "gemini", "opencode", "xal"])
+        XCTAssertEqual(AgentProfile.builtIns.map(\.id), ["claude", "codex", "copilot", "gemini", "opencode"])
         XCTAssertEqual(p["claude"]?.command, "npx"); XCTAssertEqual(p["claude"]?.args, ["-y", "@agentclientprotocol/claude-agent-acp"])
         XCTAssertEqual(p["codex"]?.args, ["-y", "@agentclientprotocol/codex-acp"])
         XCTAssertEqual(p["copilot"]?.command, "copilot"); XCTAssertEqual(p["copilot"]?.args, ["--acp"])
         XCTAssertEqual(p["gemini"]?.command, "gemini"); XCTAssertEqual(p["gemini"]?.args, ["--experimental-acp"])
         XCTAssertEqual(p["opencode"]?.command, "opencode"); XCTAssertEqual(p["opencode"]?.args, ["acp"])
-        XCTAssertNil(p["opencode"]?.runner)
-        XCTAssertEqual(p["xal"]?.command, "xal")
-        XCTAssertEqual(p["xal"]?.runner, .xalHeadless)
         XCTAssertTrue(p["claude"]!.installHint.contains("npm i -g @agentclientprotocol/claude-agent-acp"))
     }
     func testStatusFlags() {

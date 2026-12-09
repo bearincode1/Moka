@@ -46,6 +46,17 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertTrue(p.canStart, "warnings do not block a launch")
     }
 
+    /// A project that set a role to Xal (no longer an agent) launches with the default agent, like any role naming
+    /// an agent that is not installed.
+    func testRoleNamingXalFallsThrough() {
+        let installed = Set(AgentProfile.builtIns.map(\.id))
+        let p = plan(recipe(step("a", role: "coder")), projectSettings: ["coder": FlowStageChoice(profileID: "xal", model: "m1")],
+                     profileExists: installed.contains)
+        XCTAssertEqual(p.agents["coder"], ResolvedAgent(profileID: "claude", model: nil,
+                                                        warning: "coder: profile `xal` not installed, using Claude Code"))
+        XCTAssertTrue(p.canStart)
+    }
+
     func testValidatorErrorsBlockStart() {
         let p = plan(recipe(step("a", role: "nobody")))
         XCTAssertEqual(p.issues.map(\.message), ["Step \"a\" uses unknown role \"nobody\"."])

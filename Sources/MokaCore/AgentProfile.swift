@@ -1,10 +1,5 @@
 import Foundation
 
-public enum AgentRunnerKind: String, Codable, Hashable, Sendable {
-    case acp
-    case xalHeadless
-}
-
 public struct AgentProfile: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -13,17 +8,15 @@ public struct AgentProfile: Codable, Hashable, Identifiable, Sendable {
     public var args: [String]
     public var env: [String: String]
     public var installHint: String
-    /// Omitted for existing profiles, which continue to use ACP.
-    public var runner: AgentRunnerKind?
     /// The repository instruction files this agent reads by itself; nil means the built-in default for its id.
     public var nativeInstructions: NativeInstructions?
 
     public var effectiveNativeInstructions: NativeInstructions { nativeInstructions ?? .builtIn(for: id) }
 
     public init(id: String, name: String, icon: String, command: String, args: [String] = [],
-                env: [String: String] = [:], installHint: String = "", runner: AgentRunnerKind? = nil) {
+                env: [String: String] = [:], installHint: String = "") {
         self.id = id; self.name = name; self.icon = icon; self.command = command
-        self.args = args; self.env = env; self.installHint = installHint; self.runner = runner
+        self.args = args; self.env = env; self.installHint = installHint
     }
 
     public static let builtIns: [AgentProfile] = [
@@ -39,7 +32,5 @@ public struct AgentProfile: Codable, Hashable, Identifiable, Sendable {
                      args: ["--experimental-acp"], installHint: "npm i -g @google/gemini-cli"),
         AgentProfile(id: "opencode", name: "OpenCode", icon: "chevron.left.forwardslash.chevron.right", command: "opencode",
                      args: ["acp"], installHint: "Install OpenCode CLI and run `opencode auth login`"),
-        AgentProfile(id: "xal", name: "Xal", icon: "xmark", command: "xal",
-                     installHint: "Install Xal from https://xal.sh/install", runner: .xalHeadless),
     ]
 }

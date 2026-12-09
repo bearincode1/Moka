@@ -178,7 +178,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var swiftPluginMigrated: Bool = true
     public var taskManagerPluginMigrated: Bool = true
     public var gitBlamePluginMigrated: Bool = true
-    /// Set once OpenCode and Xal have been added to a profile list edited before they existed.
+    /// Set once OpenCode has been added to a profile list edited before it existed. (The name is the saved key's:
+    /// the step once added Xal too.)
     public var opencodeXalProfilesMigrated: Bool = true
 
     /// Profiles in effect: the edited list, or the built-ins.
@@ -239,11 +240,15 @@ public struct AppSettings: Codable, Equatable, Sendable {
         resumeAgentsOnOpen = (try? c.decode(Bool.self, forKey: .resumeAgentsOnOpen)) ?? d.resumeAgentsOnOpen
         agentNotifications = (try? c.decode(Bool.self, forKey: .agentNotifications)) ?? d.agentNotifications
         defaultFinishAction = (try? c.decode(String.self, forKey: .defaultFinishAction)) ?? d.defaultFinishAction
-        agentProfiles = try? c.decode([AgentProfile].self, forKey: .agentProfiles)
+        // Xal is no longer an agent: its saved profiles go, whatever id the user gave them.
+        if let saved = try? c.decode([SavedAgentProfile].self, forKey: .agentProfiles) {
+            let kept = saved.filter { !$0.isXal }.map(\.profile)
+            agentProfiles = kept.isEmpty && !saved.isEmpty ? nil : kept
+        }
         opencodeXalProfilesMigrated = (try? c.decode(Bool.self, forKey: .opencodeXalProfilesMigrated)) ?? false
         if !opencodeXalProfilesMigrated {
             if var list = agentProfiles, !list.isEmpty {
-                for b in AgentProfile.builtIns where ["opencode", "xal"].contains(b.id) && !list.contains(where: { $0.id == b.id }) { list.append(b) }
+                for b in AgentProfile.builtIns where b.id == "opencode" && !list.contains(where: { $0.id == b.id }) { list.append(b) }
                 agentProfiles = list
             }
             opencodeXalProfilesMigrated = true
@@ -253,7 +258,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         reviewAgentProfileID = try? c.decode(String.self, forKey: .reviewAgentProfileID)
         reviewModel = try? c.decode(String.self, forKey: .reviewModel)
         suggestReviewerModel = (try? c.decode(Bool.self, forKey: .suggestReviewerModel)) ?? d.suggestReviewerModel
-        verifiedAgentProfiles = (try? c.decode(Set<String>.self, forKey: .verifiedAgentProfiles)) ?? []
+        verifiedAgentProfiles = ((try? c.decode(Set<String>.self, forKey: .verifiedAgentProfiles)) ?? []).subtracting(["xal"])
         gitlabHost = (try? c.decode(String.self, forKey: .gitlabHost)) ?? d.gitlabHost
         codeReviewPluginMigrated = (try? c.decode(Bool.self, forKey: .codeReviewPluginMigrated)) ?? false
         if !codeReviewPluginMigrated { enabledPlugins.insert(.codeReview); codeReviewPluginMigrated = true }
@@ -271,6 +276,20 @@ public struct AppSettings: Codable, Equatable, Sendable {
         var s = self
         s.verifiedAgentProfiles.formUnion(other)
         return s
+    }
+}
+
+/// A saved agent profile with the runner it named when profiles had one: Xal ran headless, everything else over ACP.
+private struct SavedAgentProfile: Decodable {
+    let profile: AgentProfile
+    let isXal: Bool
+
+    private enum Keys: String, CodingKey { case runner }
+
+    init(from decoder: Decoder) throws {
+        profile = try AgentProfile(from: decoder)
+        let runner = try? decoder.container(keyedBy: Keys.self).decode(String.self, forKey: .runner)
+        isXal = profile.id == "xal" || runner == "xalHeadless"
     }
 }
 
