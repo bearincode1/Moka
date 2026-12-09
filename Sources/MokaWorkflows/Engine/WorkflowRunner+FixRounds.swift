@@ -74,7 +74,8 @@ extension WorkflowRunner: FixRoundRunHooks {
     }
 
     public func verifyRound(anchor: UUID, number: Int) async -> String? {
-        guard let run = inReviewRun(anchor), let worktree = run.worktree, let loop = codeLoop(run)?.loop else { return nil }
+        guard let run = inReviewRun(anchor), let worktree = run.worktree else { return "The run is no longer in review." }
+        guard let loop = codeLoop(run)?.loop else { return nil }
         for node in Self.nodes(in: loop) {
             switch node {
             case .command(let c):
@@ -88,13 +89,17 @@ extension WorkflowRunner: FixRoundRunHooks {
                 }
                 update(run.id, event: ("Review round \(number): \(c.id) passed", "ok")) { _ in }
             case .step(let step):
-                guard isCheck(step, run), let key = run.latest[step.id],
+                guard isCheck(step, run), run.latest[step.id] != nil else { continue }
+                guard let key = run.latest[step.id],
                       let prompt = store.prompt(run: run.id, key: key),
-                      let agent = run.agents["step:\(step.id)"] ?? run.agents[step.role] else { continue }
+                      let agent = run.agents["step:\(step.id)"] ?? run.agents[step.role] else {
+                    return logged(run.id, "\(step.id) could not run after review round \(number).")
+                }
                 let id: UUID
                 do {
                     id = try await sessions.startSession(title: "\(run.title) · \(step.id) · review round \(number)",
-                                                         prompt: prompt, agent: agent, worktree: worktree, readOnly: true,
+                                                         prompt: prompt, agent: agent, worktree: worktree,
+                                                         readOnly: role(step.role, of: run)?.access != .write,
                                                          taskOrigin: run.taskOrigin, contextPaths: [])
                 } catch {
                     return logged(run.id, "\(step.id) could not run after review round \(number): \(error.localizedDescription)")

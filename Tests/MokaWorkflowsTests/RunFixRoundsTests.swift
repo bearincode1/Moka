@@ -129,7 +129,7 @@ final class RunFixRoundsTests: XCTestCase {
         let failed = await runner.verifyRound(anchor: anchor, number: 1)
         XCTAssertEqual(failed, "run-tests failed after review round 1.")
         let check = try XCTUnwrap(host.starts.last)
-        XCTAssertTrue(check.readOnly)
+        XCTAssertFalse(check.readOnly, "validators run with their role's access: they run the tests")
         XCTAssertEqual(check.title, "My run · run-tests · review round 1")
         XCTAssertEqual(check.prompt, store.prompt(run: id, key: try XCTUnwrap(runner.run(id)?.latest["run-tests"])))
         XCTAssertTrue(runner.run(id)?.fixSessions?.contains(check.id) == true)
@@ -137,6 +137,17 @@ final class RunFixRoundsTests: XCTestCase {
         host.startReply = "verdict: passed"
         let passed = await runner.verifyRound(anchor: anchor, number: 2)
         XCTAssertNil(passed)
+    }
+
+    func testVerifyStopsWhenItCannotCheck() async throws {
+        let (runner, _, _, _, _, _, id) = try await inReview(loopRecipe())
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        runner.update(id) { $0.agents = [:] }   // the check can't be re-run: no agent for it
+        let missing = await runner.verifyRound(anchor: anchor, number: 1)
+        XCTAssertEqual(missing, "run-tests could not run after review round 1.")
+        runner.markFinished(id, outcome: "Merged")
+        let left = await runner.verifyRound(anchor: anchor, number: 1)
+        XCTAssertEqual(left, "The run is no longer in review.")
     }
 
     func testRoundEndedLogsOutcome() async throws {
