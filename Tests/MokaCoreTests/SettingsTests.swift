@@ -114,6 +114,17 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(ReviewLevel.allCases.map(\.title), ["Essential", "Balanced", "Thorough"])
     }
 
+    func testTestCommandRoundTripsAndIsLeftOutWhenUnset() throws {
+        XCTAssertNil(ProjectSettings().testCommand)
+        XCTAssertNil(try JSONDecoder().decode(ProjectSettings.self, from: Data("{}".utf8)).testCommand)
+        let unset = String(decoding: try JSONEncoder().encode(ProjectSettings()), as: UTF8.self)
+        XCTAssertFalse(unset.contains("testCommand"), unset)
+        var s = ProjectSettings(); s.testCommand = "swift build && swift test"
+        let data = try JSONEncoder().encode(s)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#""testCommand""#))
+        XCTAssertEqual(try JSONDecoder().decode(ProjectSettings.self, from: data).testCommand, "swift build && swift test")
+    }
+
     func testProjectInstructionsOffSurvivesSaving() throws {
         var s = ProjectSettings(); s.projectInstructions = false
         let back = try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(s))
