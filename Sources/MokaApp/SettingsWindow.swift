@@ -73,7 +73,16 @@ final class SettingsModel: ObservableObject {
         let level = reviewLevelProvider()
         level?.onProjectClosed = { [weak self] in self?.refreshWorkflowRoles() }
         reviewLevel = level
+        let tests = testCommandProvider()
+        tests?.onProjectClosed = { [weak self] in self?.refreshWorkflowRoles() }
+        testCommand = tests
     }
+
+    /// Builds Settings › Recipes › Tests for the frontmost project; nil when no project window is open.
+    var testCommandProvider: () -> TestCommandSettingsModel? = { nil }
+    @Published var testCommand: TestCommandSettingsModel?
+    /// A category to show, asked for from elsewhere (the launch sheet's Set…); the view takes it and clears it.
+    @Published var requestedDestination: SettingsDestination?
 
     // MARK: Review pickiness
 
@@ -212,10 +221,21 @@ struct SettingsView: View {
             .background(Color(nsColor: chrome.editor))
         }
         .tint(Color(nsColor: chrome.accent))
-        .onAppear { model.refreshInstalled() }
+        .onAppear {
+            model.refreshInstalled()
+            takeRequestedDestination()
+        }
+        .onChange(of: model.requestedDestination) { _, _ in takeRequestedDestination() }
         .onChange(of: model.settings.enabledPlugins) { _, _ in
             if !SettingsDestination.visible(model.settings).contains(destination) { destination = .plugins }
         }
+    }
+
+    /// Shows the category asked for from elsewhere, once, when it is listed.
+    private func takeRequestedDestination() {
+        guard let next = model.requestedDestination else { return }
+        model.requestedDestination = nil
+        if SettingsDestination.visible(model.settings).contains(next) { destination = next }
     }
 
     private var editorTab: some View {
@@ -676,6 +696,7 @@ struct WorkflowsSettingsView: View {
                                    + "role that writes, the launch sheet says so and offers another agent or model.",
                                isOn: $model.settings.suggestReviewerModel)
             }
+            TestCommandSection(model: model.testCommand)
             if let roles = model.workflowRoles {
                 WorkflowRoleRows(roles: roles)
             } else {
@@ -753,6 +774,7 @@ final class SettingsWindowController: NSWindowController {
         model.workflowRolesProvider = { ProjectWindowController.frontmost?.workflowRoleSettings() }
         model.projectInstructionsProvider = { ProjectWindowController.frontmost?.projectInstructionsSettings() }
         model.reviewLevelProvider = { ProjectWindowController.frontmost?.reviewLevelSettings() }
+        model.testCommandProvider = { ProjectWindowController.frontmost?.testCommandSettings() }
         // Settings › Workflows follows the project window that was in front when Settings came forward.
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w,
                                                                 queue: .main) { [weak self] _ in
@@ -775,6 +797,12 @@ final class SettingsWindowController: NSWindowController {
     private func projectWindowChanged(_ note: Notification) {
         guard (note.object as? NSWindow)?.windowController is ProjectWindowController else { return }
         DispatchQueue.main.async { [weak self] in self?.model.refreshWorkflowRoles() }
+    }
+
+    /// Shows Settings at `destination`.
+    func show(_ destination: SettingsDestination) {
+        model.requestedDestination = destination
+        showWindow(nil)
     }
 
     override func showWindow(_ sender: Any?) {

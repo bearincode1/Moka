@@ -37,7 +37,11 @@ import MokaCore
         shown = true
         self.execution = execution
         commandLabel.stringValue = runner.prompt(runID, key: key) ?? node.run
-        let output = execution?.hasOutput == true ? runner.output(runID, key: key) : nil
+        var output = execution?.hasOutput == true ? runner.output(runID, key: key) : nil
+        // A step that ran as a command handed on a digest; what the command printed follows it.
+        if execution?.ranCommand == true, let full = runner.fullOutput(runID, key: key), !full.isEmpty {
+            output = (output ?? "") + "\n\nFull output\n" + full
+        }
         text.string = output ?? ""
         let finished = execution?.state == .done && execution?.exitCode != nil
         exitLabel.stringValue = finished ? "exit \(execution?.exitCode ?? 0)" : ""

@@ -65,6 +65,8 @@ private let editRolesTag = 1
     private var artifactKeys: [String] = []
     private var continueSession: WorkflowSwitch!
     private var captureOutput: WorkflowSwitch!
+    private var command: FieldCommit!
+    private var commandTimeout: FieldCommit!
 
     init(_ form: InspectorForm) {
         self.form = form
@@ -102,6 +104,22 @@ private let editRolesTag = 1
             form.step { $0.continueSession = on }
         }
         captureOutput = form.toggle("captureOutput", title: "Capture output") { on in form.step { $0.captureOutput = on } }
+        // Run a command instead: when it renders to text, Moka runs it and starts no agent.
+        command = form.field("command", mono: true, placeholder: "Empty: the agent runs this step") { value in
+            let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            form.step { $0.command = text.isEmpty ? nil : value }
+        }
+        commandTimeout = form.field("commandTimeout", placeholder: "\(StepNode.defaultCommandTimeout)") { [weak self] value in
+            let text = value.trimmingCharacters(in: .whitespaces)
+            if text.isEmpty {
+                form.step { $0.commandTimeoutSec = nil }
+            } else if let seconds = Int(text), seconds > 0 {
+                form.step { $0.commandTimeoutSec = seconds }
+            } else {
+                NSSound.beep()
+                self?.commandTimeout.revert()
+            }
+        }
 
         let spacer = NSView()
         let promptHeader = inspectorRow([inspectorCaption("Prompt"), spacer, references], flexible: [spacer])
@@ -111,6 +129,8 @@ private let editRolesTag = 1
             inspectorColumn([promptHeader, prompt.view], spacing: 4),
             labeled("Artifacts", inspectorColumn([artifactRows, artifactError, add], spacing: 4)),
             inspectorColumn([continueSession, captureOutput], spacing: 2),
+            labeled("Run a command instead", inspectorColumn([command.field, labeled("Timeout (seconds)", commandTimeout.field)],
+                                                             spacing: 4)),
         ]
     }
 
@@ -148,6 +168,8 @@ private let editRolesTag = 1
         showArtifacts(s.artifacts, force: force)
         continueSession.state = s.continueSession ? .on : .off
         captureOutput.state = s.captureOutput ? .on : .off
+        command.show(s.command ?? "", force: force)
+        commandTimeout.show(s.commandTimeoutSec.map(String.init) ?? "", force: force)
     }
 
     // MARK: Artifacts

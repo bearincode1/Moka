@@ -63,6 +63,12 @@ public struct LaunchCarry: Equatable, Sendable {
     private let specReviewSwitch = WorkflowSwitch(title: "Review the spec in a draft PR", target: nil, action: nil)
     private let hasGate: Bool
     private static var presented: [LaunchSheet] = []
+    /// For a recipe that runs the project's test command: how its tests will run, and Set… when no command is set.
+    private let testCommand: String
+    private let onSetTestCommand: (() -> Void)?
+    private let testCommandLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
+    private let setTestCommandButton = WorkflowButton(title: "Set…", style: .secondary, size: .small, target: nil, action: nil)
+    private var testCommandRow: NSView?
 
     /// Another recipe was chosen in the heading's menu: the host opens its sheet and applies the carry.
     public var onSwitchRecipe: ((RecipeEntry, LaunchCarry) -> Void)?
@@ -74,8 +80,11 @@ public struct LaunchCarry: Equatable, Sendable {
     public init(entry: RecipeEntry, recipes: [RecipeEntry] = [], planner: @escaping Planner, role: @escaping (String) -> WorkflowRole?,
                 profiles: [AgentProfile], advertisedModels: @escaping (String) -> [String],
                 isDirty: @escaping () async -> Bool, baseCommit: String,
-                suggestReviewers: Bool = false, verifiedProfiles: Set<String> = []) {
+                suggestReviewers: Bool = false, verifiedProfiles: Set<String> = [],
+                testCommand: String = "", onSetTestCommand: (() -> Void)? = nil) {
         self.entry = entry
+        self.testCommand = testCommand
+        self.onSetTestCommand = onSetTestCommand
         let runnable = recipes.filter { $0.recipe != nil && !$0.isShadowed }
         self.recipes = runnable.count > 1 ? runnable : []
         self.suggestReviewers = suggestReviewers
@@ -110,6 +119,24 @@ public struct LaunchCarry: Equatable, Sendable {
             self.warning.isHidden = !dirty
             self.fitToContent()
         }
+    }
+
+    /// What the sheet says about the tests of a recipe that runs the project's test command.
+    public static func testCommandLine(_ command: String) -> String {
+        let c = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        return c.isEmpty ? "No test command: the validator agent will run the tests." : "Tests run as \(c)"
+    }
+
+    /// Whether any step or command of the recipe uses `{{project.testCommand}}`.
+    public static func usesTestCommand(_ recipe: WorkflowRecipe) -> Bool {
+        let texts: [String] = recipe.allNodes.flatMap { node -> [String] in
+            switch node {
+            case .step(let s): return [s.prompt, s.command ?? ""]
+            case .command(let c): return [c.run]
+            default: return []
+            }
+        }
+        return texts.contains { TemplateRenderer.references(in: $0).contains(.project("testCommand")) }
     }
 
     static let dirtyWarning = "▲  Your checkout has uncommitted changes. The run starts from the last commit and will not see them."
@@ -234,6 +261,10 @@ public struct LaunchCarry: Equatable, Sendable {
     }
     var warningVisible: Bool { !warning.isHidden }
     var warningText: String { warning.stringValue }
+    /// The tests line; nil when the recipe does not run the project's test command.
+    var testCommandText: String? { testCommandRow == nil ? nil : testCommandLabel.stringValue }
+    var setTestCommandShown: Bool { testCommandRow != nil && !setTestCommandButton.isHidden }
+    func tapSetTestCommand() { setTestCommandTapped() }
     var baseText: String { baseLabel.stringValue }
     var inputNames: [String] { inputFields.keys.sorted() }
     var issueTexts: [String] { issuesStack.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } }
@@ -382,6 +413,17 @@ public struct LaunchCarry: Equatable, Sendable {
         baseLabel.stringValue = "Starts from \(String(baseCommit.prefix(7)))"
         warning.isHidden = true
         views += [baseLabel, warning]
+        if let recipe = entry.recipe, Self.usesTestCommand(recipe) {
+            testCommandLabel.stringValue = Self.testCommandLine(testCommand)
+            setTestCommandButton.target = self
+            setTestCommandButton.action = #selector(setTestCommandTapped)
+            setTestCommandButton.isHidden = !testCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            let row = NSStackView(views: [testCommandLabel, spacer, setTestCommandButton])
+            row.spacing = 8
+            testCommandRow = row
+            views.append(row)
+        }
 
         if !roleIDs.isEmpty { views.append(roleGrid()) }
         if hasGate {
@@ -547,6 +589,8 @@ public struct LaunchCarry: Equatable, Sendable {
     }
 
     @objc private func cancelTapped() { close() }
+
+    @objc private func setTestCommandTapped() { onSetTestCommand?() }
 
     @objc private func startTapped() {
         guard let r = request else { return }

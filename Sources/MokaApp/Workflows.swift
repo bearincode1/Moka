@@ -89,6 +89,7 @@ extension ProjectWindowController {
                                             reviewer: reviewer, git: git, commands: ShellCommandRunner(),
                                             roles: { [weak library] id in library?.role(id) })
                 runner.reviewLevel = { [weak self] in self?.projectSettings.reviewLevel ?? .balanced }
+                runner.projectValues = { [weak self] in ["testCommand": self?.projectSettings.testCommand ?? ""] }
                 installWorkflows(runner, library: library, git: git)
             }
         } else if workflowRunner != nil {
@@ -117,6 +118,19 @@ extension ProjectWindowController {
                 guard let self, !self.didShutdown else { throw WorkflowRoleSettingsModel.ProjectClosed() }
                 try self.saveWorkflowRoleAgents(choices)
             })
+    }
+
+    /// Settings › Recipes › Tests for this project.
+    func testCommandSettings() -> TestCommandSettingsModel {
+        TestCommandSettingsModel(projectName: project.name, root: project.rootPath,
+                                 command: projectSettings.testCommand) { [weak self] command in
+            guard let self, !self.didShutdown else { throw TestCommandSettingsModel.ProjectClosed() }
+            guard self.projectSettings.testCommand != command else { return }
+            var next = self.projectSettings
+            next.testCommand = command
+            try self.environment.store.saveProjectSettings(next, root: self.project.rootPath)
+            self.projectSettings = next
+        }
     }
 
     /// Settings › Agents › Project instructions for this project.
@@ -457,7 +471,9 @@ extension ProjectWindowController {
                                    profileName: { id in profiles.first { $0.id == id }?.name ?? id })
             }, role: role, profiles: profiles, advertisedModels: advertisedModels, isDirty: { await git.isDirty() },
                baseCommit: base, suggestReviewers: AppEnvironment.shared.settings.suggestReviewerModel,
-               verifiedProfiles: AppEnvironment.shared.settings.verifiedAgentProfiles)
+               verifiedProfiles: AppEnvironment.shared.settings.verifiedAgentProfiles,
+               testCommand: self.projectSettings.testCommand ?? "",
+               onSetTestCommand: { (NSApp.delegate as? AppDelegate)?.showSettings(at: .workflows) })
             if let task { sheet.prefill(from: task) }
             if let carry { sheet.apply(carry) }
             sheet.onSwitchRecipe = { [weak self] next, carried in self?.presentWorkflowLaunch(next, carry: carried) }

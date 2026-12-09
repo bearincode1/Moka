@@ -114,4 +114,29 @@ final class StepCommandTests: XCTestCase {
         XCTAssertEqual(commands.calls.map(\.command), ["swift test --filter Login"])
         XCTAssertTrue(host.starts.isEmpty)
     }
+
+    func testTheRunViewShowsAStepThatRanAsACommandAsACommand() async throws {
+        let (runner, _, _, _, commands, _) = makeRunner()
+        runner.projectValues = { ["testCommand": "npm test"] }
+        commands.enqueue(CommandResult(exitCode: 1, output: "FAIL a\nTests: 1 failed", timedOut: false))
+        let id = try await runner.launch(request(recipe(testStep())))
+        try await waitFor("the run to complete") { runner.run(id)?.status == .completed }
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.select(node: "run-tests")
+        let detail = try XCTUnwrap(view.detailView as? CommandDetailView, "no Open in Agents: there is no session")
+        XCTAssertEqual(detail.commandText, "npm test")
+        XCTAssertEqual(detail.exitText, "exit 1")
+        XCTAssertEqual(detail.shownOutput, "failed (exit 1) · npm test\nFAIL a\nTests: 1 failed\nLast lines:\nFAIL a\nTests: 1 failed"
+                       + "\n\nFull output\nFAIL a\nTests: 1 failed")
+    }
+
+    func testTheRunViewShowsAStepTheAgentRanAsAStep() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(testStep())))
+        await settle()
+        host.complete(host.starts[0].id, "STATUS: done\nVERDICT: PASSED"); await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.select(node: "run-tests")
+        XCTAssertNotNil(view.detailView as? StepDetailView)
+    }
 }
