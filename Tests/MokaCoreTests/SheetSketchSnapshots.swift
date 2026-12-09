@@ -5,6 +5,11 @@ import AppKit
 /// Sketches for the owner: sheets that are hand-built today, rebuilt from FormPanel's shared fields. Snapshots only.
 @MainActor
 final class SheetSketchSnapshots: XCTestCase {
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] != nil,
+                          "writes pictures for review and checks nothing: set MOKA_SNAPSHOT_DIR to run it")
+    }
+
     func testNewTaskAsFormPanel() {
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {

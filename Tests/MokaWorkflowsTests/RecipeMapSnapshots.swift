@@ -6,6 +6,11 @@ import MokaCore
 /// Renders the recipe map for reviewing the look (`MOKA_SNAPSHOT_DIR`). Asserts only that the views build.
 @MainActor
 final class RecipeMapSnapshots: XCTestCase {
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] != nil,
+                          "writes pictures for review and checks nothing: set MOKA_SNAPSHOT_DIR to run it")
+    }
+
     static let variants: [(tag: String, dark: Bool, roast: Bool)] = [("dark-roast", true, true), ("light-roast", false, true), ("moka-dark", true, false)]
 
     private func settle(_ view: NSView?) {
