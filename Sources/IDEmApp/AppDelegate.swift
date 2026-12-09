@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 let reg = ThemeRegistry.shared, before = reg.generation
                 reg.apply(settings: AppEnvironment.shared.settings)
+                DatabaseWindowController.apply(settings: AppEnvironment.shared.settings)
                 if reg.generation != before { ThemeApplier.reapplyAll() }
             }
         }

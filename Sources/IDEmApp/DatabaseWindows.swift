@@ -20,6 +20,7 @@ extension ProjectWindowController {
     /// Opens this project's data sources in their own window.
     func openProjectDatabaseWindow() {
         DatabaseWindowController.show(store: ConnectionStore(fileURL: databaseStoreURL), projectRoot: project.rootPath,
-                                      settings: settings, title: "Database — \(project.name)")
+                                      settings: settings, title: "Database — \(project.name)",
+                                      assistantAllowed: !projectSettings.disabledPlugins.contains(.agents))
     }
 }

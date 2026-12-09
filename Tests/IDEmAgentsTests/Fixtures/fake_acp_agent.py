@@ -156,6 +156,9 @@ def main():
         elif method == "session/prompt" and scenario == "load" and (
                 not established or (msg.get("params") or {}).get("sessionId") != "s1"):
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "no established session"}})
+        elif method == "session/prompt" and scenario == "echo-context":
+            chunk(json.dumps(msg["params"]["prompt"]))
+            respond(rid, {"stopReason": "end_turn"})
         elif method == "session/prompt":
             {"permission": prompt_permission, "escape": prompt_escape, "flood": prompt_flood,
              "readonly-write": prompt_readonly_write, "readonly-permission": prompt_readonly_permission}.get(

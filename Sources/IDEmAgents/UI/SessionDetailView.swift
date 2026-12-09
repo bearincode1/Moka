@@ -116,6 +116,10 @@ import IDEmTasks
     private let composer = ComposerTextView()
     private var composerHeight: NSLayoutConstraint!
     private let attachButton = ToolbarIconButton(symbol: "plus", tip: "Attach files", target: nil, action: nil)
+    /// A live suggestion. Clicking it pins a snapshot until the next send or explicit removal.
+    public var suggestedSelection: Attachment? { didSet { updateSelectionButton() } }
+    private var pinnedSelection: Attachment?
+    private lazy var selectionButton = NSButton(title: "", target: self, action: #selector(toggleSelection))
     private let attachmentLabel = oneLineLabel(size: 12, color: TX.secondary)
     private var attachments: [(name: String, block: ContentBlock)] = []
     private let chips = NSStackView()
@@ -254,7 +258,11 @@ import IDEmTasks
         attachmentLabel.isHidden = true
         let barSpacer = NSView(); barSpacer.translatesAutoresizingMaskIntoConstraints = false
         barSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bar = NSStackView(views: [attachButton, attachmentLabel, barSpacer, cancelButton, sendButton])
+        selectionButton.bezelStyle = .accessoryBarAction
+        selectionButton.controlSize = .small
+        selectionButton.lineBreakMode = .byTruncatingMiddle
+        updateSelectionButton()
+        let bar = NSStackView(views: [attachButton, selectionButton, attachmentLabel, barSpacer, cancelButton, sendButton])
         bar.orientation = .horizontal; bar.spacing = 6; bar.alignment = .centerY
         bar.translatesAutoresizingMaskIntoConstraints = false
         chips.orientation = .horizontal; chips.spacing = 14; chips.alignment = .centerY
@@ -331,6 +339,21 @@ import IDEmTasks
         if !composer.string.isEmpty { composer.setSelectedRange(NSRange(location: (composer.string as NSString).length, length: 0)) }
     }
 
+    private func updateSelectionButton() {
+        let selection = pinnedSelection ?? suggestedSelection
+        selectionButton.isHidden = selection == nil
+        guard let selection else { return }
+        let pinned = pinnedSelection != nil
+        selectionButton.title = (pinned ? "× " : "+ ") + selection.label
+        selectionButton.toolTip = (pinned ? "Remove " : "Attach ") + selection.label
+        selectionButton.setAccessibilityLabel(selectionButton.toolTip)
+    }
+
+    @objc private func toggleSelection() {
+        pinnedSelection = pinnedSelection == nil ? suggestedSelection : nil
+        updateSelectionButton()
+    }
+
     @objc private func attachTapped() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowsMultipleSelection = true
@@ -386,7 +409,7 @@ import IDEmTasks
         let has = record != nil
         for v in [headerBox, content, composerBox] as [NSView] { v.isHidden = !has }
         placeholder.isHidden = has
-        if changed { transcriptView.reset(); restoreDraft() }
+        if changed { pinnedSelection = nil; updateSelectionButton(); transcriptView.reset(); restoreDraft() }
         refresh(forceBottom: changed)
     }
 
@@ -425,7 +448,11 @@ import IDEmTasks
         let profile = manager.profile(rec.profileID) ?? AgentProfile.builtIns.first { $0.id == rec.profileID }
         let agent = profile?.name ?? rec.profileID
         let task = rec.taskOrigin.map { " · \($0.source == .jira ? "Jira" : "Task") \($0.key)" } ?? ""
-        subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status)) · \(rec.branch)\(task)"
+        let branch = rec.branch.isEmpty ? "" : " · \(rec.branch)"
+        subtitleLabel.stringValue = "\(agent) · \(SessionFormat.statusText(rec.status))\(branch)\(task)"
+        for control in [reviewButton, finishButton, divider, moreButton] as [NSView] {
+            control.isHidden = rec.conversationOnly == true
+        }
         headerBadge.profileID = rec.profileID; headerBadge.symbol = profile?.icon ?? "sparkles"; headerBadge.muted = rec.status == .done
         if rec.status == .working || rec.status == .starting { headerSpinner.startAnimation(nil) } else { headerSpinner.stopAnimation(nil) }
         headerPill.toolTip = "\(rec.title)\n\(rec.worktreePath)"
@@ -626,7 +653,10 @@ import IDEmTasks
         composer.string = ""
         composer.needsDisplay = true
         composerHeight.constant = Self.composerMinHeight
-        let blocks = attachments.map(\.block)
+        var blocks = attachments.map(\.block)
+        if let pinnedSelection { blocks.append(pinnedSelection.block) }
+        pinnedSelection = nil
+        updateSelectionButton()
         attachments = []
         attachmentLabel.isHidden = true
         manager.setDraft(id, nil)

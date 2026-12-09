@@ -88,6 +88,35 @@ final class AgentsUITests: XCTestCase {
         }
     }
 
+    func testStandaloneChatSendsPinnedExcerptOnceWithoutGit() async throws {
+        let profile = try fakeProfile("sql", "echo-context")
+        let manager = SessionManager(projectRoot: tempRoot + "/console-workspace",
+                                     store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
+                                     settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [profile])
+        managers.append(manager)
+        let id = try manager.conversation(title: "SQL Assistant", profileID: profile.id)
+        XCTAssertEqual(try manager.conversation(title: "SQL Assistant", profileID: profile.id), id)
+        XCTAssertFalse(manager.isLive(id))
+        let detail = SessionDetailView(manager: manager, settings: AppSettings())
+        detail.show(id)
+        detail.suggestedSelection = .selection(path: "/console.sql", root: nil, text: "SELECT 12", startLine: 2, endLine: 2)
+        let pin = try XCTUnwrap(allViews(detail).compactMap { $0 as? NSButton }.first { $0.toolTip?.hasPrefix("Attach @") == true })
+        pin.performClick(nil)
+        detail.suggestedSelection = .selection(path: "/console.sql", root: nil, text: "SELECT 99", startLine: 3, endLine: 3)
+        detail.composerText = "Explain this"
+        detail.send()
+        func replies() -> [String] {
+            manager.transcript(id).items.compactMap { if case .agent(_, let text) = $0 { return text }; return nil }
+        }
+        try await waitFor("pinned SQL") { replies().count == 1 && manager.sessions.first?.status == .idle }
+        XCTAssertTrue(replies()[0].contains("SELECT 12"))
+        XCTAssertFalse(replies()[0].contains("SELECT 99"))
+        detail.composerText = "Next question"
+        detail.send()
+        try await waitFor("follow-up") { replies().count == 2 && manager.sessions.first?.status == .idle }
+        XCTAssertFalse(replies()[1].contains("SELECT"))
+    }
+
     private func seedSet() -> ([AgentSessionRecord], [UUID: [TranscriptEvent]]) {
         let a = record("Fix the login redirect when the session expires and the user is sent to a very long URL", .doneUnreviewed,
                        ago: 130, stat: DiffStat(added: 42, removed: 7, files: 3), unread: true)

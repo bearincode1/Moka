@@ -19,7 +19,7 @@ let package = Package(
         .target(name: "IDEmLSP", dependencies: ["IDEmCore"]),
         .target(name: "IDEmIndex", dependencies: ["IDEmCore"]),
         .target(name: "IDEmGit", dependencies: ["IDEmCore"]),
-        .target(name: "IDEmDatabase", dependencies: ["IDEmCore", "IDEmEditor", .product(name: "MySQLNIO", package: "mysql-nio")]),
+        .target(name: "IDEmDatabase", dependencies: ["IDEmCore", "IDEmEditor", "IDEmAgents", .product(name: "MySQLNIO", package: "mysql-nio")]),
         .target(name: "IDEmGitUI", dependencies: ["IDEmCore", "IDEmGit", "IDEmEditor", "IDEmSyntax"]),
         .target(name: "IDEmDebug", dependencies: ["IDEmCore"]),
         .target(name: "IDEmReview", dependencies: ["IDEmCore", "IDEmGit", "IDEmGitUI"]),

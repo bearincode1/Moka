@@ -1,5 +1,6 @@
 import AppKit
 import IDEmCore
+import UniformTypeIdentifiers
 
 @MainActor
 final class GridTableView: NSTableView {
@@ -39,6 +40,14 @@ enum GridEditability {
 /// and (for single-table MySQL results with a key) PhpStorm-style inline editing.
 @MainActor
 final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
+    private var presentation = ResultPresentation()
+    private let filter = NSSearchField()
+    private let browseBar = NSStackView()
+    private let countLabel = NSTextField(labelWithString: "")
+    private lazy var transposeButton = NSButton(checkboxWithTitle: "Transpose", target: self, action: #selector(changeOrientation))
+    private lazy var exportButton = ToolbarIconButton(symbol: "square.and.arrow.down", tip: "Export matching query records…", target: self, action: #selector(chooseExport(_:)))
+    private lazy var previous = ToolbarIconButton(symbol: "chevron.left", tip: "Previous records", target: self, action: #selector(previousPage))
+    private lazy var next = ToolbarIconButton(symbol: "chevron.right", tip: "Next records", target: self, action: #selector(nextPage))
     private let scroll = NSScrollView()
     private let table = GridTableView()
     private(set) var result = QueryResult()
@@ -80,15 +89,21 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         bar.translatesAutoresizingMaskIntoConstraints = false
         barBox.bottomBorder = true
         barBox.translatesAutoresizingMaskIntoConstraints = false
-        barBox.addSubview(bar)
+        let bars = NSStackView(views: [browseBar, bar])
+        bars.orientation = .vertical
+        bars.alignment = .leading
+        bars.spacing = 0
+        bars.translatesAutoresizingMaskIntoConstraints = false
+        barBox.addSubview(bars)
         addSubview(barBox)
         scroll.drawsBackground = true
         scroll.backgroundColor = DBChrome.editor
         addSubview(scroll)
         barHeight = barBox.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: barBox.leadingAnchor), bar.trailingAnchor.constraint(equalTo: barBox.trailingAnchor),
-            bar.topAnchor.constraint(equalTo: barBox.topAnchor), bar.bottomAnchor.constraint(equalTo: barBox.bottomAnchor),
+            bars.leadingAnchor.constraint(equalTo: barBox.leadingAnchor), bars.trailingAnchor.constraint(equalTo: barBox.trailingAnchor),
+            bars.topAnchor.constraint(equalTo: barBox.topAnchor), bars.bottomAnchor.constraint(equalTo: barBox.bottomAnchor),
+            browseBar.widthAnchor.constraint(equalTo: bars.widthAnchor), bar.widthAnchor.constraint(equalTo: bars.widthAnchor),
             barBox.leadingAnchor.constraint(equalTo: leadingAnchor), barBox.trailingAnchor.constraint(equalTo: trailingAnchor),
             barBox.topAnchor.constraint(equalTo: topAnchor), barHeight,
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -122,6 +137,22 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     required init?(coder: NSCoder) { fatalError() }
 
     private func setupBar() {
+        filter.placeholderString = "Search results"
+        filter.sendsSearchStringImmediately = true
+        filter.target = self
+        filter.action = #selector(filterChanged)
+        filter.controlSize = .small
+        filter.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        filter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        countLabel.font = .systemFont(ofSize: UI.Font.caption)
+        countLabel.textColor = DBChrome.secondary
+        browseBar.orientation = .horizontal
+        browseBar.alignment = .centerY
+        browseBar.spacing = 6
+        browseBar.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
+        for view in [filter, countLabel, previous, next, transposeButton, exportButton] as [NSView] {
+            browseBar.addArrangedSubview(view)
+        }
         bar.orientation = .horizontal
         bar.alignment = .centerY
         bar.spacing = 6
@@ -143,6 +174,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     func show(_ r: QueryResult, editing: GridEditability = .none) {
         endEditingQuietly()
+        popover?.close()
         result = r
         model = nil
         readOnlyNote = nil
@@ -151,10 +183,76 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         case .readOnly(let why): readOnlyNote = why
         case .editable(let t): model = PendingChangeModel(table: t, rows: r.rows)
         }
+        filter.stringValue = ""
+        presentation.page = 0
+        refreshPresentation()
+    }
+
+    @objc private func filterChanged() {
+        presentation.page = 0
+        table.deselectAll(nil)
+        refreshPresentation(rebuild: presentation.transposed)
+    }
+
+    @objc private func changeOrientation() {
+        presentation.transposed = transposeButton.state == .on
+        refreshPresentation()
+    }
+
+    @objc private func previousPage() { presentation.page -= 1; refreshPresentation() }
+    @objc private func nextPage() { presentation.page += 1; refreshPresentation() }
+
+    private func display(record: Int, field: Int) -> CellDisplay {
+        if let model { return model.display(row: record, col: field) }
+        let row = result.rows[record]
+        return .value(row.indices.contains(field) ? row[field] : nil)
+    }
+
+    private func value(record: Int, field: Int) -> String? {
+        switch display(record: record, field: field) {
+        case .value(let value): return value
+        case .defaultValue: return "DEFAULT"
+        case .blank: return ""
+        }
+    }
+
+    private func refreshPresentation(rebuild: Bool = true) {
+        popover?.close()
+        let count = model?.rowCount ?? result.rows.count
+        presentation.update(count: count, filter: filter.stringValue) { record, term in
+            if model?.hasChanges != true {
+                return result.rows[record].contains { ($0 ?? "NULL").localizedCaseInsensitiveContains(term) }
+            }
+            return result.columns.indices.contains { (value(record: record, field: $0) ?? "NULL").localizedCaseInsensitiveContains(term) }
+        }
+        if rebuild {
+            table.deselectAll(nil)
+            rebuildColumns()
+        }
+        table.reloadData()
+        updateBar()
+    }
+
+    private func rebuildColumns() {
+        let r = result
         while let c = table.tableColumns.last { table.removeTableColumn(c) }
         let numbered = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("#"))
-        numbered.title = "#"; numbered.headerCell = FlatHeaderCell(textCell: "#"); numbered.width = 44; numbered.minWidth = 30
+        numbered.title = presentation.transposed ? "Field" : "#"
+        numbered.headerCell = FlatHeaderCell(textCell: numbered.title)
+        numbered.width = presentation.transposed ? min(300, CGFloat(r.columns.map(\.count).max() ?? 8) * 8 + 20) : 44
+        numbered.minWidth = 30
         table.addTableColumn(numbered)
+        if presentation.transposed {
+            for i in 0..<presentation.pageCount {
+                guard let record = presentation.record(at: presentation.pageStart + i) else { continue }
+                let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c\(i)"))
+                column.title = "Row \(record + 1)"
+                column.headerCell = FlatHeaderCell(textCell: column.title)
+                column.width = 150
+                table.addTableColumn(column)
+            }
+            return
+        }
         let sample = r.rows.prefix(60)
         for (i, name) in r.columns.enumerated() {
             let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c\(i)"))
@@ -169,18 +267,25 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             col.headerToolTip = i < r.columnTypes.count ? r.columnTypes[i] : nil
             table.addTableColumn(col)
         }
-        table.reloadData()
-        if table.numberOfRows > 0 { table.scrollRowToVisible(0) }
-        table.scrollColumnToVisible(0)
-        updateBar()
+
     }
 
     // MARK: Toolbar
 
     private func updateBar() {
         let editable = model != nil
-        let showBar = editable || readOnlyNote != nil
-        barHeight.constant = showBar ? 36 : 0
+        let showBar = !result.columns.isEmpty
+        browseBar.isHidden = !showBar
+        let editBarVisible = editable || readOnlyNote != nil
+        bar.isHidden = !editBarVisible
+        barHeight.constant = showBar ? (editBarVisible ? 68 : 32) : 0
+        let paging = presentation.transposed && presentation.recordCount > ResultPresentation.pageSize
+        previous.isHidden = !paging
+        next.isHidden = !paging
+        previous.isEnabled = presentation.page > 0
+        next.isEnabled = presentation.pageStart + presentation.pageCount < presentation.recordCount
+        countLabel.stringValue = paging ? "\(presentation.pageStart + 1)–\(presentation.pageStart + presentation.pageCount) of \(presentation.recordCount)" : "\(presentation.recordCount) rows"
+        exportButton.isEnabled = showBar
         barBox.isHidden = !showBar
         for b in [addButton, deleteButton, submitButton, revertButton, previewButton] { b.isHidden = !editable }
         if let m = model {
@@ -191,6 +296,8 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             submitButton.isEnabled = n > 0 && !submitting
             revertButton.isEnabled = n > 0 && !submitting
             previewButton.isEnabled = n > 0
+            addButton.isHidden = presentation.transposed
+            deleteButton.isHidden = presentation.transposed
             deleteButton.isEnabled = !table.selectedRowIndexes.isEmpty
         } else if let why = readOnlyNote {
             noteLabel.stringValue = "read-only: \(why)"
@@ -205,7 +312,9 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     // MARK: Data source
 
-    func numberOfRows(in tableView: NSTableView) -> Int { model?.rowCount ?? result.rows.count }
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        presentation.transposed ? result.columns.count : presentation.recordCount
+    }
 
     private enum Look { case normal, modified, added, deleted }
 
@@ -255,61 +364,57 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         }
         cell.isEditable = false
         cell.font = font
-        let rowLook: Look = (model?.isDeleted(row) ?? false) ? .deleted : (model?.isNew(row) ?? false) ? .added : .normal
-        if id.rawValue == "#" {
-            if rowLook == .deleted { style(cell, text: String(row + 1), look: .deleted, dim: false) }
-            else {
-                style(cell, text: (model?.isNew(row) ?? false) ? "+" : String(row + 1), look: rowLook == .added ? .added : .normal, dim: rowLook == .normal)
-                if rowLook == .normal { cell.textColor = DBChrome.secondary }
-            }
-            cell.alignment = .right
-            return cell
-        }
         cell.alignment = .left
-        guard let idx = Int(id.rawValue.dropFirst()) else { return cell }
-        if let m = model {
-            guard row < m.rowCount, idx < m.table.columns.count else { return cell }
-            let look: Look = rowLook == .normal ? (m.isModified(row: row, col: idx) ? .modified : .normal) : rowLook
-            switch m.display(row: row, col: idx) {
-            case .value(let v?):
-                style(cell, text: v.count > 2000 ? String(v.prefix(2000)) + "…" : v.replacingOccurrences(of: "\n", with: "⏎"), look: look, dim: false)
-            case .value(nil): style(cell, text: "NULL", look: look, dim: true)
-            case .defaultValue: style(cell, text: "DEFAULT", look: look, dim: true)
-            case .blank: style(cell, text: "", look: look, dim: false)
+        if id.rawValue == "#" {
+            if presentation.transposed {
+                guard result.columns.indices.contains(row) else { return nil }
+                style(cell, text: result.columns[row], look: .normal, dim: false)
+            } else {
+                guard let record = presentation.record(at: row) else { return nil }
+                let added = model?.isNew(record) == true
+                let deleted = model?.isDeleted(record) == true
+                style(cell, text: added ? "+" : String(record + 1), look: deleted ? .deleted : added ? .added : .normal, dim: false)
+                cell.alignment = .right
             }
             return cell
         }
-        guard row < result.rows.count, idx < result.rows[row].count else { return cell }
-        if let v = result.rows[row][idx] {
-            style(cell, text: v.count > 2000 ? String(v.prefix(2000)) + "…" : v.replacingOccurrences(of: "\n", with: "⏎"), look: .normal, dim: false)
-        } else {
-            style(cell, text: "NULL", look: .normal, dim: true)
+        guard let column = Int(id.rawValue.dropFirst()),
+              let source = presentation.cell(row: row, column: column, fields: result.columns.count) else { return nil }
+        let look: Look
+        if model?.isDeleted(source.record) == true { look = .deleted }
+        else if model?.isNew(source.record) == true { look = .added }
+        else if model?.isModified(row: source.record, col: source.field) == true { look = .modified }
+        else { look = .normal }
+        switch display(record: source.record, field: source.field) {
+        case .value(let value?):
+            let text = value.prefix(2000).replacingOccurrences(of: "\n", with: "⏎")
+            style(cell, text: value.count > 2000 ? text + "…" : text, look: look, dim: false)
+        case .value(nil): style(cell, text: "NULL", look: look, dim: true)
+        case .defaultValue: style(cell, text: "DEFAULT", look: look, dim: true)
+        case .blank: style(cell, text: "", look: look, dim: false)
         }
         return cell
-    }
-
-    private func reloadRow(_ row: Int) {
-        guard row >= 0, row < table.numberOfRows else { return }
-        table.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(0..<table.numberOfColumns))
     }
 
     // MARK: Interaction
 
     @objc private func doubleClicked(_ sender: Any?) {
         let row = table.clickedRow, col = table.clickedColumn
-        guard row >= 0, col > 0 else { return }
+        guard sourceCell(row: row, tableColumn: col) != nil else { return }
         if model != nil { beginEdit(row: row, col: col); return }
         guard let value = cellValue(row: row, tableColumn: col) else { return }
         showPopover(value, row: row, col: col)
     }
 
-    private func cellValue(row: Int, tableColumn col: Int) -> String?? {
-        guard col >= 1, col - 1 < result.columns.count, row >= 0, row < result.rows.count else { return nil }
-        if let m = model, m.isModified(row: row, col: col - 1) || m.isNew(row) {
-            if case .value(let v) = m.display(row: row, col: col - 1) { return .some(v) }
-        }
-        let r = result.rows[row]
-        return col - 1 < r.count ? .some(r[col - 1]) : nil
+    private func sourceCell(row: Int, tableColumn: Int) -> (record: Int, field: Int)? {
+        guard table.tableColumns.indices.contains(tableColumn),
+              let index = Int(table.tableColumns[tableColumn].identifier.rawValue.dropFirst()) else { return nil }
+        return presentation.cell(row: row, column: index, fields: result.columns.count)
+    }
+
+    private func cellValue(row: Int, tableColumn: Int) -> String?? {
+        guard let source = sourceCell(row: row, tableColumn: tableColumn) else { return nil }
+        return .some(value(record: source.record, field: source.field))
     }
 
     private func showPopover(_ value: String?, row: Int, col: Int) {
@@ -362,16 +467,16 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     func beginEdit(row: Int, col tableCol: Int) {
-        guard let m = model, row >= 0, row < m.rowCount, tableCol >= 1, tableCol - 1 < m.table.columns.count else { return }
-        let col = tableCol - 1
-        if m.isDeleted(row) { NSSound.beep(); return }
-        if isBlobPlaceholder(row: row, col: col) { NSSound.beep(); noteLabel.stringValue = "read-only: large binary values cannot be edited here"; return }
+        guard let m = model, let source = sourceCell(row: row, tableColumn: tableCol) else { return }
+        let col = source.field
+        if m.isDeleted(source.record) { NSSound.beep(); return }
+        if isBlobPlaceholder(row: source.record, col: col) { NSSound.beep(); noteLabel.stringValue = "read-only: large binary values cannot be edited here"; return }
         endEditingQuietly()
-        let raw = rawText(row: row, col: col)
+        let raw = rawText(row: source.record, col: col)
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
         table.scrollColumnToVisible(tableCol)
-        if raw.contains("\n") || raw.count > 2000 { showEditorPopover(raw, row: row, col: col); return }
+        if raw.contains("\n") || raw.count > 2000 { showEditorPopover(raw, row: row, col: tableCol); return }
         guard let field = table.view(atColumn: tableCol, row: row, makeIfNecessary: true) as? NSTextField else { return }
         field.isEditable = true
         field.drawsBackground = true
@@ -379,7 +484,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         field.textColor = .labelColor
         field.font = font
         field.stringValue = raw
-        editingCell = (row, tableCol)
+        editingCell = (source.record, source.field)
         editInitial = raw
         editCancelled = false
         window?.makeFirstResponder(field)
@@ -409,13 +514,14 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         let p = NSPopover()
         p.contentViewController = vc
         p.behavior = .semitransient
+        guard let source = sourceCell(row: row, tableColumn: col) else { return }
         let handler = PopoverApply { [weak self, weak p] in
-            self?.commit(row: row, col: col, text: text.string, initial: initial)
+            self?.commit(row: source.record, col: source.field, text: text.string, initial: initial)
             p?.close()
         }
         apply.target = handler; apply.action = #selector(PopoverApply.fire)
         objc_setAssociatedObject(apply, &PopoverApply.key, handler, .OBJC_ASSOCIATION_RETAIN)
-        p.show(relativeTo: table.frameOfCell(atColumn: col + 1, row: row), of: table, preferredEdge: .maxY)
+        p.show(relativeTo: table.frameOfCell(atColumn: col, row: row), of: table, preferredEdge: .maxY)
         popover = p
     }
 
@@ -426,8 +532,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private func commit(row: Int, col: Int, text: String, initial: String) {
         guard model != nil, text != initial else { return }
         model!.set(row: row, col: col, to: .text(text))
-        reloadRow(row)
-        updateBar()
+        refreshPresentation(rebuild: presentation.transposed && presentation.matches != nil)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -445,8 +550,8 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         field.isEditable = false
         let cancelled = editCancelled
         editCancelled = false
-        if !cancelled { commit(row: cell.row, col: cell.col - 1, text: field.stringValue, initial: editInitial) }
-        reloadRow(cell.row)
+        if !cancelled { commit(row: cell.row, col: cell.col, text: field.stringValue, initial: editInitial) }
+        table.reloadData()
         let movement = (obj.userInfo?["NSTextMovement"] as? Int) ?? 0
         if movement == NSReturnTextMovement || movement == NSTabTextMovement || cancelled {
             DispatchQueue.main.async { [weak self] in
@@ -457,11 +562,11 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     private func setCells(_ e: CellEdit, rows: [Int], col tableCol: Int) {
-        guard model != nil, tableCol >= 1, tableCol - 1 < model!.table.columns.count else { return }
-        let col = tableCol - 1
-        if case .null = e, !model!.table.columns[col].nullable { NSSound.beep(); return }
-        for r in rows { model!.set(row: r, col: col, to: e); reloadRow(r) }
-        updateBar()
+        guard let model else { return }
+        let cells = rows.compactMap { sourceCell(row: $0, tableColumn: tableCol) }
+        if case .null = e, cells.contains(where: { !model.table.columns[$0.field].nullable }) { NSSound.beep(); return }
+        for source in cells { self.model?.set(row: source.record, col: source.field, to: e) }
+        refreshPresentation(rebuild: presentation.transposed)
     }
 
     @objc private func setNullAction(_ s: Any?) { setCells(.null, rows: menuRows, col: menuCol) }
@@ -475,22 +580,23 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     @objc private func deleteRowsAction() { _ = deleteSelectedRows() }
     @objc private func revertRowAction(_ s: Any?) {
         guard model != nil else { return }
-        for r in menuRows.sorted(by: >) { model!.revert(row: r) }
-        table.reloadData(); updateBar()
+        for r in menuRows.compactMap(presentation.record(at:)).sorted(by: >) { model!.revert(row: r) }
+        refreshPresentation()
     }
     @objc private func revertAction() {
         guard model != nil else { return }
         endEditingQuietly()
         model!.revertAll()
-        table.reloadData(); updateBar()
+        refreshPresentation()
     }
 
     @discardableResult
     func addRow() -> Bool {
-        guard model != nil, !submitting else { return false }
+        guard model != nil, !submitting, !presentation.transposed else { return false }
         endEditingQuietly()
+        filter.stringValue = ""
         let r = model!.addRow()
-        table.reloadData()
+        refreshPresentation()
         table.selectRowIndexes([r], byExtendingSelection: false)
         table.scrollRowToVisible(r)
         updateBar()
@@ -500,12 +606,11 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     @discardableResult
     func deleteSelectedRows() -> Bool {
-        guard model != nil, !submitting else { return false }
-        let rows = Array(table.selectedRowIndexes)
+        guard model != nil, !submitting, !presentation.transposed else { return false }
+        let rows = table.selectedRowIndexes.compactMap(presentation.record(at:))
         guard !rows.isEmpty else { return false }
         model!.delete(rows: rows)
-        table.reloadData()
-        updateBar()
+        refreshPresentation()
         return true
     }
 
@@ -525,7 +630,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
                 guard let self else { return }
                 self.submitting = false
                 self.model?.revertAll()
-                self.updateBar()
+                self.refreshPresentation()
                 self.onSubmitted?(report)
             } catch {
                 guard let self else { return }
@@ -577,22 +682,68 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     // MARK: Copy / menu
 
-    enum Format { case tsv, csv, json, insert }
+    enum Format: String, CaseIterable {
+        case csv, tsv, json, insert = "sql"
 
-    private func selectedRowIndices() -> [Int] {
-        table.selectedRowIndexes.filter { $0 < result.rows.count }
+        var title: String { self == .insert ? "SQL INSERT" : rawValue.uppercased() }
+
+        func encode(_ result: QueryResult, records: [Int]? = nil, table: String, header: Bool = true) -> String {
+            switch self {
+            case .tsv: return ResultExport.tsv(result, rows: records, header: header)
+            case .csv: return ResultExport.csv(result, rows: records)
+            case .json: return ResultExport.json(result, rows: records)
+            case .insert: return ResultExport.insertSQL(result, table: table, rows: records)
+            }
+        }
     }
 
-    func copySelection(as f: Format) {
-        var idx = selectedRowIndices()
-        if idx.isEmpty { idx = Array(0..<result.rows.count) }
-        guard !idx.isEmpty else { return }
+    @objc private func chooseExport(_ sender: NSButton) {
+        let menu = NSMenu()
+        for format in Format.allCases {
+            let item = menu.addItem(withTitle: "\(format.title)…", action: #selector(saveResults(_:)), keyEquivalent: "")
+            item.representedObject = format.rawValue
+            item.target = self
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 2), in: sender)
+    }
+
+    @objc private func saveResults(_ sender: NSMenuItem) {
+        guard let window, let ext = sender.representedObject as? String, let format = Format(rawValue: ext) else { return }
+        let snapshot = result
+        let records = presentation.matches
+        let tableName = tableNameHint
+        let panel = NSSavePanel()
+        panel.title = "Export Query Results"
+        panel.message = "Save matching records as returned by the query."
+        panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .plainText]
+        panel.nameFieldStringValue = (tableName == "table_name" ? "results" : tableName) + "." + ext
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task {
+                do {
+                    try await Task.detached {
+                        let text = format.encode(snapshot, records: records, table: tableName)
+                        try text.write(to: url, atomically: true, encoding: .utf8)
+                    }.value
+                } catch { window.presentError(error) }
+            }
+        }
+    }
+
+    func copySelection(as format: Format, header: Bool = false) {
+        let selected = table.selectedRowIndexes
         let text: String
-        switch f {
-        case .tsv: text = ResultExport.tsv(result, rows: idx, header: false)
-        case .csv: text = ResultExport.csv(result, rows: idx)
-        case .json: text = ResultExport.json(result, rows: idx)
-        case .insert: text = ResultExport.insertSQL(result, table: tableNameHint, rows: idx)
+        if presentation.transposed {
+            let fields = selected.isEmpty ? Array(result.columns.indices) : Array(selected)
+            let records = (0..<presentation.pageCount).compactMap { presentation.record(at: presentation.pageStart + $0) }
+            let columns = ["Field"] + records.map { "Row \($0 + 1)" }
+            let rows: [[String?]] = fields.map { field in
+                [result.columns[field]] + records.map { value(record: $0, field: field) }
+            }
+            text = format.encode(QueryResult(columns: columns, rows: rows), table: tableNameHint, header: header)
+        } else {
+            let indices = selected.isEmpty ? presentation.matches : selected.compactMap(presentation.record(at:))
+            text = format.encode(result, records: indices, table: tableNameHint, header: header)
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -604,11 +755,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         NSPasteboard.general.setString(v ?? "", forType: .string)
     }
     @objc private func copyTSV(_ s: Any?) { copySelection(as: .tsv) }
-    @objc private func copyTSVHeader(_ s: Any?) {
-        var idx = selectedRowIndices(); if idx.isEmpty { idx = Array(0..<result.rows.count) }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(ResultExport.tsv(result, rows: idx, header: true), forType: .string)
-    }
+    @objc private func copyTSVHeader(_ s: Any?) { copySelection(as: .tsv, header: true) }
     @objc private func copyCSV(_ s: Any?) { copySelection(as: .csv) }
     @objc private func copyJSON(_ s: Any?) { copySelection(as: .json) }
     @objc private func copyInsert(_ s: Any?) { copySelection(as: .insert) }
@@ -624,22 +771,26 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         if r >= 0, !table.selectedRowIndexes.contains(r) { table.selectRowIndexes([r], byExtendingSelection: false) }
         menuRow = r; menuCol = table.clickedColumn
         menuRows = r >= 0 ? Array(table.selectedRowIndexes) : []
-        let hasRows = !result.rows.isEmpty
+        let hasRows = presentation.recordCount > 0
+        menu.autoenablesItems = false
         @discardableResult func item(_ t: String, _ a: Selector, enabled: Bool = true) -> NSMenuItem {
             let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; i.isEnabled = enabled; menu.addItem(i); return i
         }
         if let m = model {
-            let onCell = menuRow >= 0 && menuCol >= 1
-            let nullable = onCell && menuCol - 1 < m.table.columns.count && m.table.columns[menuCol - 1].nullable
+            let source = sourceCell(row: menuRow, tableColumn: menuCol)
+            let onCell = source != nil
+            let nullable = source.map { m.table.columns[$0.field].nullable } ?? false
             item("Edit Cell", #selector(editCellAction(_:)), enabled: onCell)
             item("Set NULL", #selector(setNullAction(_:)), enabled: nullable)
             item("Set DEFAULT", #selector(setDefaultAction(_:)), enabled: onCell)
             menu.addItem(.separator())
-            let add = item("Add Row", #selector(addRowAction)); add.keyEquivalent = "n"; add.keyEquivalentModifierMask = [.command]
-            let del = item("Delete Row(s)", #selector(deleteRowsAction), enabled: !menuRows.isEmpty)
-            del.keyEquivalent = "\u{8}"; del.keyEquivalentModifierMask = [.command]
-            item("Revert Row(s)", #selector(revertRowAction(_:)), enabled: !menuRows.isEmpty)
-            menu.addItem(.separator())
+            if !presentation.transposed {
+                let add = item("Add Row", #selector(addRowAction)); add.keyEquivalent = "n"; add.keyEquivalentModifierMask = [.command]
+                let del = item("Delete Row(s)", #selector(deleteRowsAction), enabled: !menuRows.isEmpty)
+                del.keyEquivalent = "\u{8}"; del.keyEquivalentModifierMask = [.command]
+                item("Revert Row(s)", #selector(revertRowAction(_:)), enabled: !menuRows.isEmpty)
+                menu.addItem(.separator())
+            }
             item("View Cell Value…", #selector(viewCellAction(_:)), enabled: onCell)
             menu.addItem(.separator())
         }
@@ -649,7 +800,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         item("Copy Rows with Header", #selector(copyTSVHeader(_:)), enabled: hasRows)
         item("Copy as CSV", #selector(copyCSV(_:)), enabled: hasRows)
         item("Copy as JSON", #selector(copyJSON(_:)), enabled: hasRows)
-        item("Copy as SQL INSERT", #selector(copyInsert(_:)), enabled: hasRows)
+        if !presentation.transposed { item("Copy as SQL INSERT", #selector(copyInsert(_:)), enabled: hasRows) }
     }
 }
 

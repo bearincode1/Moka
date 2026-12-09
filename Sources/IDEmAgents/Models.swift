@@ -28,6 +28,8 @@ public struct DiffStat: Codable, Hashable, Sendable {
 }
 
 public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
+    /// A conversation hosted outside a Git workspace, without file review or a finish workflow.
+    public var conversationOnly: Bool?
     public var id: UUID
     public var title: String
     enum FirstMessageTitle: String, Codable { case useMessage, keepName }

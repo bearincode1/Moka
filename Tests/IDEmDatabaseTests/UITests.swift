@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import IDEmCore
+import IDEmAgents
 @testable import IDEmDatabase
 
 @MainActor
@@ -24,6 +25,63 @@ final class UITests: XCTestCase {
         grid.layoutSubtreeIfNeeded()
         XCTAssertEqual(grid.result.rows.count, 2)
         grid.show(QueryResult())
+    }
+
+    private func descendants<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        view.subviews.compactMap { $0 as? T } + view.subviews.flatMap { descendants(type, in: $0) }
+    }
+
+    func testExplorerOffersOnlyActiveSQLSelection() async throws {
+        _ = NSApplication.shared
+        DatabaseWindowController.orderFront = false
+        defer { DatabaseWindowController.orderFront = true }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ConnectionStore(fileURL: dir.appendingPathComponent("db.json"))
+        let cfg = ConnectionConfig(name: "offline", kind: .clickhouse, host: "127.0.0.1", port: 1)
+        store.upsert(cfg)
+        let controller = DatabaseWindowController.controller(store: store, projectRoot: nil, settings: AppSettings(), title: "Explorer")
+        let file = store.consoleFiles.create(connection: cfg.id, database: nil, sql: "-- 🦊\nSELECT 12;\nSELECT 99;")
+        controller.panel.openConsoleFile(file)
+        let root = try XCTUnwrap(controller.window?.contentView)
+        root.layoutSubtreeIfNeeded()
+        let assistant = try XCTUnwrap(descendants(SessionDetailView.self, in: root).first)
+        XCTAssertGreaterThan(assistant.frame.width, 200)
+        XCTAssertGreaterThan(assistant.frame.minX, controller.panel.frame.minX)
+        let editor = try XCTUnwrap(descendants(NSTextView.self, in: controller.panel).first { $0.string.contains("SELECT 12;") })
+        editor.setSelectedRange((editor.string as NSString).range(of: "SELECT 12;\n"))
+        let attachment = try XCTUnwrap(assistant.suggestedSelection)
+        XCTAssertEqual(attachment.label, file.url.lastPathComponent + " · L2")
+        guard case .resource(_, let text, _) = attachment.block else { return XCTFail("Missing embedded selection") }
+        XCTAssertEqual(text, "SELECT 12;\n")
+        controller.panel.openConsole(connection: cfg.id)
+        XCTAssertNil(assistant.suggestedSelection)
+        controller.panel.openConsoleFile(file)
+        XCTAssertEqual(assistant.suggestedSelection, attachment)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertNil(assistant.suggestedSelection)
+        await DatabaseWindowController.closeAll()
+    }
+
+    func testSearchAndTransposeUseOriginalRecords() throws {
+        let grid = ResultsGridView(frame: NSRect(x: 0, y: 0, width: 650, height: 300))
+        grid.show(QueryResult(columns: ["id", "name"], rows: [["1", "other"], ["2", "Alice"], ["3", "ALICE"]]))
+        let search = try XCTUnwrap(descendants(NSSearchField.self, in: grid).first)
+        search.stringValue = "alice"
+        search.sendAction(search.action, to: search.target)
+        let table = try XCTUnwrap(descendants(NSTableView.self, in: grid).first)
+        XCTAssertEqual(table.numberOfRows, 2)
+        grid.copySelection(as: .csv)
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "id,name\n2,Alice\n3,ALICE")
+        let transpose = try XCTUnwrap(descendants(NSButton.self, in: grid).first { $0.title == "Transpose" })
+        transpose.performClick(nil)
+        XCTAssertEqual(table.tableColumns.map(\.title), ["Field", "Row 2", "Row 3"])
+        table.selectRowIndexes([1], byExtendingSelection: false)
+        grid.copySelection(as: .tsv)
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "name\tAlice\tALICE")
+        search.stringValue = "no matches"
+        search.sendAction(search.action, to: search.target)
+        XCTAssertEqual(table.tableColumns.map(\.title), ["Field"])
     }
 
     func testConsoleCreates() {
