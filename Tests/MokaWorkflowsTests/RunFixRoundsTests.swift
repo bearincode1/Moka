@@ -1,0 +1,174 @@
+import XCTest
+import MokaAgents
+import MokaReview
+import MokaCodeReview
+@testable import MokaWorkflows
+
+/// A run in review answers its anchor's review fix rounds: which session, the reviewer, the checks, the log.
+@MainActor
+final class RunFixRoundsTests: XCTestCase {
+    private func loopRecipe(command: Bool = false) -> WorkflowRecipe {
+        var inner: [WorkflowNode] = [step("apply"), step("run-tests", role: "validator", prompt: "run the tests")]
+        if command { inner.append(.command(CommandNode(id: "lint", run: "make lint"))) }
+        inner.append(.review(ReviewNode(id: "review", role: "reviewer")))
+        return recipe(.loop(RepeatNode(id: "apply-loop", steps: inner, maxIterations: 3,
+                                       stopCondition: .verdict(.approved, of: "review"))),
+                      step("archive"))
+    }
+
+    /// Launches `r`, walks it to the end (each step's reply as given, by step order) and puts it in review.
+    private func inReview(_ r: WorkflowRecipe, replies: [String] = ["applied", "verdict: passed", "archived"])
+        async throws -> (WorkflowRunner, FakeSessionHost, FakeGit, FakeReviewer, FakeCommands, WorkflowStore, UUID) {
+        let (runner, host, git, reviewer, commands, store) = makeRunner()
+        let id = try await runner.launch(request(r))
+        await settle()
+        for reply in replies {
+            guard let next = host.starts.last(where: { host.statuses[$0.id] == .working }) else { break }
+            host.complete(next.id, reply)
+            await settle(); await settle()
+        }
+        runner.markInReview(id, url: "https://github.com/o/r/pull/4")
+        await settle()
+        return (runner, host, git, reviewer, commands, store, id)
+    }
+
+    private func session(_ host: FakeSessionHost, titled part: String) -> UUID? {
+        host.starts.first { $0.title.contains(part) }?.id
+    }
+
+    func testInReviewOnlyForAnchorInReview() async throws {
+        let (runner, _, _, _, _, _, id) = try await inReview(loopRecipe())
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        XCTAssertTrue(runner.isRunInReview(anchor: anchor))
+        XCTAssertFalse(runner.isRunInReview(anchor: UUID()))
+        runner.markFinished(id, outcome: "Merged")
+        XCTAssertFalse(runner.isRunInReview(anchor: anchor))
+    }
+
+    func testRoundSessionIsTheLoopWriterNotArchive() async throws {
+        let (runner, host, _, _, _, _, id) = try await inReview(loopRecipe())
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        XCTAssertEqual(runner.codeLoop(try XCTUnwrap(runner.run(id)))?.writer.id, "apply")
+        XCTAssertEqual(runner.roundSession(anchor: anchor), session(host, titled: "apply"))
+    }
+
+    func testMissingWriterGetsNewSeededSession() async throws {
+        let (runner, host, _, _, _, store, id) = try await inReview(loopRecipe())
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        host.delete(try XCTUnwrap(session(host, titled: "apply")))
+        XCTAssertNil(runner.roundSession(anchor: anchor))
+        let before = host.starts.count
+        let s = try await runner.prepareRound(anchor: anchor, number: 1)
+        XCTAssertEqual(host.starts.count, before + 1)
+        let start = try XCTUnwrap(host.starts.last)
+        XCTAssertEqual(start.id, s)
+        XCTAssertFalse(start.readOnly)
+        XCTAssertEqual(start.title, "My run · apply · review fixes")
+        let output = store.output(run: id, key: try XCTUnwrap(runner.run(id)?.latest["apply"])) ?? ""
+        XCTAssertEqual(start.prompt, """
+        You are taking over the code of the run "My run" to fix review feedback on its pull request. The work is in this worktree.
+
+        The last step that wrote the code (apply) reported:
+
+        \(output.isEmpty ? "(nothing)" : output)
+
+        Reply "Ready." and wait: the review round follows.
+        """)
+        let again = try await runner.prepareRound(anchor: anchor, number: 2)
+        XCTAssertEqual(again, s)
+        XCTAssertEqual(host.starts.count, before + 1)
+        XCTAssertEqual(runner.run(id)?.fixSessions, [s])
+        XCTAssertTrue(runner.ownedSessions(try XCTUnwrap(runner.run(id))).contains(s))
+    }
+
+    func testPrepareRoundMakesWorktreeWritable() async throws {
+        let (runner, _, git, _, _, _, id) = try await inReview(loopRecipe())
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        let worktree = try XCTUnwrap(runner.run(id)?.worktree)
+        git.setWritableCalls = []
+        _ = try await runner.prepareRound(anchor: anchor, number: 1)
+        XCTAssertEqual(git.setWritableCalls.map(\.path), [worktree])
+        XCTAssertEqual(git.setWritableCalls.map(\.writable), [true])
+    }
+
+    func testNoWriteStepStops() async throws {
+        let (runner, _, _, _, _, _, id) = try await inReview(recipe(step("look", role: "researcher")), replies: ["found it"])
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        do {
+            _ = try await runner.prepareRound(anchor: anchor, number: 1)
+            XCTFail("a run with no writing step has no session for the round")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "This run has no step that writes code to send review round 1 to.")
+        }
+    }
+
+    func testReviewRoundReturnsBlockingFindings() async throws {
+        let (runner, _, _, reviewer, _, _, id) = try await inReview(loopRecipe())
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        let high = ReviewFinding.sample(severity: .high, title: "Wrong name")
+        let low = ReviewFinding.sample(severity: .low, title: "Nit")
+        reviewer.results = [.success([high, low]), .success([])]
+        let text = await runner.reviewRound(anchor: anchor, number: 1, base: "tip1")
+        XCTAssertEqual(text, WorkflowRunner.reviewOutput([high]))
+        XCTAssertEqual(reviewer.calls.last?.base, "tip1")
+        XCTAssertEqual(reviewer.calls.last?.key, "workflow|\(id.uuidString)|fix-1|review")
+        let none = await runner.reviewRound(anchor: anchor, number: 2, base: "tip2")
+        XCTAssertNil(none)
+    }
+
+    func testVerifyRunsLoopCommandsAndValidators() async throws {
+        let (runner, host, _, _, commands, store, id) = try await inReview(loopRecipe(command: true))
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        host.startStatus = .idle
+        host.startReply = "verdict: passed"
+        commands.enqueue(CommandResult(exitCode: 2, output: "lint: 1 error", timedOut: false))
+        let lint = await runner.verifyRound(anchor: anchor, number: 1)
+        XCTAssertEqual(lint, "lint failed after review round 1 (exit 2).")
+
+        host.startReply = "verdict: failed"
+        let failed = await runner.verifyRound(anchor: anchor, number: 1)
+        XCTAssertEqual(failed, "run-tests failed after review round 1.")
+        let check = try XCTUnwrap(host.starts.last)
+        XCTAssertTrue(check.readOnly)
+        XCTAssertEqual(check.title, "My run · run-tests · review round 1")
+        XCTAssertEqual(check.prompt, store.prompt(run: id, key: try XCTUnwrap(runner.run(id)?.latest["run-tests"])))
+        XCTAssertTrue(runner.run(id)?.fixSessions?.contains(check.id) == true)
+
+        host.startReply = "verdict: passed"
+        let passed = await runner.verifyRound(anchor: anchor, number: 2)
+        XCTAssertNil(passed)
+    }
+
+    func testRoundEndedLogsOutcome() async throws {
+        let (runner, _, _, _, _, _, id) = try await inReview(loopRecipe())
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        let c1 = FixItem(id: "c1", kind: .comment, text: "x")
+        var round = FixRound(number: 1, items: [c1], phase: .pushed, automatic: true, startedAt: Date(), pushedSHA: "a1b2c3d4e5")
+        runner.roundEnded(anchor: anchor, round: round, reason: nil)
+        XCTAssertEqual(runner.run(id)?.events.last?.text, "Review round 1: 1 comment → pushed a1b2c3d")
+        round.phase = .stopped
+        runner.roundEnded(anchor: anchor, round: round, reason: "lint failed")
+        XCTAssertEqual(runner.run(id)?.events.last?.text, "Review round 1: 1 comment → stopped: lint failed")
+    }
+
+    func testLaunchStoresFixModeAndOldRunsDecode() async throws {
+        let (runner, _, _, _, _, _) = makeRunner()
+        var r = request(recipe(step("a")))
+        r.fixMode = .auto
+        let id = try await runner.launch(r)
+        XCTAssertEqual(runner.run(id)?.fixMode, .auto)
+        var run = try XCTUnwrap(runner.run(id))
+        run.fixMode = nil; run.fixSession = nil; run.fixSessions = nil
+        let data = try JSONEncoder().encode(run)
+        let decoded = try JSONDecoder().decode(WorkflowRun.self, from: data)
+        XCTAssertNil(decoded.fixMode)
+        XCTAssertNil(decoded.fixSessions)
+    }
+}
+
+extension ReviewFinding {
+    static func sample(severity: FindingSeverity, title: String) -> ReviewFinding {
+        ReviewFinding(id: title, file: "a.php", line: 1, title: title, comment: "c", rationale: "r", nextAction: "n",
+                      severity: severity, category: .correctness, anchored: true)
+    }
+}

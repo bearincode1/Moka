@@ -230,6 +230,13 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
     /// Whether the run's approval gates are reviewed in a draft pull/merge request (chosen at launch). Nil for runs
     /// saved before it existed (local).
     public var specReviewInPR: Bool?
+    /// How review feedback on the run's request is fixed (chosen at launch; given to the anchor when the run enters
+    /// review). Nil for runs saved before it existed (Prepare).
+    public var fixMode: FixMode?
+    /// The session review rounds go to when the run's coder session is gone (started by the first such round).
+    public var fixSession: UUID?
+    /// Every session review rounds started (the coder's replacement, the checks): deleted with the run.
+    public var fixSessions: [UUID]?
 
     public init(id: UUID = UUID(), title: String, slug: String, recipe: WorkflowRecipe, recipeText: String,
                 recipeScope: WorkflowScope, inputs: [String: String], agents: [String: ResolvedAgent],
@@ -278,6 +285,9 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
         roles = try c.decodeIfPresent([String: WorkflowRole].self, forKey: .roles)
         worktreeProtected = try c.decodeIfPresent(Bool.self, forKey: .worktreeProtected)
         specReviewInPR = try c.decodeIfPresent(Bool.self, forKey: .specReviewInPR)
+        fixMode = try c.decodeIfPresent(FixMode.self, forKey: .fixMode)
+        fixSession = try c.decodeIfPresent(UUID.self, forKey: .fixSession)
+        fixSessions = try c.decodeIfPresent([UUID].self, forKey: .fixSessions)
     }
 }
 
@@ -291,11 +301,14 @@ public struct LaunchRequest: Sendable {
     public var taskOrigin: TaskOrigin?
     /// Review the run's approval gates in a draft pull/merge request.
     public var specReviewInPR: Bool
+    /// How review feedback on the run's request will be fixed.
+    public var fixMode: FixMode
 
     public init(recipe: WorkflowRecipe, recipeText: String, scope: WorkflowScope, title: String,
                 inputs: [String: String], agents: [String: ResolvedAgent], taskOrigin: TaskOrigin? = nil,
-                specReviewInPR: Bool = false) {
+                specReviewInPR: Bool = false, fixMode: FixMode = .prepare) {
         self.recipe = recipe; self.recipeText = recipeText; self.scope = scope; self.title = title
         self.inputs = inputs; self.agents = agents; self.taskOrigin = taskOrigin; self.specReviewInPR = specReviewInPR
+        self.fixMode = fixMode
     }
 }

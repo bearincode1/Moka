@@ -1,9 +1,9 @@
 import Foundation
 
 /// The words of a review round: its summary, the message the agent gets, the replies it drafts and the commit.
-enum FixRoundText {
+public enum FixRoundText {
     /// "3 comments, 1 failing check, a conflict".
-    static func summary(_ items: [FixItem]) -> String {
+    public static func summary(_ items: [FixItem]) -> String {
         let comments = items.filter { $0.kind == .comment }.count
         let checks = items.filter { $0.kind == .check }.count
         var parts: [String] = []

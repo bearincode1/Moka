@@ -160,6 +160,7 @@ public final class WorkflowRunner {
             worktree: workspace.worktree, anchorSession: workspace.anchorSession, taskOrigin: r.taskOrigin,
             createdAt: t, updatedAt: t, status: .running, roles: snapshot, worktreeProtected: false)
         if r.specReviewInPR { run.specReviewInPR = true }
+        run.fixMode = r.fixMode
         let runDir = URL(fileURLWithPath: workspace.worktree).appendingPathComponent(Self.runDir(run.slug))
         do { try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true) } catch {
             log.error("Could not create the run's folder: \(error.localizedDescription)")
@@ -545,7 +546,7 @@ public final class WorkflowRunner {
 
     /// An execution key's place in the walk: per segment, the node's place in the recipe and the pass (0 outside a
     /// repeat), compared in order.
-    private static func runOrder(_ key: String, _ order: [String: Int]) -> [Int] {
+    static func runOrder(_ key: String, _ order: [String: Int]) -> [Int] {
         key.split(separator: "/").flatMap { segment -> [Int] in
             let pass = WorkflowStyle.passes(in: String(segment)).first
             let id = pass.map(\.repeatKey) ?? String(segment)
@@ -590,6 +591,7 @@ public final class WorkflowRunner {
     /// Every session the run's steps worked in: each execution's session and each continued step's. Not the anchor.
     func ownedSessions(_ run: WorkflowRun) -> [UUID] {
         let all = Set(run.executions.values.compactMap(\.sessionID)).union(run.stepSessions.values)
+            .union(run.fixSessions ?? [])
         return all.subtracting([run.anchorSession].compactMap { $0 }).sorted { $0.uuidString < $1.uuidString }
     }
 
