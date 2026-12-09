@@ -127,13 +127,14 @@ public struct LaunchCarry: Equatable, Sendable {
         return c.isEmpty ? "No test command: the validator agent will run the tests." : "Tests run as \(c)"
     }
 
-    /// Whether any step or command of the recipe uses `{{project.testCommand}}`.
+    /// Whether a step's command or a command block of the recipe runs `{{project.testCommand}}`. A prompt that only
+    /// mentions it does not count: an agent runs that step whatever the setting.
     public static func usesTestCommand(_ recipe: WorkflowRecipe) -> Bool {
-        let texts: [String] = recipe.allNodes.flatMap { node -> [String] in
+        let texts: [String] = recipe.allNodes.compactMap { node -> String? in
             switch node {
-            case .step(let s): return [s.prompt, s.command ?? ""]
-            case .command(let c): return [c.run]
-            default: return []
+            case .step(let s): return s.command
+            case .command(let c): return c.run
+            default: return nil
             }
         }
         return texts.contains { TemplateRenderer.references(in: $0).contains(.project("testCommand")) }

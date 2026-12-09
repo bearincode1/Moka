@@ -110,7 +110,11 @@ public enum StepText {
     public static func status(in reply: String) -> StepStatus {
         guard let first = reply.components(separatedBy: .newlines)
             .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return .done }
-        let line = first.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
+        // Markdown decoration around the line (backticks as the contract shows it, emphasis, a quote, heading or bullet)
+        // does not hide it.
+        let line = first.replacingOccurrences(of: #"^[\s`*_#>-]+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"[\s`*_]+$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
             .trimmingCharacters(in: .whitespaces)
         guard let r = line.range(of: #"^status\s*:\s*blocked\b"#, options: [.regularExpression, .caseInsensitive]) else {
             return .done

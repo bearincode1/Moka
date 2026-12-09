@@ -105,6 +105,23 @@ final class StepCommandTests: XCTestCase {
         XCTAssertEqual(commands.calls.map(\.command), ["make test", "make test"])
     }
 
+    /// While its command runs, and after a stop, the step shows as a command, not as an agent step without a session.
+    func testARunningStepCommandShowsAsACommand() async throws {
+        let (runner, _, _, _, commands, _) = makeRunner()
+        runner.projectValues = { ["testCommand": "make test"] }
+        commands.holdRuns = true
+        let id = try await runner.launch(request(recipe(testStep())))
+        try await waitFor("the command") { commands.pendingRuns == 1 }
+        XCTAssertEqual(runner.run(id)?.executions["run-tests"]?.ranCommand, true)
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.select(node: "run-tests")
+        XCTAssertNotNil(view.detailView as? CommandDetailView)
+        runner.stop(id)
+        commands.release()
+        await settle()
+        XCTAssertEqual(runner.run(id)?.executions["run-tests"]?.ranCommand, true, "a stopped command step stays a command")
+    }
+
     func testAStepCommandMayUseAnInput() async throws {
         let (runner, host, _, _, commands, _) = makeRunner()
         var r = recipe(testStep("check", command: "{{checkCommand}}"))

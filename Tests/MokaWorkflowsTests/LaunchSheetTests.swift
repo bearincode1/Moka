@@ -57,6 +57,10 @@ final class LaunchSheetTests: XCTestCase {
         ])
         XCTAssertTrue(LaunchSheet.usesTestCommand(quick))
         XCTAssertFalse(LaunchSheet.usesTestCommand(try builtInRecipe("investigate")))
+        XCTAssertTrue(LaunchSheet.usesTestCommand(try builtInRecipe("quick-fix")))
+        // Only a step that runs the project's command counts: a prompt that merely mentions it does not.
+        XCTAssertFalse(LaunchSheet.usesTestCommand(try builtInRecipe("goal")), "an agent always runs goal's check")
+        XCTAssertFalse(LaunchSheet.usesTestCommand(try builtInRecipe("explore-plan-build")), "its check runs {{checkCommand}}")
 
         let (entry, r) = try investigate()
         XCTAssertNil(makeSheet(entry, r).testCommandText, "a recipe that does not run the tests says nothing")

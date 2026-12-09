@@ -565,6 +565,7 @@ extension WorkflowRunner {
         }
         update(id, event: ("● \(nodeID) started · \(command)", "info")) { r in
             Self.begin(&r, key: key, nodeID: nodeID, at: now())
+            r.executions[key]?.ranCommand = asStep
         }
         let result = await commands.run(command, cwd: worktree, timeoutSec: timeoutSec)
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
