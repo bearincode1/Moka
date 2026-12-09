@@ -174,8 +174,18 @@ extension WorkflowRunner {
         let outcome = try await join(node, key: key, run: id, loop: loop)
         try Task.checkCancellation() // stopped while the cancelled branches unwound: `stop` owns the run's state
         switch outcome {
-        case .done:
-            updateExecution(id, key: key, nodeID: node.id) { $0.state = .done; $0.endedAt = now() }
+        case .done(let winner):
+            // The verdict of the branches in this pass (under `any`, the winner's); a loop may stop on it.
+            let branches = winner.map { [node.branches[$0]] } ?? node.branches
+            let verdict = run(id).flatMap { r in
+                Self.parallelVerdict(branches.map { r.executions["\(key)/\($0.id)"]?.verdict })
+            }
+            update(id) { r in
+                r.executions[key]?.state = .done
+                r.executions[key]?.verdict = verdict
+                r.executions[key]?.endedAt = now()
+                r.latest[node.id] = key
+            }
         case .failed(let message):
             updateExecution(id, key: key, nodeID: node.id, event: ("└ \(node.id) failed · \(message)", "error")) { e in
                 e.state = .failed
@@ -228,7 +238,7 @@ extension WorkflowRunner {
                 guard decided == nil else { continue } // a cancelled branch unwinding
                 switch error {
                 case nil:
-                    if node.joinPolicy == .any { decided = .done }
+                    if node.joinPolicy == .any { decided = .done(winner: i) }
                 case WalkStop.awaitingUser(let reason)?:
                     waiting[i] = reason
                 case is CancellationError:
@@ -249,7 +259,7 @@ extension WorkflowRunner {
                 return failure()
             }
             if let first = waiting.keys.min(), let reason = waiting[first] { return .awaitingUser(reason) }
-            return .done
+            return .done(winner: nil)
         }
     }
 
@@ -273,6 +283,13 @@ extension WorkflowRunner {
             Self.settleBusyExecutions(&r, as: .cancelled, at: t, where: within)
             Self.endSessionWait(&r)
         }
+    }
+
+    /// A completed parallel's verdict from its branches' verdicts: changes requested if any branch requested them,
+    /// else failed if any failed, else approved if any approved, else passed if any passed; nil when none gave one.
+    static func parallelVerdict(_ verdicts: [Verdict?]) -> Verdict? {
+        for v in [Verdict.changesRequested, .failed, .approved, .passed] where verdicts.contains(v) { return v }
+        return nil
     }
 
     private static func message(_ error: Error) -> String {
@@ -743,7 +760,8 @@ extension WorkflowRunner {
 
 /// How a parallel's branches joined.
 private enum JoinOutcome {
-    case done
+    /// Under `any`, the branch that completed it.
+    case done(winner: Int?)
     case failed(String)
     case awaitingUser(NeedsUserReason)
 }
