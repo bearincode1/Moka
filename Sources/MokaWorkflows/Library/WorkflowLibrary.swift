@@ -258,14 +258,25 @@ public final class WorkflowLibrary {
 
     /// Deletes the file of the recipe with the scoped id `<scope>/<name>`: only that scope's file, so a recipe of the
     /// same name in a lower scope then applies. A built-in recipe, or an id that is no file-backed recipe of the
-    /// library as it stands, is refused; a file that does not parse is deleted like any other. The recipes are not
-    /// reloaded.
+    /// library as it stands, is refused; a file that does not parse is deleted like any other. Only a file goes: a
+    /// folder that took a recipe's name (it is listed as an invalid recipe) is refused, and so is whatever the path
+    /// became since the recipes were read. The recipes are not reloaded.
     public func deleteRecipe(id: String) throws {
         let entry = recipes.first { $0.id == id }
         guard let entry, entry.scope != .builtIn, let url = entry.url else {
             throw WorkflowLibraryError.notDeletable(entry?.name ?? id)
         }
-        try FileManager.default.removeItem(at: url)
+        // `unlink` takes a file and nothing else: a directory fails instead of going with everything in it.
+        var failure: Int32 = 0
+        url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { failure = EINVAL; return }
+            if unlink(path) != 0 { failure = errno }
+        }
+        guard failure == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(failure),
+                          userInfo: [NSFilePathErrorKey: url.path,
+                                     NSLocalizedDescriptionKey: String(cString: strerror(failure))])
+        }
     }
 
     public func newProjectRecipe(name: String) throws -> URL {
