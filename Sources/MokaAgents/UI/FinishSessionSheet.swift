@@ -38,6 +38,12 @@ public final class FinishSessionSheet: NSObject {
     private let mergeRadio = FlatToggleButton(title: "Merge locally", radio: true, target: nil, action: nil)
     private let discardRadio = FlatToggleButton(title: "Discard (delete worktree and branch)", radio: true, target: nil, action: nil)
     private let strategyPopup = FieldPopUpButton()
+    /// How the new request's review feedback is fixed (Manual / Prepare fixes / Full auto).
+    private let fixModePopup = FieldPopUpButton()
+    private let fixModeRow = NSStackView()
+    var fixModeVisible: Bool { !fixModeRow.isHidden && !requestFields.isHidden }
+    var chosenFixMode: FixMode { FixMode.allCases.indices.contains(fixModePopup.indexOfSelectedItem) ? FixMode.allCases[fixModePopup.indexOfSelectedItem] : .prepare }
+    func chooseFixModeForTesting(_ m: FixMode) { fixModePopup.selectItem(at: FixMode.allCases.firstIndex(of: m) ?? 1) }
     private let requestFields = NSStackView()
     private let strategyFields = NSStackView()
     private let sessionLabel = NSTextField(labelWithString: "")
@@ -106,6 +112,7 @@ public final class FinishSessionSheet: NSObject {
     var titleText: String { titleField.stringValue }
     var writing: Bool { writerTask != nil }
     var writerNote: String { writerNoteLabel.isHidden ? "" : writerNoteLabel.stringValue }
+    var errorText: String { errorLabel.stringValue }
     func regenerateForTesting() { startWriter(force: true) }
     func typeBodyForTesting(_ s: String) { bodyView.string = s }
     func typeTitleForTesting(_ s: String) { titleField.stringValue = s }
@@ -204,7 +211,14 @@ public final class FinishSessionSheet: NSObject {
         writerNoteLabel.font = UI.Font.ui(UI.Font.caption); writerNoteLabel.textColor = .secondaryLabelColor; writerNoteLabel.isHidden = true
         let descriptionRow = NSStackView(views: [descriptionLabel, NSView(), writerSpinner, writerStatus, regenerateButton])
         descriptionRow.orientation = .horizontal; descriptionRow.spacing = 6
-        for view in [titleLabel, titleBox, descriptionRow, bodyScroll, writerNoteLabel] as [NSView] {
+        for m in FixMode.allCases { fixModePopup.addItem(withTitle: PullRequestSection.fixModeLabels[m] ?? m.rawValue) }
+        fixModePopup.selectItem(at: FixMode.allCases.firstIndex(of: .prepare) ?? 1)
+        fixModePopup.toolTip = "What Moka does when the request gets review comments, failing checks or a conflict: only collect them (Manual), have the agent prepare fixes for you to push (Prepare fixes), or prepare and push them (Full auto)."
+        fixModeRow.orientation = .horizontal; fixModeRow.spacing = 8
+        fixModeRow.addArrangedSubview(fieldLabel("Review fixes"))
+        fixModeRow.addArrangedSubview(fixModePopup)
+        fixModeRow.isHidden = specDraft
+        for view in [titleLabel, titleBox, descriptionRow, bodyScroll, writerNoteLabel, fixModeRow] as [NSView] {
             requestFields.addArrangedSubview(view)
         }
         requestFields.orientation = .vertical
@@ -460,10 +474,14 @@ public final class FinishSessionSheet: NSObject {
         finishTwin.isEnabled = false; cancelTwin.isEnabled = false
         let id = sessionID
         let shown = filesToCommit
+        let fixMode = fixModeVisible ? chosenFixMode : nil
         Task {
             do {
                 if commit, !isDiscard(action) { try await finisher.commitPending(id, message: msg.isEmpty ? (record?.title ?? "Agent changes") : msg, expectedFiles: shown, confirmed: confirmed) }
                 let (state, warnings) = try await finisher.runReporting(id, action, removeWorktree: remove, confirmed: confirmed)
+                if case .mrOpened = state, let fixMode, manager.sessions.first(where: { $0.id == id })?.pr != nil {
+                    manager.setFixMode(id, fixMode)
+                }
                 let done = onFinished
                 let parent = panel.sheetParent
                 close()

@@ -17,6 +17,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case jiraIntegration        // Jira Cloud issue provider for Task Manager
     case workflows              // Recipes of agent steps, loops, parallel reviews and approval gates
     case gitBlame               // Who last changed each line: gutter annotations and status-bar blame
+    case containers             // Kubernetes pods and Docker containers, with a shell in one
 
     public var id: String { rawValue }
 
@@ -37,6 +38,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .jiraIntegration: return "Jira Integration"
         case .workflows: return "Recipes"
         case .gitBlame: return "Git Blame"
+        case .containers: return "Kubernetes & Docker"
         }
     }
 
@@ -57,6 +59,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .jiraIntegration: return "Connect a Jira Cloud project as a task board and start agent sessions from issues."
         case .workflows: return "Run recipes of agent steps, loops, parallel reviews and approval gates, edited as an outline and stored in .moka/workflows. Read-only steps are enforced by the session policy and a write-protected worktree. Requires the Agents plugin."
         case .gitBlame: return "Who last changed each line and when: gutter annotations (right-click the line numbers) and the caret line's author in the status bar. Click an annotation to open its commit in the Git Log."
+        case .containers: return "Browse Kubernetes pods and Docker containers through your own kubectl and docker, and open a shell in one."
         }
     }
 
@@ -72,6 +75,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .agents: return "Medium (one agent process per session)"
         case .workflows: return "Medium (one agent process per running step)"
         case .codeReview: return "Low (one agent process per AI review)"
+        case .containers: return "Low (runs kubectl / docker on demand)"
         case .taskManager, .jiraIntegration: return "Low"
         }
     }

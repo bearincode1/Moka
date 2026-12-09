@@ -86,10 +86,14 @@ public struct ReviewComment: Sendable, Hashable {
     public var line: Int?
     public var createdAt: Date?
     public var isResolved: Bool?
+    /// The thread a reply to this comment goes in (GitHub: the thread's first review comment), when known.
+    public var threadID: String?
+    /// The review this comment was submitted with, when it belongs to one.
+    public var reviewID: String?
     public init(id: String, author: String, body: String, path: String? = nil, line: Int? = nil,
-                createdAt: Date? = nil, isResolved: Bool? = nil) {
+                createdAt: Date? = nil, isResolved: Bool? = nil, threadID: String? = nil, reviewID: String? = nil) {
         self.id = id; self.author = author; self.body = body; self.path = path; self.line = line
-        self.createdAt = createdAt; self.isResolved = isResolved
+        self.createdAt = createdAt; self.isResolved = isResolved; self.threadID = threadID; self.reviewID = reviewID
     }
 }
 
@@ -239,6 +243,8 @@ public protocol ReviewBackend: Sendable {
     func markReady(number: Int) async throws
     /// Every review submitted on the request, oldest first.
     func reviews(number: Int) async throws -> [PullRequestReview]
+    /// Replies to `comment`: in its thread where the forge has one, else as a request comment quoting it.
+    func postReply(number: Int, to comment: ReviewComment, body: String) async throws
 }
 
 public extension ReviewBackend {
@@ -254,6 +260,18 @@ public extension ReviewBackend {
     }
     func reviews(number: Int) async throws -> [PullRequestReview] {
         throw ReviewError.failed("\(provider.displayName) does not report reviews here.")
+    }
+    func postReply(number: Int, to comment: ReviewComment, body: String) async throws {
+        try await self.comment(number: number, body: ReviewReply.quoted(comment, body))
+    }
+}
+
+/// A reply posted as a plain request comment: it quotes the first line of what it answers.
+public enum ReviewReply {
+    public static func quoted(_ c: ReviewComment, _ body: String) -> String {
+        var first = c.body.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+        if first.count > 120 { first = String(first.prefix(120)) + "…" }
+        return "> @\(c.author): \(first)\n\n\(body)"
     }
 }
 

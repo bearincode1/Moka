@@ -39,6 +39,30 @@ public struct SessionPullRequest: Codable, Hashable, Sendable {
     /// this) once the code is in.
     public var specDraft: Bool?
 
+    // Review fix rounds (all optional: records saved before them still decode).
+    /// nil means Prepare; see `mode`.
+    public var fixMode: FixMode?
+    /// Items that came in and wait for the next round.
+    public var inbox: [FixItem]?
+    /// Ids of every item already seen (in a round, in the inbox, or present at the first sighting); nil until then.
+    public var seenItems: [String]?
+    /// When the last loose comment came in, for the quiet period.
+    public var quietSince: Date?
+    /// The current or last round.
+    public var round: FixRound?
+    /// Rounds run so far, for numbering.
+    public var roundCount: Int?
+    /// Automatic rounds since the user last acted (a push, a send, a mode change).
+    public var autoRounds: Int?
+    /// Signatures of the checks the last automatic round fixed (`FixInbox.signature`).
+    public var lastAutoFailures: [String]?
+    /// Why the session needs the user about its review fixes; nil when it doesn't.
+    public var attention: String?
+    /// Replies the agent drafted, waiting for the user to send, edit or skip them.
+    public var replies: [FixReply]?
+
+    public var mode: FixMode { fixMode ?? .prepare }
+
     public init(url: String, number: Int, status: PullRequestStatus? = nil, lastPolled: Date? = nil,
                 lastError: String? = nil, watching: Bool = true, specDraft: Bool? = nil) {
         self.url = url; self.number = number; self.status = status; self.lastPolled = lastPolled

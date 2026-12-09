@@ -249,7 +249,7 @@ import MokaCore
         filledKey = [ThemeRegistry.shared.generation, dark ? 1 : 0]
         model = mode == .unified ? DiffAligner.unified(old: oldLines, new: newLines) : DiffAligner.sideBySide(old: oldLines, new: newLines)
         let theme = EditorTheme.current(for: effectiveAppearance)
-        let font = NSFont(name: settings.fontName, size: settings.fontSize) ?? .monospacedSystemFont(ofSize: settings.fontSize, weight: .regular) // font-sweep: allow diff code font
+        let font = NSFont(name: settings.fontName, size: settings.fontSize) ?? UI.Font.monoUI(settings.fontSize)
         func render(_ lines: [DiffLine], into tv: DiffTextView, gutter: DiffGutterView) {
             var text = ""
             var starts: [Int] = []
@@ -287,7 +287,7 @@ import MokaCore
             gutter.lines = lines
             gutter.lineStarts = starts
             gutter.tints = tints
-            gutter.font = NSFont.monospacedDigitSystemFont(ofSize: max(9, font.pointSize - 2), weight: .regular)
+            gutter.font = UI.Font.monoUI(max(9, font.pointSize - 2))
             gutter.textColor = theme.gutterText
             gutter.background = theme.gutterBackground
             gutter.update()
@@ -391,7 +391,7 @@ final class DiffGutterView: NSView {
     var lines: [DiffLine] = []
     var lineStarts: [Int] = []
     var tints: [NSColor?] = []
-    var font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    var font = UI.Font.monoUI(11)
     var textColor = NSColor.secondaryLabelColor
     var background = NSColor.textBackgroundColor
     private weak var text: NSTextView?

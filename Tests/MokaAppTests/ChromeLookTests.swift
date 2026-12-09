@@ -13,10 +13,10 @@ import SwiftUI
     /// Every tool window's title is in the heading face under a Roast theme, like the Project tree's.
     func testToolWindowTitleUsesTheHeadingFaceUnderRoast() {
         RoastTestTheme.with(dark: true, roast: true) {
-            XCTAssertEqual(ToolDock(anchor: .bottom).titleFontForTesting.familyName, "Fraunces")
+            XCTAssertEqual(ToolDock(anchor: .bottom).titleFontForTesting.familyName, "JetBrains Mono")
         }
         RoastTestTheme.with(dark: true, roast: false) {
-            XCTAssertNotEqual(ToolDock(anchor: .bottom).titleFontForTesting.familyName, "Fraunces")
+            XCTAssertEqual(ToolDock(anchor: .bottom).titleFontForTesting.familyName, "JetBrains Mono")
         }
     }
 

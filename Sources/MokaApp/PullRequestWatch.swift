@@ -13,6 +13,15 @@ extension ProjectWindowController {
         let w = PRWatcher(manager: m, backend: { [weak self] in await self?.pullRequestBackend() })
         w.onEvent = { [weak self] id, e in self?.pullRequestEvent(id, e) }
         w.onPolled = { [weak self] id, status, backend in await self?.checkSpecGate(anchor: id, status: status, backend: backend) }
+        let fixes = FixRounds(manager: m, mainWorktree: project.rootPath)
+        fixes.onNotice = { [weak self] id, notice in
+            switch notice {
+            case .fixesReady(let s): self?.pullRequestEvent(id, .fixesReady(s))
+            case .pushed(let sha): self?.pullRequestEvent(id, .fixesPushed(sha))
+            case .needsYou(let why): self?.pullRequestEvent(id, .needsYou(why))
+            }
+        }
+        w.fixRounds = fixes
         prWatcher = w
         removePRObservers()
         let nc = NotificationCenter.default
@@ -81,6 +90,9 @@ extension AgentCenter {
         case .merged: return "#\(number) was merged"
         case .closed: return "#\(number) was closed"
         case .approved: return nil
+        case .fixesReady(let what): return "Fixes ready on #\(number) · \(what)"
+        case .fixesPushed(let sha): return "Pushed review fixes to #\(number) (\(sha))"
+        case .needsYou(let why): return "#\(number) needs you: \(why)"
         }
     }
 
@@ -126,6 +138,32 @@ extension ProjectWindowController {
         guard let m = agentManager else { return }
         let backend = close ? await pullRequestBackend() : nil
         try await Finisher(manager: m, mainWorktree: project.rootPath, backend: backend).letGoOfOpenRequest(id, close: close)
+    }
+
+    /// Posts a reply the agent drafted, as the user, on the session's request.
+    func sendReviewReply(_ id: UUID, comment: String, body: String) {
+        guard let f = prWatcher?.fixRounds else { return }
+        Task { @MainActor in
+            guard let backend = await self.pullRequestBackend() else {
+                let a = NSAlert(); a.messageText = "No GitHub or GitLab remote to post the reply to"
+                self.showAlert(a); return
+            }
+            do { try await f.sendReply(id, commentID: comment, body: body, backend: backend) }
+            catch { self.showAlert(NSAlert(error: error)) }
+        }
+    }
+
+    /// Edit… on a drafted reply: shows the text to change, then sends it.
+    func editReviewReply(_ id: UUID, comment: String) {
+        guard let body = agentManager?.sessions.first(where: { $0.id == id })?.pr?.replies?
+            .first(where: { $0.comment.id == comment })?.body else { return }
+        let (alert, text) = PullRequestAlerts.editReply(body)
+        let done: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+            guard resp == .alertFirstButtonReturn else { return }
+            let edited = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !edited.isEmpty { self?.sendReviewReply(id, comment: comment, body: edited) }
+        }
+        if let window { alert.beginSheetModal(for: window, completionHandler: done) } else { done(alert.runModal()) }
     }
 
     func showAlert(_ a: NSAlert) {

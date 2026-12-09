@@ -38,7 +38,7 @@ final class GutterView: NSView {
     private(set) var annotationWidth: CGFloat = 0
     private var hoveredGroup: String?
     private var digitWidth: CGFloat = 8
-    private var numberFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    private var numberFont = UI.Font.monoUI(11)
     private var tipTag: NSView.ToolTipTag = 0
 
     init(scrollView: NSScrollView, editor: CodeEditorView) {
@@ -58,7 +58,7 @@ final class GutterView: NSView {
     override var isOpaque: Bool { true }
 
     func updateFont(_ base: NSFont) {
-        numberFont = NSFont.monospacedDigitSystemFont(ofSize: max(9, base.pointSize - 2), weight: .regular)
+        numberFont = UI.Font.monoUI(max(9, base.pointSize - 2))
         digitWidth = ("0" as NSString).size(withAttributes: [.font: numberFont]).width
         updateThickness()
     }
@@ -131,7 +131,7 @@ final class GutterView: NSView {
             }
             if editor.onCommentRequested != nil, line == caretLine {
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 13, weight: .bold), // font-sweep: allow editor gutter
+                    .font: UI.Font.ui(13, .bold),
                     .foregroundColor: NSColor.controlAccentColor]
                 ("+" as NSString).draw(at: NSPoint(x: 4, y: y + (h - 15) / 2), withAttributes: attrs)
             }

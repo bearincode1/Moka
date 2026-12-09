@@ -13,13 +13,13 @@ private final class CompletionCell: NSTableCellView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         icon.alignment = .center
-        icon.font = .systemFont(ofSize: 10, weight: .bold) // font-sweep: allow editor module
+        icon.font = UI.Font.ui(10, .bold)
         icon.textColor = .white
         icon.wantsLayer = true
         icon.layer?.cornerRadius = 3
-        name.font = .monospacedSystemFont(ofSize: 12, weight: .regular) // font-sweep: allow editor module
+        name.font = UI.Font.monoUI(12)
         name.lineBreakMode = .byTruncatingTail
-        detail.font = .systemFont(ofSize: 11) // font-sweep: allow editor module
+        detail.font = UI.Font.ui(11)
         detail.lineBreakMode = .byTruncatingMiddle
         detail.alignment = .right
         for v in [icon, name, detail] { addSubview(v) }

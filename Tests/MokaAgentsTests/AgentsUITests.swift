@@ -487,4 +487,23 @@ final class AgentsUITests: XCTestCase {
         t.update(items(35)); settle(t)
         XCTAssertTrue(atBottom(), "back at bottom: sticks again")
     }
+
+    /// Dictation is for drafts: the conversation's own message box has no microphone, even where dictation is on.
+    func testConversationComposerHasNoMic() throws {
+        final class Engine: DictationEngine {
+            func start(onEvent: @escaping @MainActor (DictationEvent) -> Void) {}
+            func stop() {}
+        }
+        let saved = DictationController.shared
+        DictationController.shared = DictationController(engine: Engine(), isAvailable: { true })
+        defer { DictationController.shared = saved }
+        let m = try makeManager(seed: [record("Fix login", .idle)])
+        let detail = SessionDetailView(manager: m, settings: AppSettings())
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        win.contentView = detail
+        windows.append(win)
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        XCTAssertTrue(all(detail).contains { $0 is ComposerTextView }, "the conversation has its composer")
+        XCTAssertFalse(all(detail).contains { $0 is DictationButton })
+    }
 }

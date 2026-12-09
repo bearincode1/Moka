@@ -5,6 +5,11 @@ import MokaCore
 /// The Workflows tool window: the sidebar (Runs above Recipes) and, for the selection, the run view or the recipe
 /// editor.
 @MainActor public final class WorkflowsPanel: ThemedView, NSSplitViewDelegate {
+    /// Asks before a recipe file is deleted: message, informative text, the button that confirms, and the answer.
+    typealias Confirm = (_ message: String, _ informative: String, _ button: String, _ done: @escaping (Bool) -> Void) -> Void
+    /// Shows why a recipe could not be deleted: the title and the message.
+    typealias Report = (_ title: String, _ message: String) -> Void
+
     /// Open a session in the Agents tab.
     public var onOpenSession: ((UUID) -> Void)?
     /// Open a file (absolute path) at a 1-based line.
@@ -25,6 +30,9 @@ import MokaCore
     public var onEditRoles: (() -> Void)?
     /// The recipe editor's inspector: profiles, their models, and the agent each role runs in this project.
     public var agents = InspectorAgents()
+    /// Tests replace them.
+    var confirm: Confirm = { _, _, _, _ in }
+    var report: Report = { _, _ in }
 
     private enum Selection: Equatable { case run(UUID), recipe(String) }
 
@@ -51,6 +59,8 @@ import MokaCore
         self.library = library
         self.git = git
         super.init(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
+        confirm = { [weak self] message, informative, button, done in self?.ask(message, informative, button, done) }
+        report = { [weak self] title, message in self?.showError(title, message) }
         build()
         sidebar.set(runs: runner.runs)
         sidebar.set(recipes: library.recipes)
@@ -220,6 +230,45 @@ import MokaCore
         select(recipe: "\(WorkflowScope.project.rawValue)/\(name)")
     }
 
+    // MARK: Deleting a recipe
+
+    /// Delete Recipe… on a project or user recipe: asks first, then deletes that scope's file only and reloads the
+    /// library, so a recipe of the same name in a lower scope applies. The selection of a deleted recipe goes with it;
+    /// the editor's edits not saved yet are dropped, its file being gone. A failure shows why and changes nothing.
+    private func deleteRecipe(_ id: String) {
+        guard let entry = library.recipes.first(where: { $0.id == id }) else { return }
+        let scope = WorkflowStyle.scopeTitle(entry.scope).lowercased()
+        confirm("Delete recipe “\(entry.name)”?",
+                "The \(scope) copy of this recipe is deleted from disk. This cannot be undone.", "Delete") { [weak self] ok in
+            guard ok, let self else { return }
+            do {
+                try self.library.deleteRecipe(id: id)
+            } catch {
+                self.report("Could not delete the recipe", error.localizedDescription)
+                return
+            }
+            self.library.reload()
+            self.reloadRecipes()
+        }
+    }
+
+    private func ask(_ message: String, _ informative: String, _ button: String, _ done: @escaping (Bool) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = informative
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        let finish: (NSApplication.ModalResponse) -> Void = { done($0 == .alertFirstButtonReturn) }
+        if let window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
+    }
+
+    private func showError(_ title: String, _ message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        if let window { alert.beginSheetModal(for: window, completionHandler: nil) } else { alert.runModal() }
+    }
+
     // MARK: Layout
 
     private func build() {
@@ -235,6 +284,7 @@ import MokaCore
             guard let self else { return }
             self.createRecipe(named: entry.name) { try self.library.duplicateToProject(entry, as: $0) }
         }
+        sidebar.onDeleteRecipe = { [weak self] id in self?.deleteRecipe(id) }
 
         right.fill = { $0.panel }
         placeholder.translatesAutoresizingMaskIntoConstraints = false

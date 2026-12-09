@@ -191,6 +191,7 @@ final class WorkflowLookTests: XCTestCase {
     }
 
     func testNarrowPanelKeepsTheLayoutOnTheTranscriptTab() throws {
+        RoastTestTheme.registerRepoFonts()   // the app's own typeface, as in the running app, whatever ran before
         let (panel, window, run) = try panel(width: 760, height: 560)
         let runView = try XCTUnwrap(panel.runView)
         panel.select(run: run.id)

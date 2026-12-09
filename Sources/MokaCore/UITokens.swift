@@ -1,8 +1,11 @@
 import AppKit
 
 /// Per-theme UI tokens: the font families and corner radii `UI.Font` and `UI.Radius` draw from. A nil family means
-/// the system font. Only the built-in Roast themes differ from the long-standing defaults.
+/// the system font. Every theme draws in one typeface, `appFamily`; the radii differ between the Roast themes and the rest.
 public struct UITokens: Equatable, Sendable {
+    /// The typeface of the whole app (headings, interface text, monospaced chrome), bundled in Resources/Fonts.
+    public static let appFamily = "JetBrains Mono"
+
     public var headingFamily: String?
     public var uiFamily: String?
     public var monoFamily: String?
@@ -17,7 +20,7 @@ public struct UITokens: Equatable, Sendable {
             return UITokens(headingFamily: roast.fonts.heading, uiFamily: roast.fonts.ui, monoFamily: roast.fonts.mono,
                             radiusSmall: 6, radiusMedium: 10, radiusLarge: 16, radiusIsland: 22)
         }
-        return UITokens(headingFamily: nil, uiFamily: nil, monoFamily: nil, radiusSmall: 4, radiusMedium: 6, radiusLarge: 10,
+        return UITokens(headingFamily: appFamily, uiFamily: appFamily, monoFamily: appFamily, radiusSmall: 4, radiusMedium: 6, radiusLarge: 10,
                         radiusIsland: CGFloat(theme.style.cornerRadius))
     }
 

@@ -111,12 +111,17 @@ final class ACPClientTests: XCTestCase {
 
     func testInitializeTimeout() async throws {
         let client = ACPClient(profile: try profile("silent"), cwd: try tempDir())
+        XCTAssertEqual(client.initializeTimeout, 15, "an agent gets 15 s to answer initialize")
+        client.initializeTimeout = 0.5   // the wait itself is what is tested, not its length
         let t0 = Date()
         do {
-            try await withTimeout(17) { try await client.start() }
+            try await withTimeout(5) { try await client.start() }
             XCTFail("expected timeout")
-        } catch {}
-        XCTAssertLessThan(Date().timeIntervalSince(t0), 16.5)
+        } catch let error as JSONRPCError {
+            XCTAssertEqual(error.code, -32001, "the client's own timeout, not the test's")
+            XCTAssertTrue(error.message.contains("within 0.5 s"), error.message)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 3)
         client.stop()
     }
 

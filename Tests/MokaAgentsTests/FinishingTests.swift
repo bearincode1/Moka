@@ -14,7 +14,22 @@ final class MockBackend: ReviewBackend, @unchecked Sendable {
     var provider: ReviewProvider { .github }
     func list(state: ReviewListFilter) async throws -> [PullRequestSummary] { [] }
     func summary(number: Int) async throws -> PullRequestSummary { throw ReviewError.failed("unused") }
-    func details(number: Int) async throws -> PullRequestDetails { throw ReviewError.failed("unused") }
+    /// What `details` returns: the request's comments, by `requestAuthor`. Throws while nil.
+    var comments: [ReviewComment]?
+    var requestAuthor = "me"
+    func details(number: Int) async throws -> PullRequestDetails {
+        guard let comments = lock.withLock({ self.comments }) else { throw ReviewError.failed("unused") }
+        return (PullRequestSummary(number: number, title: "T", author: requestAuthor, sourceBranch: "s", targetBranch: "main",
+                                   state: "open", isDraft: false, url: "u"), "", comments, [])
+    }
+    /// What `checks` returns.
+    var checkList: [ReviewCheck] = []
+    func checks(number: Int) async throws -> [ReviewCheck] { checkList }
+    private var _replies: [(id: String, body: String)] = []
+    var replies: [(id: String, body: String)] { lock.withLock { _replies } }
+    func postReply(number: Int, to comment: ReviewComment, body: String) async throws {
+        lock.withLock { _replies.append((comment.id, body)) }
+    }
     func diff(number: Int) async throws -> String { "" }
     func revisions(number: Int) async throws -> (base: String?, head: String) { (nil, "head") }
     func comment(number: Int, body: String) async throws {}
@@ -379,6 +394,32 @@ final class FinishingTests: XCTestCase {
         XCTAssertTrue(sheet.removeOptionVisible)
         sheet.chooseForTesting(.request)
         XCTAssertFalse(sheet.removeOptionVisible)
+    }
+
+    func testFinishSheetFixMode() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        _ = try await git(["push", "-q", "origin", "main"])
+        let m = try manager(); let id = try await session(m)
+        let mock = MockBackend(); mock.createdURL = "https://github.com/o/r/pull/4"
+        try await Finisher(manager: m, mainWorktree: repo, backend: mock).commitPending(id, message: "work")
+        let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: mock, defaultAction: "mr")
+        try await waitFor("request option") { sheet.selectedOption == .request }
+        XCTAssertTrue(sheet.fixModeVisible)
+        XCTAssertEqual(sheet.chosenFixMode, .prepare)
+        sheet.chooseForTesting(.merge)
+        XCTAssertFalse(sheet.fixModeVisible)
+        sheet.chooseForTesting(.request)
+        sheet.chooseFixModeForTesting(.auto)
+        sheet.typeTitleForTesting("Add a file")
+        sheet.finishForTesting()
+        try await waitFor("finished") { self.rec(m, id)?.pr != nil || !sheet.errorText.isEmpty }
+        XCTAssertEqual(sheet.errorText, "")
+        XCTAssertEqual(rec(m, id)?.pr?.mode, .auto)
+        let again = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: mock, defaultAction: "mr")
+        try await waitFor("request option") { again.selectedOption == .request }
+        XCTAssertFalse(again.fixModeVisible, "already in review: the mode is on the Pull request section")
     }
 
     func testSheetOffersOnlyPushAndDiscardWhileInReview() async throws {

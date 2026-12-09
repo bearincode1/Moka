@@ -229,7 +229,7 @@ final class BranchCell: NSTableCellView {
         win.isReleasedWhenClosed = false
         let tv = NSTextView()
         tv.isEditable = false
-        tv.font = .monospacedSystemFont(ofSize: UI.Font.body, weight: .regular) // font-sweep: allow git output body
+        tv.font = UI.Font.monoUI(UI.Font.body)
         tv.string = text
         tv.textContainerInset = NSSize(width: 8, height: 8)
         tv.autoresizingMask = [.width]

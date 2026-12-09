@@ -1,0 +1,33 @@
+# Test classes `scripts/test-fast.sh` leaves out, one `Target.Class` per line.
+# They are slow because of what they exercise (real git repositories, agent processes, a database, whole windows),
+# not because they matter less: `swift test` still runs them all, and should before a merge.
+# Measured 2026-12-08 on a full serial run (729 s of tests): seconds, number of tests.
+
+# Agent sessions on real repositories with a fake agent process
+MokaAgentsTests.FixRoundsTests                # 62 s, 24
+MokaAgentsTests.FinishingTests                # 60 s, 46
+MokaAgentsTests.SessionManagerTests           # 57 s, 59
+MokaAgentsTests.PublishGateTests              # 36 s, 23
+MokaAgentsTests.ResidualFixTests              # 30 s, 23
+MokaAgentsTests.PullRequestLifecycleTests     # 22 s, 18
+MokaAgentsTests.SpecDraftTests                # 17 s, 5
+MokaAgentsTests.FinalReviewTests              # 12 s, 12
+MokaAgentsTests.SessionHistoryTests           # 10 s, 9
+MokaAgentsTests.PRWatcherTests                # 9 s, 10
+MokaAgentsTests.AskAgentTests                 # 7 s, 14
+MokaCodeReviewTests.EngineTests               # 25 s, 28
+MokaWorkflowsTests.AdapterTests               # 20 s, 20
+
+# Whole windows and panels built and laid out
+MokaAgentsTests.AgentsUITests                 # 18 s, 19
+MokaAgentsTests.AgentUIPolishTests            # 13 s, 11
+MokaAgentsTests.AgentsPanelRoastTests         # 12 s, 13
+MokaAgentsTests.SessionHistoryUITests         # 8 s, 5
+MokaAppTests.DialogsRoastTests                # 21 s, 14
+MokaAppTests.SettingsKitTests                 # 16 s, 3
+MokaAppTests.TerminalHeaderRoastTests         # 9 s, 7
+MokaAppTests.AgentsLeftDockTests              # 9 s, 24
+MokaAppTests.StripeIconTests                  # 7 s, 7
+
+# A real database
+MokaDatabaseTests.MySQLIntegrationTests       # 17 s, 3

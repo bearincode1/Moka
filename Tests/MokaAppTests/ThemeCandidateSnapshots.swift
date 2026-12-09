@@ -12,6 +12,8 @@ final class ThemeCandidateSnapshots: XCTestCase {
     private var controllers: [ProjectWindowController] = []
 
     override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] != nil,
+                          "writes pictures for review and checks nothing: set MOKA_SNAPSHOT_DIR to run it")
         root = canonicalPath(NSTemporaryDirectory() + "theme-candidates-\(UUID().uuidString)")
         try FileManager.default.createDirectory(atPath: root + "/src", withIntermediateDirectories: true)
         try """
@@ -47,6 +49,7 @@ final class ThemeCandidateSnapshots: XCTestCase {
             c.close()
         }
         controllers = []
+        guard let record else { return }   // skipped before anything was set up
         let projects = AppEnvironment.shared.store.baseURL.appendingPathComponent("projects")
         for suffix in [".json", "-agents", "-tasks"] {
             try? FileManager.default.removeItem(at: projects.appendingPathComponent(record.id.uuidString + suffix))

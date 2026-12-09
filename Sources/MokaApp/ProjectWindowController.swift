@@ -13,6 +13,7 @@ import MokaAgents
 import MokaCodeReview
 import MokaTasks
 import MokaWorkflows
+import MokaContainers
 
 /// One window per project. A project is a folder; if it is a git repository, all of its worktrees
 /// are views inside this same window (switch with ⌃⌘T or the title bar button).
@@ -62,7 +63,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
     let leftStripe = ToolStripe(top: [.agents, .workflows, .taskManager, .project, .git, .review], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
-    let rightStripe = ToolStripe(top: [.database], bottom: [], edge: .maxX)
+    let rightStripe = ToolStripe(top: [.database, .containers], bottom: [], edge: .maxX)
     private var structureTask: Task<Void, Never>?
     private weak var structureDocument: Document?
     var terminalPanel: TerminalPanel!
@@ -70,6 +71,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let problemsPanel = ResultsPanel()
     var gitPanel: GitToolWindow?
     var databasePanel: DatabasePanel?
+    /// Created the first time Containers is shown; nil while the Kubernetes & Docker plugin is off.
+    var containersPanel: ContainersPanel?
+    /// Runs kubectl and docker for the Containers panel.
+    var containersRunner: CommandRunner = ProcessRunner.shared
     /// Created lazily the first time the Agents tool or a new session is used (never when the plugin is disabled).
     var agentManager: SessionManager?
     var sessionInspector: SessionInspectorView?
@@ -79,6 +84,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Called with the new session's id when the open draft is sent (a task links itself to the session).
     var draftOnCreated: ((UUID) -> Void)?
     var agentsPanel: AgentsPanel?
+    /// The toolbar's new-session draft popover: one per window, replaced when another agent is picked.
+    var toolbarSessionPopover: NSPopover?
+    /// Test hook: when set, a draft's Send records its request here instead of starting a session.
+    var startRequestsForTesting: [NewSessionRequest]?
     /// The pending push of the editor's selection to the Agents composers (selection changes are debounced).
     var agentSuggestionsWork: DispatchWorkItem?
     private var boardVisible: Bool { mainSplit.isHidden && taskManagerController?.panel.superview != nil }
@@ -575,9 +584,16 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
     }
 
-    /// New Session ▾: the button opens a draft with the default agent; the chevron picks the agent first.
+    /// The New Session control's primary button, whichever half of the control was clicked: the picker and the draft
+    /// popover both hang off it.
+    private func newSessionAnchor(_ sender: Any?) -> NSView? {
+        guard let view = sender as? NSView else { return nil }
+        return (view.superview as? NSStackView)?.arrangedSubviews.first ?? view
+    }
+
+    /// Both toolbar controls open the agent picker; choosing an agent starts a draft popover.
     private func newSessionToolbarControl() -> NSView {
-        let button = toolbarButton(.newSession, "plus.bubble", "New Agent Session (⌃⇧⌘N)", #selector(newAgentSession(_:)))
+        let button = toolbarButton(.newSession, "plus.bubble", "New Agent Session (⌃⇧⌘N)", #selector(showNewSessionMenu(_:)))
         button.setAccessibilityLabel("New Agent Session")
         let chevron = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Choose agent")!
             .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))!, target: self, action: #selector(showNewSessionMenu(_:)))
@@ -591,12 +607,15 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     @objc func showNewSessionMenu(_ sender: Any?) {
-        guard let anchor = sender as? NSView else { return }
+        guard let anchor = newSessionAnchor(sender) else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
         let wanted = settings.defaultAgentProfileID
         for p in settings.effectiveAgentProfiles {
-            let item = ClosureMenuItem(p.name) { [weak self] in self?.presentNewSession(profileID: p.id) }
+            let item = ClosureMenuItem(p.name) { [weak self, weak anchor] in
+                // The popover waits for the menu's tracking to end.
+                DispatchQueue.main.async { self?.presentToolbarSessionDraft(profileID: p.id, anchor: anchor) }
+            }
             item.image = agentBadgeImage(provider: p.id, symbol: p.icon, muted: !p.isInstalled)
             item.isEnabled = p.isInstalled
             item.toolTip = p.isInstalled ? nil : "“\(p.command)” is not on your PATH"
@@ -673,6 +692,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if repository != nil, !worktrees.contains(where: { $0.path == target }), target != root { target = root }
         switchToWorktree(path: target, restoring: true)
         taskManagerSettingsChanged()
+        containersSettingsChanged()
         workflowsSettingsChanged()   // workflows need the repository found above
         syncNewSessionToolbarItem()  // so does New Session
         let saved = UserDefaults.standard.string(forKey: leftToolKey)
@@ -1067,6 +1087,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             return reviewPanel ?? NSView()
         case .workflows:
             return makeWorkflowsPanel() ?? NSView()
+        case .containers:
+            return makeContainersPanel() ?? NSView()
         }
     }
 
@@ -1075,6 +1097,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if tool == .review && !codeReviewEnabled { return }
         if tool == .taskManager && !taskManagerEnabled { return }
         if tool == .workflows && workflowRunner == nil { return }
+        if tool == .containers && !containersEnabled { return }
         if tool == .review || tool == .taskManager || tool == .workflows {
             guard let container = mainSplit.superview, tool != .review || current != nil else { return }
             if workspaceTool != tool {
@@ -1109,6 +1132,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         dismissWorkspaceTool()
         let anchor = tool.anchor
         let d = dock(for: anchor)
+        // A panel made earlier lists again when its window reopens (a new one loads as it's made).
+        if tool == .containers, let panel = containersPanel, visibleTool(at: .right) != .containers {
+            Task { await panel.refreshOnShow() }
+        }
         d.show(tool, view: view(for: tool))
         switch anchor {
         case .left:
@@ -1532,6 +1559,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         workflowsSettingsChanged()   // before the agents: turning Agents off must first release the workflows' session manager
         agentSettingsChanged()
         codeReviewSettingsChanged()
+        containersSettingsChanged()
         taskManagerSettingsChanged()
         applyBlameAnnotationsToAllEditors()
         updateStatusBar()
@@ -1587,6 +1615,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         saveState()
         watcher?.stop()
         terminalPanel.terminateAll()
+        toolbarSessionPopover?.close()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
@@ -1626,6 +1655,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if let enabled = agentMenuEnabled(item.action) { return enabled }
         if let enabled = reviewMenuEnabled(item.action) { return enabled }
         if let enabled = workflowsMenuEnabled(item.action) { return enabled }
+        if item.action == #selector(showContainersTool(_:)) { return containersEnabled }
         if item.action == #selector(newWorktree(_:)) || item.action == #selector(showWorktreeSwitcher(_:)) { return repository != nil }
         if item.action == #selector(navigateBack(_:)) { return !(current?.backStack.isEmpty ?? true) }
         if item.action == #selector(navigateForward(_:)) { return !(current?.forwardStack.isEmpty ?? true) }

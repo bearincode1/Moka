@@ -30,6 +30,19 @@ public struct GitLabBackend: ReviewBackend {
     static func traceArguments(job: Int) -> [String] { ["api", "projects/:id/jobs/\(job)/trace"] }
     static func notesArguments(_ n: Int) -> [String] { ["api", "projects/:id/merge_requests/\(n)/notes?per_page=100&sort=asc"] }
     static func diffArguments(_ n: Int) -> [String] { ["mr", "diff", String(n), "--raw"] }
+    static func discussionsArguments(_ n: Int) -> [String] { ["api", "projects/:id/merge_requests/\(n)/discussions?per_page=100"] }
+    static func discussionReplyArguments(_ n: Int, discussion: String, body: String) -> [String] {
+        ["api", "-X", "POST", "projects/:id/merge_requests/\(n)/discussions/\(discussion)/notes", "-f", "body=\(body)"]
+    }
+    /// The discussion holding note `noteID`.
+    static func discussionID(containing noteID: String, in json: String) -> String? {
+        guard let arr = (try? jsonObject(json)) as? [[String: Any]] else { return nil }
+        for d in arr {
+            let notes = (d["notes"] as? [[String: Any]]) ?? []
+            if notes.contains(where: { asString($0["id"]) == noteID }) { return asString(d["id"]) }
+        }
+        return nil
+    }
     static func commentArguments(_ n: Int, body: String) -> [String] { ["mr", "note", String(n), "-m", body] }
     static func createArguments(title: String, body: String, source: String, target: String) -> [String] {
         ["mr", "create", "--title", title, "--description", body, "--source-branch", source, "--target-branch", target, "--yes"]
@@ -146,6 +159,15 @@ public struct GitLabBackend: ReviewBackend {
     }
 
     public func diff(number: Int) async throws -> String { try await cli.run(Self.diffArguments(number)) }
+
+    public func postReply(number: Int, to comment: ReviewComment, body: String) async throws {
+        let json = (try? await cli.run(Self.discussionsArguments(number))) ?? "[]"
+        if let d = Self.discussionID(containing: comment.id, in: json) {
+            _ = try await cli.run(Self.discussionReplyArguments(number, discussion: d, body: body))
+        } else {
+            try await self.comment(number: number, body: ReviewReply.quoted(comment, body))
+        }
+    }
     /// The jobs of the request's latest pipeline, with the trace tails of failed ones.
     public func checks(number: Int) async throws -> [ReviewCheck] {
         guard let pipelines = (try? jsonObject(try await cli.run(Self.pipelinesArguments(number)))) as? [[String: Any]],

@@ -9,7 +9,7 @@ extension StatusBar.Tool {
     var anchor: ToolAnchor {
         switch self {
         case .agents, .project, .git, .review, .taskManager, .workflows: return .left
-        case .database: return .right
+        case .database, .containers: return .right
         default: return .bottom
         }
     }
@@ -28,6 +28,7 @@ extension StatusBar.Tool {
         case .agents: return "sparkles"
         case .taskManager: return "checklist"
         case .workflows: return "point.3.connected.trianglepath.dotted"
+        case .containers: return "shippingbox"
         }
     }
 
@@ -45,6 +46,7 @@ extension StatusBar.Tool {
         case .database: return .database
         case .taskManager: return .tasks
         case .workflows: return .workflows
+        case .containers: return .containers
         }
     }
 
@@ -62,6 +64,7 @@ extension StatusBar.Tool {
         case .agents: return "⌘9"
         case .taskManager: return "⌃⌥T"
         case .workflows: return "⌃⌥W"
+        case .containers: return "⌃⌥K"
         }
     }
 }

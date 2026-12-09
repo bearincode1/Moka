@@ -133,6 +133,30 @@ final class LaunchSheetTests: XCTestCase {
 
     // MARK: Helpers
 
+    func testShowsRecipeMap() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r)
+        XCTAssertEqual(sheet.mapNodeIDs, r.allNodes.map(\.id))
+        XCTAssertGreaterThan(sheet.mapHeight, 40)
+        XCTAssertLessThanOrEqual(sheet.mapHeight, 220)
+        XCTAssertEqual(sheet.contentHeight, sheet.fittingHeight, accuracy: 0.5, "the sheet fits its content, map included")
+    }
+
+    func testLongRecipeMapIsCapped() throws {
+        let long = WorkflowRecipe(version: 1, name: "long", description: nil, inputs: [:],
+                                  steps: (1...40).map { step("s\($0)", role: "researcher") })
+        let entry = RecipeEntry(name: "long", scope: .project, url: nil, text: "", recipe: long, error: nil)
+        let sheet = makeSheet(entry, long)
+        XCTAssertEqual(sheet.mapNodeIDs.count, 40)
+        XCTAssertEqual(sheet.mapHeight, 220, accuracy: 0.5)
+    }
+
+    func testNoMapForUnparsedRecipe() throws {
+        let (_, r) = try investigate()
+        let entry = RecipeEntry(name: "broken", scope: .project, url: nil, text: "{", recipe: nil, error: "bad")
+        XCTAssertEqual(makeSheet(entry, r).mapNodeIDs, [])
+    }
+
     func testLaunchToggle() throws {
         let (inv, invRecipe) = try investigate()
         XCTAssertFalse(makeSheet(inv, invRecipe).specReviewVisible, "no approval gate, no choice")
@@ -243,6 +267,44 @@ extension LaunchSheetTests {
         view.subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + all(type, in: $0) }
     }
 
+    /// The line fragments the text view's text is laid out in.
+    private func lineCount(_ textView: NSTextView) -> Int {
+        guard let manager = textView.layoutManager else { return 0 }
+        var count = 0, index = 0
+        while index < manager.numberOfGlyphs {
+            var range = NSRange()
+            manager.lineFragmentRect(forGlyphAt: index, effectiveRange: &range)
+            count += 1
+            index = NSMaxRange(range)
+        }
+        return count
+    }
+
+    /// The Task prompt is as wide as its scroll viewport and wraps there: long lines are read by scrolling down, and
+    /// what is submitted is what was typed.
+    func testTaskPromptWrapsAtTheViewportWidth() throws {
+        let (entry, r) = try investigate()
+        let sheet = makeSheet(entry, r)
+        let root = sheet.rootForTesting
+        root.layoutSubtreeIfNeeded()
+        let area = try XCTUnwrap(all(FieldTextArea.self, in: root).first)
+        let scroll = try XCTUnwrap(area.textView.enclosingScrollView)
+        let viewport = scroll.contentView.bounds.width
+        XCTAssertGreaterThan(viewport, 300, "the prompt fills the sheet's width")
+
+        let long = String(repeating: "wrap this long line ", count: 40).trimmingCharacters(in: .whitespaces)
+        sheet.setInput("brief", long)
+        root.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(area.textView.frame.width, viewport, accuracy: 0.5, "the text view is the viewport's width")
+        XCTAssertLessThanOrEqual(scroll.contentView.documentRect.width, viewport + 0.5, "nothing to scroll sideways")
+        XCTAssertFalse(scroll.hasHorizontalScroller, "the box scrolls vertically only")
+        let container = try XCTUnwrap(area.textView.textContainer)
+        area.textView.layoutManager?.ensureLayout(for: container)
+        XCTAssertGreaterThan(lineCount(area.textView), 1, "the long line wraps")
+        XCTAssertEqual(sheet.request?.inputs["brief"], long, "the text is submitted as it was typed")
+    }
+
     func testSheetUsesTheSharedKit() throws {
         let (entry, r) = try investigate()
         RoastTestTheme.with(dark: true, roast: true) {
@@ -253,7 +315,7 @@ extension LaunchSheetTests {
             XCTAssertFalse(all(FieldPopUpButton.self, in: root).isEmpty)
             XCTAssertFalse(all(FieldSuggestBox.self, in: root).isEmpty)
             XCTAssertFalse(all(FieldTextArea.self, in: root).isEmpty)
-            XCTAssertEqual(sheet.headingFontForTesting.familyName, "Fraunces")
+            XCTAssertEqual(sheet.headingFontForTesting.familyName, "JetBrains Mono")
             let buttons = sheet.visibleButtonsForTesting
             XCTAssertTrue(buttons.allSatisfy { $0 is RoastButton })
             XCTAssertEqual(buttons.map(\.keyEquivalent), ["\u{1b}", "\r"])
@@ -261,7 +323,7 @@ extension LaunchSheetTests {
         RoastTestTheme.with(dark: true, roast: false) {
             let sheet = makeSheet(entry, r, isDirty: { false })
             XCTAssertTrue(sheet.visibleButtonsForTesting.allSatisfy { !($0 is RoastButton) })
-            XCTAssertNotEqual(sheet.headingFontForTesting.familyName, "Fraunces")
+            XCTAssertEqual(sheet.headingFontForTesting.familyName, "JetBrains Mono")
         }
     }
 }
