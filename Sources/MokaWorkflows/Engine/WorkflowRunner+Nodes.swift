@@ -446,6 +446,11 @@ extension WorkflowRunner {
         }
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
+        // A blocked revise turn changes nothing: the gate fails with the step's reason.
+        if case .blocked(let reason) = StepText.status(in: reply) {
+            launches[ref] = nil
+            throw fail(reason.isEmpty ? "\(step.id) is blocked" : "\(step.id) is blocked: \(reason)")
+        }
         // A read-only step's reply is its revised artifact and output; a write step revised its files.
         let readOnly = role.access == .readOnly
         let artifacts = step.artifacts.keys.sorted().compactMap { name in run.artifacts[name].map { (name: name, path: $0) } }

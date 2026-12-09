@@ -34,7 +34,7 @@ final class ContinueSessionTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.stepSessions["impl"], s0)
         XCTAssertEqual(host.starts.count, 2, "no new session for impl's second pass")
         XCTAssertEqual(host.sends.map(\.id), [s0])
-        XCTAssertTrue(host.sends.first?.prompt.hasSuffix("pass 2") ?? false)
+        XCTAssertTrue(host.sends.first?.prompt.contains("pass 2\n\n" + StepText.contract) ?? false, "the whole composed prompt, contract included")
         let e = try XCTUnwrap(runner.run(id)?.executions["l[2]/impl"])
         XCTAssertEqual(e.state, .running)
         XCTAssertEqual(e.sessionID, s0)

@@ -280,6 +280,9 @@ extension WorkflowRunner {
             throw WalkStop.awaitingUser(.questions) // the user's answers start a new walker
         }
 
+        if case .blocked(let reason) = StepText.status(in: reply) {
+            throw failBlocked(reply, reason: reason, step: step, saveOutput: step.captureOutput, key: key, run: id, fail: fail)
+        }
         let hasOutput = try await captureTurn(reply, step: step, readOnly: role.access == .readOnly,
                                               saveOutput: step.captureOutput, artifacts: artifacts, key: key, run: run,
                                               worktree: worktree, fail: fail)
@@ -394,6 +397,21 @@ extension WorkflowRunner {
             sessions.cancel(sid)
         }
         return false
+    }
+
+    /// A step whose final message says it is blocked: its reply is kept as the output of execution `key` (when
+    /// `saveOutput`), no document is written, and the error to throw fails the node with "<step> is blocked: <reason>".
+    func failBlocked(_ reply: String, reason: String, step: StepNode, saveOutput: Bool, key: String, run id: UUID,
+                     fail: (String) -> RunnerError) -> RunnerError {
+        if saveOutput {
+            do {
+                try store.writeOutput(reply, run: id, key: key)
+                update(id) { $0.executions[key]?.hasOutput = true }
+            } catch {
+                log.error("Could not save output: \(error.localizedDescription)")
+            }
+        }
+        return fail(reason.isEmpty ? "\(step.id) is blocked" : "\(step.id) is blocked: \(reason)")
     }
 
     /// Takes a step's finished turn: saves the reply as the output of execution `key` when `saveOutput`, writes it as
