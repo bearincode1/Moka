@@ -1,0 +1,56 @@
+import AppKit
+import MokaCore
+
+extension Notification.Name {
+    static let mokaSettingsChanged = Notification.Name("MokaSettingsChanged")
+}
+
+/// Global app state: settings and the project store.
+@MainActor
+final class AppEnvironment {
+    static let shared = AppEnvironment()
+
+    let store: ProjectStore
+    /// User themes in Application Support, published to `ThemeRegistry.shared`.
+    let themeStore: ThemeStore
+    private(set) var settings: AppSettings
+
+    init(store: ProjectStore = .shared) {
+        self.store = store
+        themeStore = ThemeStore(directory: store.baseURL.appendingPathComponent("themes", isDirectory: true), registry: .shared)
+        settings = store.loadSettings()
+        ThemeRegistry.shared.apply(settings: settings)
+    }
+
+    func update(_ change: (inout AppSettings) -> Void) {
+        var s = settings
+        change(&s)
+        guard s != settings else { return }
+        settings = s
+        ThemeRegistry.shared.apply(settings: s)
+        store.saveSettings(s)
+        NotificationCenter.default.post(name: .mokaSettingsChanged, object: nil)
+    }
+
+    var editorFont: NSFont {
+        NSFont(name: settings.fontName, size: settings.fontSize)
+            ?? UI.Font.monoUI(settings.fontSize)
+    }
+
+    var terminalFont: NSFont {
+        NSFont(name: settings.fontName, size: max(10, settings.fontSize - 1))
+            ?? UI.Font.monoUI(max(10, settings.fontSize - 1))
+    }
+
+    /// Cache directory for things shared across worktrees of one repository.
+    func cacheDirectory(forRepositoryIdentity identity: String) -> URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let safe = identity.unicodeScalars.reduce(into: UInt64(1469598103934665603)) { h, c in
+            h = (h ^ UInt64(c.value)) &* 1099511628211
+        }
+        let name = (identity as NSString).deletingLastPathComponent.split(separator: "/").last.map(String.init) ?? "repo"
+        let url = caches.appendingPathComponent("Moka/index/\(name)-\(String(safe, radix: 16))", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+}

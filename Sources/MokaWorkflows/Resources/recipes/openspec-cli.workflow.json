@@ -1,0 +1,134 @@
+{
+  "description": "OpenSpec with its CLI: write openspec/changes/<id>/ → openspec validate --strict until it passes → approve → apply the tasks with review → openspec archive",
+  "inputs": {
+    "change": {
+      "kind": "prompt",
+      "required": true
+    },
+    "changeId": {
+      "kind": "string",
+      "required": true
+    }
+  },
+  "name": "openspec-cli",
+  "steps": [
+    {
+      "id": "setup",
+      "maxIterations": 1,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "id": "cli",
+          "run": "openspec --version && { [ -d openspec ] || openspec init --tools none; }",
+          "timeoutSec": 120,
+          "type": "command"
+        }
+      ],
+      "stopCondition": {
+        "of": "cli",
+        "verdict": "passed"
+      },
+      "type": "repeat"
+    },
+    {
+      "id": "explore",
+      "prompt": "Explore the codebase for this change. Do not write or change anything.\n\nChange:\n{{change}}\n\nRead the OpenSpec specs in openspec/specs/ (you may run `openspec list --specs` and `openspec show <name>`), then the code the change touches. Summarise the capabilities and current requirements it affects (by requirement name), the code involved with file:line references, and what you could not determine.",
+      "role": "researcher",
+      "type": "step"
+    },
+    {
+      "id": "propose-loop",
+      "maxIterations": 3,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "allowQuestions": true,
+          "artifacts": {
+            "design": "openspec/changes/{{changeId}}/design.md",
+            "proposal": "openspec/changes/{{changeId}}/proposal.md",
+            "tasks": "openspec/changes/{{changeId}}/tasks.md"
+          },
+          "continueSession": true,
+          "id": "propose",
+          "prompt": "Write the OpenSpec change `{{changeId}}` for this request, as files in openspec/changes/{{changeId}}/. Change no code.\n\nChange:\n{{change}}\n\nExploration:\n{{explore.output}}\n\nWrite:\n- proposal.md: # Proposal with ## Why (the problem, 1-2 paragraphs), ## What Changes (bullets), ## Capabilities (### New Capabilities and ### Modified Capabilities) and ## Impact (affected specs and code).\n- design.md: the technical approach, with ## Context, ## Decisions and ## Risks.\n- tasks.md: a numbered checklist in implementation order, grouped as ## 1. <group> with items - [ ] 1.1 <task>, - [ ] 1.2 <task>.\n- specs/<capability>/spec.md for each capability touched, named like its folder in openspec/specs/ (a new kebab-case name for a new capability), with only the sections that apply: ## ADDED Requirements, ## MODIFIED Requirements (the full updated requirement, under its current name), ## REMOVED Requirements (with **Reason** and **Migration**), ## RENAMED Requirements (FROM:/TO:). A new capability's file starts with ## Purpose (at least 50 characters). Each requirement is ### Requirement: <name> with SHALL or MUST text and at least one #### Scenario: <name> with - **WHEN** <condition> and - **THEN** <outcome> bullets.\n\n`openspec validate {{changeId}} --strict` output from the last check, to fix (may be empty):\n{{validate.output}}",
+          "role": "change-writer",
+          "type": "step"
+        },
+        {
+          "id": "validate",
+          "run": "openspec validate '{{changeId}}' --strict --no-interactive",
+          "timeoutSec": 120,
+          "type": "command"
+        }
+      ],
+      "stopCondition": {
+        "of": "validate",
+        "verdict": "passed"
+      },
+      "type": "repeat"
+    },
+    {
+      "artifacts": [
+        "proposal",
+        "design",
+        "tasks"
+      ],
+      "id": "approve-change",
+      "message": "The spec deltas are in the change's specs/ folder (Files tab). The archive step validates the change again.",
+      "reviseStep": "propose",
+      "type": "approval"
+    },
+    {
+      "id": "apply-loop",
+      "maxIterations": 3,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "continueSession": true,
+          "id": "apply",
+          "prompt": "Apply the approved OpenSpec change `{{changeId}}`: implement the items in {{artifacts.tasks}} in order, following {{artifacts.design}}, so the code meets every requirement and scenario in openspec/changes/{{changeId}}/specs/. Mark each item you finish - [x] in tasks.md. Do not edit the other change files or openspec/specs/.\n\nReview findings to address (may be empty):\n{{review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}\n\nReply with the task numbers completed so far and anything left undone.",
+          "role": "coder",
+          "type": "step"
+        },
+        {
+          "id": "run-tests",
+          "prompt": "Build the project and run its tests and linters. Do not change any file.\nReport the commands you ran and their output as evidence. PASSED only if everything passes; anything else is FAILED.",
+          "role": "validator",
+          "type": "step"
+        },
+        {
+          "checks": [
+            "run-tests"
+          ],
+          "id": "review",
+          "role": "reviewer",
+          "type": "review"
+        }
+      ],
+      "stopCondition": {
+        "of": "review",
+        "verdict": "approved"
+      },
+      "type": "repeat"
+    },
+    {
+      "id": "archive-gate",
+      "maxIterations": 1,
+      "onMaxIterations": "pause",
+      "steps": [
+        {
+          "id": "archive",
+          "run": "openspec archive '{{changeId}}' --yes",
+          "timeoutSec": 120,
+          "type": "command"
+        }
+      ],
+      "stopCondition": {
+        "of": "archive",
+        "verdict": "passed"
+      },
+      "type": "repeat"
+    }
+  ],
+  "version": 1
+}
