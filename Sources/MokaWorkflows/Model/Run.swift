@@ -76,6 +76,8 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     /// Command executions: the exit code, and whether the command was killed at its timeout.
     public var exitCode: Int32?
     public var timedOut = false
+    /// A step that ran its command instead of an agent: its output is the digest, its full output stored apart.
+    public var ranCommand = false
     /// Repeat executions: the current pass and the passes the user added after the cap.
     public var pass: Int?
     public var extraPasses = 0
@@ -138,6 +140,7 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         reviewKey = try c.decodeIfPresent(String.self, forKey: .reviewKey)
         exitCode = try c.decodeIfPresent(Int32.self, forKey: .exitCode)
         timedOut = try c.decodeIfPresent(Bool.self, forKey: .timedOut) ?? false
+        ranCommand = try c.decodeIfPresent(Bool.self, forKey: .ranCommand) ?? false
         pass = try c.decodeIfPresent(Int.self, forKey: .pass)
         extraPasses = try c.decodeIfPresent(Int.self, forKey: .extraPasses) ?? 0
         questions = try c.decodeIfPresent([WorkflowQuestion].self, forKey: .questions)

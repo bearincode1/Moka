@@ -157,13 +157,23 @@ extension WorkflowRunner {
             }
             throw WalkStop.awaitingUser(.questions)
         }
+        let ctx = context(run, previousID: previousID, loop: loop)
+        // A step with a command that renders to text runs it instead of an agent.
+        if let template = step.command {
+            let command: String
+            do { command = try TemplateRenderer.render(template, ctx) } catch { throw fail(Self.describe(error)) }
+            if !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard let worktree = run.worktree else { throw fail("The run has no worktree") }
+                return try await runShell(command, nodeID: step.id, timeoutSec: step.commandTimeoutSec ?? StepNode.defaultCommandTimeout,
+                                          asStep: true, key: key, worktree: worktree, run: id, ref: ref, token: token, fail: fail)
+            }
+        }
         guard let role = self.role(step.role, of: run) else { throw fail("Unknown role \(step.role)") }
         guard let agent = run.agents[LaunchPlanner.stepKey(step.id)] ?? run.agents[step.role] else {
             throw fail("No agent resolved for role \(step.role)")
         }
         guard let worktree = run.worktree else { throw fail("The run has no worktree") }
 
-        let ctx = context(run, previousID: previousID, loop: loop)
         let rendered: String
         var artifacts: [(name: String, path: String)] = []
         do {
@@ -225,6 +235,9 @@ extension WorkflowRunner {
                     e.verdict = nil
                     e.hasOutput = false
                     e.error = nil
+                    e.exitCode = nil
+                    e.timedOut = false
+                    e.ranCommand = false
                     e.replyBaseline = baseline
                     e.continuedByUser = false // a new turn: its output is the run's again
                     r.executions[key] = e

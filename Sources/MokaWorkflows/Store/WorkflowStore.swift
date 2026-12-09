@@ -78,6 +78,15 @@ public final class WorkflowStore {
         read(file("outputs", run: run, name: Self.fileName(for: key)))
     }
 
+    /// A step that ran as a command: what the command printed (its last lines), kept next to the digest it handed on.
+    public func writeFullOutput(_ s: String, run: UUID, key: String) throws {
+        try write(s, to: file("full-outputs", run: run, name: Self.fileName(for: key)))
+    }
+
+    public func fullOutput(run: UUID, key: String) -> String? {
+        read(file("full-outputs", run: run, name: Self.fileName(for: key)))
+    }
+
     public func writePrompt(_ s: String, run: UUID, key: String) throws {
         try write(s, to: file("prompts", run: run, name: Self.fileName(for: key)))
     }

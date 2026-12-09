@@ -190,6 +190,9 @@ public final class WorkflowRunner {
     /// The captured output of an execution.
     public func output(_ id: UUID, key: String) -> String? { store.output(run: id, key: key) }
 
+    /// What a step that ran as a command printed, as the command runner kept it (its digest is the output).
+    public func fullOutput(_ id: UUID, key: String) -> String? { store.fullOutput(run: id, key: key) }
+
     /// The prompt an execution's session was started with.
     public func prompt(_ id: UUID, key: String) -> String? { store.prompt(run: id, key: key) }
 

@@ -528,6 +528,15 @@ extension WorkflowRunner {
         do { command = try TemplateRenderer.render(node.run, context(run, previousID: previousID, loop: loop)) } catch {
             throw fail(Self.describe(error))
         }
+        try await runShell(command, nodeID: node.id, timeoutSec: node.timeoutSec, asStep: false, key: key,
+                           worktree: worktree, run: id, ref: ref, token: token, fail: fail)
+    }
+
+    /// Runs a rendered command for a command node or a step (`asStep`) in the writable worktree and records it. A command
+    /// node's output is what the command printed (after `(timed out after N s)` when it timed out); a step's is the
+    /// digest (`CommandDigest`), with what the command printed stored apart.
+    func runShell(_ command: String, nodeID: String, timeoutSec: Int, asStep: Bool, key: String, worktree: String,
+                  run id: UUID, ref: ExecutionRef, token: UUID, fail: (String) -> RunnerError) async throws {
         do { try await ensureWritable(id, true) } catch {
             guard launches[ref] == token, !(error is CancellationError) else { throw CancellationError() }
             throw fail(error.localizedDescription)
@@ -537,21 +546,31 @@ extension WorkflowRunner {
         do { try store.writePrompt(command, run: id, key: key) } catch {
             log.error("Could not save command: \(error.localizedDescription)")
         }
-        update(id, event: ("● \(node.id) started · \(command)", "info")) { r in
-            Self.begin(&r, key: key, nodeID: node.id, at: now())
+        update(id, event: ("● \(nodeID) started · \(command)", "info")) { r in
+            Self.begin(&r, key: key, nodeID: nodeID, at: now())
         }
-        let result = await commands.run(command, cwd: worktree, timeoutSec: node.timeoutSec)
+        let result = await commands.run(command, cwd: worktree, timeoutSec: timeoutSec)
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
-        let output = result.timedOut ? "(timed out after \(node.timeoutSec) s)\n" + result.output : result.output
+        let output: String
+        if asStep {
+            output = CommandDigest.make(command: command, exitCode: result.exitCode, timedOut: result.timedOut,
+                                        timeoutSec: timeoutSec, output: result.output)
+            do { try store.writeFullOutput(result.output, run: id, key: key) } catch {
+                log.error("Could not save the full output: \(error.localizedDescription)")
+            }
+        } else {
+            output = result.timedOut ? "(timed out after \(timeoutSec) s)\n" + result.output : result.output
+        }
         let hasOutput = save(output, run: id, key: key)
         let verdict: Verdict = result.exitCode == 0 ? .passed : .failed
         let outcome = result.timedOut ? "timed out" : "exit \(result.exitCode)"
         launches[ref] = nil
-        update(id, event: ("└ \(node.id) \(verdict.rawValue) · \(outcome)", verdict == .passed ? "ok" : "warn")) { r in
+        update(id, event: ("└ \(nodeID) \(verdict.rawValue) · \(outcome)", verdict == .passed ? "ok" : "warn")) { r in
             r.executions[key]?.exitCode = result.exitCode
             r.executions[key]?.timedOut = result.timedOut
-            Self.finish(&r, key: key, nodeID: node.id, verdict: verdict, hasOutput: hasOutput, at: now())
+            r.executions[key]?.ranCommand = asStep
+            Self.finish(&r, key: key, nodeID: nodeID, verdict: verdict, hasOutput: hasOutput, at: now())
         }
     }
 
@@ -704,6 +723,8 @@ extension WorkflowRunner {
         e.error = nil
         e.exitCode = nil
         e.timedOut = false
+        e.ranCommand = false
+        e.sessionID = nil
         e.reviewKey = nil
         r.executions[key] = e
     }
