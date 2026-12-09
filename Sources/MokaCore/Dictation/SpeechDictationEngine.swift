@@ -1,5 +1,5 @@
 import AVFoundation
-import Speech
+@preconcurrency import Speech
 
 /// Dictation through Apple's Speech framework, recognised on this Mac only: audio is never sent to a server.
 /// Only ever created where `DictationAvailability.bundleAllows` holds, since asking for the microphone without
@@ -9,8 +9,11 @@ import Speech
     static let noOnDeviceMessage = "On-device dictation isn't installed for this language."
     static let unavailableMessage = "Dictation isn't available right now."
     static let noMicrophoneMessage = "No microphone was found."
+    static let microphoneChangedMessage = "The microphone changed. Start dictation again."
 
     private var audio: AVAudioEngine?
+    private var recognizer: SFSpeechRecognizer?
+    private var configurationObserver: NSObjectProtocol?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var onEvent: (@MainActor (DictationEvent) -> Void)?
@@ -24,11 +27,11 @@ import Speech
         run += 1
         let id = run
         self.onEvent = onEvent
-        SFSpeechRecognizer.requestAuthorization { @Sendable status in
+        SFSpeechRecognizer.requestAuthorization { @Sendable [weak self] status in
             Task { @MainActor [weak self] in
                 guard let self, id == self.run else { return }
                 guard status == .authorized else { self.finish(.denied); return }
-                AVCaptureDevice.requestAccess(for: .audio) { @Sendable granted in
+                AVCaptureDevice.requestAccess(for: .audio) { @Sendable [weak self] granted in
                     Task { @MainActor [weak self] in
                         guard let self, id == self.run else { return }
                         if granted { self.listen(run: id) } else { self.finish(.denied) }
@@ -66,7 +69,16 @@ import Speech
         }
         self.audio = audio
         self.request = request
-        task = recognizer.recognitionTask(with: request) { @Sendable result, error in
+        self.recognizer = recognizer
+        // Unplugging or switching the microphone stops the audio engine without a word from the recogniser.
+        configurationObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: audio,
+                                                                       queue: nil) { @Sendable [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, id == self.run else { return }
+                self.finish(.failed(Self.microphoneChangedMessage))
+            }
+        }
+        task = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let isFinal = result?.isFinal ?? false
             let message = error?.localizedDescription
@@ -92,6 +104,9 @@ import Speech
     }
 
     private func tearDown() {
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+        configurationObserver = nil
+        recognizer = nil
         if let audio {
             audio.stop()
             audio.inputNode.removeTap(onBus: 0)

@@ -722,6 +722,15 @@ extension ProjectWindowController {
             popover?.close()
             self?.startAgentSession(request)
         }
+        // A closed popover keeps its views in its window, so the microphone would stay live behind it.
+        var closeObserver: NSObjectProtocol?
+        closeObserver = NotificationCenter.default.addObserver(forName: NSPopover.willCloseNotification, object: popover,
+                                                               queue: nil) { [weak draft] _ in
+            MainActor.assumeIsolated {
+                draft?.stopDictation()
+                if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            }
+        }
         toolbarSessionPopover = popover
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         draft.focus()

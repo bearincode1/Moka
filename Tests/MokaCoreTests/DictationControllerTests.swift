@@ -225,4 +225,29 @@ import AppKit
     func testTheTestRunnerMayNotDictate() {
         XCTAssertFalse(DictationAvailability.bundleAllows(bundleURL: Bundle.main.bundleURL, info: Bundle.main.infoDictionary))
     }
+
+    func testWhitespaceOnlyPartialLeavesNoStraySpace() {
+        begin("Fix")
+        engine.send(.partial(" "))
+        XCTAssertEqual(textView.string, "Fix")
+        engine.send(.final(" \n"))
+        XCTAssertEqual(textView.string, "Fix")
+    }
+
+    /// A view that refuses an edit holds none of the run's words: the next words must not replace typed ones.
+    func testARefusedInsertNeverEatsTypedText() {
+        final class Gate: NSObject, NSTextViewDelegate {
+            var allow = false
+            func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool { allow }
+        }
+        let gate = Gate()
+        begin("abcdefghijkl", selection: NSRange(location: 3, length: 0))
+        textView.delegate = gate
+        engine.send(.partial("hello"))
+        XCTAssertEqual(textView.string, "abcdefghijkl")
+        gate.allow = true
+        engine.send(.partial("hi"))
+        XCTAssertEqual(textView.string, "abc hidefghijkl")
+    }
+
 }

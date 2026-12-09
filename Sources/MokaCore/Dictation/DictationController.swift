@@ -93,13 +93,20 @@ public enum DictationState: Equatable { case idle, starting, listening, failed(S
         guard let view = textView else { return }
         var text = transcript
         if singleLine { text = text.components(separatedBy: .newlines).joined(separator: " ") }
-        let insert = text.isEmpty ? "" : (needsSpace ? " " : "") + text
+        let heard = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let insert = heard ? (needsSpace ? " " : "") + text : ""
         if insert.isEmpty, !hasInserted { return }   // nothing heard yet: the selection stays as the user left it
+        let before = (view.string as NSString).length
+        // The text changed under the run without a word from the view: its range is no longer the run's to edit.
+        guard NSMaxRange(dictated) <= before else { stop(); return }
         applying = true
         view.insertText(insert, replacementRange: dictated)
         applying = false
-        hasInserted = true
-        dictated = NSRange(location: dictated.location, length: (insert as NSString).length)
+        // What the run holds is what the view took, which is nothing when it refused the edit.
+        let grown = (view.string as NSString).length - before
+        let wanted = (insert as NSString).length
+        if grown == wanted - dictated.length { hasInserted = true }
+        dictated = NSRange(location: dictated.location, length: max(0, dictated.length + grown))
     }
 
     private func finish(_ state: DictationState) {

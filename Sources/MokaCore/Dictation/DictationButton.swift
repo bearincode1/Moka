@@ -54,7 +54,7 @@ import AppKit
     }
 
     /// Ends this button's run, if it has one.
-    func stopIfActive() {
+    public func stopIfActive() {
         switch controller.state(for: self) {
         case .starting, .listening: controller.stop()
         case .idle, .failed: break

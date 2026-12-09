@@ -128,6 +128,9 @@ public final class NewSessionDraftView: ThemedView {
         refreshAttachments()
     }
 
+    /// Ends a dictation run in this draft, keeping its words. For a host that hides the draft without removing it.
+    public func stopDictation() { dictationButton?.stopIfActive() }
+
     /// Puts the cursor in the message.
     public func focus() { window?.makeFirstResponder(composer) }
 

@@ -261,6 +261,16 @@ final class NewSessionDraftTests: XCTestCase {
         XCTAssertEqual(cancels, 1)
     }
 
+    func testStopDictationEndsTheRunAndKeepsTheText() {
+        let (d, engine, win) = dictatingDraft(); defer { win.close() }
+        d.dictationButtonForTesting?.click()
+        engine.send(.started)
+        engine.send(.partial("add a retry"))
+        d.stopDictation()
+        XCTAssertEqual(engine.stopCount, 1)
+        XCTAssertEqual(d.promptText, "add a retry")
+    }
+
     /// The toolbar's popover holds itself open while macOS asks for permission.
     func testReportsWhileDictationIsStarting() {
         let (d, engine, win) = dictatingDraft(); defer { win.close() }
