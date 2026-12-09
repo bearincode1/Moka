@@ -23,17 +23,44 @@ final class StepTextTests: XCTestCase {
     func testComposeForReadOnlyArtifact() {
         let role = WorkflowRole(id: "spec-writer", name: "", description: "", access: .readOnly, instructions: "ROLE", profile: nil, model: nil)
         let p = StepText.compose(role: role, prompt: "PROMPT", artifacts: [("requirements", ".moka/specs/s/requirements.md")], allowQuestions: false)
-        XCTAssertTrue(p.hasPrefix("ROLE\n\nPROMPT"))
-        XCTAssertTrue(p.contains("Your final reply is saved as requirements (.moka/specs/s/requirements.md)"))
+        XCTAssertTrue(p.hasPrefix("ROLE\n\nPROMPT\n\n" + StepText.contract), p)
+        XCTAssertTrue(p.hasSuffix("\nYour final message is saved as requirements (.moka/specs/s/requirements.md): reply with the document only."), p)
+        XCTAssertFalse(p.contains("reply with its full content"))
         XCTAssertFalse(p.contains("## Questions"))
     }
 
     func testComposeForWriteRoleAndQuestions() {
         let role = WorkflowRole(id: "coder", name: "", description: "", access: .write, instructions: "ROLE")
         let p = StepText.compose(role: role, prompt: "PROMPT", artifacts: [("a", "x/a.md"), ("b", "x/b.md")], allowQuestions: true)
-        XCTAssertTrue(p.contains("Write a to x/a.md.\nWrite b to x/b.md."))
+        XCTAssertTrue(p.hasPrefix("ROLE\n\nPROMPT\nWrite a to x/a.md.\nWrite b to x/b.md.\n\n" + StepText.contract), p)
+        XCTAssertTrue(p.contains(StepText.contract + "\nStart your final message with these lines, then add only what the step asks you to reply with:\nSTATUS: done\nCHANGED: <files you changed, or none>\nPROBLEMS: <what failed, is still broken or was left undone, or none>\n\nBefore writing it"), p)
         XCTAssertTrue(p.contains("at most 5 questions"))
-        XCTAssertTrue(p.contains("## Questions"))
+        XCTAssertTrue(p.hasSuffix("## Questions\n1. <question> — Guess: <guess>"))
+    }
+
+    func testComposeForOtherReadOnlyStep() {
+        let role = WorkflowRole(id: "reviewer", name: "", description: "", access: .readOnly, instructions: "ROLE")
+        let p = StepText.compose(role: role, prompt: "PROMPT", artifacts: [], allowQuestions: false)
+        XCTAssertEqual(p, "ROLE\n\nPROMPT\n\n" + StepText.contract
+            + "\nStart your final message with `STATUS: done`, then give only what the step asks you to reply with.")
+    }
+
+    func testContractSaysWhatTheDesignAsksInFewWords() {
+        XCTAssertTrue(StepText.contract.hasPrefix("You are one step of an automated recipe."))
+        XCTAssertTrue(StepText.contract.contains("`STATUS: blocked — <reason>`"))
+        XCTAssertLessThanOrEqual(StepText.contract.split(separator: " ").count, 120)
+    }
+
+    func testStatus() {
+        XCTAssertEqual(StepText.status(in: "STATUS: done\nCHANGED: a.swift"), .done)
+        XCTAssertEqual(StepText.status(in: "STATUS: blocked — no access to the database"), .blocked("no access to the database"))
+        XCTAssertEqual(StepText.status(in: "status: BLOCKED"), .blocked(""))
+        XCTAssertEqual(StepText.status(in: "\n\n  Status: Blocked: the spec is missing\nmore"), .blocked("the spec is missing"))
+        XCTAssertEqual(StepText.status(in: "**STATUS: blocked - tests do not build**"), .blocked("tests do not build"))
+        XCTAssertEqual(StepText.status(in: "Fixed it.\nSTATUS: blocked — x"), .done, "only the first line counts")
+        XCTAssertEqual(StepText.status(in: "All good"), .done, "no STATUS line means done")
+        XCTAssertEqual(StepText.status(in: ""), .done)
+        XCTAssertEqual(StepText.status(in: "STATUS: blockedness"), .done)
     }
 
     func testSlug() {
