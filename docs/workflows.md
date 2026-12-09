@@ -177,8 +177,8 @@ request details. Runs don't get them yet.
 
 | Recipe | What it does | Shape |
 | --- | --- | --- |
-| **feature-pipeline** | Kiro-style spec-driven feature | requirements → design loop (designer ⇄ design reviewer, ≤2) → **approve spec** → plan → code loop (implement → parallel correctness review + test review → aggregate, ≤3) → validate (≤2) |
-| **explore-plan-build** | Claude Code's recommended loop | explore (read-only) → plan with a runnable check → **approve plan** → build ⇄ check until it passes (≤3) → code review |
+| **feature-pipeline** | Kiro-style spec-driven feature | requirements → design loop (designer ⇄ design reviewer, ≤2) → **approve spec** → plan → code loop (implement → run tests → parallel correctness review + test review, until both approve, ≤3) → validate (≤2) |
+| **explore-plan-build** | Claude Code's recommended loop | explore (read-only) → plan with acceptance criteria → **approve plan** → build ⇄ check until it passes (≤3) → code review. A check command typed at launch runs as a command |
 | **tdd** | Test-driven development | write a failing test ⇄ confirm it fails for the right reason (≤2) → implement ⇄ run the tests until green (≤4) → code review |
 | **openspec-change** | [OpenSpec](https://github.com/Fission-AI/OpenSpec)-style change, no CLI needed | explore → propose (proposal, design, tasks, spec deltas) → **approve change** → apply ⇄ review (≤3) → archive into `openspec/` |
 | **openspec-cli** | OpenSpec with its CLI (`npm install -g @fission-ai/openspec`) | check the CLI (runs `openspec init` if there is no `openspec/`) → explore → write `openspec/changes/<id>/` ⇄ `openspec validate --strict` until it passes (≤3) → **approve change** → apply ⇄ review (≤3) → `openspec archive` |
@@ -187,11 +187,20 @@ request details. Runs don't get them yet.
 | **goal** | Work toward a goal | work ⇄ check until it's fully met (≤10 passes) |
 | **investigate** | Read-only question | one researcher step that writes a cited Markdown report |
 
-**Tests run before every built-in review.** Each built-in recipe with a review runs the project's tests in a
-validator step just before it (`run-tests`; explore-plan-build and tdd use their `check` and `green` steps) and names
-that step in the review's `checks`. The coder sees the last test run next to the findings, and a failing test is a
-blocking finding, so a loop doesn't approve until the tests pass. Don't want that? Duplicate the recipe and remove the
-step.
+**Tests run before every built-in review.** Each built-in recipe with a review runs the project's tests in a step
+just before it (`run-tests`; explore-plan-build and tdd use their `check` and `green` steps) and names that step in the
+review's `checks`. With a **test command** set for the project (Settings › Recipes › Tests), that step runs the command
+in the worktree and starts no agent; without one, the validator agent runs the tests as before. The launch sheet says
+which. The coder sees the last test run next to the findings, and a failing test is a blocking finding, so a loop
+doesn't approve until the tests pass. Don't want that? Duplicate the recipe and remove the step.
+
+**One spec shape.** quick-fix and explore-plan-build ask the planner for the same one-screen document: a title, what
+is true when it's done, **Acceptance criteria** (`AC-1: <observable> — check: <how>`, 2 to 6), Approach, Changes,
+**Pointers** (the code the planner found, with line numbers, so later steps don't search again), and Out of scope and
+Open questions when there are any. bugfix's analysis and feature-pipeline's requirements use the same criterion line.
+Later steps name the ids: the coder lists the ones it couldn't meet, reviewers cite them, and the validating steps
+report `AC-n: pass` or `AC-n: fail — <evidence>`. Moka doesn't parse the criteria; they're for you at the gate and for
+the agents.
 
 Built-ins are read-only. **Duplicate to project** makes an editable copy in `.moka/workflows/`. A project recipe with
 the same name takes precedence over the built-in.
@@ -200,7 +209,7 @@ the same name takes precedence over the built-in.
 
 | Block | What it does |
 | --- | --- |
-| **Step** | One agent turn: a role, a prompt and optional artifacts. It can also override the agent or model, reuse its session on later loop passes, capture its output, and ask clarifying questions. |
+| **Step** | One agent turn: a role, a prompt and optional artifacts. It can also override the agent or model, reuse its session on later loop passes, capture its output, and ask clarifying questions. With `command` (and `commandTimeoutSec`, 600 s by default), a step that renders a non-empty command runs it instead of an agent, as below. |
 | **Sequence** | Runs its children in order. The recipe itself is a sequence. |
 | **Loop** (`repeat`) | Runs its body 1–50 times until a stop condition holds: a step's verdict (`approved` / `passed`), text in a step's output, or a value in a JSON file. At the limit it **pauses** (the default), **aborts** or **continues**. |
 | **Parallel** | Runs branches at the same time. The join policy is `all` (the first failure cancels the rest), `allSettled` (wait for all of them) or `any` (the first success wins). Only read-only work may run in parallel. |
@@ -209,7 +218,20 @@ the same name takes precedence over the built-in.
 | **Review** | Runs Moka's code review engine on the run's diff against its base. No blocking findings means `approved`, otherwise `changesRequested`. The default blocking severities are critical, high and medium. Optional `checks` names earlier steps or commands whose latest result the reviewer sees, and `level` (`essential`, `balanced`, `thorough`) overrides the project's pickiness. |
 
 **Verdicts.** Agent steps get a verdict by ending their reply with `VERDICT: APPROVED`, `CHANGES_REQUESTED`, `PASSED`
-or `FAILED`. The built-in reviewer and validator roles are told to do so.
+or `FAILED`. The built-in reviewer and validator roles are told to do so. A parallel gets a verdict from its branches
+in that pass: `changesRequested` if any branch asks for changes, else `failed` if any failed, else `approved` if any
+approved, else `passed` (none when no branch gave one; under `any`, the winner's). So a loop can stop on a parallel.
+
+**The result contract.** Every recipe step's prompt ends with a short contract: work silently, keep only the final
+message, and start it with a `STATUS:` line (write steps add `CHANGED:` and `PROBLEMS:`). A step whose final message
+starts `STATUS: blocked — <reason>` fails with that reason, and its output is kept; **Retry** runs it again. No
+`STATUS` line means done. Agent sessions you start yourself never get the contract.
+
+**A step that runs a command.** When a step's `command` renders to text, Moka runs it in the worktree and starts no
+session: exit 0 is `passed`, anything else (or a timeout) `failed`. What later steps and reviews read is a digest: one
+line when it passes; when it fails, the lines that look like failures and the last 20 lines, at most 80 lines and
+4,000 characters. The full output is in the step's detail pane. When the command renders empty, the agent runs the
+step as written. A step with a command can't sit inside a parallel.
 
 **References** (filled in when the step starts; **Insert reference** in the editor lists only the valid ones):
 
@@ -220,8 +242,9 @@ or `FAILED`. The built-in reviewer and validator roles are told to do so.
 | `{{previous.output}}` | The step just before, in the same block |
 | `{{artifacts.<name>}}` | The path of a spec document declared earlier |
 | `{{run.dir}}`, `{{run.branch}}`, `{{run.baseCommit}}`, `{{loop.iteration}}`, `{{loop.max}}` | Run and loop facts |
+| `{{project.testCommand}}` | The project's test command, as it was when the run started (empty when unset) |
 
-For safety, a shell command can't include agent output or verdicts. Document paths can't leave the worktree, and a
+For safety, a shell command (a command block or a step's `command`) can't include agent output or verdicts. Document paths can't leave the worktree, and a
 read-only step's document must live under `{{run.dir}}`.
 
 ## Roles
@@ -238,7 +261,7 @@ agent profile and model.
 | coder | write | Implements the plan or fixes findings |
 | reviewer | read-only | Reviews code changes (used by review blocks) |
 | test-reviewer | read-only | Reviews test quality and coverage |
-| aggregator | read-only | Combines parallel reviews into one decision |
+| aggregator | read-only | Combines parallel reviews into one decision (no built-in recipe uses it now) |
 | validator | write | Runs the checks and fixes trivial failures |
 | researcher | read-only | Investigates a question and reports findings |
 | change-proposer | read-only | Writes an OpenSpec-style change |
@@ -311,9 +334,20 @@ role and state.
 | Your own recipes and roles | `~/Library/Application Support/Moka/workflows/` |
 | A run's spec documents | `.moka/specs/<run>/` in the run's worktree and branch |
 | Run records, outputs, prompts, approval revisions | `~/Library/Application Support/Moka/projects/<project-id>-workflows/runs/<run-id>/` |
-| Per-role agent choices | `.moka/project.json`, edited in Settings › Recipes |
+| Per-role agent choices, the test command | `.moka/project.json` (`testCommand`), edited in Settings › Recipes |
+| A command step's full output | `full-outputs/` in the run's record folder |
 
 When the same name exists in several places, the project wins over your user folder, which wins over the built-ins.
+
+## Keeping runs cheap
+
+Most of a step's cost is the session itself and the files it reads, not its reply. So:
+
+- Set the project's **test command**. Each test run is then a shell command instead of an agent session: a one-pass
+  quick-fix starts 2 sessions instead of 3, feature-pipeline 7 instead of 9, and every further loop pass saves one
+  more. A passing run hands on one line.
+- Keep the **Pointers** in an approved spec: they save the coder and reviewers from searching the code again.
+- Steps reply with a short result, not a report, so the next prompt stays small.
 
 ## Limits
 
