@@ -6,9 +6,24 @@ public struct JiraIssue: Decodable, Sendable {
         public var summary: String?
         public var description: JSONValue?
         public var status: Named?
+        public var assignee: JiraUser?
     }
     public var key: String
     public var fields: Field
+}
+
+public struct JiraUser: Decodable, Sendable, Hashable {
+    public var accountId: String?
+    public var displayName: String?
+    /// Avatar URLs by size, e.g. "48x48".
+    public var avatarUrls: [String: String]?
+
+    /// The largest avatar Jira offers up to 48 px, which stays sharp on a Retina card.
+    public var avatarURL: URL? {
+        guard let urls = avatarUrls else { return nil }
+        for size in ["48x48", "32x32", "24x24", "16x16"] { if let value = urls[size], let url = URL(string: value) { return url } }
+        return nil
+    }
 }
 
 public struct JiraBoard: Decodable, Identifiable, Sendable, Hashable {
@@ -80,6 +95,22 @@ public actor JiraClient {
         _ = try await request(path: "/rest/api/3/myself", query: [])
     }
 
+    /// The account the API token belongs to.
+    public func myself() async throws -> JiraUser {
+        try decode(JiraUser.self, from: try await request(path: "/rest/api/3/myself", query: []))
+    }
+
+    /// An avatar's image bytes. The credentials go only to the Jira site itself, never to another host (Atlassian's
+    /// avatar service and Gravatar serve pictures without them).
+    public func avatar(at url: URL) async throws -> Data {
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        if url.host?.lowercased() == configuration.siteURL.host?.lowercased() {
+            request = try makeRequest(path: url.path, query: URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
+            request.setValue("image/*", forHTTPHeaderField: "Accept")
+        }
+        return try await send(request)
+    }
+
     public func boards(projectKey: String) async throws -> [JiraBoard] {
         var all: [JiraBoard] = []
         var startAt = 0
@@ -131,7 +162,7 @@ public actor JiraClient {
             var query: [URLQueryItem] = [
                 URLQueryItem(name: "jql", value: jql),
                 URLQueryItem(name: "maxResults", value: "100"),
-                URLQueryItem(name: "fields", value: "summary,description,status"),
+                URLQueryItem(name: "fields", value: "summary,description,status,assignee"),
             ]
             if let tokenPage { query.append(URLQueryItem(name: "nextPageToken", value: tokenPage)) }
             let data = try await request(path: "/rest/api/3/search/jql", query: query)

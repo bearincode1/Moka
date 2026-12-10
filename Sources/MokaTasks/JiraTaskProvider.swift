@@ -8,6 +8,10 @@ public final class JiraTaskProvider: TaskProvider {
     private let client: JiraClient
     private let boardID: Int
     private var cache: [TaskRecord] = []
+    public private(set) var currentUserKey: String?
+    public private(set) var avatars: [URL: Data] = [:]
+    /// Avatars that failed to load, so a refresh does not ask for them again.
+    private var missingAvatars: Set<URL> = []
 
     public init(configuration: JiraConfiguration, token: String, boardID: Int) {
         self.configuration = configuration
@@ -21,7 +25,22 @@ public final class JiraTaskProvider: TaskProvider {
         let sprints = try await client.activeSprints(boardID: boardID)
         let issues = try await client.issues(projectKey: configuration.projectKey, sprintIDs: sprints.map(\.id))
         cache = issues.map(makeTask)
+        // Who "me" is and the assignees' pictures are extras: the board works without them, so failures stay quiet.
+        if currentUserKey == nil { currentUserKey = try? await client.myself().accountId }
+        await loadAvatars(for: cache)
         return cache
+    }
+
+    private func loadAvatars(for tasks: [TaskRecord]) async {
+        let wanted = Set(tasks.compactMap(\.assigneeAvatarURL)).subtracting(avatars.keys).subtracting(missingAvatars)
+        await withTaskGroup(of: (URL, Data?).self) { group in
+            for url in wanted {
+                group.addTask { [client] in (url, try? await client.avatar(at: url)) }
+            }
+            for await (url, data) in group {
+                if let data, !data.isEmpty { avatars[url] = data } else { missingAvatars.insert(url) }
+            }
+        }
     }
 
     public func create(title: String, description: String) async throws -> TaskRecord {
@@ -61,10 +80,16 @@ public final class JiraTaskProvider: TaskProvider {
         let statusID = issue.fields.status?.id
         let mapped = mappedStatus(id: statusID, name: issue.fields.status?.name)
         let base = configuration.siteURL.appendingPathComponent("browse").appendingPathComponent(issue.key)
-        return TaskRecord(id: stableID(issue.key), key: issue.key, title: issue.fields.summary ?? issue.key,
-                          description: issue.fields.description?.plainText ?? "", status: mapped ?? .todo,
-                          source: .jira, sourceURL: base, sourceStatusID: statusID,
-                          sourceStatusName: issue.fields.status?.name, statusMappingMissing: mapped == nil)
+        var task = TaskRecord(id: stableID(issue.key), key: issue.key, title: issue.fields.summary ?? issue.key,
+                              description: issue.fields.description?.plainText ?? "", status: mapped ?? .todo,
+                              source: .jira, sourceURL: base, sourceStatusID: statusID,
+                              sourceStatusName: issue.fields.status?.name, statusMappingMissing: mapped == nil)
+        if let assignee = issue.fields.assignee {
+            task.assignee = assignee.displayName ?? assignee.accountId
+            task.assigneeID = assignee.accountId
+            task.assigneeAvatarURL = assignee.avatarURL
+        }
+        return task
     }
 
     private func mappedStatus(id: String?, name: String?) -> TaskStatus? {
