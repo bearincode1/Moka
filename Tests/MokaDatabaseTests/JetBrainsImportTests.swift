@@ -1,0 +1,148 @@
+import XCTest
+@testable import MokaDatabase
+
+final class JetBrainsImportTests: XCTestCase {
+    private func xml(_ s: String) -> Data { Data(s.utf8) }
+
+    private func shared(name: String = "Prod", uuid: String = "u1", driver: String, url: String, props: String = "") -> String {
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <project version="4"><component name="DataSourceManagerImpl" format="xml" multifile-model="true">
+        <data-source source="LOCAL" name="\(name)" group="g" uuid="\(uuid)">
+        <driver-ref>\(driver)</driver-ref><synchronize>true</synchronize>
+        <jdbc-url>\(url)</jdbc-url>
+        <jdbc-additional-properties>\(props)</jdbc-additional-properties>
+        <working-dir>$ProjectFileDir$</working-dir></data-source></component></project>
+        """
+    }
+
+    private func local(uuid: String = "u1", body: String) -> Data {
+        xml("""
+        <project version="4"><component name="dataSourceStorageLocal" created-in="X">
+        <data-source name="Prod" uuid="\(uuid)"><database-info a="b"/><secret-storage>master_key</secret-storage>\(body)</data-source></component></project>
+        """)
+    }
+
+    func testParsesVaultMySQL() throws {
+        let props = """
+        <property name="vault_address" value="https://vault.example"/><property name="vault_secret" value="db/creds/app"/>
+        <property name="vault_token_file"/><property name="vault_certificate" value=""/><property name="vault_namespace" value=""/>
+        <property name="secret_type" value="DYNAMIC_ROLE"/><property name="username_key" value=""/><property name="password_key" value=""/>
+        """
+        let c = try JetBrainsImport.parse(
+            dataSources: xml(shared(driver: "mysql.8", url: "jdbc:mysql://db.example:3306", props: props)),
+            local: local(body: "<user-name>first.last</user-name><auth-provider>vault</auth-provider><ssl-config use-ide-store=\"x\"><enabled>true</enabled><mode>REQUIRE</mode></ssl-config>"))
+        XCTAssertEqual(c.count, 1)
+        let cfg = try XCTUnwrap(c[0].config)
+        XCTAssertEqual(cfg.kind, .mysql); XCTAssertEqual(cfg.host, "db.example"); XCTAssertEqual(cfg.port, 3306)
+        XCTAssertEqual(cfg.auth, .vault)
+        XCTAssertEqual(cfg.vault?.secret, "db/creds/app")
+        XCTAssertEqual(cfg.vault?.address, "https://vault.example")
+        XCTAssertEqual(cfg.vault?.tokenFile, "~/.vault-token")
+        XCTAssertEqual(cfg.vault?.secretType, .dynamicRole)
+        XCTAssertEqual(cfg.vault?.usernameKey, "username")
+        XCTAssertTrue(cfg.useTLS)
+        XCTAssertEqual(c[0].uuid, "u1"); XCTAssertEqual(c[0].driver, "mysql.8")
+    }
+
+    func testParsesUserPasswordWithDatabase() throws {
+        let c = try JetBrainsImport.parse(
+            dataSources: xml(shared(driver: "mysql.8", url: "jdbc:mysql://h/app?useSSL=false")),
+            local: local(body: "<user-name>bob</user-name>"))
+        let cfg = try XCTUnwrap(c[0].config)
+        XCTAssertEqual(cfg.host, "h"); XCTAssertEqual(cfg.port, 3306)
+        XCTAssertEqual(cfg.database, "app"); XCTAssertEqual(cfg.user, "bob")
+        XCTAssertNil(cfg.authMode); XCTAssertFalse(cfg.useTLS)
+    }
+
+    func testParsesClickHouseNoAuthHttps() throws {
+        let c = try JetBrainsImport.parse(
+            dataSources: xml(shared(driver: "clickhouse", url: "jdbc:clickhouse://ch.example:8443")),
+            local: local(body: "<auth-provider>no-auth</auth-provider>"))
+        let cfg = try XCTUnwrap(c[0].config)
+        XCTAssertEqual(cfg.kind, .clickhouse); XCTAssertEqual(cfg.port, 8443)
+        XCTAssertTrue(cfg.useTLS); XCTAssertEqual(cfg.auth, .none)
+    }
+
+    func testClickHouseExplicitHttpsUrlWithoutPort() throws {
+        let c = try JetBrainsImport.parse(
+            dataSources: xml(shared(driver: "clickhouse", url: "jdbc:clickhouse:https://ch.example/db")), local: nil)
+        let cfg = try XCTUnwrap(c[0].config)
+        XCTAssertTrue(cfg.useTLS); XCTAssertEqual(cfg.port, 8443); XCTAssertEqual(cfg.database, "db"); XCTAssertEqual(cfg.host, "ch.example")
+    }
+
+    func testUnsupportedDriverIsListedWithoutConfig() throws {
+        let c = try JetBrainsImport.parse(dataSources: xml(shared(driver: "duckdb", url: "jdbc:duckdb:/tmp/x.db")), local: nil)
+        XCTAssertEqual(c.count, 1); XCTAssertNil(c[0].config); XCTAssertEqual(c[0].driver, "duckdb")
+    }
+
+    func testMissingLocalFileStillParses() throws {
+        let c = try JetBrainsImport.parse(dataSources: xml(shared(driver: "mariadb", url: "jdbc:mariadb://h:3307/d")), local: nil)
+        let cfg = try XCTUnwrap(c[0].config)
+        XCTAssertEqual(cfg.kind, .mysql); XCTAssertEqual(cfg.port, 3307); XCTAssertEqual(cfg.user, ""); XCTAssertNil(cfg.authMode)
+    }
+
+    func testLocalEntryWithUnknownUUIDIgnored() throws {
+        let c = try JetBrainsImport.parse(
+            dataSources: xml(shared(driver: "mysql.8", url: "jdbc:mysql://h")),
+            local: local(uuid: "other", body: "<user-name>x</user-name>"))
+        XCTAssertEqual(c.count, 1); XCTAssertEqual(c[0].config?.user, "")
+    }
+
+    func testApplicationRootAndKeyValueSecret() throws {
+        let s = shared(driver: "mysql.8", url: "jdbc:mysql://h", props: "<property name=\"secret_type\" value=\"KEY_VALUE\"/><property name=\"username_key\" value=\"u\"/>")
+            .replacingOccurrences(of: "project", with: "application")
+        let c = try JetBrainsImport.parse(dataSources: xml(s), local: local(body: "<auth-provider>vault</auth-provider>"))
+        let v = try XCTUnwrap(c[0].config?.vault)
+        XCTAssertEqual(v.secretType, .keyValue); XCTAssertEqual(v.usernameKey, "u"); XCTAssertEqual(v.passwordKey, "password")
+    }
+
+    func testSourcesPickNewestVersionAndProjects() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("jb-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        func touch(_ p: String, file: Bool = true) throws {
+            let d = home.appendingPathComponent(p)
+            try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            if file { try Data("<project/>".utf8).write(to: d.appendingPathComponent("dataSources.xml")) }
+        }
+        try touch("Library/Application Support/JetBrains/DataGrip2026.2/options")
+        try touch("Library/Application Support/JetBrains/DataGrip2026.3/options")
+        try touch("Library/Application Support/JetBrains/PhpStorm2026.3/options", file: false)
+        try touch("DataGripProjects/MM/.idea")
+        let s = JetBrainsImport.sources(home: home, projectRoot: nil)
+        XCTAssertEqual(s.map(\.title), ["DataGrip 2026.3 — Global", "DataGrip project MM"])
+    }
+
+    func testSourcesIncludeProjectRootAndNumericVersionOrder() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("jb-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        for p in ["Library/Application Support/JetBrains/PhpStorm2026.3/options", "Library/Application Support/JetBrains/PhpStorm2027.1/options", "proj/.idea"] {
+            let d = home.appendingPathComponent(p)
+            try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            try Data("<project/>".utf8).write(to: d.appendingPathComponent("dataSources.xml"))
+        }
+        let s = JetBrainsImport.sources(home: home, projectRoot: home.appendingPathComponent("proj").path)
+        XCTAssertEqual(s.map(\.title), ["PhpStorm 2027.1 — Global", "This project"])
+    }
+
+    func testCandidatesReadsFilesAndUnreadableIsEmpty() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("jb-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data(shared(driver: "mysql.8", url: "jdbc:mysql://h").utf8).write(to: dir.appendingPathComponent("dataSources.xml"))
+        try local(body: "<user-name>bob</user-name>").write(to: dir.appendingPathComponent("dataSources.local.xml"))
+        let src = JetBrainsSource(title: "t", directory: dir)
+        XCTAssertEqual(JetBrainsImport.candidates(in: src).first?.config?.user, "bob")
+        XCTAssertTrue(JetBrainsImport.candidates(in: JetBrainsSource(title: "t", directory: dir.appendingPathComponent("nope"))).isEmpty)
+    }
+
+    func testDuplicateDetection() {
+        let a = ConnectionConfig(name: "a", kind: .mysql, host: "h", port: 3306, user: "u", database: "d")
+        let same = ConnectionConfig(name: "b", kind: .mysql, host: "h", port: 3306, user: "u", database: "d")
+        XCTAssertTrue(JetBrainsImport.isDuplicate(same, of: [a]))
+        var v1 = a; v1.authMode = .vault; v1.vault = VaultSettings(secret: "s1")
+        var v2 = a; v2.authMode = .vault; v2.vault = VaultSettings(secret: "s2")
+        XCTAssertFalse(JetBrainsImport.isDuplicate(v2, of: [v1]))
+        XCTAssertTrue(JetBrainsImport.isDuplicate(v1, of: [v1]))
+    }
+}
