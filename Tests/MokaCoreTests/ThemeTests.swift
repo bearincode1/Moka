@@ -55,8 +55,8 @@ final class ThemeTests: XCTestCase {
 
     func testSettingsDecodeWithoutThemeIDs() throws {
         let s = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"fontSize": 15}"#.utf8))
-        XCTAssertEqual(s.lightThemeID, "moka-glass-light")
-        XCTAssertEqual(s.darkThemeID, "moka-glass-dark")
+        XCTAssertEqual(s.lightThemeID, "light-roast")
+        XCTAssertEqual(s.darkThemeID, "dark-roast")
         XCTAssertEqual(s.fontSize, 15)
     }
 
@@ -73,7 +73,7 @@ final class ThemeTests: XCTestCase {
         var s = AppSettings()
         s.darkThemeID = "mine"
         XCTAssertEqual(reg.active(dark: true, settings: s).id, "mine")
-        XCTAssertEqual(reg.active(dark: false, settings: s).id, "moka-glass-light")
+        XCTAssertEqual(reg.active(dark: false, settings: s).id, "light-roast")
         // Incomplete theme is completed, never nil.
         XCTAssertEqual(h(reg.active(dark: true, settings: s).chromeTheme.panel), "#112233")
         XCTAssertEqual(h(reg.active(dark: true, settings: s).chromeTheme.text), h(ChromeTheme.dark.text))
@@ -123,5 +123,27 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(ThemeColor.hex(c.poppy), "#D88E84")
         XCTAssertEqual(ThemeColor.hex(c.enamel(.poppy)), "#C9675E")
         XCTAssertEqual(c.dictionary["lagoon"], "#88B5D6")
+    }
+}
+
+final class DefaultLookTests: XCTestCase {
+    /// A new install: Roast themes following macOS, islands on with 16 pt corners and a 5 pt gap, no material, 50% opacities.
+    func testNewInstallLook() {
+        let s = AppSettings()
+        XCTAssertEqual(s.theme, "system")
+        XCTAssertEqual(s.lightThemeID, BuiltInThemes.lightRoastID)
+        XCTAssertEqual(s.darkThemeID, BuiltInThemes.darkRoastID)
+        XCTAssertEqual(s.islandsOverride, true)
+        XCTAssertEqual(s.cornerRadiusOverride, 16)
+        XCTAssertEqual(s.gapOverride, 5)
+        XCTAssertEqual(s.materialOverride, "none")
+        XCTAssertEqual(s.chromeOpacityOverride, 0.5)
+        XCTAssertEqual(s.editorOpacityOverride, 0.5)
+    }
+
+    /// An existing file without override keys keeps "use the theme's value".
+    func testExistingFileKeepsThemeValues() throws {
+        let s = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"fontSize": 15}"#.utf8))
+        XCTAssertNil(s.islandsOverride); XCTAssertNil(s.cornerRadiusOverride); XCTAssertNil(s.materialOverride)
     }
 }

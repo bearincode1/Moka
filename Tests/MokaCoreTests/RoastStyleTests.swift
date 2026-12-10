@@ -42,7 +42,10 @@ final class RoastStyleTests: XCTestCase {
         let r = ThemeRegistry(); r.apply(settings: s)
         let style = r.resolvedStyle(dark: true, settings: s)
         XCTAssertEqual(style.cornerRadius, 6); XCTAssertFalse(style.islands)
-        var plain = AppSettings(); plain.darkThemeID = "dark-roast"; r.apply(settings: plain)
+        var plain = AppSettings(); plain.darkThemeID = "dark-roast"
+        plain.islandsOverride = nil; plain.cornerRadiusOverride = nil; plain.gapOverride = nil
+        plain.materialOverride = nil; plain.chromeOpacityOverride = nil; plain.editorOpacityOverride = nil
+        r.apply(settings: plain)
         XCTAssertEqual(r.resolvedStyle(dark: true, settings: plain).cornerRadius, 22)     // not clamped to 16
         XCTAssertEqual(r.resolvedStyle(dark: true, settings: plain).chromeOpacity, 0.55, accuracy: 0.001)
     }

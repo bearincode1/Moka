@@ -68,6 +68,16 @@ final class VaultClientTests: XCTestCase {
         XCTAssertNil(VaultStubProtocol.requests[1].value(forHTTPHeaderField: "X-Vault-Namespace"))
     }
 
+    func testLeaseDurationSetsExpiry() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        VaultStubProtocol.answer = (200, #"{"lease_duration":3600,"data":{"username":"u","password":"p"}}"#)
+        let leased = try await VaultClient.credentials(settings(), environment: [:], session: session(), now: now)
+        XCTAssertEqual(leased.expires, now.addingTimeInterval(3600))
+        VaultStubProtocol.answer = (200, #"{"lease_duration":0,"data":{"username":"u","password":"p"}}"#)
+        let unleased = try await VaultClient.credentials(settings(), environment: [:], session: session(), now: now)
+        XCTAssertNil(unleased.expires)
+    }
+
     func testKeyValueV2AndV1() async throws {
         let s = settings(secret: "secret/data/db", type: .keyValue, usernameKey: "user", passwordKey: "pw")
         VaultStubProtocol.answer = (200, #"{"data":{"data":{"user":"a","pw":"b"}}}"#)

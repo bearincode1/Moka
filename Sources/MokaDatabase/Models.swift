@@ -184,7 +184,7 @@ extension DatabaseConnection {
 }
 
 public enum DatabaseClient {
-    /// The user and password to actually log in with, per the connection's auth mode. Vault credentials live only in memory.
+    /// The user and password to actually log in with, per the connection's auth mode, always asking Vault (no saved user).
     static func resolveCredentials(
         _ config: ConnectionConfig, password: String?,
         vault: (VaultSettings) async throws -> VaultCredentials = { try await VaultClient.credentials($0) }
@@ -220,7 +220,67 @@ public enum DatabaseClient {
     }
 
     public static func connect(_ original: ConnectionConfig, password originalPassword: String?) async throws -> DatabaseConnection {
-        let (config, password) = try await resolveCredentials(original, password: originalPassword)
+        try await connectDetailed(original, password: originalPassword).connection
+    }
+
+    /// Like `resolveCredentials`, but for Vault reuses the user saved by an earlier connect while it has more than
+    /// a minute left (`fresh` skips it), and saves a newly issued leased user. `reusedUntil` is set when a saved user is used.
+    static func resolveVault(
+        _ config: ConnectionConfig, password: String? = nil, fresh: Bool,
+        cache: VaultCredentialCache = .keychain, now: Date = Date(),
+        vault: (VaultSettings) async throws -> VaultCredentials = { try await VaultClient.credentials($0) }
+    ) async throws -> (config: ConnectionConfig, password: String?, reusedUntil: Date?) {
+        guard config.auth == .vault, let settings = config.vault else {
+            let (c, p) = try await resolveCredentials(config, password: password, vault: vault)
+            return (c, p, nil)
+        }
+        let key = VaultCredentialCache.key(settings)
+        var reusedUntil: Date?
+        let creds: VaultCredentials
+        if !fresh, let saved = cache.load(key), let expires = saved.expires {
+            if expires.timeIntervalSince(now) > VaultCredentialCache.margin {
+                creds = saved; reusedUntil = expires
+            } else {
+                cache.delete(key)
+                creds = try await vault(settings)
+            }
+        } else {
+            creds = try await vault(settings)
+        }
+        if reusedUntil == nil, creds.expires != nil { cache.save(key, creds) }
+        var resolved = config
+        resolved.user = creds.username
+        return (resolved, creds.password, reusedUntil)
+    }
+
+    /// Connects, reusing a saved Vault user when there is one. When the server refuses that saved user,
+    /// it is deleted and Vault is asked once for a new one. `reusedUntil` tells Test Connection which user it got.
+    static func connectDetailed(
+        _ original: ConnectionConfig, password originalPassword: String?,
+        cache: VaultCredentialCache = .keychain, now: Date = Date(),
+        vault: (VaultSettings) async throws -> VaultCredentials = { try await VaultClient.credentials($0) },
+        open: (ConnectionConfig, String?) async throws -> DatabaseConnection = { try await openResolved($0, password: $1) }
+    ) async throws -> (connection: DatabaseConnection, reusedUntil: Date?) {
+        let first = try await resolveVault(original, password: originalPassword, fresh: false, cache: cache, now: now, vault: vault)
+        do {
+            return (try await open(first.config, first.password), first.reusedUntil)
+        } catch where first.reusedUntil != nil && isCredentialRejection(error) {
+            if let settings = original.vault { cache.delete(VaultCredentialCache.key(settings)) }
+            let next = try await resolveVault(original, password: originalPassword, fresh: true, cache: cache, now: now, vault: vault)
+            return (try await open(next.config, next.password), nil)
+        }
+    }
+
+    /// "saved Vault user, valid until 20:21" (the date too when it is not today).
+    static func validUntilText(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.timeStyle = .short
+        f.dateStyle = Calendar.current.isDateInToday(date) ? .none : .short
+        return "saved Vault user, valid until " + f.string(from: date)
+    }
+
+    /// Opens the driver (and SSH tunnel) with credentials already resolved.
+    static func openResolved(_ config: ConnectionConfig, password: String?) async throws -> DatabaseConnection {
         var effective = config
         var tunnel: SSHTunnel?
         if let ssh = config.ssh, !ssh.host.isEmpty {

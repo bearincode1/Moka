@@ -123,20 +123,21 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// The interface typeface (a family name, or `UITokens.systemFamily` for SF Pro) and its base size in points.
     /// Read at launch: a change applies when Moka restarts.
     public var interfaceFontFamily: String = UITokens.interfaceDefaultFamily
-    public var interfaceFontSize: Double = UITokens.interfaceBaseSize
+    public var interfaceFontSize: Double = 11
     public var tabWidth: Int = 4
     public var insertSpaces: Bool = true
     public var theme: String = "system"   // system | light | dark
     /// Theme ids used in light and dark appearance (see ThemeRegistry).
-    public var lightThemeID: String = "moka-glass-light"
-    public var darkThemeID: String = "moka-glass-dark"
-    /// Global overrides of the active theme's style (nil = use the theme's value).
-    public var islandsOverride: Bool? = nil
-    public var cornerRadiusOverride: Double? = nil
-    public var gapOverride: Double? = nil
-    public var materialOverride: String? = nil
-    public var chromeOpacityOverride: Double? = nil
-    public var editorOpacityOverride: Double? = nil
+    public var lightThemeID: String = BuiltInThemes.lightRoastID
+    public var darkThemeID: String = BuiltInThemes.darkRoastID
+    /// Global overrides of the active theme's style (nil = use the theme's value). A new install starts with
+    /// islands on, 16 pt corners, a 5 pt gap, no background material and 50% opacities.
+    public var islandsOverride: Bool? = true
+    public var cornerRadiusOverride: Double? = 16
+    public var gapOverride: Double? = 5
+    public var materialOverride: String? = "none"
+    public var chromeOpacityOverride: Double? = 0.5
+    public var editorOpacityOverride: Double? = 0.5
     public var showMinimapLikeOverview: Bool = false
     public var enabledPlugins: Set<PluginID> = PluginID.defaultEnabled
     public var phpServer: LanguageServerCommand = .intelephense
