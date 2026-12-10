@@ -33,10 +33,14 @@ Moka is built from source. You need macOS 14 or later and Xcode (Swift 5.10 or l
 ```sh
 git clone https://github.com/bearincode1/Moka.git
 cd Moka
-scripts/build-app.sh --install   # builds Moka.app, copies it to /Applications and installs the `moka` command
+make install
 ```
 
-Then open a project with `moka ~/code/my-project`, or from **File › Open…**.
+This builds Moka (a couple of minutes the first time), copies `Moka.app` to `/Applications` and installs the `moka`
+command in `/usr/local/bin`, which may ask for your password. Then open a project with `moka ~/code/my-project`, or
+from **File › Open…**. To update, `git pull` and `make install` again; `make uninstall` removes both.
+
+Because you build it on your own Mac, macOS opens it without any Gatekeeper warning.
 
 For agents, install and log in to the CLI of the one you use (for example `claude` or `codex`); Moka starts it
 through `npx`, so Node.js is needed too. Language servers such as `intelephense`, `pyright` or
@@ -45,10 +49,12 @@ through `npx`, so Node.js is needed too. Language servers such as `intelephense`
 ## Development
 
 ```sh
-swift run Moka ~/code/project   # debug build
-scripts/test-fast.sh            # everyday test run
-swift test                      # every test, before a merge
+make run ARGS=~/code/project   # debug build
+make test                      # everyday test run
+make test-all                  # every test, before a merge
 ```
+
+`make help` lists every target.
 
 ## Contributing
 

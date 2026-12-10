@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Builds dist/Moka.app (release) and a `moka` CLI launcher.
-# Usage: scripts/build-app.sh [--install]   (--install copies to /Applications and links /usr/local/bin/moka)
+# Usage: scripts/build-app.sh   (to install, run `make install`; see the Makefile)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -70,10 +70,8 @@ exec open -a Moka "$target"
 SH
 chmod +x "$ROOT/dist/moka"
 
-if [[ "${1:-}" == "--install" ]]; then
-  rm -rf /Applications/Moka.app
-  cp -R "$APP" /Applications/
-  install -m 755 "$ROOT/dist/moka" /usr/local/bin/moka 2>/dev/null || echo "Copy dist/moka to a folder on your PATH to get the 'moka' command."
-  echo "Installed /Applications/Moka.app"
-fi
 echo "Built $APP"
+# --install is kept for older instructions; `make install` is the way to install.
+if [[ "${1:-}" == "--install" ]]; then
+  make -C "$ROOT" --no-print-directory install-files
+fi
