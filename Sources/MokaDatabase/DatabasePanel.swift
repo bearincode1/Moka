@@ -56,6 +56,8 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     }
     private func refreshConsolesList() { if !consolesList.isHidden { consolesList.reload() } }
     var openConsoleCountForTesting: Int { consoles.count }
+    var consolesListForTesting: ConsolesListView { consolesList }
+    func deleteConsoleForTesting(_ f: ConsoleFile) { tree.performDeleteConsole(f) }
     @objc private func chooseSchemasTapped() {
         guard let id = tree.selectedConnectionID ?? (store.connections.count == 1 ? store.connections.first?.id : nil) else { NSSound.beep(); return }
         tree.chooseSchemas(for: id)
@@ -75,6 +77,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         self.tree = ConnectionTreeView(service: service)
         super.init(frame: .zero)
         tree.delegate = self
+        tree.onConsolesChanged = { [weak self] in self?.refreshConsolesList() }
         consoleFiles = store.consoleFiles
         tree.consoleFiles = consoleFiles
         service.onStateChange = { [weak self] id in

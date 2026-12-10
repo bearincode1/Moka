@@ -69,6 +69,8 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private var roastObserver: RoastAppearanceObserver?
     /// Persistent query consoles shown under each connection.
     var consoleFiles: ConsoleFileStore?
+    /// Called after a console was renamed or deleted on disk (the Consoles list reloads).
+    var onConsolesChanged: (() -> Void)?
 
     private func consolesNode(for id: UUID) -> DBNode? {
         guard let files = consoleFiles?.list(connection: id), !files.isEmpty else { return nil }
@@ -464,6 +466,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         if let renamed = store.rename(f, to: r[0]) {
             delegate?.tree(self, didRename: f, to: renamed)
             reloadConsoles(for: f.connectionID)
+            onConsolesChanged?()
         } else { NSSound.beep() }
     }
     @objc private func deleteConsoleAction(_ s: Any?) {
@@ -477,9 +480,15 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         a.informativeText = "The query text is deleted."
         a.addButton(withTitle: "Delete"); a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
+        performDeleteConsole(f)
+    }
+    /// Deletes without asking: closes the open tab, removes the file, then refreshes the tree and the Consoles list.
+    func performDeleteConsole(_ f: ConsoleFile) {
+        guard let store = consoleFiles else { return }
         delegate?.tree(self, didDelete: f)
         store.delete(f)
         reloadConsoles(for: f.connectionID)
+        onConsolesChanged?()
     }
 
     // MARK: Schema filter

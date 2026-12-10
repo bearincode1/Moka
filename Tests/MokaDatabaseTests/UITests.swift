@@ -251,4 +251,21 @@ final class UITests: XCTestCase {
         XCTAssertEqual(panel.openConsoleCountForTesting, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: saved.url.path))
     }
+
+    func testDeletingConsoleRemovesItFromList() {
+        _ = NSApplication.shared
+        let dir = NSTemporaryDirectory() + "moka-ui6-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
+        let cfg = ConnectionConfig(name: "c", kind: .clickhouse, host: "127.0.0.1", port: 1)
+        store.upsert(cfg)
+        let saved = store.consoleFiles.create(connection: cfg.id, database: nil, sql: "select 1")
+        let panel = DatabasePanel(store: store, projectRoot: dir, settings: AppSettings())
+        panel.openConsoleFile(saved)
+        panel.showConsolesList(true)
+        XCTAssertTrue(panel.consolesListForTesting.visibleNamesForTesting.contains(saved.name))
+        panel.deleteConsoleForTesting(saved)
+        XCTAssertFalse(panel.consolesListForTesting.visibleNamesForTesting.contains(saved.name))
+        XCTAssertEqual(panel.openConsoleCountForTesting, 0)
+    }
 }
