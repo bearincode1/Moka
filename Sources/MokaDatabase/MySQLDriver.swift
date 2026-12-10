@@ -33,6 +33,29 @@ final class MySQLTextCommand: MySQLCommand, @unchecked Sendable {
 
     init(sql: String, maxRows: Int) { self.sql = sql; self.maxRows = maxRows }
 
+    /// Warning count from the packet that ends a result set. `payload` includes the 0xFE header byte.
+    /// Classic EOF: 0xFE, warnings int<2>, status int<2>. With CLIENT_DEPRECATE_EOF it is an OK-style packet:
+    /// 0xFE, affected_rows lenenc, last_insert_id lenenc, status int<2>, warnings int<2>.
+    static func eofWarningCount(_ payload: ByteBuffer, deprecateEOF: Bool = false) -> Int? {
+        var b = payload
+        guard b.readInteger(as: UInt8.self) == 0xFE else { return nil }
+        if deprecateEOF {
+            for _ in 0..<2 {
+                guard let first = b.readInteger(as: UInt8.self) else { return nil }
+                let extra: Int
+                switch first {
+                case 0xFC: extra = 2
+                case 0xFD: extra = 3
+                case 0xFE: extra = 8
+                default: extra = 0
+                }
+                guard b.readSlice(length: extra) != nil else { return nil }
+            }
+            guard b.readInteger(endianness: .little, as: UInt16.self) != nil else { return nil }
+        }
+        return b.readInteger(endianness: .little, as: UInt16.self).map { Int($0) }
+    }
+
     func activate(capabilities: MySQLProtocol.CapabilityFlags) throws -> MySQLCommandState {
         MySQLCommandState(response: [try MySQLPacket.encode(MySQLProtocol.COM_QUERY(query: sql), capabilities: capabilities)])
     }
@@ -62,6 +85,8 @@ final class MySQLTextCommand: MySQLCommand, @unchecked Sendable {
             return MySQLCommandState()
         case .rows:
             if packet.isEOF && packet.payload.readableBytes < 0xFF_FFFF {
+                warningsCount = MySQLTextCommand.eofWarningCount(packet.payload,
+                                                                 deprecateEOF: capabilities.contains(.CLIENT_DEPRECATE_EOF))
                 state = .done
                 return MySQLCommandState(done: true)
             }

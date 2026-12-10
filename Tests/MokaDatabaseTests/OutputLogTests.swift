@@ -1,4 +1,5 @@
 import XCTest
+import NIOCore
 @testable import MokaDatabase
 
 final class OutputLogTests: XCTestCase {
@@ -113,5 +114,22 @@ final class OutputLogTests: XCTestCase {
         let r = try await Fake().execute("x", maxRows: 1, database: nil, onEvent: { box.add($0) })
         XCTAssertEqual(r.message, "ok3")
         XCTAssertTrue(box.events.isEmpty)
+    }
+}
+
+final class EOFWarningTests: XCTestCase {
+    private func buf(_ bytes: [UInt8]) -> ByteBuffer { ByteBuffer(bytes: bytes) }
+
+    func testClassicEOF() {
+        XCTAssertEqual(MySQLTextCommand.eofWarningCount(buf([0xFE, 3, 0, 2, 0])), 3)
+        XCTAssertEqual(MySQLTextCommand.eofWarningCount(buf([0xFE, 0, 0, 2, 0])), 0)
+        XCTAssertEqual(MySQLTextCommand.eofWarningCount(buf([0xFE, 0x00, 0x01, 2, 0])), 256)
+        XCTAssertNil(MySQLTextCommand.eofWarningCount(buf([0xFE])))
+    }
+
+    func testDeprecateEOFOKStyle() {
+        // 0xFE, affected 0, insert id 0, status 0x0002, warnings 3
+        XCTAssertEqual(MySQLTextCommand.eofWarningCount(buf([0xFE, 0, 0, 2, 0, 3, 0]), deprecateEOF: true), 3)
+        XCTAssertEqual(MySQLTextCommand.eofWarningCount(buf([0xFE, 0, 0, 2, 0, 0, 0]), deprecateEOF: true), 0)
     }
 }
