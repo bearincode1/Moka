@@ -31,6 +31,9 @@ final class ConsoleView: NSView, NSMenuDelegate {
     private var runTask: Task<Void, Never>?
     private var running = false { didSet { updateRunButtons() } }
     var onSelectionChange: (() -> Void)?
+    var handlesKeyboardShortcuts: (() -> Bool)?
+    var sqlText: String { editor.sqlText }
+
     var selectionAttachment: Attachment? {
         let range = editor.sqlSelection
         let sql = editor.sqlText as NSString
@@ -327,6 +330,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard handlesKeyboardShortcuts?() ?? true else { return false }
         // ⌘↩ submits pending grid edits while the grid has focus (instead of running the statement).
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, event.keyCode == 36 || event.keyCode == 76,
            grid.containsFirstResponder, grid.hasPendingChanges {

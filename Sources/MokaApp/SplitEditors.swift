@@ -2,7 +2,7 @@ import AppKit
 import MokaCore
 import MokaEditor
 
-/// Two editor panes side by side (PhpStorm "Split and Move Right").
+/// Two editor panes with a resizable divider.
 extension ProjectWindowController {
     func wireEditorArea(_ area: EditorArea, pane: Int?) {
         func documents() -> [Document] { pane.map { current.documents(inPane: $0) } ?? sideDocuments }
@@ -14,7 +14,7 @@ extension ProjectWindowController {
         area.onSelect = { [weak self] i in
             self?.closeGitDiff()
             if let g = global(i) {
-                self?.activateTab(g)
+                self?.activateTab(g, inPane: pane)
                 self?.syncReviewCompare()
             }
         }
@@ -45,6 +45,18 @@ extension ProjectWindowController {
             self.current.activeIndex = self.current.documents.isEmpty ? -1 : 0
             self.refreshEditorArea()
         }
+        if let pane {
+            area.onSplit = { [weak self] i, isVertical, move in
+                guard let self, let g = global(i) else { return }
+                self.closeGitDiff()
+                self.activateTab(g, inPane: pane)
+                if move {
+                    self.moveActiveEditorToSplit(isVertical: isVertical)
+                } else {
+                    self.splitActiveEditor(isVertical: isVertical)
+                }
+            }
+        }
         area.onReveal = { [weak self] i in
             guard let self, let g = global(i) else { return }
             self.fileTree.reveal(path: self.current.documents[g].path)
@@ -73,9 +85,14 @@ extension ProjectWindowController {
         return current.view(of: d, inPane: current.focusedPane)
     }
 
-    /// PhpStorm "Split Vertically": show the current file in the other pane as well (same text, own scroll/folds).
-    @objc func openInOtherSplit(_ sender: Any?) {
-        guard let d = current.activeDocument else { return }
+    @objc func openInOtherSplit(_ sender: Any?) { splitActiveEditor(isVertical: true) }
+    @objc func openInSplitDown(_ sender: Any?) { splitActiveEditor(isVertical: false) }
+
+    /// Show the same text in both panes, each with its own selection and scroll position.
+    private func splitActiveEditor(isVertical: Bool) {
+        guard sideEditor == nil, let d = current.activeDocument else { return }
+        let offset = focusedEditor?.selectedRange.location ?? d.editor.selectedRange.location
+        current.splitIsVertical = isVertical
         if !current.mirrored.contains(d.path) {
             let clone = CodeEditorView(cloneOf: d.editor)
             clone.delegate = self
@@ -92,12 +109,12 @@ extension ProjectWindowController {
             current.mirrored.insert(d.path)
             refreshLineChanges(d)
         }
-        let other = 1 - (current.pane[d.path] ?? 0)
+        let other = 1 - current.focusedPane
         current.paneActive[other] = d.path
         current.focusedPane = other
         refreshEditorArea()
         let view = current.view(of: d, inPane: other)
-        view.revealOffset(d.editor.selectedRange.location)
+        view.revealOffset(offset)
         view.focus()
     }
 
@@ -111,13 +128,17 @@ extension ProjectWindowController {
         if current.paneActive[1 - keepPane] == d.path { current.paneActive[1 - keepPane] = nil }
     }
 
-    @objc func splitRight(_ sender: Any?) {
-        guard let d = current.activeDocument else { return }
-        if current.mirrored.contains(d.path) { removeMirror(d, keepPane: 1 - current.focusedPane) }
-        let target = (current.pane[d.path] ?? 0) == 0 ? 1 : 0
+    @objc func splitRight(_ sender: Any?) { moveActiveEditorToSplit(isVertical: true) }
+    @objc func splitDown(_ sender: Any?) { moveActiveEditorToSplit(isVertical: false) }
+
+    private func moveActiveEditorToSplit(isVertical: Bool) {
+        guard sideEditor == nil, let d = current.activeDocument else { return }
+        current.splitIsVertical = isVertical
+        let source = current.focusedPane
+        let target = 1 - source
+        if current.mirrored.contains(d.path) { removeMirror(d, keepPane: target) }
         current.pane[d.path] = target
         // The pane being left shows its next file.
-        let source = 1 - target
         current.paneActive[source] = current.documents(inPane: source).first?.path
         current.focusedPane = target
         refreshEditorArea()
@@ -147,9 +168,7 @@ extension ProjectWindowController {
         let other = 1 - current.focusedPane
         guard let path = current.paneActive[other] ?? current.documents(inPane: other).first?.path,
               let i = current.documents.firstIndex(where: { $0.path == path }) else { return }
-        current.activeIndex = i
-        refreshEditorArea()
-        current.activeDocument?.editor.focus()
+        activateTab(i, inPane: other)
     }
 }
 

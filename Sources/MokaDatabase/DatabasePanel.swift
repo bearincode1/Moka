@@ -7,15 +7,23 @@ import MokaAgents
 @MainActor
 public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDelegate {
     var onSelectionChange: (() -> Void)?
-    var selectionAttachment: Attachment? { tabBar.selectedID.flatMap(console(for:))?.selectionAttachment }
+    var selectionAttachment: Attachment? { activeConsoleID.flatMap(console(for:))?.selectionAttachment }
+
+    private var activeConsoleID: UUID? {
+        if let responder = window?.firstResponder as? NSView,
+           let console = consoles.first(where: { !$0.isHidden && responder.isDescendant(of: $0) }) {
+            return consoleIDs[ObjectIdentifier(console)]
+        }
+        return consolePanes[activeConsolePane].tabs.selectedID
+    }
     private let store: ConnectionStore
     private let projectRoot: String?
     private var settings: AppSettings
     private let service: DatabaseService
     private let tree: ConnectionTreeView
-    private let tabBar = ConsoleTabBar()
-    private let consoleHost = ThemedView()
-    private let emptyLabel = NSTextField(labelWithString: "No console open.\nDouble-click a table or choose New Query Console.")
+    private let consoleSplit = ThemedSplitView()
+    private let consolePanes = [ConsolePane(), ConsolePane()]
+    private var activeConsolePane = 0
     private let split = ThemedSplitView()
     private var consoles: [ConsoleView] = []
     private var consoleFiles: ConsoleFileStore!
@@ -115,32 +123,25 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         ])
         let lw = left.widthAnchor.constraint(greaterThanOrEqualToConstant: 160); lw.priority = .defaultHigh; lw.isActive = true
 
-        let right = ThemedView()
-        right.fill = { $0.editor }
-        tabBar.onSelect = { [weak self] id in self?.showConsole(id: id) }
-        tabBar.onClose = { [weak self] id in self?.closeConsole(id: id) }
-        consoleHost.fill = { $0.editor }
-        consoleHost.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.alignment = .center
-        emptyLabel.textColor = DBChrome.secondary
-        emptyLabel.font = UI.Font.ui(UI.Font.base)
-        emptyLabel.maximumNumberOfLines = 3
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        consoleHost.addSubview(emptyLabel)
-        right.addSubview(tabBar); right.addSubview(consoleHost)
-        NSLayoutConstraint.activate([
-            tabBar.topAnchor.constraint(equalTo: right.topAnchor), tabBar.leadingAnchor.constraint(equalTo: right.leadingAnchor),
-            tabBar.trailingAnchor.constraint(equalTo: right.trailingAnchor),
-            consoleHost.topAnchor.constraint(equalTo: tabBar.bottomAnchor), consoleHost.leadingAnchor.constraint(equalTo: right.leadingAnchor),
-            consoleHost.trailingAnchor.constraint(equalTo: right.trailingAnchor), consoleHost.bottomAnchor.constraint(equalTo: right.bottomAnchor),
-            emptyLabel.centerXAnchor.constraint(equalTo: consoleHost.centerXAnchor), emptyLabel.centerYAnchor.constraint(equalTo: consoleHost.centerYAnchor),
-        ])
-        let rw = right.widthAnchor.constraint(greaterThanOrEqualToConstant: 320); rw.priority = .defaultHigh; rw.isActive = true
+        consoleSplit.isVertical = true
+        consoleSplit.dividerStyle = .thin
+        for pane in consolePanes {
+            pane.tabs.onSelect = { [weak self] id in self?.showConsole(id: id) }
+            pane.tabs.onClose = { [weak self] id in self?.closeConsole(id: id) }
+            pane.tabs.onSplit = { [weak self] id, isVertical, move in
+                self?.splitConsole(id: id, isVertical: isVertical, move: move)
+            }
+            consoleSplit.addArrangedSubview(pane)
+        }
+        consolePanes[1].isHidden = true
+        let minWidth = consoleSplit.widthAnchor.constraint(greaterThanOrEqualToConstant: 320)
+        minWidth.priority = .defaultHigh
+        minWidth.isActive = true
 
         split.isVertical = true
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(left)
-        split.addArrangedSubview(right)
+        split.addArrangedSubview(consoleSplit)
         split.delegate = self
         leftPane = left
         // Soft size preferences (below a divider drag's ~490): they hold the tree size, and are updated after each drag.
@@ -322,58 +323,103 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         }
     }
 
-    private func addConsoleTab(connection id: UUID, database: String?, sql: String, file: ConsoleFile?, run: Bool) {
+    private func addConsoleTab(connection id: UUID?, database: String?, sql: String, file: ConsoleFile?, run: Bool,
+                               inPane paneIndex: Int? = nil) {
         let console = ConsoleView(service: service, settings: settings, connectionID: id, database: database, initialSQL: sql)
         if let file { console.attach(file: file, store: consoleFiles) }
         let tabID = UUID()
-        console.translatesAutoresizingMaskIntoConstraints = false
-        consoleHost.addSubview(console)
-        NSLayoutConstraint.activate([
-            console.topAnchor.constraint(equalTo: consoleHost.topAnchor), console.bottomAnchor.constraint(equalTo: consoleHost.bottomAnchor),
-            console.leadingAnchor.constraint(equalTo: consoleHost.leadingAnchor), console.trailingAnchor.constraint(equalTo: consoleHost.trailingAnchor),
-        ])
+        let pane = paneIndex ?? paneIndexForActiveConsole
         consoles.append(console)
         consoleIDs[ObjectIdentifier(console)] = tabID
-        tabBar.add(.init(id: tabID, title: console.title))
+        consolePanes[pane].add(console, id: tabID)
+        console.handlesKeyboardShortcuts = { [weak self] in self?.activeConsoleID == tabID }
         console.onSelectionChange = { [weak self] in
-            guard let self, self.tabBar.selectedID == tabID else { return }
+            guard let self, self.activeConsoleID == tabID else { return }
             self.onSelectionChange?()
         }
         console.onTitleChange = { [weak self] title in
-            self?.tabBar.setTitle(title, for: tabID)
-            if self?.tabBar.selectedID == tabID { self?.onSelectionChange?() }
+            guard let self, let index = self.consolePaneIndex(for: tabID) else { return }
+            self.consolePanes[index].tabs.setTitle(title, for: tabID)
+            if self.activeConsoleID == tabID { self.onSelectionChange?() }
         }
         showConsole(id: tabID)
-        Task {
+        guard let id else { return }
+        Task { [weak self, weak console] in
+            guard let self else { return }
             do {
-                _ = try await service.connection(for: id)
+                _ = try await self.service.connection(for: id)
+                guard let console, self.console(for: tabID) === console else { return }
                 console.refreshSchema()
-                if run { console.run(script: true) } else { console.focusEditor() }
+                if run { console.run(script: true) }
             } catch {
-                if run { console.run(script: true) } // surfaces the error in the status line
+                if run, let console, self.console(for: tabID) === console { console.run(script: true) }
             }
         }
     }
 
     private func console(for id: UUID) -> ConsoleView? { consoles.first { consoleIDs[ObjectIdentifier($0)] == id } }
 
+    private func consolePaneIndex(for id: UUID) -> Int? {
+        consolePanes.firstIndex { $0.tabs.tabs.contains { $0.id == id } }
+    }
+
+    private var paneIndexForActiveConsole: Int {
+        activeConsoleID.flatMap(consolePaneIndex(for:)) ?? activeConsolePane
+    }
+
     private func showConsole(id: UUID) {
-        tabBar.select(id, notify: false)
-        for c in consoles { c.isHidden = consoleIDs[ObjectIdentifier(c)] != id }
-        emptyLabel.isHidden = !consoles.isEmpty
-        if let c = console(for: id) { c.focusEditor() }
+        guard let index = consolePaneIndex(for: id), let console = console(for: id) else { return }
+        activeConsolePane = index
+        consolePanes[index].tabs.select(id, notify: false)
+        consolePanes[index].refreshVisibility()
+        console.focusEditor()
         onSelectionChange?()
     }
 
+    private func splitConsole(id: UUID, isVertical: Bool, move: Bool) {
+        guard let source = consolePaneIndex(for: id), let console = console(for: id) else { return }
+        let target = 1 - source
+        let needsDividerPosition = consolePanes[1].isHidden || consoleSplit.isVertical != isVertical
+        consoleSplit.isVertical = isVertical
+        consolePanes[1].isHidden = false
+        if move {
+            consolePanes[source].remove(console, id: id)
+            consolePanes[target].add(console, id: id)
+            showConsole(id: id)
+        } else {
+            // Duplicate the SQL as a scratch console. Explicit execution is still required.
+            addConsoleTab(connection: console.connectionID, database: console.database, sql: console.sqlText,
+                          file: nil, run: false, inPane: target)
+        }
+        if needsDividerPosition {
+            consoleSplit.adjustSubviews()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.consolePanes[1].isHidden else { return }
+                self.consoleSplit.layoutSubtreeIfNeeded()
+                let bounds = self.consoleSplit.bounds
+                self.consoleSplit.setPosition((self.consoleSplit.isVertical ? bounds.width : bounds.height) / 2, ofDividerAt: 0)
+            }
+        }
+    }
+
     private func closeConsole(id: UUID) {
-        guard let c = console(for: id) else { return }
+        guard let index = consolePaneIndex(for: id), let c = console(for: id) else { return }
+        let wasActive = activeConsoleID == id
         c.saveNow()
         defer { rememberOpenConsoles() }
-        c.removeFromSuperview()
+        consolePanes[index].remove(c, id: id)
         consoles.removeAll { $0 === c }
         consoleIDs[ObjectIdentifier(c)] = nil
-        tabBar.remove(id)
-        if let sel = tabBar.selectedID { showConsole(id: sel) } else { emptyLabel.isHidden = false; onSelectionChange?() }
+        if consolePanes[1].tabs.tabs.isEmpty {
+            consolePanes[1].isHidden = true
+            activeConsolePane = 0
+            consoleSplit.adjustSubviews()
+        }
+        if wasActive, let next = consolePanes[index].tabs.selectedID ?? consolePanes[1 - index].tabs.selectedID {
+            showConsole(id: next)
+        } else {
+            onSelectionChange?()
+        }
     }
 
     // MARK: Tree delegate
@@ -451,5 +497,63 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         w.isReleasedWhenClosed = false
         editorWindow = w
         if let parent = window { parent.beginSheet(w) } else { w.center(); w.makeKeyAndOrderFront(nil) }
+    }
+}
+
+
+@MainActor
+private final class ConsolePane: ThemedView {
+    let tabs = ConsoleTabBar()
+    private let host = ThemedView()
+    private let emptyLabel = NSTextField(labelWithString: "No console open.\nDouble-click a table or choose New Query Console.")
+    private var views: [UUID: ConsoleView] = [:]
+
+    init() {
+        super.init(frame: .zero)
+        fill = { $0.editor }
+        host.fill = { $0.editor }
+        host.translatesAutoresizingMaskIntoConstraints = false
+        emptyLabel.alignment = .center
+        emptyLabel.textColor = DBChrome.secondary
+        emptyLabel.font = UI.Font.ui(UI.Font.base)
+        emptyLabel.maximumNumberOfLines = 3
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(emptyLabel)
+        addSubview(tabs)
+        addSubview(host)
+        NSLayoutConstraint.activate([
+            tabs.topAnchor.constraint(equalTo: topAnchor), tabs.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tabs.trailingAnchor.constraint(equalTo: trailingAnchor),
+            host.topAnchor.constraint(equalTo: tabs.bottomAnchor), host.leadingAnchor.constraint(equalTo: leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: trailingAnchor), host.bottomAnchor.constraint(equalTo: bottomAnchor),
+            emptyLabel.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func add(_ console: ConsoleView, id: UUID) {
+        views[id] = console
+        console.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(console)
+        NSLayoutConstraint.activate([
+            console.topAnchor.constraint(equalTo: host.topAnchor), console.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            console.leadingAnchor.constraint(equalTo: host.leadingAnchor), console.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+        ])
+        tabs.add(.init(id: id, title: console.title))
+        refreshVisibility()
+    }
+
+    func remove(_ console: ConsoleView, id: UUID) {
+        console.removeFromSuperview()
+        views[id] = nil
+        tabs.remove(id)
+        refreshVisibility()
+    }
+
+    func refreshVisibility() {
+        for (id, console) in views { console.isHidden = id != tabs.selectedID }
+        emptyLabel.isHidden = !views.isEmpty
     }
 }

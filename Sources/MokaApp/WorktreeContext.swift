@@ -14,8 +14,9 @@ final class WorktreeContext {
     var documents: [Document] = []
     var activeIndex: Int = -1
     var closedTabs: [String] = []
-    /// Split editor: pane index per open file (0 = left, 1 = right), focused pane and last active file per pane.
+    /// Split editor: pane index per open file (0 = first, 1 = second), focused pane and last active file per pane.
     var pane: [String: Int] = [:]
+    var splitIsVertical = true
     var focusedPane = 0
     var paneActive: [Int: String] = [:]
 

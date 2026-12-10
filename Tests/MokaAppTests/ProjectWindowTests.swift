@@ -6,6 +6,42 @@ import MokaCore
 
 @MainActor
 final class ProjectWindowTests: XCTestCase {
+    func testEditorSplitCanChangeDirectionWithoutReplacingTheClone() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("moka-split-\(UUID())")
+        let root = temp.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let file = root.appendingPathComponent("sample.txt")
+        try "sample".write(to: file, atomically: true, encoding: .utf8)
+
+        let environment = AppEnvironment(store: ProjectStore(baseURL: temp.appendingPathComponent("app-data")))
+        let controller = ProjectWindowController(project: ProjectRecord(name: "Split", rootPath: root.path),
+                                                 environment: environment)
+        defer { controller.close() }
+        await controller.bootstrapTask?.value
+        controller.openFile(file.path)
+        let document = try XCTUnwrap(controller.current?.activeDocument)
+
+        controller.openInSplitDown(nil)
+        XCTAssertFalse(controller.editorSplit.isVertical)
+        XCTAssertFalse(controller.editorArea2.isHidden)
+        let clone = try XCTUnwrap(document.clone)
+        XCTAssertTrue(controller.focusedEditor === clone)
+
+        controller.openInOtherSplit(nil)
+        XCTAssertTrue(controller.editorSplit.isVertical)
+        XCTAssertTrue(document.clone === clone)
+
+        controller.splitDown(nil)
+        XCTAssertFalse(controller.editorSplit.isVertical)
+        XCTAssertEqual(controller.current.pane[document.path], 1)
+        XCTAssertNil(document.clone)
+
+        controller.unsplit(nil)
+        XCTAssertTrue(controller.editorArea2.isHidden)
+        XCTAssertEqual(controller.current.pane[document.path], 0)
+    }
+
     func testWindowBecomingKeySchedulesGitRefresh() async throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("moka-window-\(UUID())")
         let root = temp.appendingPathComponent("repository")
