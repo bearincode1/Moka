@@ -12,6 +12,9 @@ final class DatabaseService {
 
     init(store: ConnectionStore) { self.store = store }
 
+    /// Tests: registers an already-open connection so consoles run against a fake.
+    func injectLiveConnectionForTesting(_ c: DatabaseConnection, for id: UUID) { live[id] = c }
+
     func isConnected(_ id: UUID) -> Bool { live[id] != nil }
     func liveConnection(_ id: UUID) -> DatabaseConnection? { live[id] }
 

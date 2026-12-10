@@ -268,4 +268,111 @@ final class UITests: XCTestCase {
         XCTAssertFalse(panel.consolesListForTesting.visibleNamesForTesting.contains(saved.name))
         XCTAssertEqual(panel.openConsoleCountForTesting, 0)
     }
+
+    // MARK: Output tab
+
+    private final class EventFake: DatabaseConnection, @unchecked Sendable {
+        let config = ConnectionConfig(name: "fake", kind: .mysql)
+        func execute(_ sql: String, maxRows: Int) async throws -> QueryResult { try await execute(sql, maxRows: maxRows, database: nil) }
+        func execute(_ sql: String, maxRows: Int, database: String?) async throws -> QueryResult {
+            try await execute(sql, maxRows: maxRows, database: database, onEvent: { _ in })
+        }
+        func execute(_ sql: String, maxRows: Int, database: String?, onEvent: @escaping @Sendable (RunEvent) -> Void) async throws -> QueryResult {
+            var last = QueryResult()
+            for (i, stmt) in SQLText.split(sql).enumerated() {
+                onEvent(.started(index: i, sql: stmt, database: database))
+                if stmt.contains("boom") {
+                    onEvent(.failed(index: i, message: "boom failed"))
+                    throw DatabaseError.message("boom failed")
+                }
+                last = QueryResult(columns: ["a"], rows: [["1"]], elapsed: 0.001)
+                onEvent(.finished(index: i, result: last))
+            }
+            return last
+        }
+        func databases() async throws -> [String] { [] }
+        func tables(in database: String) async throws -> [TableInfo] { [] }
+        func columns(of table: String, in database: String) async throws -> [ColumnInfo] { [] }
+        func indexes(of table: String, in database: String) async throws -> [IndexInfo] { [] }
+        func createStatement(of table: String, in database: String) async throws -> String { "" }
+        func cancelCurrentQuery() async {}
+        func close() async {}
+    }
+
+    private func makeOutputConsole(sql: String, readOnly: Bool = false) -> ConsoleView {
+        _ = NSApplication.shared
+        let dir = NSTemporaryDirectory() + "moka-out-\(UUID().uuidString)"
+        let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
+        var cfg = ConnectionConfig(name: "fake", kind: .mysql)
+        cfg.readOnly = readOnly
+        store.upsert(cfg)
+        let service = DatabaseService(store: store)
+        service.injectLiveConnectionForTesting(EventFake(), for: cfg.id)
+        let console = ConsoleView(service: service, settings: AppSettings(), connectionID: cfg.id, database: nil, initialSQL: sql)
+        console.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
+        console.layoutSubtreeIfNeeded()
+        return console
+    }
+
+    func testScriptRunFillsOutput() async {
+        let console = makeOutputConsole(sql: "select 1;\nselect 2;")
+        XCTAssertEqual(console.selectedResultsTabForTesting, "Results")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertEqual(console.outputLog.entries.count, 4)
+        XCTAssertEqual(console.outputTextsForTesting.count, 4)
+        XCTAssertEqual(console.outputTextsForTesting[1], "1 rows retrieved in 1 ms")
+        XCTAssertEqual(console.selectedResultsTabForTesting, "Results")
+    }
+
+    func testFailedRunSwitchesToOutput() async {
+        let console = makeOutputConsole(sql: "select 1;\nboom;")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertEqual(console.selectedResultsTabForTesting, "Output")
+        XCTAssertEqual(console.outputLog.entries.last?.severity, .error)
+        XCTAssertEqual(console.outputLog.entries.last?.text, "boom failed")
+        XCTAssertEqual(console.outputLog.entries.filter { $0.severity == .error }.count, 1)
+    }
+
+    func testCancelAndReadOnlyLogged() async {
+        let console = makeOutputConsole(sql: "select 1")
+        console.cancelForTesting()
+        XCTAssertEqual(console.outputLog.entries.last?.text, "Cancelled.")
+        XCTAssertEqual(console.outputLog.entries.last?.severity, .info)
+
+        let ro = makeOutputConsole(sql: "delete from t where id = 1", readOnly: true)
+        ro.run(script: false)
+        let last = ro.outputLog.entries.last
+        XCTAssertEqual(last?.severity, .error)
+        XCTAssertEqual(last?.text, "Connection \"fake\" is read-only; refusing DELETE.")
+        XCTAssertEqual(ro.selectedResultsTabForTesting, "Output")
+    }
+
+    func testClearEmptiesOutput() async {
+        let console = makeOutputConsole(sql: "select 1")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertFalse(console.outputTextsForTesting.isEmpty)
+        console.clearOutputForTesting()
+        XCTAssertTrue(console.outputLog.entries.isEmpty)
+        XCTAssertTrue(console.outputTextsForTesting.isEmpty)
+    }
+
+    func testClickingStatementSelectsItInEditor() async {
+        let console = makeOutputConsole(sql: "select 1;\nselect 22;")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        let tv = console.sqlTextViewForTesting
+        let stmt = console.outputLog.entries[2].statementSQL ?? ""
+        XCTAssertTrue(stmt.hasPrefix("select 22"))
+        console.clickOutputEntryForTesting(2)
+        XCTAssertEqual(tv.selectedRange, (tv.string as NSString).range(of: stmt))
+        XCTAssertGreaterThan(tv.selectedRange.length, 0)
+        // Edited since the run: no longer matches, selection stays.
+        tv.string = "select 3;"
+        tv.setSelectedRange(NSRange(location: 2, length: 0))
+        console.clickOutputEntryForTesting(2)
+        XCTAssertEqual(tv.selectedRange, NSRange(location: 2, length: 0))
+    }
 }
