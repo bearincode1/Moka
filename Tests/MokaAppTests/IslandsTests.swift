@@ -77,6 +77,7 @@ final class IslandsTests: XCTestCase {
         let r = ThemeRegistry()
         var s = AppSettings()
         s.darkThemeID = "moka-glass-dark"
+        s.islandsOverride = nil; s.cornerRadiusOverride = nil; s.gapOverride = nil
         r.apply(settings: s)
         let base = r.resolvedStyle(dark: true, settings: s)
         XCTAssertTrue(base.islands)

@@ -9,10 +9,11 @@ final class InterfaceTypographyTests: XCTestCase {
         super.tearDown()
     }
 
-    func testNewSettingsDefaultToInterAtThirteenPoints() {
+    func testNewSettingsDefaultToInterAtElevenPoints() {
         let s = AppSettings()
         XCTAssertEqual(s.interfaceFontFamily, "Inter Variable")
-        XCTAssertEqual(s.interfaceFontSize, 13)
+        XCTAssertEqual(s.interfaceFontSize, 11)
+        XCTAssertEqual(s.fontSize, 13)
         XCTAssertEqual(s.fontName, "JetBrainsMono-Regular", "the editor keeps JetBrains Mono")
     }
 
@@ -20,7 +21,7 @@ final class InterfaceTypographyTests: XCTestCase {
         let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"fontName":"Menlo-Regular","fontSize":15}"#.utf8))
         XCTAssertEqual(old.fontName, "Menlo-Regular")
         XCTAssertEqual(old.interfaceFontFamily, "Inter Variable")
-        XCTAssertEqual(old.interfaceFontSize, 13)
+        XCTAssertEqual(old.interfaceFontSize, 11)
     }
 
     func testSettingsValuesBecomeFamilyAndScale() {
