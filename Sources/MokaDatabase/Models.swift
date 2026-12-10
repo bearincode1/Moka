@@ -24,6 +24,29 @@ public struct SSHTunnelConfig: Codable, Hashable, Sendable {
     }
 }
 
+public enum DatabaseAuth: String, Codable, Sendable, CaseIterable { case password, vault, none }
+
+public enum VaultSecretType: String, Codable, Sendable, CaseIterable { case dynamicRole, keyValue }
+
+public struct VaultSettings: Codable, Hashable, Sendable {
+    public var address: String
+    public var secret: String
+    public var tokenFile: String
+    public var caCertificate: String
+    public var namespace: String
+    public var secretType: VaultSecretType
+    public var usernameKey: String
+    public var passwordKey: String
+
+    public init(address: String = "", secret: String = "", tokenFile: String = "~/.vault-token",
+                caCertificate: String = "", namespace: String = "", secretType: VaultSecretType = .dynamicRole,
+                usernameKey: String = "username", passwordKey: String = "password") {
+        self.address = address; self.secret = secret; self.tokenFile = tokenFile
+        self.caCertificate = caCertificate; self.namespace = namespace; self.secretType = secretType
+        self.usernameKey = usernameKey; self.passwordKey = passwordKey
+    }
+}
+
 public struct ConnectionConfig: Codable, Hashable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
@@ -43,6 +66,12 @@ public struct ConnectionConfig: Codable, Hashable, Identifiable, Sendable {
     public var color: String?
     /// Schemas shown in the tree (PhpStorm "Schemas" tab). nil = all schemas.
     public var schemaFilter: [String]? = nil
+    /// How the connection gets its credentials; nil (old saved JSON) means user & password.
+    public var authMode: DatabaseAuth? = nil
+    /// Vault settings, used when `authMode == .vault`.
+    public var vault: VaultSettings? = nil
+
+    public var auth: DatabaseAuth { authMode ?? .password }
 
     public func showsSchema(_ name: String) -> Bool { schemaFilter.map { $0.contains(name) } ?? true }
 
