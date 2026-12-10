@@ -191,6 +191,7 @@ final class ConsoleTabBar: ThemedView {
     private(set) var selectedID: UUID?
     var onSelect: ((UUID) -> Void)?
     var onClose: ((UUID) -> Void)?
+    var onSplit: ((UUID, Bool, Bool) -> Void)?
     private var items: [UUID: TabItemView] = [:]
     private var roastObserver: RoastAppearanceObserver?
     var trailingView: NSView? { didSet { oldValue?.removeFromSuperview(); if let v = trailingView { addSubview(v) }; needsLayout = true } }
@@ -221,6 +222,7 @@ final class ConsoleTabBar: ThemedView {
         v.roast = IconCatalog.isRoast(for: self)
         v.onSelect = { [weak self] in self?.select(tab.id, notify: true) }
         v.onClose = { [weak self] in self?.onClose?(tab.id) }
+        v.onSplit = { [weak self] isVertical, move in self?.onSplit?(tab.id, isVertical, move) }
         items[tab.id] = v
         addSubview(v)
         select(tab.id, notify: false)
@@ -271,6 +273,7 @@ private final class TabItemView: NSView {
     var isSelectedTab = false { didSet { needsDisplay = true } }
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
+    var onSplit: ((Bool, Bool) -> Void)?
     private var hovering = false { didSet { needsDisplay = true } }
     private var overClose = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
@@ -292,6 +295,21 @@ private final class TabItemView: NSView {
     override func mouseDown(with event: NSEvent) {
         if closeRect.contains(convert(event.locationInWindow, from: nil)) { onClose?() } else { onSelect?() }
     }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard onSplit != nil else { return nil }
+        let menu = NSMenu()
+        for (index, title) in ["Split Right", "Split and Move Right", "Split Down", "Split and Move Down"].enumerated() {
+            let item = menu.addItem(withTitle: title, action: #selector(splitTab(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+        }
+        return menu
+    }
+
+    @objc private func splitTab(_ item: NSMenuItem) {
+        onSplit?(item.tag < 2, !item.tag.isMultiple(of: 2))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         if roast {

@@ -148,6 +148,7 @@ final class EditorArea: ThemedView {
     var onCloseOthers: ((Int) -> Void)?
     var onCloseAll: (() -> Void)?
     var onReveal: ((Int) -> Void)?
+    var onSplit: ((Int, Bool, Bool) -> Void)?
 
     private let tabScroll = NSScrollView()
     private let tabStack = NSStackView()
@@ -260,6 +261,13 @@ final class EditorArea: ThemedView {
                 m.addItem(ClosureMenuItem("Close Others") { self.onCloseOthers?(i) })
                 m.addItem(ClosureMenuItem("Close All") { self.onCloseAll?() })
                 m.addItem(.separator())
+                if let onSplit = self.onSplit {
+                    m.addItem(ClosureMenuItem("Split Right") { onSplit(i, true, false) })
+                    m.addItem(ClosureMenuItem("Split and Move Right") { onSplit(i, true, true) })
+                    m.addItem(ClosureMenuItem("Split Down") { onSplit(i, false, false) })
+                    m.addItem(ClosureMenuItem("Split and Move Down") { onSplit(i, false, true) })
+                    m.addItem(.separator())
+                }
                 m.addItem(ClosureMenuItem("Select in Project Tree") { self.onReveal?(i) })
                 m.addItem(ClosureMenuItem("Copy Path") {
                     NSPasteboard.general.clearContents(); NSPasteboard.general.setString(d.path, forType: .string)

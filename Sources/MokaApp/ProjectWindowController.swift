@@ -868,10 +868,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         scheduleStateSave()
     }
 
-    func refreshEditorArea() {
+    func refreshEditorArea(preferredPane: Int? = nil) {
         if let d = current.activeDocument {
             current.touchRecent(d.path)
-            current.focusedPane = current.pane[d.path] ?? 0
+            let pane = preferredPane ?? current.focusedPane
+            current.focusedPane = current.mirrored.contains(d.path) ? pane : (current.pane[d.path] ?? 0)
             current.paneActive[current.focusedPane] = d.path
         }
         if sideEditor != nil {
@@ -894,14 +895,18 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
         syncReviewCompare()
         let showSecond = !current.documents(inPane: 1).isEmpty
-        if editorArea2.isHidden == showSecond {
+        let orientationChanged = editorSplit.isVertical != current.splitIsVertical
+        if editorArea2.isHidden == showSecond || orientationChanged {
+            editorSplit.isVertical = current.splitIsVertical
             editorArea2.isHidden = !showSecond
             editorSplit.adjustSubviews()
             if showSecond {
                 DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
+                    guard let self, !self.editorArea2.isHidden else { return }
                     self.editorSplit.layoutSubtreeIfNeeded()
-                    self.editorSplit.setPosition(self.editorSplit.bounds.width / 2, ofDividerAt: 0)
+                    let bounds = self.editorSplit.bounds
+                    let length = self.editorSplit.isVertical ? bounds.width : bounds.height
+                    self.editorSplit.setPosition(length / 2, ofDividerAt: 0)
                 }
             }
         }
@@ -912,12 +917,16 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         scheduleAgentSuggestions(immediate: true)
     }
 
-    func activateTab(_ i: Int) {
+    func activateTab(_ i: Int, inPane pane: Int? = nil) {
         guard current.documents.indices.contains(i) else { return }
         if i != current.activeIndex { autoSave(current.activeDocument) }
         current.activeIndex = i
-        refreshEditorArea()
-        current.activeDocument?.editor.focus()
+        refreshEditorArea(preferredPane: pane)
+        if sideEditor != nil {
+            current.activeDocument?.editor.focus()
+        } else {
+            focusedEditor?.focus()
+        }
         scheduleStateSave()
     }
 
@@ -1188,7 +1197,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     /// The split, editor and editor pane of the workspace tool shown, when it keeps an editor beside it.
-    private var sideEditor: (split: ThemedSplitView, area: EditorArea, pane: NSView)? {
+    var sideEditor: (split: ThemedSplitView, area: EditorArea, pane: NSView)? {
         switch workspaceTool {
         case .workflows: return (workflowSplit, workflowEditor, workflowEditorPane)
         default: return nil
@@ -1688,6 +1697,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     // MARK: Menu validation
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(openInOtherSplit(_:)) || item.action == #selector(openInSplitDown(_:))
+            || item.action == #selector(splitRight(_:)) || item.action == #selector(splitDown(_:)) {
+            return sideEditor == nil && current?.activeDocument != nil
+        }
         let editorActions: Set<Selector> = [
             #selector(goToLine(_:)), #selector(editorFind(_:)), #selector(editorReplace(_:)), #selector(toggleLineComment(_:)),
             #selector(duplicateLineAction(_:)), #selector(deleteLineAction(_:)), #selector(moveLineUp(_:)), #selector(moveLineDown(_:)),

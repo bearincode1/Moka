@@ -184,6 +184,48 @@ final class UITests: XCTestCase {
         XCTAssertEqual(console.title, "ch")
     }
 
+    func testConsoleTabSplitCopiesSQLAndMovePreservesTheOriginal() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("moka-console-split-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ConnectionStore(fileURL: root.appendingPathComponent("databases.json"))
+        let connection = ConnectionConfig(name: "Split", kind: .clickhouse, host: "127.0.0.1", port: 1)
+        store.upsert(connection)
+        let panel = DatabasePanel(store: store, projectRoot: root.path, settings: AppSettings())
+        panel.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
+        panel.openConsole(connection: connection.id, sql: "SELECT 42")
+        let bars = descendants(ConsoleTabBar.self, in: panel)
+        XCTAssertEqual(bars.count, 2)
+        let source = try XCTUnwrap(bars.first)
+        let target = try XCTUnwrap(bars.last)
+        let originalID = try XCTUnwrap(source.selectedID)
+        let original = try XCTUnwrap(descendants(ConsoleView.self, in: panel).first)
+        let split = try XCTUnwrap(source.superview?.superview as? NSSplitView)
+
+        let tab = try XCTUnwrap(source.subviews.first)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
+                                                     timestamp: 0, windowNumber: 0, context: nil,
+                                                     eventNumber: 0, clickCount: 1, pressure: 1))
+        let menu = try XCTUnwrap(tab.menu(for: event))
+        XCTAssertEqual(menu.items.map(\.title), ["Split Right", "Split and Move Right", "Split Down", "Split and Move Down"])
+        let splitRight = try XCTUnwrap(menu.item(withTitle: "Split Right"))
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(splitRight.action), to: splitRight.target, from: splitRight))
+        XCTAssertTrue(split.isVertical)
+        XCTAssertEqual(source.selectedID, originalID)
+        let copy = try XCTUnwrap(descendants(ConsoleView.self, in: panel).first { $0 !== original })
+        XCTAssertEqual(copy.sqlText, original.sqlText)
+        XCTAssertNil(copy.consoleFile)
+
+        let moveDown = try XCTUnwrap(menu.item(withTitle: "Split and Move Down"))
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(moveDown.action), to: moveDown.target, from: moveDown))
+        XCTAssertFalse(split.isVertical)
+        XCTAssertTrue(source.tabs.isEmpty)
+        XCTAssertEqual(target.selectedID, originalID)
+        XCTAssertTrue(original.isDescendant(of: try XCTUnwrap(target.superview)))
+        XCTAssertEqual(descendants(ConsoleView.self, in: panel).count, 2)
+        await panel.shutdown()
+    }
+
     func testPersistentConsolesAutosaveAndShowInTree() async throws {
         _ = NSApplication.shared
         let dir = NSTemporaryDirectory() + "moka-ui3-\(UUID().uuidString)"
