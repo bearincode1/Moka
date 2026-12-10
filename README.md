@@ -1,11 +1,19 @@
-# Moka
+<p align="center">
+  <img src=".github/readme/moka-icon.png" width="128" height="128" alt="Moka icon: a moka pot pouring coffee that forks like a git branch">
+</p>
 
-**From a task to a merged pull request.**
+<h1 align="center">Moka</h1>
+
+<p align="center"><strong>From a task to a merged pull request.</strong></p>
+
+<p align="center">
+  <a href="https://moka.bear-in-code.com"><strong>moka.bear-in-code.com</strong></a> ·
+  <a href="docs/workflows.md">Docs</a> ·
+  <a href="LICENSE">MIT</a>
+</p>
 
 Moka is a native Mac app that runs coding-agent workflows. Pick a recipe, approve the spec at a gate, then review
 the result. Written in Swift and AppKit: no JVM, no Electron.
-
-**[moka.bear-in-code.com](https://moka.bear-in-code.com)** · [Docs](docs/workflows.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero-3-gate-steps-dark.svg">
