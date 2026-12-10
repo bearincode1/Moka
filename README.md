@@ -8,8 +8,8 @@ the result. Written in Swift and AppKit: no JVM, no Electron.
 **[moka.bear-in-code.com](https://moka.bear-in-code.com)** · [Docs](docs/workflows.md)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="site/screens/hero-3-gate-steps-dark.svg">
-  <img alt="A Moka recipe run waiting at the spec approval gate" src="site/screens/hero-3-gate-steps-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero-3-gate-steps-dark.svg">
+  <img alt="A Moka recipe run waiting at the spec approval gate" src=".github/readme/hero-3-gate-steps-light.svg">
 </picture>
 
 ## What it does
