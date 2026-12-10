@@ -93,12 +93,32 @@ final class ClickHouseDriver: DatabaseConnection, @unchecked Sendable {
     static func parseError(_ data: Data, status: Int) -> DatabaseError {
         var text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return .message("ClickHouse HTTP \(status)") }
+        if let inFormat = exceptionInOutputFormat(text) { text = inFormat }
         if let r = text.range(of: " (version ", options: .backwards) { text = String(text[..<r.lowerBound]) }
         if text.contains("QUERY_WAS_CANCELLED") || text.hasPrefix("Code: 394") { return .cancelled }
         if text.hasPrefix("Code: "), let r = text.range(of: "DB::Exception: ") {
             text = String(text[r.upperBound...])
         }
         return .message(text)
+    }
+
+    /// Newer servers write the exception inside the requested output format
+    /// (`http_write_exception_in_output_format`): for JSONCompactEachRow that is
+    /// empty name/type rows followed by `["Code: …"]`, for JSON formats an
+    /// `{"exception": "Code: …"}` object. Returns the plain message, if any.
+    static func exceptionInOutputFormat(_ text: String) -> String? {
+        guard text.hasPrefix("[") || text.hasPrefix("{") else { return nil }
+        for line in text.split(whereSeparator: \.isNewline).reversed() {
+            guard let v = try? JSONLite.parse(String(line)) else { continue }
+            switch v {
+            case .array(let a):
+                if let s = a.compactMap({ $0.display }).first(where: { $0.contains("Exception") || $0.hasPrefix("Code: ") }) { return s }
+            case .object(let items):
+                for (k, val) in items where k == "exception" { if let s = val.display { return s } }
+            default: break
+            }
+        }
+        return nil
     }
 
     // MARK: Parsing

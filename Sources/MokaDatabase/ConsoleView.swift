@@ -629,7 +629,9 @@ final class ConsoleView: NSView, NSMenuDelegate {
     }
 
     private func setStatus(_ s: String, error: Bool) {
-        statusLabel.stringValue = s
+        // The status line is one line; the Output tab holds the full text.
+        statusLabel.stringValue = s.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
         statusLabel.textColor = error ? UI.Status.danger : DBChrome.secondary
         statusLabel.toolTip = s
     }

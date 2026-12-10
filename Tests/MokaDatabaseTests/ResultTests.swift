@@ -118,6 +118,17 @@ final class ResultTests: XCTestCase {
         if case .cancelled = ClickHouseDriver.parseError(Data("Code: 394. DB::Exception: Query was cancelled. (QUERY_WAS_CANCELLED)".utf8), status: 500) {} else { XCTFail() }
     }
 
+    func testClickHouseErrorWrittenInJSONOutputFormat() {
+        // Newer ClickHouse servers write the exception inside the requested
+        // output format: empty name/type rows, then the message as a JSON string.
+        let body = "[]\n[]\n[\"Code: 60. DB::Exception: Unknown table expression identifier 'wsm_x' in scope SELECT * FROM wsm_x. Maybe you meant db.wsm_y?. (UNKNOWN_TABLE) (version 25.3.1.1 (official build))\"]\n"
+        guard case .message(let m) = ClickHouseDriver.parseError(Data(body.utf8), status: 404) else { return XCTFail() }
+        XCTAssertEqual(m, "Unknown table expression identifier 'wsm_x' in scope SELECT * FROM wsm_x. Maybe you meant db.wsm_y?. (UNKNOWN_TABLE)")
+        let obj = #"{"exception": "Code: 62. DB::Exception: Syntax error. (SYNTAX_ERROR) (version 25.3.1.1)"}"#
+        guard case .message(let m2) = ClickHouseDriver.parseError(Data(obj.utf8), status: 400) else { return XCTFail() }
+        XCTAssertEqual(m2, "Syntax error. (SYNTAX_ERROR)")
+    }
+
     func testJSONLiteRoundTrip() throws {
         let v = try JSONLite.parse(#"{"a":[1,2.50,"x"],"b":null,"c":{"d":true}}"#)
         XCTAssertEqual(v.render(), #"{"a":[1,2.50,"x"],"b":null,"c":{"d":true}}"#)

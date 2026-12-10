@@ -281,6 +281,10 @@ final class UITests: XCTestCase {
             var last = QueryResult()
             for (i, stmt) in SQLText.split(sql).enumerated() {
                 onEvent(.started(index: i, sql: stmt, database: database))
+                if stmt.contains("multiline") {
+                    onEvent(.failed(index: i, message: "first line\nsecond line"))
+                    throw DatabaseError.message("first line\nsecond line")
+                }
                 if stmt.contains("boom") {
                     onEvent(.failed(index: i, message: "boom failed"))
                     throw DatabaseError.message("boom failed")
@@ -333,6 +337,14 @@ final class UITests: XCTestCase {
         XCTAssertEqual(console.outputLog.entries.last?.severity, .error)
         XCTAssertEqual(console.outputLog.entries.last?.text, "boom failed")
         XCTAssertEqual(console.outputLog.entries.filter { $0.severity == .error }.count, 1)
+    }
+
+    func testMultiLineErrorKeepsStatusLineOnOneLine() async {
+        let console = makeOutputConsole(sql: "select multiline")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertFalse(console.statusTextForTesting.contains("\n"), console.statusTextForTesting)
+        XCTAssertTrue(console.statusTextForTesting.contains("first line"))
     }
 
     func testSuccessfulRunAfterFailureReturnsToResults() async {
