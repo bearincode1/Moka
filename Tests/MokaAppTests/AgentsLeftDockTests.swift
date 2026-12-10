@@ -101,7 +101,8 @@ final class AgentsLeftDockTests: XCTestCase {
         c.focusAgentSession(busy.id)
         let toolbar = try XCTUnwrap(c.window?.toolbar)
         let item = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier.rawValue == "leftPanel" })
-        let button = try XCTUnwrap(item.view as? NSButton)
+        // The toggle sits in a holder that keeps it apart from the project widget.
+        let button = try XCTUnwrap(item.view as? NSButton ?? item.view?.subviews.compactMap { $0 as? NSButton }.first)
         XCTAssertEqual(button.toolTip, "Hide Left Panel")
 
         button.performClick(nil)

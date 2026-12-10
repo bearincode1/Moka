@@ -526,7 +526,7 @@ final class RecipeItem {
     // MARK: Layout
 
     private static func makeOutline() -> NSOutlineView {
-        let outline = NSOutlineView()
+        let outline = InsetOutlineView()
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("main"))
         column.resizingMask = .autoresizingMask
         outline.addTableColumn(column)
@@ -816,4 +816,25 @@ final class RecipeItem {
 
 extension NSLayoutConstraint {
     func withPriority(_ p: NSLayoutConstraint.Priority) -> NSLayoutConstraint { priority = p; return self }
+}
+
+/// An outline whose disclosure chevrons sit inside the rounded selection and hover block (`TimelineRowView` insets
+/// it by 8pt), instead of in the margin to its left. Cells move right by the same amount, and stop short of the
+/// block's right edge.
+@MainActor final class InsetOutlineView: NSOutlineView {
+    static let leadingInset: CGFloat = 12
+    static let trailingInset: CGFloat = 0
+
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect {
+        let frame = super.frameOfOutlineCell(atRow: row)
+        guard !frame.isEmpty else { return frame }
+        return frame.offsetBy(dx: Self.leadingInset, dy: 0)
+    }
+
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        var frame = super.frameOfCell(atColumn: column, row: row)
+        frame.origin.x += Self.leadingInset
+        frame.size.width = max(0, frame.width - Self.leadingInset - Self.trailingInset)
+        return frame
+    }
 }
