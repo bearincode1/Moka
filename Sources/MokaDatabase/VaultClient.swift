@@ -4,9 +4,11 @@ import Security
 struct VaultCredentials: Sendable, Equatable {
     var username: String
     var password: String
+    /// When Vault's lease on these credentials ends (nil: Vault gave no lease, so they are never saved).
+    var expires: Date? = nil
 }
 
-/// Fetches database credentials from HashiCorp Vault. Nothing is cached or written to disk.
+/// Fetches database credentials from HashiCorp Vault. Nothing is cached here; `VaultCredentialCache` keeps leased users in the Keychain.
 enum VaultClient {
     static let loginMessage = "Your Vault login has expired. Run `vault login`, then reconnect."
 
@@ -20,7 +22,7 @@ enum VaultClient {
 
     static func credentials(_ s: VaultSettings,
                             environment: [String: String] = ProcessInfo.processInfo.environment,
-                            session: URLSession = makeSession()) async throws -> VaultCredentials {
+                            session: URLSession = makeSession(), now: Date = Date()) async throws -> VaultCredentials {
         guard let token = token(s, environment: environment) else { throw DatabaseError.message(loginMessage) }
         let address = trimmed(s.address).isEmpty ? trimmed(environment["VAULT_ADDR"] ?? "") : trimmed(s.address)
         guard !address.isEmpty else { throw DatabaseError.message("Vault: no address. Set one or export VAULT_ADDR.") }
@@ -54,7 +56,8 @@ enum VaultClient {
         guard let user = fields[userKey] as? String, let pass = fields[passKey] as? String else {
             throw DatabaseError.message("Vault: the secret has no \"\(userKey)\" and \"\(passKey)\" fields.")
         }
-        return VaultCredentials(username: user, password: pass)
+        let lease = (root?["lease_duration"] as? NSNumber)?.doubleValue ?? 0
+        return VaultCredentials(username: user, password: pass, expires: lease > 0 ? now.addingTimeInterval(lease) : nil)
     }
 
     private static func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -84,12 +84,13 @@ final class ConnectionEditorModel: ObservableObject {
         let cfg = config, pw = passwordToStore ?? ""
         Task {
             do {
-                let c = try await DatabaseClient.connect(cfg, password: pw.isEmpty ? nil : pw)
+                let (c, reusedUntil) = try await DatabaseClient.connectDetailed(cfg, password: pw.isEmpty ? nil : pw)
                 let r = try? await c.execute(cfg.kind == .mysql ? "SELECT VERSION()" : "SELECT version()", maxRows: 1)
                 await c.close()
                 testOK = true
                 serverVersion = r?.rows.first?.first.flatMap { $0 }
                 testResult = "Succeeded" + (serverVersion.map { ", server version \($0)" } ?? "")
+                    + (reusedUntil.map { " · " + DatabaseClient.validUntilText($0) } ?? "")
             } catch {
                 testOK = false
                 testResult = error.localizedDescription
