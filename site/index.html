@@ -260,10 +260,12 @@
 
 <article class="doc on" id="d-install" data-t="Install">
 <h3>Install</h3>
-<p>Moka is built from source on a Mac with the Swift toolchain. There is no download yet.</p>
-<pre><code>scripts/build-app.sh            # builds dist/Moka.app and dist/moka
-scripts/build-app.sh --install  # also copies to /Applications and installs the moka command</code></pre>
-<p>Open a project with <code>moka ~/code/my-project</code>, by dragging a folder onto the welcome screen, or from File › Open….</p>
+<p>Moka is built from source on your Mac: you need macOS 14 or later and Xcode. There is no download yet. Because you build it yourself, macOS opens it without any Gatekeeper warning.</p>
+<pre><code>git clone https://github.com/bearincode1/Moka.git
+cd Moka
+make install   # builds Moka.app, copies it to /Applications and installs the moka command</code></pre>
+<p>The first build takes a couple of minutes, and installing the <code>moka</code> command in <code>/usr/local/bin</code> may ask for your password. Open a project with <code>moka ~/code/my-project</code>, by dragging a folder onto the welcome screen, or from File › Open….</p>
+<p>To update, run <code>git pull</code> and <code>make install</code> again. <code>make uninstall</code> removes the app and the command; your settings stay.</p>
 <h4>Optional tools</h4>
 <p>Each one turns on more intelligence. Settings › Language Servers shows what is missing.</p>
 <div class="tbl"><table><tr><th>Tool</th><th>For</th><th>Install</th></tr>
@@ -274,8 +276,10 @@ scripts/build-app.sh --install  # also copies to /Applications and installs the 
 <tr><td>Pyright</td><td>Python</td><td><code>npm i -g pyright</code></td></tr>
 <tr><td>typescript-language-server</td><td>JavaScript and TypeScript</td><td><code>npm i -g typescript typescript-language-server</code></td></tr></table></div>
 <h4>Develop Moka itself</h4>
-<pre><code>swift build &amp;&amp; swift test
-swift run Moka ~/code/project   # debug build</code></pre>
+<pre><code>make run ARGS=~/code/project   # debug build
+make test                      # everyday tests
+make test-all                  # every test, before a merge</code></pre>
+<p>Issues and pull requests are welcome on <a href="https://github.com/bearincode1/Moka">GitHub</a>.</p>
 </article>
 
 <article class="doc" id="d-workflows" data-t="Recipes">
@@ -474,9 +478,9 @@ swift run Moka ~/code/project   # debug build</code></pre>
     <img src="apple-touch-icon.png" alt="" width="84" height="84">
     <div>
       <h2 class="h">Build Moka on your Mac</h2>
-      <p>There is no download yet. One script builds the app and installs the <code>moka</code> command.</p>
+      <p>There is no download yet. Clone the repository, and one command builds the app and installs the <code>moka</code> command.</p>
     </div>
-    <div class="cmd"><code id="cmd">scripts/build-app.sh --install</code><button class="key sm" id="copy" type="button">Copy command</button><a class="key o sm" href="#docs-install">Install guide</a></div>
+    <div class="cmd"><code id="cmd">git clone https://github.com/bearincode1/Moka.git &amp;&amp; cd Moka &amp;&amp; make install</code><button class="key sm" id="copy" type="button">Copy command</button><a class="key o sm" href="#docs-install">Install guide</a><a class="key sm" href="https://github.com/bearincode1/Moka">GitHub</a></div>
   </div>
 </section>
 <footer class="wrap"><b>Moka</b><hr><span>Draft site. The screens are Moka's own windows, drawn from the app, on a sample project.</span></footer>
