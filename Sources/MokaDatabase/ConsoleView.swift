@@ -2,8 +2,6 @@ import AppKit
 import MokaCore
 import MokaAgents
 
-/// One SQL console: editor + run controls + results grid + status line.
-@MainActor
 /// Entry points the app target uses to format SQL (⌥⌘L).
 public enum SQLReformat {
     /// Formats the SQL console that holds `responder`; false when the responder is not inside one.
@@ -20,15 +18,22 @@ public enum SQLReformat {
     @MainActor public static func format(_ tv: NSTextView) -> Bool {
         let sel = tv.selectedRange
         let range = sel.length > 0 ? sel : NSRange(location: 0, length: (tv.string as NSString).length)
+        return replaceFormatted(in: tv, range: range)
+    }
+
+    /// Replaces `range` with its formatted SQL as one undoable edit, cursor at the range start.
+    /// The formatter terminates with `;`; that is kept only when the original had one.
+    /// False (text untouched) when the formatter returns nil.
+    @MainActor static func replaceFormatted(in tv: NSTextView, range: NSRange) -> Bool {
         let original = (tv.string as NSString).substring(with: range)
         guard var out = SQLFormatter.format(original) else { return false }
-        if sel.length > 0, !original.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(";") {
-            var t = out.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.hasSuffix(";") { t.removeLast() }
-            out = t
+        if !original.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(";") {
+            out = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if out.hasSuffix(";") { out.removeLast() }
+            // A `-- comment` before the `;` leaves a newline behind: trim again so formatting is idempotent.
+            out = out.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard out != original else { return true }
-        guard tv.shouldChangeText(in: range, replacementString: out) else { return true }
+        guard out != original, tv.shouldChangeText(in: range, replacementString: out) else { return true }
         tv.textStorage?.replaceCharacters(in: range, with: out)
         tv.didChangeText()
         tv.undoManager?.setActionName("Format SQL")
@@ -37,6 +42,8 @@ public enum SQLReformat {
     }
 }
 
+/// One SQL console: editor + run controls + results grid + status line.
+@MainActor
 final class ConsoleView: NSView, NSMenuDelegate {
     let service: DatabaseService
     private(set) var connectionID: UUID?
@@ -178,26 +185,12 @@ final class ConsoleView: NSView, NSMenuDelegate {
     /// Formats the selection, or else the statement under the cursor, as one undoable edit.
     func formatSQL() {
         let tv = editor.sqlTextView
-        let ns = tv.string as NSString
         let sel = tv.selectedRange
         let range: NSRange
         if sel.length > 0 { range = sel }
         else if let r = SQLText.statementRange(at: sel.location, in: tv.string) { range = r }
         else { NSSound.beep(); return }
-        let original = ns.substring(with: range)
-        guard var out = SQLFormatter.format(original) else { NSSound.beep(); return }
-        // The formatter terminates with `;`; keep that only when the original had one.
-        if !original.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(";") {
-            var t = out.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.hasSuffix(";") { t.removeLast() }
-            out = t
-        }
-        guard out != original else { return }
-        guard tv.shouldChangeText(in: range, replacementString: out) else { return }
-        tv.textStorage?.replaceCharacters(in: range, with: out)
-        tv.didChangeText()
-        tv.undoManager?.setActionName("Format SQL")
-        tv.setSelectedRange(NSRange(location: range.location, length: 0))
+        if !SQLReformat.replaceFormatted(in: tv, range: range) { NSSound.beep() }
     }
     func performReformat() { formatSQL() }
 

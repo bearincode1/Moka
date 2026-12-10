@@ -147,6 +147,20 @@ final class DatabaseRoastTests: XCTestCase {
         XCTAssertNotEqual(tv.string, "select a,b from t; select c,d from u")
     }
 
+    func testFormatCommentTerminatedStatementIsIdempotent() {
+        let c = consoleWith("select 1 -- c\n;\nselect 2")
+        let tv = c.sqlTextViewForTesting
+        tv.setSelectedRange(NSRange(location: 3, length: 0))
+        c.formatSQL()
+        let first = tv.string
+        tv.setSelectedRange(NSRange(location: 3, length: 0))
+        c.formatSQL()
+        XCTAssertEqual(tv.string, first)
+        XCTAssertTrue(first.contains("-- c"), first)
+        XCTAssertTrue(first.lowercased().contains("select 2"), first)
+        XCTAssertEqual(first.components(separatedBy: "\n\n").count, 1, first)
+    }
+
     func testFormatInvalidLeavesText() {
         let c = consoleWith("select (a from t")
         let tv = c.sqlTextViewForTesting
