@@ -8,6 +8,10 @@ public struct ConsoleFile: Hashable, Sendable {
     public var url: URL
     public var database: String?
     public var modified: Date
+
+    public init(connectionID: UUID, name: String, url: URL, database: String?, modified: Date) {
+        self.connectionID = connectionID; self.name = name; self.url = url; self.database = database; self.modified = modified
+    }
 }
 
 /// Stores consoles under `<dir>/<connection-id>/<name>.sql` with a small `consoles.json` index (schema per console).
@@ -44,6 +48,23 @@ public final class ConsoleFileStore: @unchecked Sendable {
             return ConsoleFile(connectionID: id, name: name, url: u, database: idx[name].flatMap { $0.isEmpty ? nil : $0 }, modified: date)
         }.sorted { $0.modified > $1.modified }
     }
+
+    /// Consoles of several connections, each list most recently modified first.
+    public func allConsoles(connections: [UUID]) -> [UUID: [ConsoleFile]] {
+        var out: [UUID: [ConsoleFile]] = [:]
+        for id in connections { let l = list(connection: id); if !l.isEmpty { out[id] = l } }
+        return out
+    }
+
+    /// Case-insensitive match on the console name or its SQL text; an empty query matches everything.
+    public func matches(_ c: ConsoleFile, query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty { return true }
+        return c.name.localizedCaseInsensitiveContains(q) || read(c).localizedCaseInsensitiveContains(q)
+    }
+
+    /// Whether the console's file is still on disk (it may have been renamed or deleted outside the app).
+    public func exists(_ c: ConsoleFile) -> Bool { FileManager.default.fileExists(atPath: c.url.path) }
 
     public func console(connection id: UUID, name: String) -> ConsoleFile? { list(connection: id).first { $0.name == name } }
 

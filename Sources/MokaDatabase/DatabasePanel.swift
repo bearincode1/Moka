@@ -37,8 +37,27 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     public var sidebarWidth: CGFloat = 240 { didSet { leftWidthPref?.constant = sidebarWidth } }
     private weak var leftPane: NSView?
     private let treeSearch = ChromeSearchField()
+    private let viewSwitch = NSSegmentedControl(labels: ["Connections", "Consoles"], trackingMode: .selectOne, target: nil, action: nil)
+    private var consolesList: ConsolesListView!
 
-    @objc private func treeSearchChanged() { tree.filterText = treeSearch.stringValue }
+    @objc private func treeSearchChanged() {
+        if consolesList.isHidden { tree.filterText = treeSearch.stringValue } else { consolesList.filterText = treeSearch.stringValue }
+    }
+    @objc private func viewSwitchChanged() { showConsolesList(viewSwitch.selectedSegment == 1) }
+
+    /// Swaps the connections tree for the list of saved consoles (and back).
+    func showConsolesList(_ show: Bool) {
+        viewSwitch.selectedSegment = show ? 1 : 0
+        consolesList.isHidden = !show
+        tree.isHidden = show
+        treeSearch.placeholderString = show ? "Filter consoles by name or SQL" : "Filter schemas and tables"
+        treeSearch.stringValue = show ? consolesList.filterText : tree.filterText
+        if show { consolesList.reload() }
+    }
+    private func refreshConsolesList() { if !consolesList.isHidden { consolesList.reload() } }
+    var openConsoleCountForTesting: Int { consoles.count }
+    var consolesListForTesting: ConsolesListView { consolesList }
+    func deleteConsoleForTesting(_ f: ConsoleFile) { tree.performDeleteConsole(f) }
     @objc private func chooseSchemasTapped() {
         guard let id = tree.selectedConnectionID ?? (store.connections.count == 1 ? store.connections.first?.id : nil) else { NSSound.beep(); return }
         tree.chooseSchemas(for: id)
@@ -58,6 +77,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         self.tree = ConnectionTreeView(service: service)
         super.init(frame: .zero)
         tree.delegate = self
+        tree.onConsolesChanged = { [weak self] in self?.refreshConsolesList() }
         consoleFiles = store.consoleFiles
         tree.consoleFiles = consoleFiles
         service.onStateChange = { [weak self] id in
@@ -101,13 +121,32 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         treeSearch.translatesAutoresizingMaskIntoConstraints = false
         let schemasButton = ToolbarIconButton(symbol: "line.3.horizontal.decrease.circle", tip: "Choose schemas to show…", target: self, action: #selector(chooseSchemasTapped))
         toolbar.insertArrangedSubview(schemasButton, at: 5)
-        left.addSubview(toolbarBox); left.addSubview(treeSearch); left.addSubview(tree)
+        viewSwitch.target = self
+        viewSwitch.action = #selector(viewSwitchChanged)
+        viewSwitch.selectedSegment = 0
+        viewSwitch.controlSize = .small
+        viewSwitch.segmentStyle = .rounded
+        viewSwitch.translatesAutoresizingMaskIntoConstraints = false
+        consolesList = ConsolesListView(files: consoleFiles, connections: { [weak self] in
+            self?.store.connections.map { (id: $0.id, name: $0.name) } ?? []
+        })
+        consolesList.isHidden = true
+        consolesList.onOpen = { [weak self] f in self?.openConsoleFile(f) }
+        consolesList.onRename = { [weak self] f in self?.tree.renameConsole(f) }
+        consolesList.onDelete = { [weak self] f in self?.tree.deleteConsole(f) }
+        consolesList.translatesAutoresizingMaskIntoConstraints = false
+        left.addSubview(toolbarBox); left.addSubview(viewSwitch); left.addSubview(treeSearch); left.addSubview(tree); left.addSubview(consolesList)
         NSLayoutConstraint.activate([
             toolbar.topAnchor.constraint(equalTo: toolbarBox.topAnchor), toolbar.bottomAnchor.constraint(equalTo: toolbarBox.bottomAnchor),
             toolbar.leadingAnchor.constraint(equalTo: toolbarBox.leadingAnchor), toolbar.trailingAnchor.constraint(equalTo: toolbarBox.trailingAnchor),
             toolbarBox.topAnchor.constraint(equalTo: left.topAnchor), toolbarBox.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             toolbarBox.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            treeSearch.topAnchor.constraint(equalTo: toolbarBox.bottomAnchor, constant: 6),
+            viewSwitch.topAnchor.constraint(equalTo: toolbarBox.bottomAnchor, constant: 6),
+            viewSwitch.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
+            viewSwitch.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -8),
+            consolesList.topAnchor.constraint(equalTo: treeSearch.bottomAnchor, constant: 4), consolesList.leadingAnchor.constraint(equalTo: left.leadingAnchor),
+            consolesList.trailingAnchor.constraint(equalTo: left.trailingAnchor), consolesList.bottomAnchor.constraint(equalTo: left.bottomAnchor),
+            treeSearch.topAnchor.constraint(equalTo: viewSwitch.bottomAnchor, constant: 6),
             treeSearch.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
             treeSearch.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -8),
             tree.topAnchor.constraint(equalTo: treeSearch.bottomAnchor, constant: 4), tree.leadingAnchor.constraint(equalTo: left.leadingAnchor),
@@ -290,6 +329,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         if sql == nil {
             let file = consoleFiles.create(connection: id, database: database)
             tree.reloadConsoles(for: id)
+            refreshConsolesList()
             openConsoleFile(file)
             return
         }
@@ -298,6 +338,8 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
 
     /// Opens (or focuses) a saved console.
     public func openConsoleFile(_ file: ConsoleFile) {
+        // Renamed or deleted on disk since the list was built: do nothing (never recreate the file).
+        guard consoleFiles.exists(file) else { refreshConsolesList(); tree.reloadConsoles(for: file.connectionID); return }
         if let open = consoles.first(where: { $0.consoleFile?.url == file.url }), let tab = consoleIDs[ObjectIdentifier(open)] {
             showConsole(id: tab); return
         }
@@ -324,7 +366,10 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
 
     private func addConsoleTab(connection id: UUID, database: String?, sql: String, file: ConsoleFile?, run: Bool) {
         let console = ConsoleView(service: service, settings: settings, connectionID: id, database: database, initialSQL: sql)
-        if let file { console.attach(file: file, store: consoleFiles) }
+        if let file {
+            console.attach(file: file, store: consoleFiles)
+            console.onSaved = { [weak self] in self?.refreshConsolesList() }
+        }
         let tabID = UUID()
         console.translatesAutoresizingMaskIntoConstraints = false
         consoleHost.addSubview(console)
@@ -385,12 +430,14 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     func tree(_ tree: ConnectionTreeView, didRename file: ConsoleFile, to newFile: ConsoleFile) {
         consoles.first { $0.consoleFile?.url == file.url }?.renamed(to: newFile)
         rememberOpenConsoles()
+        refreshConsolesList()
     }
     func tree(_ tree: ConnectionTreeView, didDelete file: ConsoleFile) {
         if let c = consoles.first(where: { $0.consoleFile?.url == file.url }), let tab = consoleIDs[ObjectIdentifier(c)] {
             c.detachWithoutSaving()
             closeConsole(id: tab)
         }
+        refreshConsolesList()
     }
     func tree(_ tree: ConnectionTreeView, edit connection: UUID) {
         guard let cfg = store.connection(id: connection) else { return }
@@ -422,6 +469,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
 
     private func storeChanged() {
         tree.reload()
+        refreshConsolesList()
         for c in consoles { c.reloadConnections() }
     }
 

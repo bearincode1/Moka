@@ -4,6 +4,7 @@ import MokaEditor
 import MokaLSP
 import MokaIndex
 import MokaGit
+import MokaDatabase
 
 /// `TextRange` also exists in CoreServices; pin the app to MokaCore's.
 typealias TextRange = MokaCore.TextRange
@@ -455,6 +456,16 @@ extension ProjectWindowController {
         let ctx = current!
         let excluded = settings.excludedFolders + projectSettings.excludedFolders
         let recent = ctx.documents.map(\.path).reversed()
+        let consoleSources = [
+            ConsoleSearch.Source(store: projectDatabaseStore) { [weak self] f in
+                guard let self else { return }
+                self.showTool(.database)
+                self.databasePanel?.openConsoleFile(f)
+            },
+            ConsoleSearch.Source(store: AppDelegate.globalDatabaseStore) { f in
+                AppDelegate.showGlobalDatabaseWindow().openConsole(f)
+            },
+        ]
         palette.show(over: window, title: "Search Everywhere — files, classes, symbols, actions", placeholder: "Type to search") { [weak self] q in
             guard let self else { return [] }
             var items: [PaletteItem] = []
@@ -464,6 +475,7 @@ extension ProjectWindowController {
                     self.openFile(ctx.path + "/" + rel)
                 }
             }
+            items += await ConsoleSearch.items(q, sources: consoleSources, limit: q.isEmpty ? 5 : 8)
             if !q.isEmpty {
                 if let index = ctx.index {
                     items += await index.search(q, kinds: nil, limit: 15).map { self.paletteItem(for: $0) }

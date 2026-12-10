@@ -143,7 +143,11 @@ final class ClickHouseDriver: DatabaseConnection, @unchecked Sendable {
     }
 
     func execute(_ sql: String, maxRows: Int, database: String?) async throws -> QueryResult {
-        try await ScriptRunner.run(sql, config: config, database: database ?? config.database, sendsUse: false) { stmt, db in
+        try await execute(sql, maxRows: maxRows, database: database, onEvent: { _ in })
+    }
+
+    func execute(_ sql: String, maxRows: Int, database: String?, onEvent: @escaping @Sendable (RunEvent) -> Void) async throws -> QueryResult {
+        try await ScriptRunner.run(sql, config: config, database: database ?? config.database, sendsUse: false, onEvent: onEvent) { stmt, db in
             try await self.runOne(stmt, database: db, maxRows: maxRows)
         }
     }

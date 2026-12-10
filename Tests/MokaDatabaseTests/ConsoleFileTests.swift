@@ -52,6 +52,32 @@ final class ConsoleFileTests: XCTestCase {
         let project = ConnectionStore(fileURL: dir.appendingPathComponent("\(id.uuidString)-databases.json"))
         XCTAssertEqual(project.consoleFiles.directory.lastPathComponent, "\(id.uuidString)-consoles")
     }
+
+    func testMatchesNameOrSQL() {
+        let store = ConsoleFileStore(directory: dir)
+        let c = store.create(connection: UUID(), database: nil, sql: "select revenue from t")
+        let renamed = store.rename(c, to: "monthly")!
+        XCTAssertTrue(store.matches(renamed, query: "REVENUE"))
+        XCTAssertTrue(store.matches(renamed, query: "month"))
+        XCTAssertFalse(store.matches(renamed, query: "churn"))
+        XCTAssertTrue(store.matches(renamed, query: ""))
+        XCTAssertTrue(store.exists(renamed))
+        store.delete(renamed)
+        XCTAssertFalse(store.exists(renamed))
+    }
+
+    func testAllConsolesGroupsByConnection() throws {
+        let store = ConsoleFileStore(directory: dir)
+        let a = UUID(), b = UUID()
+        let old = store.create(connection: a, database: nil)
+        let new = store.create(connection: a, database: nil)
+        _ = store.create(connection: b, database: nil)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: old.url.path)
+        let all = store.allConsoles(connections: [a, b])
+        XCTAssertEqual(all[a]?.count, 2)
+        XCTAssertEqual(all[b]?.count, 1)
+        XCTAssertEqual(all[a]?.first?.name, new.name)
+    }
 }
 
 final class SchemaFilterTests: XCTestCase {

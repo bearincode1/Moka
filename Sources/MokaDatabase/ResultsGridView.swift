@@ -10,7 +10,7 @@ final class GridTableView: NSTableView {
     var onDeleteRows: (() -> Bool)?
     @objc func copy(_ sender: Any?) { onCopy?() }
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(copy(_:)) { return !selectedRowIndexes.isEmpty }
+        if item.action == #selector(copy(_:)) { return numberOfRows > 0 }
         return super.validateUserInterfaceItem(item)
     }
     override func keyDown(with event: NSEvent) {
@@ -45,6 +45,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private let browseBar = NSStackView()
     private let countLabel = NSTextField(labelWithString: "")
     private lazy var transposeButton = NSButton(checkboxWithTitle: "Transpose", target: self, action: #selector(changeOrientation))
+    private let copyFormatButton = FlatMenuButton(tip: "Format for copying rows (⌘C)")
     private lazy var exportButton = ToolbarIconButton(symbol: "square.and.arrow.down", tip: "Export matching query records…", target: self, action: #selector(chooseExport(_:)))
     private lazy var previous = ToolbarIconButton(symbol: "chevron.left", tip: "Previous records", target: self, action: #selector(previousPage))
     private lazy var next = ToolbarIconButton(symbol: "chevron.right", tip: "Next records", target: self, action: #selector(nextPage))
@@ -126,7 +127,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         table.headerView = FlatHeaderView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
         table.target = self
         table.doubleAction = #selector(doubleClicked(_:))
-        table.onCopy = { [weak self] in self?.copySelection(as: .tsv) }
+        table.onCopy = { [weak self] in self?.copySelection() }
         table.onEnter = { [weak self] in self?.enterPressed() ?? false }
         table.onAddRow = { [weak self] in self?.addRow() ?? false }
         table.onDeleteRows = { [weak self] in self?.deleteSelectedRows() ?? false }
@@ -147,11 +148,24 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         countLabel.textColor = DBChrome.secondary
         transposeButton.font = UI.Font.ui(UI.Font.caption)
         transposeButton.contentTintColor = DBChrome.secondary
+        copyFormatButton.setItems(ResultFormat.allCases.filter(\.isClipboard).map { ($0.title, $0) })
+        syncCopyFormat()
+        NotificationCenter.default.addObserver(self, selector: #selector(syncCopyFormat), name: CopyPreference.changed, object: nil)
+        copyFormatButton.onSelect = { [weak self] i in
+            if let f = self?.copyFormatButton.items[i].object as? ResultFormat { CopyPreference.format = f }
+        }
+        copyFormatButton.footerItems = { [weak self] in
+            guard let self else { return [] }
+            let item = NSMenuItem(title: "Include header", action: #selector(toggleCopyHeader(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = CopyPreference.includeHeader ? .on : .off
+            return [item]
+        }
         browseBar.orientation = .horizontal
         browseBar.alignment = .centerY
         browseBar.spacing = 6
         browseBar.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
-        for view in [filter, countLabel, previous, next, transposeButton, exportButton] as [NSView] {
+        for view in [filter, countLabel, previous, next, transposeButton, copyFormatButton, exportButton] as [NSView] {
             browseBar.addArrangedSubview(view)
         }
         bar.orientation = .horizontal
@@ -671,24 +685,18 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     // MARK: Copy / menu
 
-    enum Format: String, CaseIterable {
-        case csv, tsv, json, insert = "sql"
+    var copyFormatTitleForTesting: String { copyFormatButton.items[copyFormatButton.selectedIndex].title }
 
-        var title: String { self == .insert ? "SQL INSERT" : rawValue.uppercased() }
-
-        func encode(_ result: QueryResult, records: [Int]? = nil, table: String, header: Bool = true) -> String {
-            switch self {
-            case .tsv: return ResultExport.tsv(result, rows: records, header: header)
-            case .csv: return ResultExport.csv(result, rows: records)
-            case .json: return ResultExport.json(result, rows: records)
-            case .insert: return ResultExport.insertSQL(result, table: table, rows: records)
-            }
-        }
+    @objc private func syncCopyFormat() {
+        copyFormatButton.select(ResultFormat.allCases.filter(\.isClipboard).firstIndex(of: CopyPreference.format) ?? 0)
     }
+
+    @objc private func toggleCopyHeader(_ sender: NSMenuItem) { CopyPreference.includeHeader.toggle() }
 
     @objc private func chooseExport(_ sender: NSButton) {
         let menu = NSMenu()
-        for format in Format.allCases {
+        let order: [ResultFormat] = [.xlsx, .csv, .tsv, .json, .insert, .textTable]
+        for format in order {
             let item = menu.addItem(withTitle: "\(format.title)…", action: #selector(saveResults(_:)), keyEquivalent: "")
             item.representedObject = format.rawValue
             item.target = self
@@ -696,14 +704,35 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 2), in: sender)
     }
 
+    /// Records an export covers: the selected rows, or every matching row when nothing is selected.
+    /// In the transposed view the selection holds fields, so exports then cover all matching rows.
+    private var exportRecords: [Int]? {
+        let selected = table.selectedRowIndexes
+        if presentation.transposed || selected.isEmpty { return presentation.matches }
+        return selected.compactMap(presentation.record(at:))
+    }
+
+    nonisolated private static func encodeExport(_ format: ResultFormat, _ r: QueryResult, records: [Int]?, table: String) -> Data {
+        if format == .xlsx {
+            return XLSXWriter.workbook(r, rows: records, sheetName: XLSXWriter.sanitizedSheetName(table == "table_name" ? "" : table))
+        }
+        return Data(format.encode(r, records: records, table: table).utf8)
+    }
+
+    /// The bytes `saveResults` writes for `format`.
+    func exportData(_ format: ResultFormat) -> Data {
+        Self.encodeExport(format, result, records: exportRecords, table: tableNameHint)
+    }
+
     @objc private func saveResults(_ sender: NSMenuItem) {
-        guard let window, let ext = sender.representedObject as? String, let format = Format(rawValue: ext) else { return }
+        guard let window, let ext = sender.representedObject as? String, let format = ResultFormat(rawValue: ext) else { return }
         let snapshot = result
-        let records = presentation.matches
+        let records = exportRecords
         let tableName = tableNameHint
         let panel = NSSavePanel()
         panel.title = "Export Query Results"
-        panel.message = "Save matching records as returned by the query."
+        panel.message = table.selectedRowIndexes.isEmpty || presentation.transposed
+            ? "Save all \(records?.count ?? snapshot.rows.count) matching rows." : "Save the \(records?.count ?? 0) selected rows."
         panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .plainText]
         panel.nameFieldStringValue = (tableName == "table_name" ? "results" : tableName) + "." + ext
         panel.beginSheetModal(for: window) { response in
@@ -711,15 +740,17 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             Task {
                 do {
                     try await Task.detached {
-                        let text = format.encode(snapshot, records: records, table: tableName)
-                        try text.write(to: url, atomically: true, encoding: .utf8)
+                        try Self.encodeExport(format, snapshot, records: records, table: tableName).write(to: url, options: .atomic)
                     }.value
                 } catch { window.presentError(error) }
             }
         }
     }
 
-    func copySelection(as format: Format, header: Bool = false) {
+    /// Copies the selected rows (all matching rows when none) in the saved copy format.
+    func copySelection() { copySelection(as: CopyPreference.format, header: CopyPreference.includeHeader) }
+
+    func copySelection(as format: ResultFormat, header: Bool = false) {
         let selected = table.selectedRowIndexes
         let text: String
         if presentation.transposed {
@@ -738,16 +769,16 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    @objc private func copyAs(_ sender: NSMenuItem) {
+        guard let format = ResultFormat(rawValue: sender.representedObject as? String ?? "") else { return }
+        copySelection(as: format, header: CopyPreference.includeHeader)
+    }
+
     @objc private func copyCell(_ sender: Any?) {
         guard let v = cellValue(row: table.clickedRow, tableColumn: table.clickedColumn) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(v ?? "", forType: .string)
     }
-    @objc private func copyTSV(_ s: Any?) { copySelection(as: .tsv) }
-    @objc private func copyTSVHeader(_ s: Any?) { copySelection(as: .tsv, header: true) }
-    @objc private func copyCSV(_ s: Any?) { copySelection(as: .csv) }
-    @objc private func copyJSON(_ s: Any?) { copySelection(as: .json) }
-    @objc private func copyInsert(_ s: Any?) { copySelection(as: .insert) }
 
     private var menuRow = -1
     private var menuCol = -1
@@ -785,11 +816,15 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         }
         item("Copy Cell", #selector(copyCell(_:)), enabled: hasRows)
         menu.addItem(.separator())
-        item("Copy Rows (TSV)", #selector(copyTSV(_:)), enabled: hasRows)
-        item("Copy Rows with Header", #selector(copyTSVHeader(_:)), enabled: hasRows)
-        item("Copy as CSV", #selector(copyCSV(_:)), enabled: hasRows)
-        item("Copy as JSON", #selector(copyJSON(_:)), enabled: hasRows)
-        if !presentation.transposed { item("Copy as SQL INSERT", #selector(copyInsert(_:)), enabled: hasRows) }
+        let copyAsItem = item("Copy as", #selector(copyAs(_:)), enabled: hasRows)
+        let sub = NSMenu()
+        for format in ResultFormat.allCases where format.isClipboard {
+            let i = sub.addItem(withTitle: format.title, action: #selector(copyAs(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = format.rawValue
+            i.state = format == CopyPreference.format ? .on : .off
+        }
+        copyAsItem.action = nil
+        copyAsItem.submenu = sub
     }
 }
 

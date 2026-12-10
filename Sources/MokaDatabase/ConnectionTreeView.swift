@@ -69,6 +69,8 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private var roastObserver: RoastAppearanceObserver?
     /// Persistent query consoles shown under each connection.
     var consoleFiles: ConsoleFileStore?
+    /// Called after a console was renamed or deleted on disk (the Consoles list reloads).
+    var onConsolesChanged: (() -> Void)?
 
     private func consolesNode(for id: UUID) -> DBNode? {
         guard let files = consoleFiles?.list(connection: id), !files.isEmpty else { return nil }
@@ -455,23 +457,38 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         if let n = node(s), case .consoleFile(let f) = n.kind { NSWorkspace.shared.activateFileViewerSelecting([f.url]) }
     }
     @objc private func renameConsoleAction(_ s: Any?) {
-        guard let n = node(s), case .consoleFile(let f) = n.kind, let store = consoleFiles else { return }
+        if let n = node(s), case .consoleFile(let f) = n.kind { renameConsole(f) }
+    }
+    /// Asks for a new name and renames the console (also used by the Consoles list).
+    func renameConsole(_ f: ConsoleFile) {
+        guard let store = consoleFiles else { return }
         guard let r = FormPanel(title: "Rename console", fields: [.text("Name", initial: f.name)], confirm: "Rename").runModal() else { return }
         if let renamed = store.rename(f, to: r[0]) {
             delegate?.tree(self, didRename: f, to: renamed)
             reloadConsoles(for: f.connectionID)
+            onConsolesChanged?()
         } else { NSSound.beep() }
     }
     @objc private func deleteConsoleAction(_ s: Any?) {
-        guard let n = node(s), case .consoleFile(let f) = n.kind, let store = consoleFiles else { return }
+        if let n = node(s), case .consoleFile(let f) = n.kind { deleteConsole(f) }
+    }
+    /// Confirms and deletes the console (also used by the Consoles list).
+    func deleteConsole(_ f: ConsoleFile) {
+        guard let store = consoleFiles else { return }
         let a = NSAlert()
         a.messageText = "Delete console “\(f.name)”?"
         a.informativeText = "The query text is deleted."
         a.addButton(withTitle: "Delete"); a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
+        performDeleteConsole(f)
+    }
+    /// Deletes without asking: closes the open tab, removes the file, then refreshes the tree and the Consoles list.
+    func performDeleteConsole(_ f: ConsoleFile) {
+        guard let store = consoleFiles else { return }
         delegate?.tree(self, didDelete: f)
         store.delete(f)
         reloadConsoles(for: f.connectionID)
+        onConsolesChanged?()
     }
 
     // MARK: Schema filter

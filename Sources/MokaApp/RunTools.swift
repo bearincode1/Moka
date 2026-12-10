@@ -1,5 +1,6 @@
 import AppKit
 import MokaCore
+import MokaDatabase
 import MokaLSP
 
 /// Run configurations, test runner, formatter, rename, AI agents — all executed in the worktree's terminal
@@ -164,7 +165,13 @@ extension ProjectWindowController {
     // MARK: Reformat code (Pint / php-cs-fixer / Prettier / Black / Ruff)
 
     @objc func reformatCode(_ sender: Any?) {
+        // A SQL console formats itself (⌥⌘L), like ⌘⇧↩ does inside it.
+        if SQLReformat.reformatConsole(containing: NSApp.keyWindow?.firstResponder) { return }
         guard let doc = current.activeDocument else { return }
+        if doc.language == .sql {
+            if !SQLReformat.format(doc.editor.textView) { NSSound.beep() }
+            return
+        }
         let root = current.path
         let fm = FileManager.default
         let tool: (String, [String])?

@@ -63,6 +63,93 @@ final class UITests: XCTestCase {
         await DatabaseWindowController.closeAll()
     }
 
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: CopyPreference.formatKey)
+        UserDefaults.standard.removeObject(forKey: CopyPreference.headerKey)
+        super.tearDown()
+    }
+
+    private func sampleGrid() -> (ResultsGridView, NSTableView, QueryResult) {
+        let grid = ResultsGridView(frame: NSRect(x: 0, y: 0, width: 650, height: 300))
+        let result = QueryResult(columns: ["id", "name"], rows: [["1", "a"], ["2", "b"], ["3", "c"]])
+        grid.show(result)
+        let table = descendants(NSTableView.self, in: grid).first!
+        return (grid, table, result)
+    }
+
+    func testCommandCCopiesInChosenFormat() {
+        CopyPreference.format = .csv
+        CopyPreference.includeHeader = true
+        let (grid, table, result) = sampleGrid()
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        grid.copySelection()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), ResultExport.csv(result, rows: [0], header: true))
+    }
+
+    func testCommandCWithNoSelectionCopiesAllMatchingRows() throws {
+        let (grid, table, result) = sampleGrid()
+        table.deselectAll(nil)
+        let gridTable = try XCTUnwrap(table as? GridTableView)
+        XCTAssertTrue(gridTable.validateUserInterfaceItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "")))
+        grid.copySelection()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), ResultExport.tsv(result, rows: [0, 1, 2], header: false))
+    }
+
+    func testCopyFormatPopupFollowsOtherGrid() {
+        let (_, _, _) = sampleGrid()
+        let (second, _, _) = sampleGrid()
+        CopyPreference.format = .json
+        XCTAssertEqual(second.copyFormatTitleForTesting, "JSON")
+    }
+
+    func testCopyFormatPopupShowsCurrent() {
+        let (grid, _, _) = sampleGrid()
+        XCTAssertEqual(grid.copyFormatTitleForTesting, "TSV")
+    }
+
+    func testTransposedCopyUsesChosenFormat() throws {
+        CopyPreference.format = .json
+        let (grid, table, _) = sampleGrid()
+        let transpose = try XCTUnwrap(descendants(NSButton.self, in: grid).first { $0.title == "Transpose" })
+        transpose.performClick(nil)
+        table.selectRowIndexes([0, 1], byExtendingSelection: false)
+        grid.copySelection()
+        let text = try XCTUnwrap(NSPasteboard.general.string(forType: .string))
+        let array = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])
+        XCTAssertEqual(array.count, 2)
+        XCTAssertNotNil(array[0]["Field"])
+    }
+
+    func testExportUsesSelectionWhenPresent() throws {
+        let (grid, table, _) = sampleGrid()
+        XCTAssertEqual(String(decoding: grid.exportData(.csv), as: UTF8.self).split(separator: "\n").count, 4)
+        table.selectRowIndexes([1, 2], byExtendingSelection: false)
+        XCTAssertEqual(String(decoding: grid.exportData(.csv), as: UTF8.self).split(separator: "\n").count, 3)
+    }
+
+    func testExcelExportIgnoresTranspose() throws {
+        let (grid, _, _) = sampleGrid()
+        let transpose = try XCTUnwrap(descendants(NSButton.self, in: grid).first { $0.title == "Transpose" })
+        transpose.performClick(nil)
+        let data = grid.exportData(.xlsx)
+        XCTAssertFalse(data.isEmpty)
+        let needle = Data(#"<autoFilter ref="A1:B4"/>"#.utf8)
+        // Entries are stored uncompressed when the writer does not deflate; fall back to the unzip tool otherwise.
+        if data.range(of: needle) == nil {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let file = dir.appendingPathComponent("x.xlsx")
+            try data.write(to: file)
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+            p.arguments = ["-p", file.path, "xl/worksheets/sheet1.xml"]
+            let pipe = Pipe(); p.standardOutput = pipe
+            try p.run()
+            let out = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+            XCTAssertNotNil(out.range(of: needle))
+        }
+    }
+
     func testSearchAndTransposeUseOriginalRecords() throws {
         let grid = ResultsGridView(frame: NSRect(x: 0, y: 0, width: 650, height: 300))
         grid.show(QueryResult(columns: ["id", "name"], rows: [["1", "other"], ["2", "Alice"], ["3", "ALICE"]]))
@@ -71,7 +158,7 @@ final class UITests: XCTestCase {
         search.sendAction(search.action, to: search.target)
         let table = try XCTUnwrap(descendants(NSTableView.self, in: grid).first)
         XCTAssertEqual(table.numberOfRows, 2)
-        grid.copySelection(as: .csv)
+        grid.copySelection(as: .csv, header: true)
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), "id,name\n2,Alice\n3,ALICE")
         let transpose = try XCTUnwrap(descendants(NSButton.self, in: grid).first { $0.title == "Transpose" })
         transpose.performClick(nil)
@@ -128,5 +215,240 @@ final class UITests: XCTestCase {
         }
         await panel.shutdown()
         XCTAssertEqual(files.read(saved), "SELECT count() FROM events;")
+    }
+
+    func testConsolesListFiltersAndHidesEmptyGroups() {
+        _ = NSApplication.shared
+        let dir = NSTemporaryDirectory() + "moka-ui4-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let files = ConsoleFileStore(directory: URL(fileURLWithPath: dir))
+        let a = UUID(), b = UUID()
+        _ = files.create(connection: a, database: "shop", sql: "select revenue from orders")
+        _ = files.create(connection: a, database: nil, sql: "select 1")
+        _ = files.create(connection: b, database: nil, sql: "select 2")
+        let list = ConsolesListView(files: files, connections: { [(id: a, name: "Alpha"), (id: b, name: "Beta")] })
+        list.frame = NSRect(x: 0, y: 0, width: 300, height: 400)
+        list.reload()
+        XCTAssertEqual(list.visibleNamesForTesting.count, 5)  // 2 headers + 3 consoles
+        list.filterText = "revenue"
+        XCTAssertEqual(list.visibleNamesForTesting, ["Alpha", "console"])
+        list.filterText = "REVENUE"
+        XCTAssertEqual(list.visibleNamesForTesting, ["Alpha", "console"])
+    }
+
+    func testOpeningDeletedConsoleDoesNothing() {
+        _ = NSApplication.shared
+        let dir = NSTemporaryDirectory() + "moka-ui5-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
+        let cfg = ConnectionConfig(name: "c", kind: .clickhouse, host: "127.0.0.1", port: 1)
+        store.upsert(cfg)
+        let files = store.consoleFiles
+        let saved = files.create(connection: cfg.id, database: nil, sql: "select 1")
+        let panel = DatabasePanel(store: store, projectRoot: dir, settings: AppSettings())
+        try? FileManager.default.removeItem(at: saved.url)
+        panel.openConsoleFile(saved)
+        XCTAssertEqual(panel.openConsoleCountForTesting, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.url.path))
+    }
+
+    func testDeletingConsoleRemovesItFromList() {
+        _ = NSApplication.shared
+        let dir = NSTemporaryDirectory() + "moka-ui6-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
+        let cfg = ConnectionConfig(name: "c", kind: .clickhouse, host: "127.0.0.1", port: 1)
+        store.upsert(cfg)
+        let saved = store.consoleFiles.create(connection: cfg.id, database: nil, sql: "select 1")
+        let panel = DatabasePanel(store: store, projectRoot: dir, settings: AppSettings())
+        panel.openConsoleFile(saved)
+        panel.showConsolesList(true)
+        XCTAssertTrue(panel.consolesListForTesting.visibleNamesForTesting.contains(saved.name))
+        panel.deleteConsoleForTesting(saved)
+        XCTAssertFalse(panel.consolesListForTesting.visibleNamesForTesting.contains(saved.name))
+        XCTAssertEqual(panel.openConsoleCountForTesting, 0)
+    }
+
+    // MARK: Output tab
+
+    private final class EventFake: DatabaseConnection, @unchecked Sendable {
+        let config = ConnectionConfig(name: "fake", kind: .mysql)
+        func execute(_ sql: String, maxRows: Int) async throws -> QueryResult { try await execute(sql, maxRows: maxRows, database: nil) }
+        func execute(_ sql: String, maxRows: Int, database: String?) async throws -> QueryResult {
+            try await execute(sql, maxRows: maxRows, database: database, onEvent: { _ in })
+        }
+        func execute(_ sql: String, maxRows: Int, database: String?, onEvent: @escaping @Sendable (RunEvent) -> Void) async throws -> QueryResult {
+            var last = QueryResult()
+            for (i, stmt) in SQLText.split(sql).enumerated() {
+                onEvent(.started(index: i, sql: stmt, database: database))
+                if stmt.contains("boom") {
+                    onEvent(.failed(index: i, message: "boom failed"))
+                    throw DatabaseError.message("boom failed")
+                }
+                last = QueryResult(columns: ["a"], rows: [["1"]], elapsed: 0.001)
+                onEvent(.finished(index: i, result: last))
+            }
+            return last
+        }
+        func databases() async throws -> [String] { [] }
+        func tables(in database: String) async throws -> [TableInfo] { [] }
+        func columns(of table: String, in database: String) async throws -> [ColumnInfo] { [] }
+        func indexes(of table: String, in database: String) async throws -> [IndexInfo] { [] }
+        func createStatement(of table: String, in database: String) async throws -> String { "" }
+        func cancelCurrentQuery() async {}
+        func close() async {}
+    }
+
+    private func makeOutputConsole(sql: String, readOnly: Bool = false) -> ConsoleView {
+        _ = NSApplication.shared
+        let dir = NSTemporaryDirectory() + "moka-out-\(UUID().uuidString)"
+        let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
+        var cfg = ConnectionConfig(name: "fake", kind: .mysql)
+        cfg.readOnly = readOnly
+        store.upsert(cfg)
+        let service = DatabaseService(store: store)
+        service.injectLiveConnectionForTesting(EventFake(), for: cfg.id)
+        let console = ConsoleView(service: service, settings: AppSettings(), connectionID: cfg.id, database: nil, initialSQL: sql)
+        console.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
+        console.layoutSubtreeIfNeeded()
+        return console
+    }
+
+    func testScriptRunFillsOutput() async {
+        let console = makeOutputConsole(sql: "select 1;\nselect 2;")
+        XCTAssertEqual(console.selectedResultsTabForTesting, "Results")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertEqual(console.outputLog.entries.count, 4)
+        XCTAssertEqual(console.outputTextsForTesting.count, 4)
+        XCTAssertEqual(console.outputTextsForTesting[1], "1 rows retrieved in 1 ms")
+        XCTAssertEqual(console.selectedResultsTabForTesting, "Results")
+    }
+
+    func testFailedRunSwitchesToOutput() async {
+        let console = makeOutputConsole(sql: "select 1;\nboom;")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertEqual(console.selectedResultsTabForTesting, "Output")
+        XCTAssertEqual(console.outputLog.entries.last?.severity, .error)
+        XCTAssertEqual(console.outputLog.entries.last?.text, "boom failed")
+        XCTAssertEqual(console.outputLog.entries.filter { $0.severity == .error }.count, 1)
+    }
+
+    func testSuccessfulRunAfterFailureReturnsToResults() async {
+        let console = makeOutputConsole(sql: "boom")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertEqual(console.selectedResultsTabForTesting, "Output")
+        console.sqlTextViewForTesting.string = "select 1"
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertEqual(console.selectedResultsTabForTesting, "Results")
+    }
+
+    func testUntouchedConsoleDoesNotOverwriteOtherHostsEdit() {
+        _ = NSApplication.shared
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("moka-cf-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let files = ConsoleFileStore(directory: dir)
+        let store = ConnectionStore(fileURL: dir.appendingPathComponent("p-databases.json"))
+        let cfg = ConnectionConfig(name: "fake", kind: .mysql)
+        store.upsert(cfg)
+        let service = DatabaseService(store: store)
+        let file = files.create(connection: cfg.id, database: nil, sql: "select 0")
+        func host() -> ConsoleView {
+            let c = ConsoleView(service: service, settings: AppSettings(), connectionID: cfg.id, database: nil, initialSQL: files.read(file) ?? "")
+            c.attach(file: file, store: files)
+            return c
+        }
+        let a = host(), b = host()
+        a.sqlTextViewForTesting.string = "select 1"
+        NotificationCenter.default.post(name: NSText.didChangeNotification, object: a.sqlTextViewForTesting)
+        a.saveNow()
+        b.saveNow()
+        XCTAssertEqual(files.read(file), "select 1")
+    }
+
+    private func outputView(_ log: OutputLog) -> OutputView {
+        _ = NSApplication.shared
+        let v = OutputView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        v.reload(log)
+        return v
+    }
+
+    func testOutputViewAppendsIncrementallyAndMatchesFullRebuild() {
+        let log = OutputLog()
+        let v = outputView(log)
+        for i in 0..<25 {
+            log.append(i % 7 == 3 ? .failed(index: 0, message: "bad \(i)") : .info("line \(i)"))
+            v.reload(log)
+        }
+        XCTAssertEqual(v.entryCountForTesting, 25)
+        XCTAssertEqual(v.stringForTesting, outputView(log).stringForTesting)
+    }
+
+    func testOutputViewDropsLeadingLinesWhenLogTrims() {
+        let log = OutputLog()
+        let v = outputView(log)
+        for i in 0..<(OutputLog.limit + 5) { log.append(.info("line \(i)")); v.reload(log) }
+        XCTAssertEqual(v.entryCountForTesting, OutputLog.limit)
+        XCTAssertTrue(v.stringForTesting.contains("line 5\n"))
+        XCTAssertFalse(v.stringForTesting.contains("line 4\n"))
+        XCTAssertEqual(v.stringForTesting, outputView(log).stringForTesting)
+    }
+
+    func testOutputViewHiddenRebuildsOnceWhenShownAndClearResets() {
+        let log = OutputLog()
+        let v = outputView(log)
+        v.isHidden = true
+        for i in 0..<5 { log.append(.info("hidden \(i)")); v.reload(log) }
+        XCTAssertEqual(v.entryCountForTesting, 0)
+        v.isHidden = false
+        XCTAssertEqual(v.entryCountForTesting, 5)
+        log.clear(); log.append(.info("fresh")); v.reload(log)
+        XCTAssertEqual(v.entryCountForTesting, 1)
+        XCTAssertTrue(v.stringForTesting.contains("fresh"))
+    }
+
+    func testCancelAndReadOnlyLogged() async {
+        let console = makeOutputConsole(sql: "select 1")
+        console.cancelForTesting()
+        XCTAssertEqual(console.outputLog.entries.last?.text, "Cancelled.")
+        XCTAssertEqual(console.outputLog.entries.last?.severity, .info)
+
+        let ro = makeOutputConsole(sql: "delete from t where id = 1", readOnly: true)
+        ro.run(script: false)
+        let last = ro.outputLog.entries.last
+        XCTAssertEqual(last?.severity, .error)
+        XCTAssertEqual(last?.text, "Connection \"fake\" is read-only; refusing DELETE.")
+        XCTAssertEqual(ro.selectedResultsTabForTesting, "Output")
+    }
+
+    func testClearEmptiesOutput() async {
+        let console = makeOutputConsole(sql: "select 1")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertFalse(console.outputTextsForTesting.isEmpty)
+        console.clearOutputForTesting()
+        XCTAssertTrue(console.outputLog.entries.isEmpty)
+        XCTAssertTrue(console.outputTextsForTesting.isEmpty)
+    }
+
+    func testClickingStatementSelectsItInEditor() async {
+        let console = makeOutputConsole(sql: "select 1;\nselect 22;")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        console.showOutputForTesting()
+        let tv = console.sqlTextViewForTesting
+        let stmt = console.outputLog.entries[2].statementSQL ?? ""
+        XCTAssertTrue(stmt.hasPrefix("select 22"))
+        console.clickOutputEntryForTesting(2)
+        XCTAssertEqual(tv.selectedRange, (tv.string as NSString).range(of: stmt))
+        XCTAssertGreaterThan(tv.selectedRange.length, 0)
+        // Edited since the run: no longer matches, selection stays.
+        tv.string = "select 3;"
+        tv.setSelectedRange(NSRange(location: 2, length: 0))
+        console.clickOutputEntryForTesting(2)
+        XCTAssertEqual(tv.selectedRange, NSRange(location: 2, length: 0))
     }
 }
