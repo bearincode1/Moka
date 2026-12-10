@@ -459,9 +459,9 @@ public struct Finisher {
         return target
     }
 
-    private func requestBackend(_ rec: AgentSessionRecord, pushed: Bool = true) async throws -> ReviewBackend {
+    func requestBackend(_ rec: AgentSessionRecord, pushed: Bool = true) async throws -> ReviewBackend {
         if let given = backend { return given }
-        if let detected = await ReviewBackendFactory.detect(worktree: rec.worktreePath) { return detected }
+        if let detected = await ReviewBackendFactory.detect(worktree: rec.worktreePath, gitlabHost: manager.gitlabHost) { return detected }
         throw fail("Could not detect a GitHub or GitLab remote for origin." + (pushed ? " The branch was pushed." : ""))
     }
 

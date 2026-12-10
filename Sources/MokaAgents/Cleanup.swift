@@ -35,7 +35,7 @@ extension Finisher {
         if close {
             let b: ReviewBackend
             if let given = backend { b = given }
-            else if let detected = await ReviewBackendFactory.detect(worktree: mainWorktree) { b = detected }
+            else if let detected = await ReviewBackendFactory.detect(worktree: mainWorktree, gitlabHost: manager.gitlabHost) { b = detected }
             else { throw SessionManagerError.failed("Could not detect a GitHub or GitLab remote, so #\(pr.number) was not closed.") }
             try await b.close(number: pr.number)
         }

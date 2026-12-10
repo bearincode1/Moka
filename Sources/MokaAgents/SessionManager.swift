@@ -106,6 +106,8 @@ public final class SessionManager {
 
     let projectRoot: String
     public var projectRootPath: String { projectRoot }
+    /// The self-hosted GitLab host from Settings: forge detection needs it when origin's host names neither GitHub nor GitLab.
+    public var gitlabHost: String { settings.gitlabHost }
     private let store: SessionStore
     private var settings: AppSettings
     private var projectSettings: ProjectSettings

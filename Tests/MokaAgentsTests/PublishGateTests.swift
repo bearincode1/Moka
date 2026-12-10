@@ -2,6 +2,7 @@ import XCTest
 import MokaCore
 import MokaGit
 import MokaGitUI
+import MokaReview
 @testable import MokaAgents
 
 /// Round 3: the gate checks the session BRANCH (not HEAD), blocks edited copies, and scans for secret values.
@@ -35,10 +36,10 @@ final class PublishGateTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: tempRoot)
     }
 
-    private func manager() throws -> SessionManager {
+    private func manager(gitlabHost: String = "") throws -> SessionManager {
         let path = try XCTUnwrap(Bundle.module.path(forResource: "fake_acp_agent", ofType: "py", inDirectory: "Fixtures"))
         let p = AgentProfile(id: "fake", name: "Fake", icon: "x", command: "/usr/bin/env", args: ["python3", path, "basic"])
-        var s = AppSettings(); s.maxConcurrentAgents = 6
+        var s = AppSettings(); s.maxConcurrentAgents = 6; s.gitlabHost = gitlabHost
         let m = SessionManager(projectRoot: repo, store: SessionStore(directory: URL(fileURLWithPath: storeDir)),
                                settings: s, projectSettings: ProjectSettings(), profiles: [p])
         managers.append(m)
@@ -271,6 +272,19 @@ final class PublishGateTests: XCTestCase {
         _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false, confirmed: confirmed)
         let state = try await originState(bare)
         XCTAssertTrue(state.contains("refs/heads/agent/"), String(state.suffix(500)))
+    }
+
+    /// Regression: Finish ignored the GitLab host from Settings, so a self-hosted instance serving git from a sibling
+    /// name (git-ssh.example.org for git.example.org) gave "Could not detect a GitHub or GitLab remote" after pushing.
+    func testFinishUsesTheGitLabHostFromSettings() async throws {
+        try await git(["remote", "add", "origin", "ssh://git@git-ssh.acme-corp.org:4022/team/app.git"])
+        let m = try manager(gitlabHost: "git.acme-corp.org")
+        let id = try await m.start(title: "Add a file", prompt: "go", attachments: [], profileID: "fake")
+        try await waitFor("done") { self.rec(m, id)?.status == .doneUnreviewed }
+        let f = Finisher(manager: m, mainWorktree: repo)
+        let b = try await f.requestBackend(try XCTUnwrap(rec(m, id)))
+        XCTAssertEqual(b.provider, .gitlab)
+        XCTAssertEqual((b as? GitLabBackend)?.host, "git.acme-corp.org")
     }
 
     func testOverridePublishesAndRecordsKeyNameOnly() async throws {
