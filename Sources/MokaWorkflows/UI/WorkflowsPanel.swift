@@ -42,8 +42,17 @@ import MokaCore
     private let git: WorkflowGit
     let sidebar = WorkflowSidebar()
     private let split = ThemedSplitView()
-    private var sidebarWidth: CGFloat = 280
+    /// The sidebar's width as the user last dragged it, kept across launches.
+    nonisolated private static let sidebarWidthKey = "MokaWorkflowsSidebarWidth"
+    private var sidebarWidth: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: WorkflowsPanel.sidebarWidthKey)
+        return saved >= 200 ? saved : 280
+    }()
     private let right = ThemedView()
+    /// Holds the sidebar at the user's width. It follows every drag of the divider: a fixed constant here pinned the
+    /// sidebar at 280, so drags snapped back and any relayout of the detail (opening Transcript) jumped it again.
+    private lazy var sidebarWidthConstraint = sidebar.widthAnchor.constraint(equalToConstant: sidebarWidth)
+        .withPriority(.init(400))
     /// The selected run's view.
     private(set) var runView: RunView?
     /// The selected recipe's editor.
@@ -92,6 +101,7 @@ import MokaCore
             sidebar.isHidden = newValue
             split.adjustSubviews()
             if !newValue, sidebarWidth >= 200 {
+                sidebarWidthConstraint.constant = sidebarWidth
                 split.setPosition(sidebarWidth, ofDividerAt: 0)
             }
         }
@@ -321,8 +331,8 @@ import MokaCore
         split.delegate = self
         // The panes start at sizes their minimum widths fit in; at zero size the split's first layout breaks them.
         split.frame = bounds
-        sidebar.frame = NSRect(x: 0, y: 0, width: 280, height: bounds.height)
-        right.frame = NSRect(x: 281, y: 0, width: bounds.width - 281, height: bounds.height)
+        sidebar.frame = NSRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
+        right.frame = NSRect(x: sidebarWidth + 1, y: 0, width: bounds.width - sidebarWidth - 1, height: bounds.height)
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(sidebar)
         split.addArrangedSubview(right)
@@ -332,7 +342,33 @@ import MokaCore
         NSLayoutConstraint.activate([
             split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
             split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: 280).withPriority(.init(400)),
+            sidebarWidthConstraint,
         ])
+    }
+
+    // MARK: NSSplitViewDelegate
+
+    public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat,
+                          ofSubviewAt dividerIndex: Int) -> CGFloat {
+        min(proposedMaximumPosition, splitView.bounds.width - 360)
+    }
+
+    public func splitViewDidResizeSubviews(_ notification: Notification) {
+        // Only the user's drags: a narrow window or the detail's minimum widths also move the divider, and taking
+        // those would keep the sidebar narrow once there is room again.
+        let event = NSApp.currentEvent?.type
+        guard event == .leftMouseDragged || event == .leftMouseUp,
+              (notification.userInfo?["NSSplitViewDividerIndex"] as? Int) == 0 else { return }
+        rememberSidebarWidth()
+    }
+
+    /// Keeps the sidebar at its current width from now on (and on the next launch).
+    func rememberSidebarWidth() {
+        guard !sidebar.isHidden else { return }
+        let width = sidebar.frame.width
+        guard width >= 200 else { return }
+        sidebarWidth = width
+        sidebarWidthConstraint.constant = width
+        UserDefaults.standard.set(Double(width), forKey: Self.sidebarWidthKey)
     }
 }

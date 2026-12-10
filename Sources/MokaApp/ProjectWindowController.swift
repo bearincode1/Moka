@@ -254,6 +254,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         fileTree.delegate = self
         editorSplit.isVertical = true
         editorSplit.dividerStyle = .thin
+        editorSplit.delegate = self
         editorSplit.addArrangedSubview(editorArea)
         editorSplit.addArrangedSubview(editorArea2)
         editorArea2.isHidden = true
@@ -401,6 +402,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         // sidebar, so they take the island radius here too.
         (agentsPanel?.detailPane as? ThemedView)?.cornerRadius = radius
         agentReview?.cornerRadius = radius
+        sessionInspector?.cornerRadius = radius
         // The board, workflow detail and review banner each form their own surface.
         taskManagerController?.panel.cornerRadius = radius
         workflowsPanel?.detailCornerRadius = radius
@@ -473,7 +475,17 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             item.label = "Toggle Left Panel"
             item.autovalidates = false
             updateLeftPanelButton()
-            item.view = leftPanelButton
+            // Leave room between the toggle and the project widget so the two don't read as one control.
+            let holder = NSView()
+            holder.translatesAutoresizingMaskIntoConstraints = false
+            holder.addSubview(leftPanelButton)
+            NSLayoutConstraint.activate([
+                leftPanelButton.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+                leftPanelButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+                holder.trailingAnchor.constraint(equalTo: leftPanelButton.trailingAnchor, constant: 10),
+                holder.heightAnchor.constraint(equalTo: leftPanelButton.heightAnchor),
+            ])
+            item.view = holder
         case "project":
             projectButton.title = project.name
             projectButton.font = UI.Font.ui(UI.Font.base, .semibold)
@@ -509,7 +521,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             let button = toolbarButton(.compose, "square.and.pencil", "New Task", #selector(newTask(_:)))
             button.setAccessibilityLabel("New Task")
             item.view = button
-        case "settings": item.view = toolbarButton(.settings, "gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
+        case "settings":
+            // The action lives on the app delegate, not this controller: target it directly so the click lands.
+            let button = toolbarButton(.settings, "gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
+            button.target = NSApp.delegate
+            item.view = button
         default: return nil
         }
         return item
@@ -1387,6 +1403,14 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     // MARK: NSSplitViewDelegate
+
+    /// A divider beside a hidden pane takes no room. Without this the split keeps the divider (the islands gap) for
+    /// the hidden second editor or a closed right dock, so the editor ended short of the terminal under it.
+    func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {
+        let panes = splitView.arrangedSubviews
+        guard dividerIndex + 1 < panes.count else { return false }
+        return panes[dividerIndex].isHidden || panes[dividerIndex + 1].isHidden
+    }
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
         if splitView === mainSplit { return i == 0 && !leftDock.isHidden ? 160 : splitView.bounds.width * 0.3 }

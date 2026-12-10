@@ -82,6 +82,26 @@ final class WorkflowsPanelTests: XCTestCase {
         XCTAssertEqual(runView.frame.width, originalWidth, accuracy: 1)
     }
 
+    func testDraggedSidebarWidthHoldsAcrossRelayoutAndReselection() throws {
+        // The drag is saved for the next launch; keep it from reaching the other tests.
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: "MokaWorkflowsSidebarWidth") }
+        let a = run("Cart", minutesAgo: 1), b = run("Login", minutesAgo: 2)
+        let panel = WorkflowsPanel(runner: try runner([a, b]), library: library(), git: FakeGit())
+        panel.layoutSubtreeIfNeeded()
+        let split = try XCTUnwrap(panel.subviews.compactMap { $0 as? NSSplitView }.first)
+
+        split.setPosition(400, ofDividerAt: 0)
+        panel.rememberSidebarWidth()   // what the end of a drag does
+        panel.layoutSubtreeIfNeeded()
+        XCTAssertEqual(panel.sidebar.frame.width, 400, accuracy: 1, "the drag moves the divider")
+
+        panel.select(run: b.id)
+        panel.layoutSubtreeIfNeeded()
+        panel.select(run: a.id)
+        panel.layoutSubtreeIfNeeded()
+        XCTAssertEqual(panel.sidebar.frame.width, 400, accuracy: 1, "a new detail does not reset the width")
+    }
+
     func testSidebarRowsShowTaskKeyAndTooltipListsProvenance() throws {
         var jira = run("Login fix", minutesAgo: 5)
         jira.taskOrigin = TaskOrigin(source: .jira, key: "ABC-12", url: nil, title: "Fix login")
