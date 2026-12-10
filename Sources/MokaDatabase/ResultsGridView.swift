@@ -671,24 +671,9 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     // MARK: Copy / menu
 
-    enum Format: String, CaseIterable {
-        case csv, tsv, json, insert = "sql"
-
-        var title: String { self == .insert ? "SQL INSERT" : rawValue.uppercased() }
-
-        func encode(_ result: QueryResult, records: [Int]? = nil, table: String, header: Bool = true) -> String {
-            switch self {
-            case .tsv: return ResultExport.tsv(result, rows: records, header: header)
-            case .csv: return ResultExport.csv(result, rows: records)
-            case .json: return ResultExport.json(result, rows: records)
-            case .insert: return ResultExport.insertSQL(result, table: table, rows: records)
-            }
-        }
-    }
-
     @objc private func chooseExport(_ sender: NSButton) {
         let menu = NSMenu()
-        for format in Format.allCases {
+        for format in ResultFormat.allCases where format.isClipboard {
             let item = menu.addItem(withTitle: "\(format.title)…", action: #selector(saveResults(_:)), keyEquivalent: "")
             item.representedObject = format.rawValue
             item.target = self
@@ -697,7 +682,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     @objc private func saveResults(_ sender: NSMenuItem) {
-        guard let window, let ext = sender.representedObject as? String, let format = Format(rawValue: ext) else { return }
+        guard let window, let ext = sender.representedObject as? String, let format = ResultFormat(rawValue: ext) else { return }
         let snapshot = result
         let records = presentation.matches
         let tableName = tableNameHint
@@ -719,7 +704,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         }
     }
 
-    func copySelection(as format: Format, header: Bool = false) {
+    func copySelection(as format: ResultFormat, header: Bool = false) {
         let selected = table.selectedRowIndexes
         let text: String
         if presentation.transposed {
