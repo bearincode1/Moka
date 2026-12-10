@@ -189,6 +189,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     var sqlTextViewForTesting: NSTextView { editor.sqlTextView }
     var runScriptButtonForTesting: NSButton { runAllButton }
+    private let copyLoginButton = NSButton(title: "Copy `vault login`", target: nil, action: nil)
+    var copyLoginVisibleForTesting: Bool { !copyLoginButton.isHidden }
     var statusTextForTesting: String { statusLabel.stringValue }
     var selectedResultsTabForTesting: String { resultTabs.selectedIndex == 0 ? "Results" : "Output" }
     var outputTextsForTesting: [String] { outputLog.entries.map(\.text) }
@@ -284,9 +286,20 @@ final class ConsoleView: NSView, NSMenuDelegate {
         statusBox.topBorder = true
         statusBox.translatesAutoresizingMaskIntoConstraints = false
         statusBox.addSubview(statusLabel)
+        copyLoginButton.isBordered = false
+        copyLoginButton.font = UI.Font.ui(UI.Font.caption)
+        copyLoginButton.contentTintColor = UI.Status.danger
+        copyLoginButton.target = self; copyLoginButton.action = #selector(copyVaultLogin)
+        copyLoginButton.isHidden = true
+        copyLoginButton.setContentHuggingPriority(.required, for: .horizontal)
+        copyLoginButton.translatesAutoresizingMaskIntoConstraints = false
+        statusBox.addSubview(copyLoginButton)
+        statusLabel.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         NSLayoutConstraint.activate([
+            copyLoginButton.trailingAnchor.constraint(equalTo: statusBox.trailingAnchor, constant: -10),
+            copyLoginButton.centerYAnchor.constraint(equalTo: statusBox.centerYAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: statusBox.leadingAnchor, constant: 10),
-            statusLabel.trailingAnchor.constraint(equalTo: statusBox.trailingAnchor, constant: -10),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: copyLoginButton.leadingAnchor, constant: -8),
             statusLabel.centerYAnchor.constraint(equalTo: statusBox.centerYAnchor),
             statusBox.heightAnchor.constraint(equalToConstant: UI.Control.small),
         ])
@@ -562,9 +575,16 @@ final class ConsoleView: NSView, NSMenuDelegate {
             }
             do {
                 let wasLive = self.service.isConnected(id)
-                let conn = try await self.service.connection(for: id)
+                var conn = try await self.service.connection(for: id)
                 if !wasLive { self.logConnected(id) }
-                let r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
+                let r: QueryResult
+                do {
+                    r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
+                } catch where DatabaseClient.isCredentialRejection(error) && self.service.store.connection(id: id)?.auth == .vault {
+                    // Vault credentials expired while connected: fetch fresh ones and run once more; a second rejection is shown as is.
+                    conn = try await self.service.reconnect(id)
+                    r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
+                }
                 await Self.flushMainQueue()
                 self.grid.tableNameHint = SQLText.tableName(in: statements.last ?? "") ?? "table_name"
                 var editing = GridEditability.none
@@ -634,6 +654,13 @@ final class ConsoleView: NSView, NSMenuDelegate {
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
         statusLabel.textColor = error ? UI.Status.danger : DBChrome.secondary
         statusLabel.toolTip = s
+        copyLoginButton.isHidden = !(error && s.contains("`vault login`"))
+    }
+
+    /// Offered next to the "Run `vault login`" message: puts the command on the pasteboard.
+    @objc private func copyVaultLogin() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("vault login", forType: .string)
     }
 
     // MARK: History

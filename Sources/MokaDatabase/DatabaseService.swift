@@ -27,14 +27,27 @@ final class DatabaseService {
         if let c = live[id] { return c }
         if let t = connecting[id] { return try await t.value }
         guard let config = store.connection(id: id) else { throw DatabaseError.message("Connection no longer exists.") }
-        let password = PasswordStore.load(for: id)
-        let task = Task { try await DatabaseClient.connect(config, password: password) }
+        let password: String? = config.auth == .password ? PasswordStore.load(for: id) : nil
+        let hook = connectForTesting
+        let task = Task { () -> DatabaseConnection in
+            if let hook { return try await hook(config) }
+            return try await DatabaseClient.connect(config, password: password)
+        }
         connecting[id] = task
         defer { connecting[id] = nil }
         let c = try await task.value
         live[id] = c
         onStateChange?(id)
         return c
+    }
+
+    /// Tests: replaces the real connect (called with the stored config).
+    var connectForTesting: ((ConnectionConfig) async throws -> DatabaseConnection)?
+
+    /// Drops the live connection and opens a fresh one (re-fetching Vault credentials).
+    func reconnect(_ id: UUID) async throws -> DatabaseConnection {
+        await disconnect(id)
+        return try await connection(for: id)
     }
 
     func disconnect(_ id: UUID) async {

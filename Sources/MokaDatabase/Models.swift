@@ -182,7 +182,33 @@ extension DatabaseConnection {
 }
 
 public enum DatabaseClient {
-    public static func connect(_ config: ConnectionConfig, password: String?) async throws -> DatabaseConnection {
+    /// The user and password to actually log in with, per the connection's auth mode. Vault credentials live only in memory.
+    static func resolveCredentials(
+        _ config: ConnectionConfig, password: String?,
+        vault: (VaultSettings) async throws -> VaultCredentials = { try await VaultClient.credentials($0) }
+    ) async throws -> (ConnectionConfig, String?) {
+        switch config.auth {
+        case .password: return (config, password)
+        case .none: return (config, nil)
+        case .vault:
+            guard let settings = config.vault else { throw DatabaseError.message("Vault settings are missing for this connection.") }
+            let creds = try await vault(settings)
+            var resolved = config
+            resolved.user = creds.username
+            return (resolved, creds.password)
+        }
+    }
+
+    /// True when the server refused the login (MySQL 1045, ClickHouse code 516 / HTTP 401, 403): stale Vault credentials look like this.
+    static func isCredentialRejection(_ error: Error) -> Bool {
+        let m = error.localizedDescription.lowercased()
+        return m.contains("access denied") || m.contains("1045") || m.contains("authentication_failed")
+            || m.contains("authentication failed") || m.contains("code: 516") || m.contains("code 516")
+            || m.contains("(516)") || m.contains("http 401") || m.contains("http 403")
+    }
+
+    public static func connect(_ original: ConnectionConfig, password originalPassword: String?) async throws -> DatabaseConnection {
+        let (config, password) = try await resolveCredentials(original, password: originalPassword)
         var effective = config
         var tunnel: SSHTunnel?
         if let ssh = config.ssh, !ssh.host.isEmpty {
