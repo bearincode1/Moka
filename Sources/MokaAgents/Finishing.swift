@@ -420,6 +420,13 @@ public struct Finisher {
         if !(try await pendingPaths(rec)).isEmpty { throw fail("Commit the pending changes before pushing.") }
         try await mergeOthersPush(rec)
         let tip = try await branchTip(rec)
+        // The forge refuses a request with no commits ("No commits between …"): say so before anything is pushed.
+        let base = await GitOperations(root: mainWorktree).refExists("refs/heads/\(rec.baseBranch)")
+            ? "refs/heads/\(rec.baseBranch)" : "refs/remotes/\(rec.baseBranch)"
+        if let ahead = try? await wt.run(["rev-list", "--count", "\(base)..\(tip)"]),
+           Int(ahead.trimmingCharacters(in: .whitespacesAndNewlines)) == 0 {
+            throw fail("'\(rec.branch)' has no commits beyond '\(rec.baseBranch)', so there is nothing to open a pull/merge request for. Nothing was pushed.")
+        }
         try await assertPublishable(rec, scope: .push, tip: tip, confirmed: confirmed)
         try await wt.run(["push", "-u", "origin", "\(tip):refs/heads/\(rec.branch)"])
         return tip

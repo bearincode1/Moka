@@ -332,6 +332,29 @@ final class FinishingTests: XCTestCase {
         XCTAssertEqual(rec(m, id)?.status, .done)
     }
 
+    func testRequestWithNoCommitsIsRefusedBeforePushing() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        _ = try await git(["push", "-u", "origin", "main"])
+        let m = try manager(); let id = try await session(m)
+        let wt = try XCTUnwrap(rec(m, id)).worktreePath
+        _ = try await git(["clean", "-fd"], cwd: wt)   // the agent's work is dropped: the branch is main's tip
+        let mock = MockBackend()
+        let f = Finisher(manager: m, mainWorktree: repo, backend: mock)
+        do {
+            _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false)
+            XCTFail("a branch with no commits beyond its base has nothing to request")
+        } catch {
+            XCTAssertEqual(error.localizedDescription,
+                           "'agent/add-a-file' has no commits beyond 'main', so there is nothing to open a pull/merge request for. Nothing was pushed.")
+        }
+        XCTAssertTrue(mock.calls.isEmpty)
+        let remote = try await git(["branch", "--list", "agent/add-a-file"], cwd: bare)
+        XCTAssertFalse(remote.contains("agent/add-a-file"), "nothing pushed")
+        XCTAssertEqual(rec(m, id)?.finish, FinishState.none, "not finished")
+    }
+
     func testPushNeverRemovesWorktree() async throws {
         let bare = tempRoot + "/origin.git"
         _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
