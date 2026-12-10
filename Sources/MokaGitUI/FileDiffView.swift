@@ -32,6 +32,11 @@ import MokaCore
     /// Without it navigation wraps around within the file.
     public var onNavigatePastEnd: ((Bool) -> Void)?
     public var changeCount: Int { model.hunks.count }
+    /// The head-side line (one-based) the selection or caret is on, when one can take a comment, else nil. Fires on
+    /// every change, so a host can enable its comment action only on eligible lines.
+    public var onHeadLineSelected: ((Int?) -> Void)?
+    /// True once the selection was last placed in the head-side pane (not the base side, not by a re-fill).
+    private var headSelectionActive = false
 
     let leftView = DiffTextView(), rightView = DiffTextView()
     let leftScroll = NSScrollView(), rightScroll = NSScrollView()
@@ -176,6 +181,15 @@ import MokaCore
         observers.append(nc.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.themeDidChange() }
         })
+        for tv in [leftView, rightView] {
+            observers.append(nc.addObserver(forName: NSTextView.didChangeSelectionNotification, object: tv, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let tv = note.object as? NSTextView else { return }
+                    self.headSelectionActive = tv === self.headView
+                    self.onHeadLineSelected?(self.selectedHeadLine)
+                }
+            })
+        }
         observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: leftScroll.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { guard let self else { return }; self.leftGutter.needsDisplay = true; self.sync(from: self.leftScroll, to: self.rightScroll) }
         })
@@ -296,7 +310,29 @@ import MokaCore
         render(mode == .unified ? [] : model.right, into: rightView, gutter: rightGutter)
         current = -1
         pendingGoTo = nil
+        if headSelectionActive { headSelectionActive = false; onHeadLineSelected?(nil) }
         status = model.hunks.isEmpty ? "No differences" : "\(model.hunks.count) change\(model.hunks.count == 1 ? "" : "s")"
+    }
+
+    // MARK: Commenting
+
+    /// The text view showing the head (new) version: the only pane when unified, the right pane side by side.
+    private var headView: DiffTextView { mode == .unified ? leftView : rightView }
+
+    /// The one-based head line shown on a row of the head pane, or nil for rows that are not on the head side
+    /// (deleted lines and fillers) or out of range.
+    public func headLine(atRow row: Int) -> Int? {
+        let rows = mode == .unified ? model.left : model.right
+        guard row >= 0, row < rows.count, let new = rows[row].new else { return nil }
+        return new + 1
+    }
+
+    /// The head line under the selection, when the selection was made on the head side.
+    public var selectedHeadLine: Int? {
+        let tv = headView
+        guard headSelectionActive, !tv.lineStarts.isEmpty else { return nil }
+        let row = DiffGutterView.line(containing: tv.selectedRange().location, starts: tv.lineStarts)
+        return headLine(atRow: row)
     }
 
     // MARK: Navigation

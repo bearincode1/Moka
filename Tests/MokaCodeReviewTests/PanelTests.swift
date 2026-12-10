@@ -270,23 +270,136 @@ final class PanelTests: XCTestCase {
         XCTAssertFalse(view.diffHiddenForTesting)
     }
 
-    func testChangesListOpensTheFileAtItsFirstChange() {
-        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 380, height: 400))
-        var opened: (String, Int)?
-        view.onOpenFile = { opened = ($0, $1) }
-        view.update(diff: ReviewDiffParser.parse("""
-        diff --git a/src/a.php b/src/a.php
-        index 1111111..2222222 100644
-        --- a/src/a.php
-        +++ b/src/a.php
-        @@ -1,2 +1,2 @@
-         <?php
-        -$old = 1;
-        +$new = 1;
-        """), findings: [], message: nil)
-        view.openFile(0)
-        XCTAssertEqual(opened?.0, "src/a.php", "double-click / open in editor goes to the first change")
-        XCTAssertEqual(opened?.1, 2)
+    private static let twoFileDiff = """
+    diff --git a/src/a.php b/src/a.php
+    index 1111111..2222222 100644
+    --- a/src/a.php
+    +++ b/src/a.php
+    @@ -1,3 +1,3 @@
+     <?php
+    -$old = 1;
+    +$new = 1;
+     $z = 0;
+    diff --git a/src/b.php b/src/b.php
+    index 1111111..2222222 100644
+    --- a/src/b.php
+    +++ b/src/b.php
+    @@ -1,3 +1,3 @@
+     <?php
+    -$x = 1;
+    +$y = 1;
+     $w = 0;
+    """
+
+    private func navFinding(_ id: String, _ file: String, _ line: Int) -> ReviewFinding {
+        ReviewFinding(id: id, file: file, line: line, title: "T\(id)", comment: "C", rationale: "", nextAction: "",
+                      severity: .medium, category: .correctness, anchored: true)
+    }
+
+    private func navView(findings: [ReviewFinding], comments: [ReviewComment]) -> ReviewChangesListView {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        view.loadContents = { _ in ("<?php\n$old = 1;\n$z = 0;\n", "<?php\n$new = 1;\n$z = 0;\n") }
+        view.update(diff: ReviewDiffParser.parse(Self.twoFileDiff), findings: findings, comments: comments, message: nil)
+        view.layoutSubtreeIfNeeded()
+        return view
+    }
+
+    func testReviewHasNoEditorActionsUnlessAHostAsksForThem() {
+        let view = navView(findings: [navFinding("f", "src/a.php", 2)], comments: [])
+        XCTAssertFalse(view.showsEditorAction, "Review keeps everything in Changes")
+        view.onOpenFile = { _, _ in }
+        XCTAssertTrue(view.showsEditorAction, "Workflow Files still opens files")
+    }
+
+    func testNavigationWrapsAcrossFilesAndKeepsSameLineItemsApart() {
+        let c = ReviewComment(id: "c1", author: "me", body: "hi", path: "src/a.php", line: 2)
+        let view = navView(findings: [navFinding("f1", "src/b.php", 2), navFinding("f2", "src/a.php", 2)], comments: [c])
+        // File order a, b; inside a.php the finding and the comment share line 2.
+        XCTAssertEqual(view.navigationOrderForTesting, ["finding:f2", "comment:c1", "finding:f1"])
+        view.focusNext()
+        XCTAssertEqual(view.focusedItemID, "finding:f2")
+        view.focusNext()
+        XCTAssertEqual(view.focusedItemID, "comment:c1", "the second item on the same line is reachable")
+        view.focusNext()
+        XCTAssertEqual(view.focusedItemID, "finding:f1")
+        XCTAssertEqual(view.selectedIndex, 1, "moves on to the next file")
+        view.focusNext()
+        XCTAssertEqual(view.focusedItemID, "finding:f2", "wraps around to the first file")
+        XCTAssertEqual(view.selectedIndex, 0)
+        view.focusPrevious()
+        XCTAssertEqual(view.focusedItemID, "finding:f1", "and back around")
+    }
+
+    func testLateDiffLoadAfterSwitchingFilesDoesNotRevealTheOldItem() async throws {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        let gate = Gate()
+        view.loadContents = { file in
+            if file.path == "src/b.php" { while await !gate.open { try? await Task.sleep(nanoseconds: 5_000_000) } }
+            return ("<?php\n$old = 1;\n$z = 0;\n", "<?php\n$new = 1;\n$z = 0;\n")
+        }
+        view.update(diff: ReviewDiffParser.parse(Self.twoFileDiff), findings: [navFinding("fb", "src/b.php", 2)],
+                    comments: [], message: nil)
+        view.layoutSubtreeIfNeeded()
+        view.focusNext()
+        XCTAssertEqual(view.selectedIndex, 1)
+        view.selectByUser(0)   // the reviewer picks another file while b.php still loads
+        XCTAssertNil(view.focusedItemID)
+        await gate.release()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertNil(view.lastRevealedLineForTesting, "the stale load must not move the new file's diff")
+        XCTAssertEqual(view.selectedIndex, 0)
+    }
+
+    func testFocusingAfterTheDiffLoadsRevealsTheLine() async throws {
+        let view = navView(findings: [navFinding("fb", "src/b.php", 2)], comments: [])
+        view.focusNext()
+        for _ in 0..<50 where view.lastRevealedLineForTesting == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(view.lastRevealedLineForTesting, 2)
+    }
+
+    func testItemsWithoutAnAnchorStayReadableAndNavigable() {
+        let c = ReviewComment(id: "c", author: "me", body: "general to the file", path: "src/a.php", line: nil)
+        let view = navView(findings: [], comments: [c, ReviewComment(id: "g", author: "me", body: "no path")])
+        XCTAssertEqual(view.navigationOrderForTesting, ["comment:c"], "path-less comments belong to the Discussion tab")
+        view.focusNext()
+        XCTAssertEqual(view.shownItemCount, 1)
+    }
+
+    func testAFailedPostKeepsTheDraftAndASuccessfulOneClosesTheComposer() async throws {
+        let view = navView(findings: [], comments: [])
+        struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
+        var posted: [(String, Int, String)] = []
+        var fail = true
+        view.onPostComment = { file, line, body in
+            if fail { throw Boom() }
+            posted.append((file, line, body))
+        }
+        view.beginComposer(file: "src/a.php", line: 2)
+        view.setComposerDraftForTesting("please rename")
+        await view.submitComposer("please rename")
+        XCTAssertEqual(view.composerDraftForTesting, "please rename", "the draft survives a failed post")
+        fail = false
+        await view.submitComposer("please rename")
+        XCTAssertEqual(posted.count, 1)
+        XCTAssertEqual(posted[0].0, "src/a.php")
+        XCTAssertEqual(posted[0].1, 2)
+        XCTAssertNil(view.composerDraftForTesting, "closed after posting")
+    }
+
+    func testRequestedFocusWaitsForTheDiffAndIsDroppedWhenTheRequestChanges() {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        view.loadContents = { _ in ("a\n", "b\n") }
+        view.focus(itemID: "finding:fb")   // asked for before the diff is there
+        view.update(diff: ReviewDiffParser.parse(Self.twoFileDiff), findings: [navFinding("fb", "src/b.php", 2)],
+                    comments: [], message: nil)
+        XCTAssertEqual(view.focusedItemID, "finding:fb")
+        XCTAssertEqual(view.selectedIndex, 1)
+        view.resetNavigation()
+        XCTAssertNil(view.focusedItemID)
+        view.focus(itemID: "finding:gone")
+        view.resetNavigation()
+        view.update(diff: ReviewDiffParser.parse(Self.twoFileDiff), findings: [], comments: [], message: nil)
+        XCTAssertNil(view.focusedItemID)
     }
 
     func testTabContentFillsTheDetailPane() throws {
