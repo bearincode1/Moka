@@ -159,4 +159,28 @@ final class SQLFormatterTests: XCTestCase {
                        ["select", "a", ".", "b", ",", "'x'", "-- c", "/* d */", "1.5"])
         XCTAssertNil(SQLText.tokens("select \"abc"))
     }
+
+    func testPrefixedLiteralsRoundTrip() {
+        for lit in ["X'0A'", "b'0101'", "N'abc'", "_utf8mb4'abc'"] {
+            let sql = "select * from t where id = \(lit)"
+            let once = fmt(sql)
+            XCTAssertTrue(once.contains("= \(lit)"), once)
+            XCTAssertEqual(fmt(once), once)
+        }
+    }
+
+    func testDoubleDashWithoutSpaceStaysAComment() {
+        let out = fmt("select x from t where x = 1 --2")
+        XCTAssertTrue(out.contains("--2"), out)
+        XCTAssertFalse(out.contains("- -2"), out)
+        XCTAssertEqual(fmt(out), out)
+    }
+
+    func testAdjacentMinusNeverBecomesComment() {
+        for sql in ["select 1 - -1", "select - -1", "select a - -b from t"] {
+            let out = fmt(sql)
+            XCTAssertFalse(out.contains("--"), out)
+            XCTAssertEqual(fmt(out), out)
+        }
+    }
 }

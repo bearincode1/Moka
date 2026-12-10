@@ -138,7 +138,7 @@ public enum ResultFormat: String, CaseIterable {
     public func encode(_ r: QueryResult, records: [Int]? = nil, table: String, header: Bool = true) -> String {
         switch self {
         case .tsv: return ResultExport.tsv(r, rows: records, header: header)
-        case .csv: return ResultExport.csv(r, rows: records)
+        case .csv: return ResultExport.csv(r, rows: records, header: header)
         case .json: return ResultExport.json(r, rows: records)
         case .insert: return ResultExport.insertSQL(r, table: table, rows: records)
         case .textTable: return ResultExport.textTable(r, rows: records, header: header)

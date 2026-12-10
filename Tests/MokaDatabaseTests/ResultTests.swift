@@ -122,5 +122,9 @@ final class ResultTests: XCTestCase {
         let v = try JSONLite.parse(#"{"a":[1,2.50,"x"],"b":null,"c":{"d":true}}"#)
         XCTAssertEqual(v.render(), #"{"a":[1,2.50,"x"],"b":null,"c":{"d":true}}"#)
     }
-}
 
+    func testCSVFormatHonoursHeaderFlag() {
+        XCTAssertFalse(ResultFormat.csv.encode(result, table: "t", header: false).hasPrefix("id,name,note"))
+        XCTAssertTrue(ResultFormat.csv.encode(result, table: "t", header: true).hasPrefix("id,name,note"))
+    }
+}

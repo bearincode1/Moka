@@ -261,6 +261,8 @@ private final class StatementFormatter {
             default: break
             }
         }
+        if A.kind == .op, B.kind == .op, A.text.hasSuffix("-"), B.text.hasPrefix("-") { return true }
+        if A.kind == .word, B.kind == .string, !B.ws, !isKeyword(a) { return false }
         if A.kind == .op {
             if [".", "::", "["].contains(A.text) { return false }
             if isUnary(a) { return false }

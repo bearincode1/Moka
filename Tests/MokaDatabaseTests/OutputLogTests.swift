@@ -115,6 +115,14 @@ final class OutputLogTests: XCTestCase {
         XCTAssertEqual(r.message, "ok3")
         XCTAssertTrue(box.events.isEmpty)
     }
+
+    func testStartedWithoutDatabaseOmitsBrackets() {
+        let log = OutputLog()
+        log.append(.started(index: 0, sql: "select 1", database: nil))
+        log.append(.started(index: 1, sql: "select 2", database: ""))
+        log.append(.started(index: 2, sql: "select 3", database: "d"))
+        XCTAssertEqual(log.entries.map(\.text), ["select 1", "select 2", "[d] select 3"])
+    }
 }
 
 final class EOFWarningTests: XCTestCase {

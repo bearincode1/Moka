@@ -94,7 +94,12 @@ enum XLSXWriter {
     /// Excel stores numbers as doubles, so more than 15 would be silently rounded.
     private static func significantDigits(_ s: String) -> Int {
         let mantissa = s.split(whereSeparator: { $0 == "e" || $0 == "E" }).first ?? ""
-        return mantissa.filter { $0.isNumber }.drop(while: { $0 == "0" }).count
+        var m = String(mantissa)
+        if m.contains(".") {
+            while m.hasSuffix("0") { m.removeLast() }
+            if m.hasSuffix(".") { m.removeLast() }
+        }
+        return m.filter { $0.isNumber }.drop(while: { $0 == "0" }).count
     }
 
     /// Excel serial for "yyyy-MM-dd" or "yyyy-MM-dd[ T]HH:mm:ss[.fff]"; day 0 is 1899-12-30.

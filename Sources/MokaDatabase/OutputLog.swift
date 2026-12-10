@@ -21,7 +21,8 @@ public final class OutputLog {
         switch e {
         case .started(_, let sql, let database):
             let oneLine = sql.split(whereSeparator: \.isNewline).joined(separator: " ")
-            add(date, .info, "[\(database ?? "")] " + String(oneLine.prefix(120)), sql)
+            let prefix = (database?.isEmpty ?? true) ? "" : "[\(database!)] "
+            add(date, .info, prefix + String(oneLine.prefix(120)), sql)
         case .finished(_, let r):
             let ms = Int((r.elapsed * 1000).rounded())
             if !r.columns.isEmpty {

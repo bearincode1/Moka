@@ -109,4 +109,11 @@ final class XLSXWriterTests: XCTestCase {
         XCTAssertTrue(x.contains(#"<c r="A2" t="inlineStr"><is><t xml:space="preserve">9007199254740993</t></is></c>"#), x)
         XCTAssertTrue(x.contains(#"<c r="A3" t="n"><v>123456789012345</v></c>"#), x)
     }
+
+    func testTrailingFractionZerosDoNotCountAsSignificant() throws {
+        let r = QueryResult(columns: ["v"], columnTypes: ["decimal"], rows: [["12345678.10000000"], ["9007199254740993"]])
+        let x = try sheet(r)
+        XCTAssertTrue(x.contains(#"<c r="A2" t="n"><v>12345678.10000000</v></c>"#), x)
+        XCTAssertTrue(x.contains(#"<c r="A3" t="inlineStr">"#), x)
+    }
 }

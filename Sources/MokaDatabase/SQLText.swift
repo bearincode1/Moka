@@ -219,7 +219,7 @@ public struct SQLToken: Equatable, Sendable {
 
 extension SQLText {
     /// Lossless token stream (concatenating every token's text gives back `sql`).
-    /// Quoting rules match `segments`: `'…'`, `"…"`, `` `…` ``, `--` (followed by a space or the end), `#` and `/* */`
+    /// Quoting rules match `segments`: `'…'`, `"…"`, `` `…` ``, `--` (always, even without a following space: ClickHouse), `#` and `/* */`
     /// comments, backslash escapes outside backticks and doubled quotes. Returns nil for an unclosed string,
     /// quoted name or block comment.
     public static func tokens(_ sql: String) -> [SQLToken]? {
@@ -256,7 +256,7 @@ extension SQLText {
                 }
                 if !closed { return nil }
                 add(c == ch("'") ? .string : .quotedIdent, s)
-            } else if (c == ch("-") && i + 1 < n && u[i + 1] == ch("-") && (i + 2 >= n || isSpace(u[i + 2]))) || c == ch("#") {
+            } else if (c == ch("-") && i + 1 < n && u[i + 1] == ch("-")) || c == ch("#") {
                 while i < n && u[i] != 10 && u[i] != 13 { i += 1 }
                 add(.comment, s)
             } else if c == ch("/") && i + 1 < n && u[i + 1] == ch("*") {
