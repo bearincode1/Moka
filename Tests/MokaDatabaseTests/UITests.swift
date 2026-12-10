@@ -158,7 +158,7 @@ final class UITests: XCTestCase {
         search.sendAction(search.action, to: search.target)
         let table = try XCTUnwrap(descendants(NSTableView.self, in: grid).first)
         XCTAssertEqual(table.numberOfRows, 2)
-        grid.copySelection(as: .csv)
+        grid.copySelection(as: .csv, header: true)
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), "id,name\n2,Alice\n3,ALICE")
         let transpose = try XCTUnwrap(descendants(NSButton.self, in: grid).first { $0.title == "Transpose" })
         transpose.performClick(nil)
@@ -333,6 +333,40 @@ final class UITests: XCTestCase {
         XCTAssertEqual(console.outputLog.entries.last?.severity, .error)
         XCTAssertEqual(console.outputLog.entries.last?.text, "boom failed")
         XCTAssertEqual(console.outputLog.entries.filter { $0.severity == .error }.count, 1)
+    }
+
+    func testSuccessfulRunAfterFailureReturnsToResults() async {
+        let console = makeOutputConsole(sql: "boom")
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertEqual(console.selectedResultsTabForTesting, "Output")
+        console.sqlTextViewForTesting.string = "select 1"
+        console.run(script: true)
+        await console.waitForRunForTesting()
+        XCTAssertEqual(console.selectedResultsTabForTesting, "Results")
+    }
+
+    func testUntouchedConsoleDoesNotOverwriteOtherHostsEdit() {
+        _ = NSApplication.shared
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("moka-cf-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let files = ConsoleFileStore(directory: dir)
+        let store = ConnectionStore(fileURL: dir.appendingPathComponent("p-databases.json"))
+        let cfg = ConnectionConfig(name: "fake", kind: .mysql)
+        store.upsert(cfg)
+        let service = DatabaseService(store: store)
+        let file = files.create(connection: cfg.id, database: nil, sql: "select 0")
+        func host() -> ConsoleView {
+            let c = ConsoleView(service: service, settings: AppSettings(), connectionID: cfg.id, database: nil, initialSQL: files.read(file) ?? "")
+            c.attach(file: file, store: files)
+            return c
+        }
+        let a = host(), b = host()
+        a.sqlTextViewForTesting.string = "select 1"
+        NotificationCenter.default.post(name: NSText.didChangeNotification, object: a.sqlTextViewForTesting)
+        a.saveNow()
+        b.saveNow()
+        XCTAssertEqual(files.read(file), "select 1")
     }
 
     func testCancelAndReadOnlyLogged() async {

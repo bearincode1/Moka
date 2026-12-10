@@ -110,7 +110,35 @@ final class DatabaseRoastTests: XCTestCase {
         w.contentView = c
         addTeardownBlock { w.contentView = nil }
         c.sqlTextViewForTesting.string = sql
+        w.makeFirstResponder(c.sqlTextViewForTesting)
         return c
+    }
+
+    func testRunAndFormatShortcutsIgnoredWhenFocusIsOutsideConsole() {
+        let c = console()
+        c.sqlTextViewForTesting.string = "select a,b from t"
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let other = NSTextView(frame: NSRect(x: 0, y: 0, width: 50, height: 20))
+        let w = NSWindow(contentRect: root.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        w.contentView = root
+        root.addSubview(c); root.addSubview(other)
+        addTeardownBlock { w.contentView = nil }
+        XCTAssertTrue(w.makeFirstResponder(c.sqlTextViewForTesting))
+        XCTAssertTrue(c.focusIsInsideForTesting)
+        XCTAssertTrue(w.makeFirstResponder(other))
+        XCTAssertFalse(c.focusIsInsideForTesting)
+        for mods: NSEvent.ModifierFlags in [[.command, .shift], [.command, .option], [.command]] {
+            XCTAssertFalse(c.performKeyEquivalent(with: keyEvent(36, mods)))
+        }
+        XCTAssertEqual(c.sqlTextViewForTesting.string, "select a,b from t")
+    }
+
+    func testReformatCodeActionFormatsConsole() {
+        let c = consoleWith("select a,b from t")
+        XCTAssertTrue(c.responds(to: #selector(ConsoleView.reformatCode(_:))))
+        c.sqlTextViewForTesting.setSelectedRange(NSRange(location: 3, length: 0))
+        _ = NSApp.sendAction(#selector(ConsoleView.reformatCode(_:)), to: c, from: nil)
+        XCTAssertNotEqual(c.sqlTextViewForTesting.string, "select a,b from t")
     }
 
     func testRunScriptKeyIsOptionCommandReturn() {

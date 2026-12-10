@@ -116,7 +116,11 @@ final class ConsoleView: NSView, NSMenuDelegate {
     /// The file is being deleted: stop auto-saving into it.
     func detachWithoutSaving() { saveTask?.cancel(); consoleFile = nil; fileStore = nil }
 
-    @objc private func sqlChanged() { scheduleSave() }
+    /// True when the text or schema changed since the file was loaded or last written: only then does `saveNow` write, so a
+    /// host that closes with an untouched buffer never overwrites edits made to the same console in another host.
+    private var dirty = false
+
+    @objc private func sqlChanged() { dirty = true; scheduleSave() }
 
     private func scheduleSave() {
         guard consoleFile != nil else { return }
@@ -130,7 +134,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     /// Writes the console to disk immediately (also called on close/quit).
     func saveNow() {
-        guard let f = consoleFile, let store = fileStore else { return }
+        guard dirty, let f = consoleFile, let store = fileStore else { return }
+        dirty = false
         store.save(f, sql: editor.sqlText, database: database)
         onSaved?()
     }
@@ -228,6 +233,17 @@ final class ConsoleView: NSView, NSMenuDelegate {
         if !SQLReformat.replaceFormatted(in: tv, range: range) { NSSound.beep() }
     }
     func performReformat() { formatSQL() }
+    /// ⌥⌘L (Code ▸ Reformat Code): in the responder chain of every host, so it works in the standalone Database window too.
+    @objc func reformatCode(_ sender: Any?) { formatSQL() }
+
+    /// True when the window's first responder is this console or something inside it (a grid cell editor counts).
+    private var focusIsInside: Bool {
+        guard var r = window?.firstResponder else { return false }
+        if let tv = r as? NSTextView, tv.isFieldEditor, let d = tv.delegate as? NSResponder { r = d }
+        guard let v = r as? NSView else { return false }
+        return v === self || v.isDescendant(of: self)
+    }
+    var focusIsInsideForTesting: Bool { focusIsInside }
 
     private func setup() {
         runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .option]
@@ -429,6 +445,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     private func databaseChanged() {
         database = dbPopup.selectedObject as? String
+        dirty = true
         if let d = database { logOutput(.info("Database changed to \(d)")) }
         onTitleChange?(title)
         refreshSchema()
@@ -459,7 +476,11 @@ final class ConsoleView: NSView, NSMenuDelegate {
             grid.submit()
             return true
         }
-        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.command, .shift], event.keyCode == 36 || event.keyCode == 76 {
+        // Run / format shortcuts belong to the console only while focus is inside it (not the project's code editor).
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if isReturn, !focusIsInside, mods == .command || mods == [.command, .shift] || mods == [.command, .option] { return false }
+        if mods == [.command, .shift], isReturn {
             formatSQL()
             return true
         }
@@ -554,6 +575,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
                     }
                 } else { self.lastRun = nil }
                 self.grid.show(r, editing: editing)
+                if !r.columns.isEmpty { self.resultTabs.select(0, notify: true) }
                 self.showStatus(r)
                 if let n = self.pendingNotice { self.pendingNotice = nil; self.statusLabel.stringValue = n + " · " + self.statusLabel.stringValue; self.statusLabel.toolTip = self.statusLabel.stringValue }
                 if confirmWrites { self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: r.elapsed), for: id) }
