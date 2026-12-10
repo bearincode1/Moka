@@ -8,12 +8,15 @@ struct JetBrainsImportModel {
         var candidate: JetBrainsCandidate
         var isDuplicate: Bool
         var isChecked: Bool
+        /// True when the duplicate is of an earlier candidate row rather than an existing Moka connection.
+        var duplicateOfEarlierRow = false
         var isSupported: Bool { candidate.config != nil }
     }
     struct Result {
         var configs: [ConnectionConfig]
         var copied: Int
         var needPassword: Int
+        var skipped = 0
     }
 
     private(set) var sources: [JetBrainsSource]
@@ -36,8 +39,11 @@ struct JetBrainsImportModel {
         sources.append(source)
         for c in candidates {
             let earlier = rows.compactMap(\.candidate.config)
-            let dup = c.config.map { JetBrainsImport.isDuplicate($0, of: existing + earlier) } ?? false
-            rows.append(Row(source: idx, candidate: c, isDuplicate: dup, isChecked: c.config != nil && !dup))
+            let ofExisting = c.config.map { JetBrainsImport.isDuplicate($0, of: existing) } ?? false
+            let ofEarlier = !ofExisting && (c.config.map { JetBrainsImport.isDuplicate($0, of: earlier) } ?? false)
+            let dup = ofExisting || ofEarlier
+            rows.append(Row(source: idx, candidate: c, isDuplicate: dup, isChecked: c.config != nil && !dup,
+                            duplicateOfEarlierRow: ofEarlier))
         }
     }
 
@@ -56,10 +62,10 @@ struct JetBrainsImportModel {
     func performImport(lookupPassword: (String) -> String? = { PasswordStore.loadJetBrains(uuid: $0) },
                        savePassword: (String, UUID) -> Void = { PasswordStore.save($0, for: $1) }) -> Result {
         var out: [ConnectionConfig] = []
-        var copied = 0, need = 0
+        var copied = 0, need = 0, skipped = 0
         var done: [ConnectionConfig] = []
         for (cfg, uuid) in selectedConfigs() {
-            if JetBrainsImport.isDuplicate(cfg, of: done) { continue }
+            if JetBrainsImport.isDuplicate(cfg, of: done) { skipped += 1; continue }
             done.append(cfg)
             var c = cfg
             c.id = UUID()
@@ -70,15 +76,31 @@ struct JetBrainsImportModel {
             }
             out.append(c)
         }
-        return Result(configs: out, copied: copied, needPassword: need)
+        return Result(configs: out, copied: copied, needPassword: need, skipped: skipped)
     }
 
-    static func summary(imported: Int, copied: Int, needPassword: Int) -> String {
+    static func summary(imported: Int, copied: Int, needPassword: Int, skipped: Int = 0) -> String {
         var s = "Imported \(imported) connection\(imported == 1 ? "" : "s")."
         if copied > 0 || needPassword > 0 {
             s += " \(copied) password\(copied == 1 ? "" : "s") copied; \(needPassword) \(needPassword == 1 ? "needs" : "need") a password."
         }
+        if skipped > 0 { s += " \(skipped) duplicate\(skipped == 1 ? "" : "s") skipped." }
         return s
+    }
+
+    /// Name plus a secondary description for a row, e.g. `MySQL / MariaDB · host:3306 · Vault`.
+    func rowText(of r: Row) -> (title: String, detail: String) {
+        let c = r.candidate
+        guard let cfg = c.config else { return (c.name, "\(c.driver) (not supported)") }
+        let auth: String
+        switch cfg.auth {
+        case .vault: auth = "Vault"
+        case .none: auth = "No auth"
+        case .password: auth = cfg.user.isEmpty ? "User & Password" : cfg.user
+        }
+        var parts = [cfg.kind.displayName, "\(cfg.host):\(cfg.port)", auth]
+        if r.isDuplicate { parts.append(r.duplicateOfEarlierRow ? "Duplicate of a row above" : "Already in Moka") }
+        return (c.name, parts.joined(separator: " · "))
     }
 
     static func folderSource(_ folder: URL) -> JetBrainsSource {
@@ -245,9 +267,11 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
             b.tag = idx
             b.isEnabled = r.isSupported
             b.state = r.isChecked ? .on : .off
-            if !r.isSupported { b.title = "\(r.candidate.name) — \(r.candidate.driver)" }
-            else if r.isDuplicate { b.title = "\(r.candidate.name) — Already in Moka" }
-            else { b.title = r.candidate.name }
+            let text = model.rowText(of: r)
+            let full = NSMutableAttributedString(string: text.title, attributes: [.font: UI.Font.ui(UI.Font.base)])
+            full.append(NSAttributedString(string: "   \(text.detail)", attributes: [
+                .font: UI.Font.ui(UI.Font.body), .foregroundColor: NSColor.secondaryLabelColor]))
+            b.attributedTitle = full
             return b
         }
     }

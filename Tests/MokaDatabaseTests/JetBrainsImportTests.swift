@@ -253,4 +253,90 @@ final class JetBrainsImportTests: XCTestCase {
         XCTAssertEqual(m.rows.count, 1)
         XCTAssertEqual(m.sources.count, 1)
     }
+
+    // MARK: Final fix wave
+
+    private func sslConfig(_ mode: String?) -> Data {
+        let m = mode.map { "<mode>\($0)</mode>" } ?? ""
+        return local(body: "<user-name>u</user-name><ssl-config><enabled>true</enabled>\(m)</ssl-config>")
+    }
+
+    private func tlsConfig(mode: String?, enabled: Bool = true) throws -> ConnectionConfig {
+        let l = enabled ? sslConfig(mode) : local(body: "<user-name>u</user-name><ssl-config><enabled>false</enabled></ssl-config>")
+        let c = try JetBrainsImport.parse(dataSources: xml(shared(driver: "mysql.8", url: "jdbc:mysql://h:3306")), local: l)
+        return try XCTUnwrap(c[0].config)
+    }
+
+    func testSslModeRequireDoesNotVerify() throws {
+        let cfg = try tlsConfig(mode: "REQUIRE")
+        XCTAssertTrue(cfg.useTLS); XCTAssertFalse(cfg.tlsVerify)
+        let absent = try tlsConfig(mode: nil)
+        XCTAssertTrue(absent.useTLS); XCTAssertFalse(absent.tlsVerify)
+    }
+
+    func testSslModeVerifyKeepsVerification() throws {
+        for m in ["VERIFY_CA", "VERIFY_FULL", "VERIFY_IDENTITY"] {
+            let cfg = try tlsConfig(mode: m)
+            XCTAssertTrue(cfg.useTLS, m); XCTAssertTrue(cfg.tlsVerify, m)
+        }
+        let off = try tlsConfig(mode: "REQUIRE", enabled: false)
+        XCTAssertFalse(off.useTLS); XCTAssertTrue(off.tlsVerify)
+    }
+
+    func testVaultDuplicateRequiresSameDatabase() {
+        func vault(_ db: String?) -> ConnectionConfig {
+            var c = ConnectionConfig(name: "V", kind: .mysql, host: "h", port: 3306, user: "", database: db)
+            c.authMode = .vault
+            var v = VaultSettings(); v.secret = "s"; c.vault = v
+            return c
+        }
+        XCTAssertFalse(JetBrainsImport.isDuplicate(vault("a"), of: [vault("b")]))
+        XCTAssertTrue(JetBrainsImport.isDuplicate(vault("a"), of: [vault("a")]))
+        XCTAssertTrue(JetBrainsImport.isDuplicate(vault(nil), of: [vault("")]))
+    }
+
+    func testSummaryMentionsSkippedDuplicates() {
+        XCTAssertEqual(JetBrainsImportModel.summary(imported: 2, copied: 0, needPassword: 0, skipped: 1),
+                       "Imported 2 connections. 1 duplicate skipped.")
+        XCTAssertEqual(JetBrainsImportModel.summary(imported: 1, copied: 1, needPassword: 0, skipped: 3),
+                       "Imported 1 connection. 1 password copied; 0 need a password. 3 duplicates skipped.")
+        XCTAssertEqual(JetBrainsImportModel.summary(imported: 1, copied: 0, needPassword: 0, skipped: 0), "Imported 1 connection.")
+    }
+
+    func testPerformImportCountsSkippedDuplicates() {
+        var m = JetBrainsImportModel(sources: [
+            (JetBrainsSource(title: "A", directory: URL(fileURLWithPath: "/a")), [candidate("a", "One")]),
+            (JetBrainsSource(title: "B", directory: URL(fileURLWithPath: "/b")), [candidate("b", "Two")]),
+        ], existing: [])
+        m.setChecked(true, row: 1)
+        let r = m.performImport(lookupPassword: { _ in nil }, savePassword: { _, _ in })
+        XCTAssertEqual(r.configs.count, 1); XCTAssertEqual(r.skipped, 1)
+    }
+
+    func testRowTextAndDuplicateWording() {
+        var vault = candidate("v", "Prod", host: "db.example", auth: .vault)
+        XCTAssertEqual(JetBrainsImportModel(sources: [], existing: []).rowText(of: JetBrainsImportModel.Row(source: 0, candidate: vault, isDuplicate: false, isChecked: true)).detail,
+                       "MySQL / MariaDB · db.example:3306 · Vault")
+        vault.config?.authMode = DatabaseAuth.none
+        let m = model([candidate("a", "A", host: "h1"), candidate("n", "N", host: "h2", auth: .none), candidate("x", "X", supported: false),
+                       candidate("a2", "A2", host: "h1")], existing: [candidate("e", "E", host: "h3").config!])
+        XCTAssertEqual(m.rowText(of: m.rows[0]).title, "A")
+        XCTAssertEqual(m.rowText(of: m.rows[0]).detail, "MySQL / MariaDB · h1:3306 · u")
+        XCTAssertEqual(m.rowText(of: m.rows[1]).detail, "MySQL / MariaDB · h2:3306 · No auth")
+        XCTAssertEqual(m.rowText(of: m.rows[2]).detail, "postgresql (not supported)")
+        XCTAssertEqual(m.rowText(of: m.rows[3]).detail, "MySQL / MariaDB · h1:3306 · u · Duplicate of a row above")
+        let m2 = model([candidate("e", "E", host: "h3")], existing: [candidate("e", "E", host: "h3").config!])
+        XCTAssertTrue(m2.rowText(of: m2.rows[0]).detail.hasSuffix("Already in Moka"))
+        var empty = candidate("p", "P"); empty.config?.user = ""
+        XCTAssertTrue(m.rowText(of: .init(source: 0, candidate: empty, isDuplicate: false, isChecked: true)).detail.hasSuffix("User & Password"))
+    }
+
+    func testLocalAdditionalPropertiesOverrideShared() throws {
+        let sharedProps = "<property name=\"vault_address\" value=\"https://old\"/><property name=\"vault_secret\" value=\"s/old\"/>"
+        let l = local(body: "<auth-provider>vault</auth-provider><jdbc-additional-properties><property name=\"vault_secret\" value=\"s/new\"/></jdbc-additional-properties>")
+        let c = try JetBrainsImport.parse(dataSources: xml(shared(driver: "mysql.8", url: "jdbc:mysql://h", props: sharedProps)), local: l)
+        let cfg = try XCTUnwrap(c[0].config)
+        XCTAssertEqual(cfg.vault?.secret, "s/new")
+        XCTAssertEqual(cfg.vault?.address, "https://old")
+    }
 }

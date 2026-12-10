@@ -322,7 +322,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
             guard let window else { return }
             let alert = NSAlert()
             alert.messageText = "Import finished"
-            alert.informativeText = JetBrainsImportModel.summary(imported: result.configs.count, copied: result.copied, needPassword: result.needPassword)
+            alert.informativeText = JetBrainsImportModel.summary(imported: result.configs.count, copied: result.copied, needPassword: result.needPassword, skipped: result.skipped)
             alert.beginSheetModal(for: window)
         }
         sheet.present(in: window)

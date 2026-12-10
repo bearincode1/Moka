@@ -44,16 +44,24 @@ public enum JetBrainsImport {
         guard let url = parseURL(shared.child("jdbc-url")?.text.trimmed ?? "") else { return nil }
 
         var props: [String: String] = [:]
-        for p in shared.child("jdbc-additional-properties")?.children(named: "property") ?? [] {
-            if let n = p.attrs["name"] { props[n] = p.attrs["value"] ?? "" }
+        // The local file's properties win over the shared file's.
+        for node in [shared, local] {
+            for p in node?.child("jdbc-additional-properties")?.children(named: "property") ?? [] {
+                if let n = p.attrs["name"] { props[n] = p.attrs["value"] ?? "" }
+            }
         }
-        let sslEnabled = local?.child("ssl-config")?.child("enabled")?.text.trimmed.lowercased() == "true"
+        let sslConfig = local?.child("ssl-config")
+        let sslEnabled = sslConfig?.child("enabled")?.text.trimmed.lowercased() == "true"
+        // REQUIRE (or no mode) encrypts without checking the certificate; the VERIFY_* modes check it.
+        let sslMode = sslConfig?.child("mode")?.text.trimmed.uppercased() ?? ""
+        let verifies = ["VERIFY_CA", "VERIFY_FULL", "VERIFY_IDENTITY"].contains(sslMode)
         let useTLS = sslEnabled || (kind == .clickhouse && url.https)
             || (kind == .clickhouse && url.port == 8443)
         let user = local?.child("user-name")?.text.trimmed ?? ""
         var cfg = ConnectionConfig(name: name, kind: kind, host: url.host,
                                    port: url.port ?? kind.defaultPort(tls: useTLS),
-                                   user: user, database: url.database, useTLS: useTLS)
+                                   user: user, database: url.database, useTLS: useTLS,
+                                   tlsVerify: sslEnabled ? verifies : true)
         switch local?.child("auth-provider")?.text.trimmed.lowercased() {
         case "vault":
             cfg.authMode = .vault
@@ -155,6 +163,7 @@ public enum JetBrainsImport {
             guard e.kind == c.kind, e.host.lowercased() == c.host.lowercased(), e.port == c.port else { return false }
             if c.auth == .vault || e.auth == .vault {
                 return c.auth == e.auth && c.vault?.secret == e.vault?.secret
+                    && (e.database ?? "") == (c.database ?? "")
             }
             return e.user == c.user && (e.database ?? "") == (c.database ?? "")
         }
