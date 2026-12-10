@@ -723,7 +723,7 @@ extension ProjectWindowController {
             self?.startAgentSession(request)
         }
         // A closed popover keeps its views in its window, so the microphone would stay live behind it.
-        var closeObserver: NSObjectProtocol?
+        nonisolated(unsafe) var closeObserver: NSObjectProtocol?
         closeObserver = NotificationCenter.default.addObserver(forName: NSPopover.willCloseNotification, object: popover,
                                                                queue: nil) { [weak draft] _ in
             MainActor.assumeIsolated {
@@ -816,7 +816,7 @@ extension ProjectWindowController {
         sheet.describe = { [weak self] id in
             guard let self else { return (PRContext(agentName: "agent"), nil) }
             let context = await self.pullRequestContext(for: id)
-            return (context, await self.pullRequestWriterAgent())
+            return (context, self.pullRequestWriterAgent())
         }
         sheet.present(in: window)
     }
