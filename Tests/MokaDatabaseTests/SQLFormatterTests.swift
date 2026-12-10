@@ -70,7 +70,7 @@ final class SQLFormatterTests: XCTestCase {
         FINAL
         PREWHERE x = 1
         WHERE y = 2
-        SETTINGS max_threads = 4
+        SETTINGS max_threads=4
         FORMAT JSONEachRow
         """)
     }
@@ -127,6 +127,30 @@ final class SQLFormatterTests: XCTestCase {
         let out = fmt("select * from t where x in (\(items))")
         XCTAssertTrue(out.contains("IN (\n    1,\n    2,"), out)
         XCTAssertTrue(out.hasSuffix("30\n)"), out)
+    }
+
+    func testSemicolonNeverInsideComment() {
+        for sql in ["select 1 -- c\n;\nselect 2", "select 1\n# c\n;"] {
+            let out = fmt(sql)
+            XCTAssertEqual(SQLText.split(out).count, SQLText.split(sql).count, out)
+            XCTAssertEqual(fmt(out), out)
+        }
+        XCTAssertEqual(fmt("select 1 -- c\n;\nselect 2"), "SELECT\n    1 -- c\n;\n\nSELECT\n    2")
+    }
+
+    func testAmbiguousWordsKeepCaseInIdentifierPosition() {
+        let out = fmt("select partition, format, settings, values, final from t order by values")
+        XCTAssertEqual(out, "SELECT\n    partition,\n    format,\n    settings,\n    values,\n    final\nFROM t\nORDER BY\n    values")
+        XCTAssertEqual(fmt(out), out)
+        let ch = fmt("select a from t final settings max_threads=4 format JSON")
+        XCTAssertEqual(ch, "SELECT\n    a\nFROM t\nFINAL\nSETTINGS max_threads=4\nFORMAT JSON")
+        XCTAssertEqual(fmt(ch), ch)
+        XCTAssertEqual(fmt("select sum(x) over (partition by a) from t limit 5 offset 2"),
+                       "SELECT\n    sum(x) OVER (PARTITION BY a)\nFROM t\nLIMIT 5 OFFSET 2")
+    }
+
+    func testSettingsAndFormatBodiesKeepSpacing() {
+        XCTAssertEqual(fmt("select 1 settings a=1,b = 2 format  CSV"), "SELECT\n    1\nSETTINGS a=1,b = 2\nFORMAT CSV")
     }
 
     func testTokenizer() {

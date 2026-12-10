@@ -33,7 +33,12 @@ public enum SQLFormatter {
         var parts: [String] = []
         for (k, items) in statements.enumerated() where !items.isEmpty {
             guard let f = StatementFormatter(items) else { return nil }
-            parts.append(f.run() + (ended[k] ? ";" : ""))
+            var text = f.run()
+            if ended[k] {
+                // A `;` after a trailing line comment would end up inside the comment.
+                text += (items.last?.isLineComment == true ? "\n;" : ";")
+            }
+            parts.append(text)
         }
         return parts.joined(separator: "\n\n")
     }
@@ -70,6 +75,8 @@ private final class StatementFormatter {
     let items: [SQLFormatterItem]
     var matching: [Int: Int] = [:]
     var raw: Set<Int> = []
+    var verbatim: Set<Int> = []   // SETTINGS / FORMAT bodies keep their source spacing
+    var startsWithUpdate = false
     var p = 0
     var last: Int?
 
@@ -89,6 +96,7 @@ private final class StatementFormatter {
             }
         }
         if !stack.isEmpty { return nil }
+        if let f = items.first(where: { $0.kind != .comment }), f.kind == .word, f.lower == "update" { startsWithUpdate = true }
     }
 
     func run() -> String {
@@ -153,6 +161,7 @@ private final class StatementFormatter {
         let lw = it.lower
         guard keywordSet.contains(lw), !raw.contains(i) else { return false }
         if i > 0, items[i - 1].isOp(".") { return false }
+        if !inKeywordPosition(i, lw) { return false }
         if i + 1 < items.count {
             let nx = items[i + 1]
             if nx.isOp("="), !["end", "null", "true", "false"].contains(lw) { return false }
@@ -165,6 +174,53 @@ private final class StatementFormatter {
             }
         }
         return true
+    }
+
+    /// True when item `i` ends an operand (identifier, literal, `)`): what a trailing clause keyword follows.
+    func endsOperand(_ i: Int) -> Bool {
+        let it = items[i]
+        switch it.kind {
+        case .quotedIdent, .string, .number, .rparen: return true
+        case .word: return !isKeyword(i) || ["final", "null", "true", "false", "end"].contains(it.lower)
+        default: return false
+        }
+    }
+
+    func isFirstToken(_ i: Int) -> Bool { items[..<i].allSatisfy { $0.kind == .comment } }
+
+    /// Words that are often column names are only keywords where a clause keyword can stand; otherwise they
+    /// keep the case they were written in.
+    func inKeywordPosition(_ i: Int, _ lw: String) -> Bool {
+        let prev: SQLFormatterItem? = i > 0 ? items[i - 1] : nil
+        let next: SQLFormatterItem? = i + 1 < items.count ? items[i + 1] : nil
+        switch lw {
+        case "partition": return next?.kind == .word && next?.lower == "by"
+        case "over": return next?.kind == .lparen
+        case "offset": return next?.kind == .number
+        case "recursive": return prev?.kind == .word && prev?.lower == "with"
+        case "mod", "div":
+            guard i > 0, endsOperand(i - 1), let n = next else { return false }
+            return [.word, .number, .string, .quotedIdent].contains(n.kind)
+        case "values":
+            guard let n = next, n.kind == .lparen, let pv = prev else { return false }
+            return pv.kind == .rparen || pv.kind == .quotedIdent || (pv.kind == .word && !isKeyword(i - 1))
+        case "delete", "update": return isFirstToken(i)
+        case "set":
+            guard startsWithUpdate, i > 0, endsOperand(i - 1), let n = next else { return false }
+            return n.kind == .word || n.kind == .quotedIdent
+        case "final":
+            guard i > 0, endsOperand(i - 1) else { return false }
+            guard let n = next else { return true }
+            switch n.kind {
+            case .comment, .semicolon, .rparen: return true
+            case .word: return clauseWords.contains(n.lower) && n.lower != "as" && n.lower != "and" && n.lower != "or" && n.lower != "on"
+            default: return false
+            }
+        case "settings", "format":
+            guard i > 0, endsOperand(i - 1), let n = next else { return false }
+            return n.kind == .word && !clauseWords.contains(n.lower)
+        default: return true
+        }
     }
 
     func text(_ i: Int) -> String {
@@ -187,6 +243,7 @@ private final class StatementFormatter {
     func needsSpace(_ prev: Int?, _ cur: Int) -> Bool {
         guard let a = prev else { return false }
         let A = items[a], B = items[cur]
+        if verbatim.contains(cur) { return B.ws }
         switch B.kind {
         case .comma, .rparen, .semicolon: return false
         default: break
@@ -269,6 +326,19 @@ private final class StatementFormatter {
         put(")", space: false)
         last = rp
         p = rp + 1
+    }
+
+    /// Items of a SETTINGS / FORMAT body (up to the closing paren of this level) keep their source spacing.
+    func markVerbatim(from start: Int, stopAtFormat: Bool) {
+        var q = start, depth = 0
+        while q < items.count {
+            let it = items[q]
+            if it.kind == .lparen { depth += 1 }
+            if it.kind == .rparen { if depth == 0 { break }; depth -= 1 }
+            if stopAtFormat, depth == 0, it.kind == .word, it.lower == "format", isKeyword(q) { break }
+            verbatim.insert(q)
+            q += 1
+        }
     }
 
     // MARK: Sequence
@@ -385,9 +455,11 @@ private final class StatementFormatter {
                         start("FINAL", .none, consume: 1, list: false)
                     case "settings" where p + 1 < items.count && items[p + 1].kind == .word && !clauseWords.contains(items[p + 1].lower):
                         start("SETTINGS", .settings, consume: 1, list: false)
+                        markVerbatim(from: p, stopAtFormat: true)
                     case "format" where p + 1 < items.count && items[p + 1].kind == .word && !clauseWords.contains(items[p + 1].lower):
                         start("FORMAT", .format, consume: 1, list: false)
                         raw.insert(p)
+                        markVerbatim(from: p, stopAtFormat: false)
                     case "on" where clause == .join:
                         clause = .on
                         handled = false
