@@ -46,8 +46,11 @@ final class VaultConnectTests: XCTestCase {
         let config = ConnectionConfig(name: "fake", kind: .mysql)
         /// Index of the statement that is rejected (nil = none).
         let rejectAt: Int?
+        /// Index of the statement that finds the socket dead (nil = none).
+        let lostAt: Int?
         private(set) var executed: [String] = []
-        init(rejectAt: Int?) { self.rejectAt = rejectAt }
+        private(set) var closeCount = 0
+        init(rejectAt: Int?, lostAt: Int? = nil) { self.rejectAt = rejectAt; self.lostAt = lostAt }
         func execute(_ sql: String, maxRows: Int) async throws -> QueryResult { try await execute(sql, maxRows: maxRows, database: nil) }
         func execute(_ sql: String, maxRows: Int, database: String?) async throws -> QueryResult {
             try await execute(sql, maxRows: maxRows, database: database, onEvent: { _ in })
@@ -58,6 +61,10 @@ final class VaultConnectTests: XCTestCase {
                 onEvent(.started(index: i, sql: stmt, database: database))
                 if i == rejectAt {
                     let m = "Access denied for user 'x' (1045)"
+                    onEvent(.failed(index: i, message: m)); throw DatabaseError.message(m)
+                }
+                if i == lostAt {
+                    let m = "Connection closed."
                     onEvent(.failed(index: i, message: m)); throw DatabaseError.message(m)
                 }
                 executed.append(stmt)
@@ -72,8 +79,10 @@ final class VaultConnectTests: XCTestCase {
         func indexes(of table: String, in database: String) async throws -> [IndexInfo] { [] }
         func createStatement(of table: String, in database: String) async throws -> String { "" }
         func cancelCurrentQuery() async {}
-        func close() async {}
+        func close() async { closeCount += 1 }
     }
+
+    private var service: DatabaseService!
 
     private func console(live: Fake?, sql: String, connect: @escaping () async throws -> DatabaseConnection) -> (ConsoleView, () -> Int) {
         _ = NSApplication.shared
@@ -82,6 +91,7 @@ final class VaultConnectTests: XCTestCase {
         let c = cfg(.vault)
         store.upsert(c)
         let service = DatabaseService(store: store)
+        self.service = service
         if let live { service.injectLiveConnectionForTesting(live, for: c.id) }
         var calls = 0
         service.connectForTesting = { _ in calls += 1; return try await connect() }
@@ -139,5 +149,96 @@ final class VaultConnectTests: XCTestCase {
         XCTAssertEqual(calls(), 1)
         XCTAssertTrue(v.statusTextForTesting.contains("vault login"))
         XCTAssertTrue(v.copyLoginVisibleForTesting)
+    }
+
+    // MARK: Final-review fixes
+
+    func testConnectionLostClassifier() {
+        XCTAssertTrue(DatabaseClient.isConnectionLost(DatabaseError.message("Connection closed.")))
+        XCTAssertTrue(DatabaseClient.isConnectionLost(DatabaseError.notConnected))
+        XCTAssertTrue(DatabaseClient.isConnectionLost(DatabaseError.message("Connection failed: Broken pipe")))
+        XCTAssertFalse(DatabaseClient.isConnectionLost(DatabaseError.message("Unknown table 'foo' (1146)")))
+        XCTAssertFalse(DatabaseClient.isConnectionLost(DatabaseError.message("Access denied for user 'x' (1045)")))
+    }
+
+    func testLostConnectionIsEvictedNotReplayedAndNextRunReconnects() async {
+        let dead = Fake(rejectAt: nil, lostAt: 0)
+        let fresh = Fake(rejectAt: nil)
+        let (v, calls) = console(live: dead, sql: "select 1;") { fresh }
+        let id = service.store.connections[0].id
+        v.run(script: true)
+        await v.waitForRunForTesting()
+        XCTAssertEqual(calls(), 0)
+        XCTAssertEqual(dead.executed.count, 0)
+        XCTAssertEqual(fresh.executed.count, 0)
+        XCTAssertFalse(service.isConnected(id))
+        XCTAssertEqual(dead.closeCount, 1)
+        XCTAssertEqual(v.statusTextForTesting, "Connection closed. Run again to reconnect.")
+        v.run(script: true)
+        await v.waitForRunForTesting()
+        XCTAssertEqual(calls(), 1)
+        XCTAssertEqual(fresh.executed.count, 1)
+        XCTAssertTrue(v.statusTextForTesting.contains("1 row"), v.statusTextForTesting)
+    }
+
+    func testMarkDeadOnlyEvictsTheSameConnection() async {
+        let a = Fake(rejectAt: nil), b = Fake(rejectAt: nil)
+        let (_, _) = console(live: a, sql: "") { b }
+        let id = service.store.connections[0].id
+        await service.markDead(id, ifCurrent: b)
+        XCTAssertTrue(service.isConnected(id))
+        XCTAssertEqual(b.closeCount, 0)
+        await service.markDead(id, ifCurrent: a)
+        XCTAssertFalse(service.isConnected(id))
+        XCTAssertEqual(a.closeCount, 1)
+    }
+
+    func testConnectRejectionOnVaultConfigRetriesOnce() async {
+        let fresh = Fake(rejectAt: nil)
+        var n = 0
+        let (v, calls) = console(live: nil, sql: "select 1;") {
+            n += 1
+            if n == 1 { throw DatabaseError.message("Access denied for user 'x'@'h' (1045)") }
+            return fresh
+        }
+        v.run(script: true)
+        await v.waitForRunForTesting()
+        XCTAssertEqual(calls(), 2)
+        XCTAssertEqual(fresh.executed.count, 1)
+        XCTAssertTrue(v.statusTextForTesting.contains("1 row"), v.statusTextForTesting)
+    }
+
+    func testConnectRejectionRetriesOnlyOnce() async {
+        let (v, calls) = console(live: nil, sql: "select 1;") { throw DatabaseError.message("Access denied for user 'x'@'h' (1045)") }
+        v.run(script: true)
+        await v.waitForRunForTesting()
+        XCTAssertEqual(calls(), 2)
+        XCTAssertTrue(v.statusTextForTesting.contains("Access denied"), v.statusTextForTesting)
+    }
+
+    func testVaultFailureDuringRetryIsLoggedToOutput() async {
+        let msg = "Your Vault login has expired. Run `vault login`, then reconnect."
+        let (v, _) = console(live: Fake(rejectAt: 0), sql: "select 1;") { throw DatabaseError.message(msg) }
+        v.run(script: true)
+        await v.waitForRunForTesting()
+        XCTAssertTrue(v.outputTextsForTesting.contains(msg), "\(v.outputTextsForTesting)")
+    }
+
+    func testReconnectWithStaleConnectionReusesTheCurrentOne() async throws {
+        let stale = Fake(rejectAt: nil), fresh = Fake(rejectAt: nil)
+        let (_, calls) = console(live: stale, sql: "") { fresh }
+        let id = service.store.connections[0].id
+        let first = try await service.reconnect(id, replacing: stale)
+        let second = try await service.reconnect(id, replacing: stale)
+        XCTAssertTrue(first === fresh)
+        XCTAssertTrue(second === fresh)
+        XCTAssertEqual(calls(), 1)
+        XCTAssertEqual(fresh.closeCount, 0)
+        XCTAssertEqual(stale.closeCount, 1)
+    }
+
+    func testCancelFailureMessage() {
+        XCTAssertEqual(MySQLDriver.cancelFailureMessage(DatabaseError.message("Connection failed: refused")),
+                       "Cancel failed: could not open a side connection (Connection failed: refused).")
     }
 }

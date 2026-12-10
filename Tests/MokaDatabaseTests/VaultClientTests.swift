@@ -95,6 +95,33 @@ final class VaultClientTests: XCTestCase {
         VaultStubProtocol.answer = (403, #"{"errors":["permission denied"]}"#)
         let forbidden = await message(settings())
         XCTAssertTrue(forbidden?.contains("Run `vault login`") ?? false, forbidden ?? "nil")
+        XCTAssertEqual(forbidden, "Your Vault login has expired. Run `vault login`, then reconnect. (Vault: permission denied)")
+        VaultStubProtocol.answer = (403, "")
+        let bare = await message(settings())
+        XCTAssertEqual(bare, VaultClient.loginMessage)
+    }
+
+    func testRequestsBypassCaches() async throws {
+        VaultStubProtocol.answer = (200, #"{"data":{"username":"u","password":"p"}}"#)
+        _ = try await VaultClient.credentials(settings(), environment: [:], session: session())
+        XCTAssertEqual(VaultStubProtocol.requests[0].cachePolicy, .reloadIgnoringLocalAndRemoteCacheData)
+        XCTAssertNil(VaultClient.makeSession().configuration.urlCache)
+    }
+
+    func testRedirectToAnotherHostIsRefusedSameHostFollowed() async {
+        let delegate = VaultClient.SessionDelegate(certificates: [], caPath: nil)
+        let task = URLSession(configuration: .ephemeral).dataTask(with: URL(string: "https://vault.test/v1/x")!)
+        let response = HTTPURLResponse(url: URL(string: "https://vault.test/v1/x")!, statusCode: 307, httpVersion: nil, headerFields: nil)!
+        func redirect(to url: String) async -> URLRequest? {
+            await withCheckedContinuation { cont in
+                delegate.urlSession(URLSession.shared, task: task, willPerformHTTPRedirection: response,
+                                    newRequest: URLRequest(url: URL(string: url)!)) { cont.resume(returning: $0) }
+            }
+        }
+        let other = await redirect(to: "https://evil.test/v1/x")
+        XCTAssertNil(other)
+        let same = await redirect(to: "https://vault.test/v1/y")
+        XCTAssertEqual(same?.url?.path, "/v1/y")
     }
 
     func testOtherVaultErrorShowsVaultText() async {

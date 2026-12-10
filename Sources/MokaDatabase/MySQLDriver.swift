@@ -315,9 +315,23 @@ final class MySQLDriver: DatabaseConnection, @unchecked Sendable {
 
     func cancelCurrentQuery() async {
         guard let id = connectionID else { return }
-        guard let side = try? await MySQLDriver.openRaw(endpoint, password: password) else { return }
+        let side: MySQLConnection
+        do { side = try await MySQLDriver.openRaw(endpoint, password: password) }
+        catch { cancelFailureLock.withLock { cancelFailure = MySQLDriver.cancelFailureMessage(error) }; return }
         _ = try? await side.simpleQuery("KILL QUERY \(id)").get()
         try? await side.close().get()
+    }
+
+    private let cancelFailureLock = NSLock()
+    private var cancelFailure: String?
+
+    /// "Cancel failed: …" when the last cancel could not open its side connection (read once).
+    func takeCancelFailure() -> String? {
+        cancelFailureLock.withLock { let f = cancelFailure; cancelFailure = nil; return f }
+    }
+
+    static func cancelFailureMessage(_ error: Error) -> String {
+        "Cancel failed: could not open a side connection (\(error.localizedDescription))."
     }
 
     func close() async {

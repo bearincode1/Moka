@@ -1,4 +1,6 @@
 import Foundation
+import MySQLNIO
+import NIOCore
 
 public enum DatabaseKind: String, Codable, CaseIterable, Sendable {
     case mysql, clickhouse   // MariaDB works via mysql
@@ -205,6 +207,15 @@ public enum DatabaseClient {
         let m = error.localizedDescription.lowercased()
         if m.contains("access denied for user"), m.contains("(1045)") || m.contains("error 1045") { return true }
         return m.contains("authentication_failed") || m.contains("code: 516")
+    }
+
+    /// True when the socket itself is gone (a Vault lease expiring on MySQL closes the connection): the connection can never work again.
+    static func isConnectionLost(_ error: Error) -> Bool {
+        if let e = error as? DatabaseError, case .notConnected = e { return true }
+        if let e = error as? MySQLError, case .closed = e { return true }
+        if error is IOError || error is ChannelError { return true }
+        let m = error.localizedDescription.lowercased()
+        return m.contains("connection closed") || m.hasPrefix("connection failed:") || m == "not connected."
     }
 
     public static func connect(_ original: ConnectionConfig, password originalPassword: String?) async throws -> DatabaseConnection {

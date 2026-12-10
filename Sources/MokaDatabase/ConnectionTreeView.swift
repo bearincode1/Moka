@@ -195,8 +195,10 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         Task { [weak self] in
             guard let self else { return }
             var kids: [DBNode] = []
+            var used: DatabaseConnection?
             do {
                 let conn = try await self.service.connection(for: id)
+                used = conn
                 let schema = self.service.schema(for: id)
                 switch node.kind {
                 case .connection:
@@ -220,6 +222,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
                 if kids.isEmpty { kids = [DBNode(.info("(empty)"))] }
                 node.loaded = true
             } catch {
+                if let dead = used, DatabaseClient.isConnectionLost(error) { await self.service.markDead(id, ifCurrent: dead) }
                 kids = [DBNode(.info("Error: \(error.localizedDescription)"))]
                 // Consoles are local files: still reachable when the server is down.
                 if case .connection(let cid) = node.kind, let cn = self.consolesNode(for: cid) { kids.insert(cn, at: 0) }
@@ -524,12 +527,15 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         if !cached.isEmpty { show(cached); return }
         Task { [weak self] in
             guard let self else { return }
+            var used: DatabaseConnection?
             do {
                 let conn = try await self.service.connection(for: id)
+                used = conn
                 let dbs = try await conn.databases()
                 self.service.schema(for: id).setDatabases(dbs)
                 show(dbs)
             } catch {
+                if let dead = used, DatabaseClient.isConnectionLost(error) { await self.service.markDead(id, ifCurrent: dead) }
                 let a = NSAlert(); a.messageText = "Can't load schemas"; a.informativeText = error.localizedDescription
                 a.beginSheetModal(for: window, completionHandler: nil)
             }

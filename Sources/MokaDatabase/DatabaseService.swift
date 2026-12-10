@@ -44,10 +44,21 @@ final class DatabaseService {
     /// Tests: replaces the real connect (called with the stored config).
     var connectForTesting: ((ConnectionConfig) async throws -> DatabaseConnection)?
 
-    /// Drops the live connection and opens a fresh one (re-fetching Vault credentials).
-    func reconnect(_ id: UUID) async throws -> DatabaseConnection {
-        await disconnect(id)
+    /// Drops the stale connection the caller saw and opens a fresh one (re-fetching Vault credentials).
+    /// When another caller already replaced it, that newer connection is reused instead of being closed.
+    func reconnect(_ id: UUID, replacing stale: DatabaseConnection) async throws -> DatabaseConnection {
+        if let current = live[id], current !== stale { return current }
+        if live[id] != nil { await disconnect(id) }
         return try await connection(for: id)
+    }
+
+    /// Evicts a connection found dead (dropped socket), so the next use connects fresh. Does nothing when it was already replaced.
+    func markDead(_ id: UUID, ifCurrent conn: DatabaseConnection) async {
+        guard live[id] === conn else { return }
+        live[id] = nil
+        await conn.close()
+        schemas[id]?.clear()
+        onStateChange?(id)
     }
 
     func disconnect(_ id: UUID) async {

@@ -10,9 +10,17 @@ struct VaultCredentials: Sendable, Equatable {
 enum VaultClient {
     static let loginMessage = "Your Vault login has expired. Run `vault login`, then reconnect."
 
+    /// An in-memory session: Vault responses (credentials) must never reach the shared disk cache.
+    static func makeSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        return URLSession(configuration: config)
+    }
+
     static func credentials(_ s: VaultSettings,
                             environment: [String: String] = ProcessInfo.processInfo.environment,
-                            session: URLSession = .shared) async throws -> VaultCredentials {
+                            session: URLSession = makeSession()) async throws -> VaultCredentials {
         guard let token = token(s, environment: environment) else { throw DatabaseError.message(loginMessage) }
         let address = trimmed(s.address).isEmpty ? trimmed(environment["VAULT_ADDR"] ?? "") : trimmed(s.address)
         guard !address.isEmpty else { throw DatabaseError.message("Vault: no address. Set one or export VAULT_ADDR.") }
@@ -21,19 +29,23 @@ enum VaultClient {
             throw DatabaseError.message("Vault: invalid address or secret path.")
         }
         var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.setValue(token, forHTTPHeaderField: "X-Vault-Token")
         if !trimmed(s.namespace).isEmpty { request.setValue(trimmed(s.namespace), forHTTPHeaderField: "X-Vault-Namespace") }
 
-        var delegate: CADelegate?
-        if !trimmed(s.caCertificate).isEmpty { delegate = try CADelegate(path: expand(trimmed(s.caCertificate))) }
+        let delegate = !trimmed(s.caCertificate).isEmpty
+            ? try SessionDelegate(path: expand(trimmed(s.caCertificate))) : SessionDelegate(certificates: [], caPath: nil)
         let data: Data, response: URLResponse
         do { (data, response) = try await session.data(for: request, delegate: delegate) }
-        catch { throw DatabaseError.message("Vault: \(error.localizedDescription)") }
+        catch {
+            if let path = delegate.untrustedCA { throw DatabaseError.message("Vault: the server certificate is not trusted by \(path).") }
+            throw DatabaseError.message("Vault: \(error.localizedDescription)")
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 403 { throw DatabaseError.message(loginMessage) }
         let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let errors = (root?["errors"] as? [String])?.filter { !$0.isEmpty }.joined(separator: ", ") ?? ""
+        if status == 403 { throw DatabaseError.message(errors.isEmpty ? loginMessage : loginMessage + " (Vault: \(errors))") }
         guard (200..<300).contains(status) else {
-            let errors = (root?["errors"] as? [String])?.filter { !$0.isEmpty }.joined(separator: ", ") ?? ""
             throw DatabaseError.message("Vault: " + (errors.isEmpty ? "HTTP \(status)" : errors))
         }
         guard let top = root?["data"] as? [String: Any] else { throw DatabaseError.message("Vault: response has no data.") }
@@ -56,10 +68,27 @@ enum VaultClient {
         return t.isEmpty ? nil : t
     }
 
-    /// Trusts the server only when its chain validates against the given PEM certificate.
-    private final class CADelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    /// Refuses redirects to another host (the token must not leave the Vault server), and, with a CA file,
+    /// trusts the server only when its chain validates against those certificates.
+    final class SessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let certificates: [SecCertificate]
-        init(path: String) throws {
+        let caPath: String?
+        private let lock = NSLock()
+        private var _untrustedCA: String?
+        /// The CA file path when the server's certificate failed validation against it.
+        var untrustedCA: String? { lock.lock(); defer { lock.unlock() }; return _untrustedCA }
+
+        init(certificates: [SecCertificate], caPath: String?) {
+            self.certificates = certificates; self.caPath = caPath
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            let from = response.url?.host?.lowercased(), to = request.url?.host?.lowercased()
+            completionHandler(from != nil && from == to ? request : nil)
+        }
+
+        convenience init(path: String) throws {
             guard let pem = try? String(contentsOfFile: path, encoding: .utf8) else {
                 throw DatabaseError.message("Vault: cannot read the CA certificate at \(path).")
             }
@@ -72,11 +101,11 @@ enum VaultClient {
             if found.isEmpty, let der = try? Data(contentsOf: URL(fileURLWithPath: path)),
                let cert = SecCertificateCreateWithData(nil, der as CFData) { found.append(cert) }
             guard !found.isEmpty else { throw DatabaseError.message("Vault: no certificate found in \(path).") }
-            certificates = found
+            self.init(certificates: found, caPath: path)
         }
         func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-            guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+            guard !certificates.isEmpty, challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
                   let trust = challenge.protectionSpace.serverTrust else {
                 completionHandler(.performDefaultHandling, nil); return
             }
@@ -84,7 +113,10 @@ enum VaultClient {
             SecTrustSetAnchorCertificatesOnly(trust, true)
             var error: CFError?
             if SecTrustEvaluateWithError(trust, &error) { completionHandler(.useCredential, URLCredential(trust: trust)) }
-            else { completionHandler(.cancelAuthenticationChallenge, nil) }
+            else {
+                lock.lock(); _untrustedCA = caPath; lock.unlock()
+                completionHandler(.cancelAuthenticationChallenge, nil)
+            }
         }
     }
 }
