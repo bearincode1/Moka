@@ -12,13 +12,15 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
     private let key: String
     private let split = ThemedSplitView()
     private var manager: SessionManager?
-    private var assistant: SessionDetailView?
-    private var observer: SessionManager.ObserverToken?
+    private var assistant: AgentsPanel?
     private var assistantAllowed = true
     private var assistantHidden = false
     private var assistantWidth: NSLayoutConstraint?
     private static let assistantItem = NSToolbarItem.Identifier("moka.db.assistant")
     let panel: DatabasePanel
+    /// The assistant column's sessions panel (nil while the assistant is off). Tests read it.
+    var assistantPanel: AgentsPanel? { assistant }
+    var assistantManager: SessionManager? { manager }
     public let store: ConnectionStore
     /// Called on double Shift in a standalone database window (MokaApp shows its Search Everywhere palette).
     public static var searchHandler: ((DatabaseWindowController) -> Void)?
@@ -126,32 +128,32 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
             store: SessionStore(directory: directory), settings: settings, projectSettings: ProjectSettings(), profiles: profiles)
         self.manager = manager
         manager.updateConfiguration(settings: settings, profiles: profiles)
-        let detail = assistant ?? SessionDetailView(manager: manager, settings: settings)
+        let agents = assistant ?? AgentsPanel(manager: manager, settings: settings, externalScanner: nil, conversationsOnly: true)
         if assistant == nil {
-            assistant = detail
-            split.addArrangedSubview(detail)
+            assistant = agents
+            split.addArrangedSubview(agents)
             split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
-            let width = detail.widthAnchor.constraint(equalToConstant: 360)
+            let width = agents.widthAnchor.constraint(equalToConstant: 360)
             width.priority = .init(250)
             width.isActive = true
             assistantWidth = width
-            detail.isHidden = assistantHidden
-            panel.onSelectionChange = { [weak panel, weak detail] in detail?.suggestions = [panel?.selectionAttachment].compactMap { $0 } }
+            agents.isHidden = assistantHidden
+            // One detail view is shared by all sessions, so suggestions reach whichever session is shown.
+            panel.onSelectionChange = { [weak panel, weak agents] in agents?.detailView.suggestions = [panel?.selectionAttachment].compactMap { $0 } }
             panel.onSelectionChange?()
-            observer = manager.addObserver { [weak detail] id in
-                guard let detail, detail.sessionID == id else { return }
-                detail.show(id)
-            }
         }
-        do { detail.show(try manager.conversation(title: "SQL Assistant", profileID: profile.id)) }
-        catch { window?.presentError(error) }
+        // Seed the first conversation so the column is not empty; later opens keep whatever the user has.
+        if manager.sessions.isEmpty {
+            do { agents.select(try manager.conversation(title: "SQL Assistant", profileID: profile.id)) }
+            catch { window?.presentError(error) }
+        } else if agents.selectedSessionID == nil, let first = manager.sessions.first {
+            agents.select(first.id)
+        }
         window?.toolbar?.validateVisibleItems()
     }
 
     private func stopAssistant() {
         panel.onSelectionChange = nil
-        if let observer { manager?.removeObserver(observer) }
-        observer = nil
         manager?.shutdown()
         manager = nil
         assistantWidth?.isActive = false
