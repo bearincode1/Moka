@@ -71,6 +71,8 @@ final class FlatMenuButton: NSButton {
     private(set) var items: [(title: String, object: Any?)] = []
     private(set) var selectedIndex = -1
     var onSelect: ((Int) -> Void)?
+    /// Extra items shown after a separator below the choices (for example a checkbox option).
+    var footerItems: (() -> [NSMenuItem])?
     var maxTitleWidth: CGFloat = 200
     private var hovering = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
@@ -132,6 +134,10 @@ final class FlatMenuButton: NSButton {
             mi.target = self; mi.tag = i
             mi.state = i == selectedIndex ? .on : .off
             menu.addItem(mi)
+        }
+        if let footer = footerItems?(), !footer.isEmpty {
+            menu.addItem(.separator())
+            footer.forEach(menu.addItem)
         }
         menu.popUp(positioning: menu.item(at: max(0, selectedIndex)), at: NSPoint(x: 0, y: bounds.height + 2), in: self)
     }

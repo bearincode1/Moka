@@ -63,6 +63,77 @@ final class UITests: XCTestCase {
         await DatabaseWindowController.closeAll()
     }
 
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: CopyPreference.formatKey)
+        UserDefaults.standard.removeObject(forKey: CopyPreference.headerKey)
+        super.tearDown()
+    }
+
+    private func sampleGrid() -> (ResultsGridView, NSTableView, QueryResult) {
+        let grid = ResultsGridView(frame: NSRect(x: 0, y: 0, width: 650, height: 300))
+        let result = QueryResult(columns: ["id", "name"], rows: [["1", "a"], ["2", "b"], ["3", "c"]])
+        grid.show(result)
+        let table = descendants(NSTableView.self, in: grid).first!
+        return (grid, table, result)
+    }
+
+    func testCommandCCopiesInChosenFormat() {
+        CopyPreference.format = .csv
+        CopyPreference.includeHeader = true
+        let (grid, table, result) = sampleGrid()
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        grid.copySelection()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), ResultExport.csv(result, rows: [0], header: true))
+    }
+
+    func testCopyFormatPopupShowsCurrent() {
+        let (grid, _, _) = sampleGrid()
+        XCTAssertEqual(grid.copyFormatTitleForTesting, "TSV")
+    }
+
+    func testTransposedCopyUsesChosenFormat() throws {
+        CopyPreference.format = .json
+        let (grid, table, _) = sampleGrid()
+        let transpose = try XCTUnwrap(descendants(NSButton.self, in: grid).first { $0.title == "Transpose" })
+        transpose.performClick(nil)
+        table.selectRowIndexes([0, 1], byExtendingSelection: false)
+        grid.copySelection()
+        let text = try XCTUnwrap(NSPasteboard.general.string(forType: .string))
+        let array = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])
+        XCTAssertEqual(array.count, 2)
+        XCTAssertNotNil(array[0]["Field"])
+    }
+
+    func testExportUsesSelectionWhenPresent() throws {
+        let (grid, table, _) = sampleGrid()
+        XCTAssertEqual(String(decoding: grid.exportData(.csv), as: UTF8.self).split(separator: "\n").count, 4)
+        table.selectRowIndexes([1, 2], byExtendingSelection: false)
+        XCTAssertEqual(String(decoding: grid.exportData(.csv), as: UTF8.self).split(separator: "\n").count, 3)
+    }
+
+    func testExcelExportIgnoresTranspose() throws {
+        let (grid, _, _) = sampleGrid()
+        let transpose = try XCTUnwrap(descendants(NSButton.self, in: grid).first { $0.title == "Transpose" })
+        transpose.performClick(nil)
+        let data = grid.exportData(.xlsx)
+        XCTAssertFalse(data.isEmpty)
+        let needle = Data(#"<autoFilter ref="A1:B4"/>"#.utf8)
+        // Entries are stored uncompressed when the writer does not deflate; fall back to the unzip tool otherwise.
+        if data.range(of: needle) == nil {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let file = dir.appendingPathComponent("x.xlsx")
+            try data.write(to: file)
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+            p.arguments = ["-p", file.path, "xl/worksheets/sheet1.xml"]
+            let pipe = Pipe(); p.standardOutput = pipe
+            try p.run()
+            let out = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+            XCTAssertNotNil(out.range(of: needle))
+        }
+    }
+
     func testSearchAndTransposeUseOriginalRecords() throws {
         let grid = ResultsGridView(frame: NSRect(x: 0, y: 0, width: 650, height: 300))
         grid.show(QueryResult(columns: ["id", "name"], rows: [["1", "other"], ["2", "Alice"], ["3", "ALICE"]]))
