@@ -250,7 +250,7 @@ import MokaReview
     public func setWorktree(_ path: String) {
         guard path != worktree else { return }
         if workspacePath != path { closeReviewWorkspace() }
-        selectionToken += 1
+        selectionToken += 1; changes.resetNavigation()
         worktree = path
         backend = nil; backendLoaded = false
         requests = []; selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""; currentBase = ""
@@ -544,14 +544,31 @@ import MokaReview
         overview.onCancel = { [weak self] in self?.cancelSelectedReview() }
         overview.onPost = { [weak self] in self?.postSelected() }
         overview.onStatus = { [weak self] id, status, comment in self?.setFindingStatus(id, status, comment: comment) }
-        overview.onSelectFinding = { [weak self] finding in
-            guard let self, finding.anchored else { return }
-            self.openInEditor(relativePath: finding.file, line: finding.line)
-        }
+        overview.onSelectFinding = { [weak self] finding in self?.showInChanges(itemID: "finding:\(finding.id)") }
         overview.onEditFinding = { [weak self] finding in self?.editFinding(finding) }
         changes.onEditFinding = { [weak self] finding in self?.editFinding(finding) }
         changes.onStatus = { [weak self] id, status, comment in self?.setFindingStatus(id, status, comment: comment) }
-        changes.onOpenFile = { [weak self] path, line in self?.openInEditor(relativePath: path, line: line) }
+        changes.onPostComment = { [weak self] file, line, body in try await self?.postLineComment(file: file, line: line, body: body) }
+    }
+
+    // MARK: Reviewing in Changes
+
+    /// Shows the Changes tab and goes to a finding or comment there (`finding:<id>` / `comment:<id>`).
+    func showInChanges(itemID: String) {
+        selectTab(1)
+        changes.focus(itemID: itemID)
+    }
+
+    /// Posts a comment the reviewer wrote in Changes on a line of the displayed diff's head, then refreshes the
+    /// request's comments. Throws, so the composer keeps the draft, when it cannot be posted.
+    func postLineComment(file: String, line: Int, body: String) async throws {
+        guard let be = backend, let sel = selected else { throw ReviewError.failed("Select a request first.") }
+        guard !currentHead.isEmpty else { throw ReviewError.failed("The diff is not loaded yet.") }
+        let token = selectionToken
+        try await ReviewPoster(backend: be).postComment(number: sel.number, headSHA: currentHead, path: file, line: line, body: body)
+        guard token == selectionToken else { return }
+        setStatus("Comment posted.")
+        loadDetails()
     }
 
     // MARK: Reviewing in the editor
@@ -813,7 +830,7 @@ import MokaReview
 
     private func selectRow(_ row: Int?) {
         guard let row, row < requests.count else {
-            selectionToken += 1
+            selectionToken += 1; changes.resetNavigation()
             selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""; currentBase = ""
             diffLoading = false; diffFailed = false; navPosition = nil
             showDetails(); return
@@ -822,7 +839,7 @@ import MokaReview
         // Re-selecting the current request (a list refresh, a click on the same row) must not throw away loaded state
         // or a review that is still running.
         if request.number == selected?.number, details != nil || stored != nil || reviewing { return }
-        selectionToken += 1
+        selectionToken += 1; changes.resetNavigation()
         selected = request
         details = nil; stored = nil; diff = nil; currentHead = ""; currentBase = ""
         diffLoading = false; diffFailed = false; navPosition = nil
@@ -983,7 +1000,7 @@ import MokaReview
         if let key = selectedKey, let progress = runningProgress[key] { overview.setProgress(progress) }
         let message: String? = selected == nil ? "Select a request to see its changes."
             : (diffLoading ? "Loading the diff…" : (diffFailed ? "The diff could not be loaded. Press Refresh to try again." : nil))
-        changes.update(diff: diff, findings: review?.findings ?? [], message: message)
+        changes.update(diff: diff, findings: review?.findings ?? [], comments: details?.comments ?? [], message: message)
         updateTabTitles()
     }
 
@@ -1003,7 +1020,8 @@ import MokaReview
             if let p = c.path {
                 let abs = (worktree as NSString).appendingPathComponent(p)
                 var comps = URLComponents(); comps.scheme = "moka-open"; comps.host = "file"
-                comps.queryItems = [URLQueryItem(name: "path", value: abs), URLQueryItem(name: "line", value: String(max(1, c.line ?? 1)))]
+                comps.queryItems = [URLQueryItem(name: "path", value: abs), URLQueryItem(name: "line", value: String(max(1, c.line ?? 1))),
+                                    URLQueryItem(name: "comment", value: c.id)]
                 var attrs: [NSAttributedString.Key: Any] = [.font: RV.mono(11), .foregroundColor: RV.secondary]
                 if let u = comps.url { attrs[.link] = u }
                 out.append(RV.attributed("└ ", RV.mono(11), RV.dim))
@@ -1019,10 +1037,8 @@ import MokaReview
 
     public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard let url = link as? URL, url.scheme == "moka-open",
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-              let path = items.first(where: { $0.name == "path" })?.value else { return false }
-        let line = Int(items.first(where: { $0.name == "line" })?.value ?? "1") ?? 1
-        onOpenFile?(path, max(0, line - 1))
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
+        if let id = items.first(where: { $0.name == "comment" })?.value { showInChanges(itemID: "comment:\(id)") }
         return true
     }
 

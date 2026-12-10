@@ -102,6 +102,40 @@ final class PosterTests: XCTestCase {
         XCTAssertTrue(backend.lineComments.isEmpty)
     }
 
+    func testPostsASingleComment() async throws {
+        let backend = StubBackend(head: "head1")
+        try await ReviewPoster(backend: backend).postComment(number: 7, headSHA: "head1", path: "src/a.php", line: 4,
+                                                             body: "  Please rename this.\n")
+        XCTAssertEqual(backend.lineComments.count, 1)
+        XCTAssertEqual(backend.lineComments[0].path, "src/a.php")
+        XCTAssertEqual(backend.lineComments[0].line, 4)
+        XCTAssertEqual(backend.lineComments[0].body, "Please rename this.")
+    }
+
+    func testSingleCommentRefusesStaleHeadAndEmptyBodies() async {
+        let backend = StubBackend(head: "newhead")
+        do {
+            try await ReviewPoster(backend: backend).postComment(number: 7, headSHA: "oldhead", path: "a", line: 1, body: "x")
+            XCTFail("expected a stale error")
+        } catch let error as ReviewPostError {
+            guard case .stale = error else { return XCTFail("wrong case") }
+        } catch { XCTFail("unexpected error \(error)") }
+        do {
+            try await ReviewPoster(backend: StubBackend(head: "h")).postComment(number: 7, headSHA: "h", path: "a", line: 1, body: "  \n")
+            XCTFail("expected an empty-comment error")
+        } catch { }
+        XCTAssertTrue(backend.lineComments.isEmpty)
+    }
+
+    func testSingleCommentFailurePropagates() async {
+        let backend = StubBackend(head: "h")
+        backend.lineCommentError = ReviewError.failed("nope")
+        do {
+            try await ReviewPoster(backend: backend).postComment(number: 7, headSHA: "h", path: "a", line: 1, body: "x")
+            XCTFail("expected an error")
+        } catch { }
+    }
+
     func testPerFindingFailuresAreCollected() async throws {
         let backend = StubBackend(head: "head1")
         backend.lineCommentError = ReviewError.failed("nope")

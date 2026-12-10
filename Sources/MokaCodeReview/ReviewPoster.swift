@@ -3,9 +3,12 @@ import MokaReview
 
 public enum ReviewPostError: Error, LocalizedError {
     case stale(reviewed: String, current: String)
+    case empty
 
     public var errorDescription: String? {
         switch self {
+        case .empty:
+            return "Write a comment first."
         case .stale(let reviewed, let current):
             return "This review is stale: it was made on \(String(reviewed.prefix(8))) and the request is now at \(String(current.prefix(8))). Run the review again before posting."
         }
@@ -37,6 +40,18 @@ public struct ReviewPoster: Sendable {
             }
         }
         return outcomes
+    }
+
+    /// Posts one comment the reviewer wrote on a head-side line. Refuses when the request has moved past `headSHA`
+    /// (the revision the line number belongs to) and when the text is empty.
+    public func postComment(number: Int, headSHA: String, path: String, line: Int, body: String) async throws {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw ReviewPostError.empty }
+        let revisions = try await backend.revisions(number: number)
+        if !headSHA.isEmpty, !revisions.head.isEmpty, revisions.head != headSHA {
+            throw ReviewPostError.stale(reviewed: headSHA, current: revisions.head)
+        }
+        try await backend.lineComment(number: number, path: path, line: line, body: text)
     }
 
     public static func body(for finding: ReviewFinding) -> String {

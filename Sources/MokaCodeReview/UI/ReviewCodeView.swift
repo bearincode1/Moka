@@ -146,6 +146,12 @@ import MokaGit
 
     private let title = lineLabel(font: RV.mono(11), color: RV.secondary)
     private let text = NSTextView()
+    private let errorLabel = lineLabel(font: RV.sans(UI.Font.caption), color: RV.red)
+    private let hint = lineLabel("⌘↩ to add", font: RV.mono(10), color: RV.dim)
+    private var addButton: FlatButton?
+    private var cancelButton: FlatButton?
+    /// What the user has typed so far.
+    var draft: String { text.string }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -161,12 +167,15 @@ import MokaGit
         scroll.translatesAutoresizingMaskIntoConstraints = false
         let add = FlatButton(title: "Add comment", style: .primary, size: .small, target: self, action: #selector(submit))
         let cancel = FlatButton(title: "Cancel", style: .secondary, size: .small, target: self, action: #selector(cancel))
-        let hint = lineLabel("⌘↩ to add", font: RV.mono(10), color: RV.dim)
+        addButton = add; cancelButton = cancel
+        errorLabel.isHidden = true
+        errorLabel.lineBreakMode = .byTruncatingTail
+        let hint = self.hint
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let buttons = NSStackView(views: [add, cancel, spacer, hint])
         buttons.orientation = .horizontal
         buttons.spacing = 6
-        let stack = NSStackView(views: [title, scroll, buttons])
+        let stack = NSStackView(views: [title, scroll, errorLabel, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -181,16 +190,26 @@ import MokaGit
             scroll.heightAnchor.constraint(equalToConstant: 72),
             scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24),
             buttons.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24),
-            widthAnchor.constraint(equalToConstant: 560),
         ])
+        fixedWidth.isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(start: Int, end: Int) {
+    private lazy var fixedWidth = widthAnchor.constraint(equalToConstant: 560)
+    /// Lets a host that gives the composer the whole row size it instead of the editor's fixed width.
+    func fillsWidth() { fixedWidth.isActive = false }
+
+    /// `submitTitle` names the action ("Post comment" where it goes to the forge at once); `location` is shown
+    /// before the line, for a composer that is not under the line it is about.
+    func configure(start: Int, end: Int, submitTitle: String = "Add comment", location: String? = nil) {
         let s = NSMutableAttributedString()
         s.append(RV.attributed("✎ ", RV.mono(11), RV.accent))
-        s.append(RV.attributed(start == end ? "Comment on line \(end)" : "Comment on lines \(start)–\(end)", RV.mono(11), RV.secondary))
+        let place = location.map { "\($0) · " } ?? ""
+        s.append(RV.attributed(place + (start == end ? "Comment on line \(end)" : "Comment on lines \(start)–\(end)"),
+                               RV.mono(11), RV.secondary))
         title.attributedStringValue = s
+        addButton?.title = submitTitle
+        hint.stringValue = "⌘↩ to " + (submitTitle == "Add comment" ? "add" : "post")
         text.string = ""
         DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(self?.text) }
     }
@@ -207,6 +226,22 @@ import MokaGit
         return super.performKeyEquivalent(with: event)
     }
 
-    @objc private func submit() { onSubmit?(text.string) }
+    /// While a post is in flight the draft stays and cannot be sent twice.
+    func setBusy(_ busy: Bool) {
+        addButton?.isEnabled = !busy
+        text.isEditable = !busy
+        if busy { errorLabel.isHidden = true }
+    }
+
+    /// Keeps the draft and says why it was not posted.
+    func showError(_ message: String) {
+        errorLabel.stringValue = message
+        errorLabel.isHidden = false
+    }
+
+    func focusText() { window?.makeFirstResponder(text) }
+    func setDraft(_ value: String) { text.string = value }
+
+    @objc private func submit() { guard addButton?.isEnabled ?? true else { return }; onSubmit?(text.string) }
     @objc private func cancel() { onCancel?() }
 }
