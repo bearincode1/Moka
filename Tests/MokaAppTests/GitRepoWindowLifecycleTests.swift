@@ -62,6 +62,30 @@ final class GitRepoWindowLifecycleTests: XCTestCase {
         XCTAssertFalse(hasNewSession(plainWindow))
     }
 
+    /// A checkout made in a terminal shows in the toolbar's branch button without reopening the project.
+    func testToolbarBranchFollowsACheckoutMadeOutside() async throws {
+        func git(_ args: [String]) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-c", "user.name=t", "-c", "user.email=t@t"] + args
+            p.currentDirectoryURL = URL(fileURLWithPath: root)
+            try p.run(); p.waitUntilExit()
+        }
+        try git(["add", "."]); try git(["commit", "-qm", "one"]); try git(["branch", "-M", "main"])
+        let c = await openWindow()
+        c.refreshGitStatus(); await c.gitRefreshTask?.value
+        XCTAssertEqual(c.worktreeButton.title, "main")
+
+        try git(["checkout", "-qb", "feature/outside"])
+        c.refreshGitStatus()
+        // The file watcher sees .git/HEAD move too, and its refresh may replace this one: wait for whichever lands.
+        for _ in 0..<150 where c.worktreeButton.title != "feature/outside" { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(c.worktreeButton.title, "feature/outside")
+        XCTAssertTrue(c.window?.title.contains("[feature/outside]") ?? false)
+        for _ in 0..<100 where c.worktrees.first?.branch != "feature/outside" { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(c.worktrees.first?.branch, "feature/outside", "the switcher's list is reloaded too")
+    }
+
     func testFirstWindowOnARepository() async throws {
         let c = await openWindow()
         XCTAssertNotNil(c.repository)

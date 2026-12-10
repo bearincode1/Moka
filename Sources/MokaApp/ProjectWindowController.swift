@@ -1502,6 +1502,22 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
     }
 
+    /// HEAD moved under the current worktree: the toolbar and window title follow the new branch, the worktree list
+    /// is reloaded for the switcher, and gutters diff against the new HEAD. Does not refresh the git status again.
+    func headChanged(to branch: String?) {
+        let path = current.path
+        if let branch { current.title = branch; updateWindowTitle() }
+        for d in current.documents { d.headLoaded = false; refreshLineChanges(d) }
+        Task {
+            guard let repo = repository, let loaded = await loadWorktrees(repo) else { return }
+            worktrees = loaded
+            guard path == current.path else { return }
+            if branch == nil { current.title = title(forWorktree: path) }
+            updateWindowTitle()
+            updateStatusBar()
+        }
+    }
+
     // MARK: Git status
 
     func refreshGitStatus(debounce: Double = 0) {
@@ -1515,8 +1531,14 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             guard !Task.isCancelled else { return }
             let status = try? await repo.status(in: path)
             guard let self, !Task.isCancelled else { return }
+            let previous = self.contexts[path]?.gitStatus
             self.contexts[path]?.gitStatus = status
             if path == self.current.path {
+                // A checkout made outside Moka (a terminal) moves HEAD: the toolbar's branch comes from the worktree
+                // list, loaded once, so reload it when the branch the status reports moved or no longer matches.
+                let moved = status != nil && previous != nil && status?.branch != previous?.branch
+                let stale = status?.branch.map { $0 != self.current.title } ?? false
+                if moved || stale { self.headChanged(to: status?.branch) }
                 var markers: [String: String] = [:]
                 for (rel, st) in status?.files ?? [:] {
                     let m: String
