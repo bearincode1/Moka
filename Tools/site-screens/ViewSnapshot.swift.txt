@@ -1,0 +1,183 @@
+import AppKit
+import SwiftUI
+import CoreText
+
+/// Renders a view to a PNG (2x) so a look can be reviewed without running the app.
+public enum ViewSnapshot {
+    @MainActor public static func png(_ view: NSView, size: NSSize, dark: Bool) -> Data {
+        view.frame = NSRect(origin: .zero, size: size)
+        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        view.layoutSubtreeIfNeeded()
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return Data() }
+        rep.size = size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep.representation(using: .png, properties: [:]) ?? Data()
+    }
+
+    /// The view's own drawing as one PDF page: shapes and text, not pixels. Drawn `density` times larger than life, so the
+    /// few things AppKit can only give as pixels (system symbols) are sharp; the page's title records the factor.
+    @MainActor public static func pdf(_ view: NSView) -> Data {
+        let k = max(1, SnapshotWindow.density)
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: view.bounds.width * k, height: view.bounds.height * k)
+        let info = [kCGPDFContextTitle as String: "scale=\(Int(k))"] as CFDictionary
+        guard let consumer = CGDataConsumer(data: data as CFMutableData), let ctx = CGContext(consumer: consumer, mediaBox: &box, info) else { return Data() }
+        ctx.beginPDFPage(nil)
+        ctx.scaleBy(x: k, y: k)
+        VectorText.install(under: view)
+        VectorText.active = true
+        defer { VectorText.active = false }
+        let graphics = NSGraphicsContext(cgContext: ctx, flipped: false)
+        ScreenLike.install(for: graphics)
+        ScreenLike.target = ctx
+        defer { ScreenLike.target = nil }
+        view.displayIgnoringOpacity(view.bounds, in: graphics)
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return data as Data
+    }
+
+    /// Saves `<MOKA_SNAPSHOT_DIR>/<name>.png`; does nothing when the variable is unset. Failures go to stderr.
+    @MainActor public static func write(_ view: NSView, size: NSSize, dark: Bool, name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"], !dir.isEmpty else { return }
+        let url = URL(fileURLWithPath: dir, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            let data = png(view, size: size, dark: dark)
+            guard !data.isEmpty else { warn("snapshot '\(name)' rendered no image"); return }
+            try data.write(to: url.appendingPathComponent("\(name).png"))
+            try pdf(view).write(to: url.appendingPathComponent("\(name).pdf"))
+        } catch {
+            warn("snapshot '\(name)' failed: \(error)")
+        }
+    }
+
+    static func warn(_ message: String) {
+        FileHandle.standardError.write(Data("ViewSnapshot: \(message)\n".utf8))
+    }
+}
+
+/// Selects a Roast (or PhpStorm) theme in memory for a test body, then restores the previous selection and appearance.
+/// Initialises `NSApplication.shared`. Never writes any file; for Roast it only reads the repo's bundled fonts.
+public enum RoastTestTheme {
+    private static let fontsRegistered: Void = {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources/Fonts")
+        let fonts = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension.lowercased() == "ttf" }
+        // The result is ignored on purpose: a font already registered (by the app or an earlier call) reports an error,
+        // which is harmless. Missing fonts are caught by the family guard in `with`.
+        CTFontManagerRegisterFontURLs(fonts as CFArray, .process, true, nil)
+    }()
+
+    /// Registers every .ttf in the repo's Resources/Fonts for this process (once). The app registers them at launch,
+    /// so test processes need this to get the Roast families instead of the system font.
+    public static func registerRepoFonts() { _ = fontsRegistered }
+
+    @MainActor public static func with(dark: Bool, roast: Bool, _ body: () throws -> Void) rethrows {
+        let app = NSApplication.shared
+        let savedAppearance = app.appearance
+        let saved = ThemeRegistry.shared.selection
+        defer {
+            var s = AppSettings(); s.lightThemeID = saved.light; s.darkThemeID = saved.dark
+            ThemeRegistry.shared.apply(settings: s)
+            app.appearance = savedAppearance
+        }
+        var s = AppSettings()
+        s.lightThemeID = roast ? BuiltInThemes.lightRoastID : BuiltInThemes.lightID
+        s.darkThemeID = roast ? BuiltInThemes.darkRoastID : BuiltInThemes.darkID
+        ThemeRegistry.shared.apply(settings: s)
+        app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        registerRepoFonts()
+        let want = UITokens.current.uiFamily
+        if UI.Font.ui(12).familyName != want {
+            ViewSnapshot.warn("WARNING: font family '\(want ?? "nil")' is not available; snapshots will use the system font")
+        }
+        try body()
+    }
+}
+
+/// A window that reports the pixel density asked for with `MOKA_SNAPSHOT_DENSITY`, so pictures in a capture come out sharp.
+public final class SnapshotWindow: NSWindow {
+    public static var density: CGFloat = CGFloat(Double(ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DENSITY"] ?? "") ?? 0)
+    public override var backingScaleFactor: CGFloat { Self.density > 0 ? Self.density : super.backingScaleFactor }
+}
+
+/// AppKit draws some things only "to the screen": an editor's syntax colours (temporary attributes) are left out of
+/// anything it takes for a printout, and a PDF is one. During a capture the PDF says it is a screen, so it gets
+/// what the screen gets.
+@MainActor enum ScreenLike {
+    nonisolated(unsafe) static var target: CGContext?
+    private static var installed = false
+
+    static func install(for context: NSGraphicsContext) {
+        guard !installed else { return }
+        installed = true
+        typealias Fn = @convention(c) (AnyObject, Selector) -> Bool
+        let sel = #selector(getter: NSGraphicsContext.isDrawingToScreen)
+        if let m = class_getInstanceMethod(type(of: context), sel) {
+            let original = unsafeBitCast(method_getImplementation(m), to: Fn.self)
+            let block: @convention(block) (AnyObject) -> Bool = { me in
+                if let t = target, let g = me as? NSGraphicsContext, g.cgContext === t { return true }
+                return original(me, sel)
+            }
+            method_setImplementation(m, imp_implementationWithBlock(block))
+        }
+        let csel = #selector(NSGraphicsContext.currentContextDrawingToScreen)
+        if let m = class_getClassMethod(NSGraphicsContext.self, csel) {
+            let original = unsafeBitCast(method_getImplementation(m), to: Fn.self)
+            let block: @convention(block) (AnyObject) -> Bool = { me in
+                if let t = target, NSGraphicsContext.current?.cgContext === t { return true }
+                return original(me, csel)
+            }
+            method_setImplementation(m, imp_implementationWithBlock(block))
+        }
+    }
+}
+
+/// SwiftUI keeps its lettering in layers that hold pixels. Asked to draw again, those layers draw real text; during a
+/// capture this asks them to, so the text of a SwiftUI screen comes out as text like everywhere else.
+@MainActor enum VectorText {
+    static var active = false
+    private static var installed = Set<ObjectIdentifier>()
+
+    static func install(under view: NSView) {
+        func layers(_ l: CALayer) {
+            if NSStringFromClass(type(of: l)).hasSuffix("CGDrawingLayer") { install(on: type(of: l)) }
+            l.sublayers?.forEach(layers)
+        }
+        func views(_ v: NSView) {
+            if let l = v.layer { layers(l) } else { v.subviews.forEach(views) }
+        }
+        views(view)
+    }
+
+    private static func install(on cls: AnyClass) {
+        guard installed.insert(ObjectIdentifier(cls)).inserted else { return }
+        let sel = #selector(CALayer.render(in:))
+        guard let m = class_getInstanceMethod(cls, sel) else { return }
+        typealias Fn = @convention(c) (CALayer, Selector, CGContext) -> Void
+        let orig = unsafeBitCast(method_getImplementation(m), to: Fn.self)
+        let block: @convention(block) (CALayer, CGContext) -> Void = { layer, ctx in
+            // only the plain case: a leaf that holds its own drawing and nothing else. Anything fancier keeps its pixels.
+            let plain = layer.mask == nil && (layer.sublayers ?? []).isEmpty && layer.backgroundColor == nil && layer.borderWidth == 0
+                && !layer.masksToBounds && (layer.filters ?? []).isEmpty && layer.compositingFilter == nil && !layer.isHidden
+            guard MainActor.assumeIsolated({ active }), plain, layer.contents != nil else { orig(layer, sel, ctx); return }
+            ctx.saveGState()
+            let shadowed = layer.shadowOpacity > 0 && layer.shadowColor != nil
+            if shadowed, let c = layer.shadowColor {
+                ctx.setShadow(offset: layer.shadowOffset, blur: layer.shadowRadius * 2, color: c.copy(alpha: c.alpha * CGFloat(layer.shadowOpacity)))
+            }
+            if layer.opacity < 1 { ctx.setAlpha(CGFloat(layer.opacity)) }
+            if shadowed || layer.opacity < 1 { ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+            layer.draw(in: ctx)
+            if shadowed || layer.opacity < 1 { ctx.endTransparencyLayer() }
+            ctx.restoreGState()
+        }
+        let imp = imp_implementationWithBlock(block)
+        if !class_addMethod(cls, sel, imp, method_getTypeEncoding(m)) { method_setImplementation(m, imp) }
+    }
+}
