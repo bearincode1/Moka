@@ -474,7 +474,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     }
     /// Confirms and deletes the console (also used by the Consoles list).
     func deleteConsole(_ f: ConsoleFile) {
-        guard let store = consoleFiles else { return }
+        guard consoleFiles != nil else { return }
         let a = NSAlert()
         a.messageText = "Delete console “\(f.name)”?"
         a.informativeText = "The query text is deleted."
@@ -553,10 +553,25 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         guard case .table(let id, let db, let t) = n.kind else { return }
         delegate?.tree(self, openConsoleFor: id, database: db, sql: "SELECT * FROM \(db.sqlIdent).\(t.name.sqlIdent) LIMIT 200", run: true)
     }
-    @objc private func showDDL(_ s: Any?) {
-        guard let n = node(s), case .table(let id, let db, let t) = n.kind else { return }
+    @objc private func showDDL(_ s: Any?) { if let n = node(s) { openDDL(n) } }
+    private func openDDL(_ n: DBNode) {
+        guard case .table(let id, let db, let t) = n.kind else { return }
         delegate?.tree(self, openConsoleFor: id, database: db, sql: "SHOW CREATE TABLE \(db.sqlIdent).\(t.name.sqlIdent)", run: true)
     }
+    /// The selected table, or the table of a selected column.
+    var selectedTable: DBNode? {
+        let row = outline.selectedRow
+        var n = row >= 0 ? outline.item(atRow: row) as? DBNode : nil
+        while let c = n {
+            if case .table = c.kind { return c }
+            n = c.parent
+        }
+        return nil
+    }
+    /// Shows the DDL of the selected table (the panel's toolbar button).
+    func showSelectedDDL() { if let t = selectedTable { openDDL(t) } }
+    var onSelectionChange: (() -> Void)?
+    func outlineViewSelectionDidChange(_ notification: Notification) { onSelectionChange?() }
     @objc private func copyName(_ s: Any?) {
         guard let n = node(s) else { return }
         let name: String

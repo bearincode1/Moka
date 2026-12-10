@@ -252,6 +252,17 @@ final class UITests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: saved.url.path))
     }
 
+    func testDDLButtonIsDisabledWithoutASelectedTable() {
+        _ = NSApplication.shared
+        let dir = NSTemporaryDirectory() + "moka-ddl-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
+        store.upsert(ConnectionConfig(name: "c", kind: .mysql, host: "127.0.0.1", port: 1))
+        let panel = DatabasePanel(store: store, projectRoot: dir, settings: AppSettings())
+        XCTAssertFalse(panel.ddlButtonForTesting.isEnabled)
+        XCTAssertEqual(panel.ddlButtonForTesting.toolTip, "Show DDL of the Selected Table")
+    }
+
     func testDeletingConsoleRemovesItFromList() {
         _ = NSApplication.shared
         let dir = NSTemporaryDirectory() + "moka-ui6-\(UUID().uuidString)"

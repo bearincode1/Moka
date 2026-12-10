@@ -27,6 +27,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     private lazy var plusButton = ToolbarIconButton(symbol: "plus", tip: "New", target: self, action: #selector(showAddMenu(_:)))
     private lazy var refreshButton = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshTree))
     private lazy var disconnectButton = ToolbarIconButton(symbol: "bolt.slash", tip: "Disconnect", target: self, action: #selector(disconnectSelected))
+    private lazy var ddlButton = ToolbarIconButton(symbol: "doc.plaintext", tip: "Show DDL of the Selected Table", target: self, action: #selector(showDDLAction))
     private lazy var consoleButton = ToolbarIconButton(symbol: "terminal", tip: "New Query Console", target: self, action: #selector(newConsoleAction))
     private lazy var windowButton = ToolbarIconButton(symbol: "macwindow", tip: "Open in New Window", target: self, action: #selector(openInNewWindowAction))
     private lazy var collapseButton = ToolbarIconButton(symbol: "rectangle.compress.vertical", tip: "Collapse All", target: self, action: #selector(collapseAll))
@@ -56,6 +57,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     }
     private func refreshConsolesList() { if !consolesList.isHidden { consolesList.reload() } }
     var openConsoleCountForTesting: Int { consoles.count }
+    var ddlButtonForTesting: NSButton { ddlButton }
     var consolesListForTesting: ConsolesListView { consolesList }
     func deleteConsoleForTesting(_ f: ConsoleFile) { tree.performDeleteConsole(f) }
     @objc private func chooseSchemasTapped() {
@@ -78,6 +80,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         super.init(frame: .zero)
         tree.delegate = self
         tree.onConsolesChanged = { [weak self] in self?.refreshConsolesList() }
+        tree.onSelectionChange = { [weak self] in self?.updateDDLButton() }
         consoleFiles = store.consoleFiles
         tree.consoleFiles = consoleFiles
         service.onStateChange = { [weak self] id in
@@ -99,8 +102,9 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         toolbar.spacing = 2
         toolbar.edgeInsets = NSEdgeInsets(top: 3, left: 6, bottom: 3, right: 6)
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        for v in [plusButton, refreshButton, disconnectButton, consoleButton, collapseButton, spacer, windowButton] as [NSView] { toolbar.addArrangedSubview(v) }
+        for v in [plusButton, refreshButton, disconnectButton, ddlButton, consoleButton, collapseButton, spacer, windowButton] as [NSView] { toolbar.addArrangedSubview(v) }
         windowButton.isHidden = true
+        updateDDLButton()
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         // Stack views hug at 750 by default, which beats a divider drag (~500): let the tree column be resized.
         toolbar.setHuggingPriority(.defaultLow, for: .horizontal)
@@ -307,6 +311,8 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     }
 
     @objc private func refreshTree() { tree.refreshSelection() }
+    @objc private func showDDLAction() { tree.showSelectedDDL() }
+    private func updateDDLButton() { ddlButton.isEnabled = tree.selectedTable != nil }
 
     @objc private func disconnectSelected() {
         let ids = store.connections.map(\.id).filter { service.isConnected($0) }
