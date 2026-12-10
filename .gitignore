@@ -6,3 +6,11 @@ dist/
 .DS_Store
 preprocessed_configs/
 .wrangler/
+
+# Local working files: agent specs, plans, recipes and tool state stay on this machine
+.claude/
+.moka/
+openspec/
+access/
+docs/*
+!docs/workflows.md
