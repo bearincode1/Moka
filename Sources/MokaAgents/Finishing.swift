@@ -210,11 +210,12 @@ public struct Finisher {
         return shas.filter { infos[$0]?.type == "commit" }.sorted()
     }
 
-    /// The revision arguments of exactly what Finish would publish or merge.
+    /// The revisions of exactly what Finish would publish or merge, one per line for `git rev-list --stdin` / `git log --stdin`:
+    /// a repository with many refs on the server (every pull request has one) gives far more exclusions than fit on a command line.
     private func range(_ rec: AgentSessionRecord, _ scope: GateScope, tip: String) async throws -> [String] {
         switch scope {
         case .push:
-            if let tips = await serverTips(rec) { return [tip, "--not"] + tips }   // everything the server does not have yet
+            if let tips = await serverTips(rec) { return [tip] + tips.map { "^\($0)" } }   // everything the server does not have yet
             return ["\(try await manager.mergeBaseOfBranch(rec, tip: tip))..\(tip)"]   // cannot ask the server: scan from the fork point
         case .local: return ["\(try await manager.mergeBaseOfBranch(rec, tip: tip))..\(tip)"]
         case .lastCommit: return ["HEAD^..HEAD"]
@@ -251,7 +252,7 @@ public struct Finisher {
             var head = tip
             if head == nil, scope == .push || scope == .local { head = try await branchTip(rec) }
             revArgs = try await range(rec, scope, tip: head ?? "HEAD")
-            let out = try await Shell.output("git", ["rev-list", "--objects"] + revArgs, cwd: root)
+            let out = try await Shell.output("git", ["rev-list", "--objects", "--stdin"], cwd: root, stdin: revArgs.joined(separator: "\n") + "\n")
             for line in out.split(separator: "\n") {
                 let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
                 if let id = parts.first { entries.append((id, parts.count > 1 ? parts[1] : nil)) }
@@ -320,7 +321,8 @@ public struct Finisher {
     }
 
     private func commitIntroducing(_ sha: String, _ revArgs: [String], root: String) async -> String? {
-        guard let out = try? await Shell.output("git", ["log", "--format=%h", "-n1", "--find-object=\(sha)"] + revArgs, cwd: root) else { return nil }
+        guard let out = try? await Shell.output("git", ["log", "--format=%h", "-n1", "--find-object=\(sha)", "--stdin"], cwd: root,
+                                               stdin: revArgs.joined(separator: "\n") + "\n") else { return nil }
         let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
     }

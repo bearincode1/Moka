@@ -59,6 +59,26 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(store.loadState(for: r), st)
     }
 
+    /// A command line past ARG_MAX, or a missing working folder, made Foundation raise an Objective-C exception that
+    /// aborted the app (Finish → push in a repository with many server refs). Both must be ordinary Swift errors.
+    func testShellThrowsInsteadOfCrashingOnTooLongCommandOrMissingFolder() async {
+        let many = Array(repeating: String(repeating: "a", count: 40), count: 40_000)
+        do { _ = try await Shell.run("echo", many); XCTFail("expected a launch error") }
+        catch { XCTAssertTrue("\(error)".contains("launchFailed"), "\(error)") }
+        do { _ = try await Shell.run("echo", Array(repeating: "a", count: 5000)); XCTFail("expected a launch error") }   // short, but over NSTask's 4096
+        catch { XCTAssertTrue("\(error)".contains("launchFailed"), "\(error)") }
+        let fits = try? await Shell.run("echo", Array(repeating: "a", count: 4000))
+        XCTAssertEqual(fits?.succeeded, true)
+        do { _ = try await Shell.run("echo", ["x"], cwd: "/nonexistent-\(UUID().uuidString)"); XCTFail("expected a launch error") }
+        catch { XCTAssertTrue("\(error)".contains("launchFailed"), "\(error)") }
+    }
+
+    func testShellPassesLongInputOnStdin() async throws {
+        let lines = (0..<40_000).map { _ in String(repeating: "b", count: 40) }
+        let out = try await Shell.output("wc", ["-l"], stdin: lines.joined(separator: "\n") + "\n")
+        XCTAssertEqual(out.trimmingCharacters(in: .whitespacesAndNewlines), "40000")
+    }
+
     func testShellRunsWithoutShellInterpolation() async throws {
         let r = try await Shell.run("echo", ["$HOME; rm -rf /"])
         XCTAssertEqual(r.stdout.trimmingCharacters(in: .newlines), "$HOME; rm -rf /")

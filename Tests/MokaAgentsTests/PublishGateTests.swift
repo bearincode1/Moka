@@ -246,6 +246,33 @@ final class PublishGateTests: XCTestCase {
         XCTAssertTrue(state.contains("refs/heads/agent/"), state)
     }
 
+    /// Regression: a server with many refs (every pull request has `refs/pull/N/head`) gave `git rev-list` more `--not` tips
+    /// than fit on a command line; launching it raised an Objective-C exception and the app aborted on Finish → push.
+    func testPushWithMoreServerRefsThanFitOnACommandLine() async throws {
+        let bare = try await bareOrigin()
+        let count = 30_000   // 30k × 41 bytes of hashes is past macOS's 1 MiB ARG_MAX
+        var stream = ""
+        for n in 0..<count {
+            let msg = "pr \(n)\n"
+            stream += "commit refs/pull/\(n)/head\ncommitter T <t@example.com> 1700000000 +0000\ndata \(msg.utf8.count)\n\(msg)\n"
+        }
+        _ = try await Shell.run("git", ["fast-import", "--quiet"], cwd: repo, stdin: stream)
+        try await git(["push", "-q", "origin", "refs/pull/*:refs/pull/*"])
+        let served = try await Shell.output("git", ["ls-remote", "origin"], cwd: repo)
+        XCTAssertGreaterThan(served.split(separator: "\n").count, count)
+
+        let (_, id, f, _) = try await session { wt in try await self.codeFile(wt, "<?php return ['pw' => '\(self.password)'];\n") }
+        var confirmed = Set<SecretValueFinding>()
+        do { _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false); XCTFail("must prompt first") }
+        catch let e as SecretValueError {
+            confirmed = Set(e.findings)
+            XCTAssertTrue(e.findings.contains { $0.path == "config/app.php" && $0.commit != nil }, e.localizedDescription)   // found via log --stdin
+        }
+        _ = try await f.run(id, .pushAndOpenRequest(title: "t", body: "b"), removeWorktree: false, confirmed: confirmed)
+        let state = try await originState(bare)
+        XCTAssertTrue(state.contains("refs/heads/agent/"), String(state.suffix(500)))
+    }
+
     func testOverridePublishesAndRecordsKeyNameOnly() async throws {
         let bare = try await bareOrigin()
         let (m, id, f, _) = try await session { wt in try await self.codeFile(wt, "<?php return ['pw' => '\(self.password)'];\n") }
