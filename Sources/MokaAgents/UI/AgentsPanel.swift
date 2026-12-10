@@ -12,6 +12,9 @@ import MokaGit
     public var onReviewFile: ((UUID, PendingReviewFile) -> Void)?
     public var onActivate: ((AgentSessionRecord) -> Void)?
     private let hosted: Bool
+    /// The database assistant's mode: only conversations are listed, new ones are plain read-only chats in the project
+    /// root, and nothing about branches, worktrees, pull requests or finishing is shown.
+    public let conversationsOnly: Bool
     public var onNewSession: (() -> Void)?
     /// Runs `claude --resume <id>` in the Moka terminal for a CLI session.
     public var onResumeExternal: ((ExternalSession) -> Void)? { didSet { detail.onResumeExternal = onResumeExternal } }
@@ -86,7 +89,7 @@ import MokaGit
     private struct PendingPermission: Equatable { var id: UUID; var allow: String?; var reject: String?; var title: String }
 
     private let manager: SessionManager
-    private let settings: AppSettings
+    private var settings: AppSettings
     let headerBox = ThemedView()
     let titleLabel = oneLineLabel(size: 13, weight: .semibold)
     let countsLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
@@ -133,7 +136,9 @@ import MokaGit
     private var ticker: Timer?
     private var observer: SessionManager.ObserverToken?
 
-    public init(manager: SessionManager, settings: AppSettings, hosted: Bool = false, externalScanner: ExternalSessionScanner? = ExternalSessionScanner()) {
+    public init(manager: SessionManager, settings: AppSettings, hosted: Bool = false, externalScanner: ExternalSessionScanner? = ExternalSessionScanner(),
+                conversationsOnly: Bool = false) {
+        self.conversationsOnly = conversationsOnly
         self.hosted = hosted
         self.scanner = externalScanner
         self.manager = manager
@@ -355,7 +360,8 @@ import MokaGit
         listModeControl.select(0, notify: false)
         listModeControl.toolTip = "Recent: the last 3 days, and anything running or waiting for you. History: every session."
         detail.onOpenFile = onOpenFile
-        detail.onOpenInWindow = { [weak self] id in self?.openInWindow(id) }
+        // A detached window would outlive the database window's manager, which is shut down with the assistant.
+        if !conversationsOnly { detail.onOpenInWindow = { [weak self] id in self?.openInWindow(id) } }
         applyHostRules()
         detail.onContinueExternal = { [weak self] s in Task { @MainActor in _ = await self?.continueExternal(s) } }
         for st in [leftPane, rightPane] as [NSView] {
@@ -442,7 +448,35 @@ import MokaGit
         refreshRows(force: true)
     }
 
-    @objc func newSession() { onNewSession?() }
+    @objc func newSession() {
+        if conversationsOnly, onNewSession == nil { showConversationDraft() } else { onNewSession?() }
+    }
+
+    /// New settings for the next drafts (agent profiles, default agent); the open views keep what they show.
+    public func apply(settings: AppSettings) { self.settings = settings }
+
+    /// "+" in conversation mode: a draft with the agent and model pickers (no Where), shown in the conversation's place.
+    private func showConversationDraft() {
+        let profiles = settings.effectiveAgentProfiles
+        guard !profiles.isEmpty else { return }
+        let wanted = settings.defaultAgentProfileID
+        let draft = NewSessionDraftView(profiles: profiles, defaultProfileID: profiles.contains { $0.id == wanted } ? wanted : profiles[0].id,
+                                        isolationDefault: (isolate: false, busyTitle: nil), prefill: DraftPrefill(),
+                                        conversationOnly: true)
+        draft.projectRoot = manager.projectRootPath
+        draft.loadModels = { [weak manager] profile in await manager?.discoverModels(profileID: profile.id) ?? [] }
+        showDraft(draft)
+    }
+
+    private func startConversation(_ req: NewSessionRequest) {
+        do {
+            let id = try manager.startConversation(title: req.initialTitle ?? "", profileID: req.profileID, model: req.model,
+                                                   effort: req.effort, prompt: req.prompt, attachments: req.attachments)
+            select(id, focusComposer: true)
+        } catch {
+            present(NSAlert(error: error)) { _ in }
+        }
+    }
 
     // MARK: Draft
 
@@ -501,8 +535,9 @@ import MokaGit
         } else {
             draft = d
             d.onStart = { [weak self] req in
-                self?.closeDraft()
-                self?.onStartDraft?(req)
+                guard let self else { return }
+                self.closeDraft()
+                if self.conversationsOnly { self.startConversation(req) } else { self.onStartDraft?(req) }
             }
             d.onCancel = { [weak self] in self?.closeDraft() }
             d.translatesAutoresizingMaskIntoConstraints = false
@@ -563,6 +598,12 @@ import MokaGit
     }
 
     var draftViewForTesting: NewSessionDraftView? { draft }
+    /// Whether the conversation menu offers "Open in New Window" (tests).
+    var offersOpenInWindowForTesting: Bool { detail.onOpenInWindow != nil }
+    /// The branch / checkout line each session row shows (tests).
+    var rowBranchTexts: [String] {
+        rows.indices.compactMap { i in (table.view(atColumn: 0, row: i, makeIfNecessary: true) as? SessionRowView)?.branchText }
+    }
     /// Row titles in table order: the draft as "New session", sessions by title; headers and other rows left out.
     var rowTitlesForTesting: [String] {
         rows.compactMap {
@@ -635,7 +676,8 @@ import MokaGit
 
     /// The list's model over the manager's sessions, with the current sources and search.
     func listModel() -> AgentListModel {
-        return AgentListModel(sessions: manager.sessions, source: { [unowned self] in self.source(of: $0) },
+        let sessions = conversationsOnly ? manager.sessions.filter { $0.conversationOnly == true } : manager.sessions
+        return AgentListModel(sessions: sessions, source: { [unowned self] in self.source(of: $0) },
                               sources: sources, search: searchField.stringValue)
     }
 
@@ -833,7 +875,7 @@ import MokaGit
                         permission: p.map { ($0.id, $0.allow, $0.reject, $0.title) },
                         expandable: hasFiles, expanded: expandedIDs.contains(r.id), showsCost: manager.sessions.contains { $0.costUSD != nil },
                         flowStep: nil, idleIndex: idleIndex[r.id],
-                        whereText: manager.isInPlace(r) ? "here" : "wt", source: source(of: r))
+                        whereText: conversationsOnly ? "" : (manager.isInPlace(r) ? "here" : "wt"), source: source(of: r))
             v.onToggle = { [weak self] in
                 guard let self else { return }
                 if self.expandedIDs.contains(r.id) { self.expandedIDs.remove(r.id) } else { self.expandedIDs.insert(r.id) }
@@ -954,14 +996,18 @@ import MokaGit
         add("Open", #selector(menuOpen(_:)))
         add("Rename…", #selector(menuRename(_:)))
         menu.addItem(.separator())
-        add("Open Worktree", #selector(menuOpenWorktree(_:)), enabled: !r.worktreeRemoved)
-        add("Reveal in Finder", #selector(menuReveal(_:)), enabled: !r.worktreeRemoved)
-        menu.addItem(.separator())
+        if !conversationsOnly {
+            add("Open Worktree", #selector(menuOpenWorktree(_:)), enabled: !r.worktreeRemoved)
+            add("Reveal in Finder", #selector(menuReveal(_:)), enabled: !r.worktreeRemoved)
+            menu.addItem(.separator())
+        }
         add("Stop", #selector(menuStop(_:)), enabled: r.status.isActive)
         add("Mark as Done", #selector(menuDone(_:)), enabled: r.status != .done)
         guard allowsFinishAndDelete(r) else { return }
-        add("Finish…", #selector(menuFinish(_:)), enabled: !r.worktreeRemoved)
-        menu.addItem(.separator())
+        if !conversationsOnly {
+            add("Finish…", #selector(menuFinish(_:)), enabled: !r.worktreeRemoved)
+            menu.addItem(.separator())
+        }
         add("Delete", #selector(menuDelete(_:)))
     }
 
@@ -1038,7 +1084,8 @@ import MokaGit
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Delete session “\(r.title)”?"
-        alert.informativeText = Self.deleteMessage(branch: r.branch, inPlace: manager.isInPlace(r))
+        alert.informativeText = conversationsOnly ? "The conversation and its transcript are removed."
+            : Self.deleteMessage(branch: r.branch, inPlace: manager.isInPlace(r))
         alert.addButton(withTitle: "Delete")
         alert.addButton(withTitle: "Cancel")
         present(alert) { [weak self] resp in
@@ -1049,7 +1096,7 @@ import MokaGit
 
     private func delete(_ r: AgentSessionRecord) async {
         do {
-            let warnings = try await manager.delete(r.id, removeWorktree: true)
+            let warnings = try await manager.delete(r.id, removeWorktree: !conversationsOnly)
             if !warnings.isEmpty {
                 let w = NSAlert()
                 w.messageText = "Session deleted with warnings"

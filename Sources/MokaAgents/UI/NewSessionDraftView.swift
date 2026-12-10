@@ -53,6 +53,8 @@ public final class NewSessionDraftView: ThemedView {
     private let taskOrigin: TaskOrigin?
     private var isolate: Bool
     private let busyTitle: String?
+    /// A conversation (the database assistant) has no checkout, worktree or branch: Where and the busy line are left out.
+    private let conversationOnly: Bool
 
     private let agentPopUp = FieldPopUpButton()
     private let modelPopUp = FieldPopUpButton()
@@ -74,15 +76,17 @@ public final class NewSessionDraftView: ThemedView {
     let heading = SheetTitleLabel(NewSessionDraftView.title)
 
     public init(profiles: [AgentProfile], defaultProfileID: String, isolationDefault: (isolate: Bool, busyTitle: String?),
-                prefill: DraftPrefill, dictation: DictationController? = nil) {
+                prefill: DraftPrefill, dictation: DictationController? = nil,
+                conversationOnly: Bool = false) {
+        self.conversationOnly = conversationOnly
         self.dictation = dictation ?? .shared
         self.profiles = profiles
         attachments = prefill.attachments
         initialTitle = prefill.initialTitle
-        branchTitle = prefill.branchTitle
+        branchTitle = conversationOnly ? nil : prefill.branchTitle
         taskOrigin = prefill.taskOrigin
-        isolate = isolationDefault.isolate
-        busyTitle = isolationDefault.busyTitle
+        isolate = conversationOnly ? false : isolationDefault.isolate
+        busyTitle = conversationOnly ? nil : isolationDefault.busyTitle
         super.init(frame: .zero)
         fill = { $0.editor }
         for p in profiles {
@@ -168,7 +172,7 @@ public final class NewSessionDraftView: ThemedView {
         composerFrame.isField = true
         composer.isRichText = false
         composer.font = UI.Font.ui(UI.Font.base)
-        composer.placeholder = "Describe the change… (↩ to start)"
+        composer.placeholder = conversationOnly ? "Ask a question… (↩ to start)" : "Describe the change… (↩ to start)"
         composer.drawsBackground = false
         composer.textContainerInset = NSSize(width: 6, height: 8)
         composer.isVerticallyResizable = true
@@ -202,12 +206,14 @@ public final class NewSessionDraftView: ThemedView {
         let buttons = NSStackView(views: [NSView(), dialogButtons])
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [heading, pickers, warning, whereColumn, busyLabel, chips, composerFrame, buttons])
+        let stackViews: [NSView] = conversationOnly ? [heading, pickers, warning, chips, composerFrame, buttons]
+            : [heading, pickers, warning, whereColumn, busyLabel, chips, composerFrame, buttons]
+        let stack = NSStackView(views: stackViews)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
         stack.setCustomSpacing(16, after: heading)
-        stack.setCustomSpacing(6, after: whereColumn)
+        if !conversationOnly { stack.setCustomSpacing(6, after: whereColumn) }
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -216,7 +222,7 @@ public final class NewSessionDraftView: ThemedView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -16),
         ])
-        for v in [pickers, warning, whereColumn, busyLabel, chips, composerFrame, buttons] as [NSView] {
+        for v in stackViews.dropFirst() {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
     }
@@ -341,6 +347,7 @@ public final class NewSessionDraftView: ThemedView {
     // MARK: Test hooks
 
     var whereIsIsolated: Bool { isolate }
+    var showsWhereChoice: Bool { whereControl.isDescendant(of: self) }
     var busyLine: String? { busyLabel.isHidden ? nil : busyLabel.stringValue }
     var promptText: String {
         get { composer.string }

@@ -82,6 +82,8 @@ public final class SessionManager {
         var instructionsInFlight = false
         var client: ACPClient?
         var acpModel: String?
+        /// The thinking effort a conversation was started with; applied on the first connect like `acpModel`.
+        var acpEffort: String?
         /// Apply `acpModel` on the next connect even when the agent restores the session with `session/load`.
         var forceAcpModel = false
         /// Token counts per turn, from what the agent reports (seeded with the record's totals after a relaunch).
@@ -373,6 +375,33 @@ public final class SessionManager {
         sessions.append(record)
         persist()
         changed(record.id)
+        return record.id
+    }
+
+    /// A new read-only conversation in the project root, one per call (unlike `conversation(title:profileID:)`, which
+    /// reuses one). `model` and `effort` are applied before the first prompt, as a draft's model is; with no prompt the
+    /// attachments wait in the composer.
+    @discardableResult
+    public func startConversation(title: String, profileID: String, model: String?, effort: String?, prompt: String,
+                                  attachments: [Attachment]) throws -> UUID {
+        guard !isShutDown else { throw SessionManagerError.failed("Session manager was shut down") }
+        guard profile(profileID) != nil else { throw SessionManagerError.unknownProfile(profileID) }
+        try FileManager.default.createDirectory(atPath: projectRoot, withIntermediateDirectories: true)
+        let sendsNow = !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var record = AgentSessionRecord(title: Self.makeTitle(title, prompt: prompt), profileID: profileID, worktreePath: projectRoot,
+                                        branch: "", baseBranch: "", status: .idle)
+        record.conversationOnly = true
+        record.readOnly = true
+        if !sendsNow, title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { record.firstMessageTitle = .useMessage }
+        let rt = Runtime()
+        rt.acpModel = model
+        rt.acpEffort = effort
+        runtimes[record.id] = rt
+        sessions.append(record)
+        if !sendsNow, !attachments.isEmpty { setDraft(record.id, Draft(text: "", attachments: attachments.map { ($0.label, $0.block) })) }
+        persist()
+        changed(record.id)
+        if sendsNow { enqueue(record.id, prompt: prompt, attachments: attachments.map(\.block)) }
         return record.id
     }
 
@@ -767,6 +796,11 @@ public final class SessionManager {
             AgentModelCatalog.cache(profileID: profile.id, options: client.configOptions)
             if let wanted = rt.acpModel, rt.forceAcpModel || !(rec.agentSessionID != nil && client.supportsLoad),
                let opt = client.configOptions.first(where: { $0.category.lowercased() == "model" }),
+               opt.options.contains(where: { $0.value == wanted }), opt.currentValue != wanted {
+                try? await client.setConfigOption(id: opt.id, value: wanted)
+            }
+            if let wanted = rt.acpEffort, !(rec.agentSessionID != nil && client.supportsLoad),
+               let opt = client.configOptions.first(where: { ["effort", "thought_level"].contains($0.category.lowercased()) }),
                opt.options.contains(where: { $0.value == wanted }), opt.currentValue != wanted {
                 try? await client.setConfigOption(id: opt.id, value: wanted)
             }

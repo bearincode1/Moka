@@ -320,7 +320,7 @@ final class BadgeView: NSView {
             buttons.addArrangedSubview(a); buttons.addArrangedSubview(d)
         }
         buttons.isHidden = permission == nil
-        toolTip = "\(r.title)\n\(SessionFormat.subtitle(r, agent: agentName))\n\(r.branch)"
+        toolTip = "\(r.title)\n\(SessionFormat.subtitle(r, agent: agentName))" + (r.branch.isEmpty ? "" : "\n\(r.branch)")
         cost.font = UI.Font.ui(11); cost.textColor = TX.dim
         if isRoast { configureRoast(r, agentName: agentName, iconName: iconName, expandable: expandable, flowStep: flowStep, activity: activity) }
         else { setAccessibilityElement(false); setAccessibilityLabel(nil); icon.isHidden = false }
@@ -411,8 +411,9 @@ final class BadgeView: NSView {
         time.font = UI.Font.monoUI(11); time.textColor = chrome.secondaryText
         time.stringValue = SessionFormat.relative(r.lastActivity)
         agentLine.font = UI.Font.ui(12); agentLine.textColor = chrome.secondaryText
+        // An empty `whereText` is a conversation, which works nowhere in particular.
         agentLine.stringValue = ([agentName, whereText ?? flowStep ?? "direct"] + (whereText != nil ? [flowStep].compactMap { $0 } : []))
-            .joined(separator: " · ")
+            .filter { !$0.isEmpty }.joined(separator: " · ")
         let label = SessionFormat.phaseText(r) ?? RoastWording.label(for: r.status, roast: true, today: SessionFormat.statusText(r.status))
         activityLine.font = UI.Font.ui(12)
         if permission != nil {
