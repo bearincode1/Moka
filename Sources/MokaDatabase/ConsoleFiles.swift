@@ -8,6 +8,10 @@ public struct ConsoleFile: Hashable, Sendable {
     public var url: URL
     public var database: String?
     public var modified: Date
+
+    public init(connectionID: UUID, name: String, url: URL, database: String?, modified: Date) {
+        self.connectionID = connectionID; self.name = name; self.url = url; self.database = database; self.modified = modified
+    }
 }
 
 /// Stores consoles under `<dir>/<connection-id>/<name>.sql` with a small `consoles.json` index (schema per console).

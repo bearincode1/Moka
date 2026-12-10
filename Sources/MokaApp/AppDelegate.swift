@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let consolePalette = PaletteController()
+        DatabaseWindowController.searchHandler = { ConsoleSearch.showPalette(over: $0, palette: consolePalette) }
         BundledFonts.register()
         startThemes()
         ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme)

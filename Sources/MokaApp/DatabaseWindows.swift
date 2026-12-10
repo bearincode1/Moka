@@ -6,9 +6,14 @@ import MokaDatabase
 extension AppDelegate {
     /// Window › Database Explorer: connections not tied to any project.
     @objc func openDatabaseExplorer(_ sender: Any?) {
+        Self.showGlobalDatabaseWindow()
+    }
+
+    @discardableResult
+    static func showGlobalDatabaseWindow() -> DatabaseWindowController {
         let url = AppEnvironment.shared.store.baseURL.appendingPathComponent("databases.json")
-        DatabaseWindowController.show(store: ConnectionStore(fileURL: url), projectRoot: nil,
-                                      settings: AppEnvironment.shared.settings, title: "Database Explorer")
+        return DatabaseWindowController.show(store: ConnectionStore(fileURL: url), projectRoot: nil,
+                                             settings: AppEnvironment.shared.settings, title: "Database Explorer")
     }
 }
 

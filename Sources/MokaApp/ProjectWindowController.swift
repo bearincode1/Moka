@@ -1760,30 +1760,6 @@ extension ProjectWindowController: @MainActor ProjectActions {
     @objc func reindexProject(_ sender: Any?) { startIndexing(current, force: true) }
 }
 
-/// Detects a quick double tap of Shift (Search Everywhere).
-struct DoubleShiftTracker {
-    private var lastShiftUp: TimeInterval = 0
-    private var shiftDown = false
-    private var dirty = false
-
-    mutating func handle(_ event: NSEvent) -> Bool {
-        if event.type == .keyDown { dirty = true; lastShiftUp = 0; return false }
-        let shift = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift
-        let none = event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
-        if shift && !shiftDown { shiftDown = true; dirty = false; return false }
-        if none && shiftDown {
-            shiftDown = false
-            if dirty { lastShiftUp = 0; return false }
-            let now = event.timestamp
-            if lastShiftUp > 0 && now - lastShiftUp < 0.4 { lastShiftUp = 0; return true }
-            lastShiftUp = now
-            return false
-        }
-        if !shift && !none { dirty = true; shiftDown = false }
-        return false
-    }
-}
-
 /// A borderless toolbar button that shows the enamel icon under a Roast theme (untinted) and today's SF Symbol (with the
 /// optional tint) otherwise. The image follows appearance and theme changes.
 final class EnamelToolbarButton: NSButton {

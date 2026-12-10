@@ -19,11 +19,20 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
     private var assistantWidth: NSLayoutConstraint?
     private static let assistantItem = NSToolbarItem.Identifier("moka.db.assistant")
     let panel: DatabasePanel
+    public let store: ConnectionStore
+    /// Called on double Shift in a standalone database window (MokaApp shows its Search Everywhere palette).
+    public static var searchHandler: ((DatabaseWindowController) -> Void)?
+    private var shiftTracker = DoubleShiftTracker()
+    private var keyMonitor: Any?
+
+    /// Opens a saved console in this window's panel.
+    public func openConsole(_ file: ConsoleFile) { panel.openConsoleFile(file) }
     private static let newDataSourceItem = NSToolbarItem.Identifier("moka.db.newDataSource")
 
     /// Opens (or focuses) a standalone database window for this store. `title` e.g. "Database — Global" or "Database — articular-replace".
-    public static func show(store: ConnectionStore, projectRoot: String?, settings: AppSettings, title: String, assistantAllowed: Bool = true) {
-        _ = controller(store: store, projectRoot: projectRoot, settings: settings, title: title, assistantAllowed: assistantAllowed)
+    @discardableResult
+    public static func show(store: ConnectionStore, projectRoot: String?, settings: AppSettings, title: String, assistantAllowed: Bool = true) -> DatabaseWindowController {
+        controller(store: store, projectRoot: projectRoot, settings: settings, title: title, assistantAllowed: assistantAllowed)
     }
 
     @discardableResult
@@ -64,6 +73,7 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
 
     private init(key: String, store: ConnectionStore, projectRoot: String?, settings: AppSettings, title: String) {
         self.key = key
+        self.store = store
         panel = DatabasePanel(store: store, projectRoot: projectRoot, settings: settings)
         panel.sidebarWidth = 280
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
@@ -86,11 +96,18 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
         w.toolbar = tb
         w.setFrameAutosaveName(name)
         panel.layoutSubtreeIfNeeded()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            if self.shiftTracker.handle(event) { Self.searchHandler?(self) }
+            return event
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 
     public func windowWillClose(_ notification: Notification) {
         Self.open[key] = nil
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
         stopAssistant()
         Task { await panel.shutdown() }
     }
