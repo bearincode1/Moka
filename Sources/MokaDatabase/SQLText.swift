@@ -89,6 +89,11 @@ public enum SQLText {
 
     /// The statement under the cursor (UTF-16 offset). After a `;` at end of line the previous statement wins.
     public static func statement(at offset: Int, in sql: String) -> String? {
+        statementRange(at: offset, in: sql).map { (sql as NSString).substring(with: $0) }
+    }
+
+    /// The trimmed UTF-16 range of the statement under the cursor (see `statement(at:in:)`).
+    public static func statementRange(at offset: Int, in sql: String) -> NSRange? {
         let ns = sql as NSString
         let segs = segments(sql)
         guard !segs.isEmpty else { return nil }
@@ -114,12 +119,12 @@ public enum SQLText {
         if idx > 0, segs[idx].hasContent, off < segs[idx].range.location,
            let prev = segs[..<idx].last(where: \.hasContent) {
             let line = ns.lineRange(for: NSRange(location: off, length: 0))
-            if ns.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return ns.substring(with: prev.range) }
+            if ns.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return prev.range }
         }
-        if segs[idx].hasContent { return ns.substring(with: segs[idx].range) }
+        if segs[idx].hasContent { return segs[idx].range }
         // Empty segment: nearest previous with content, else next.
-        if let p = segs[..<idx].last(where: \.hasContent) { return ns.substring(with: p.range) }
-        if let nx = segs[idx...].first(where: \.hasContent) { return ns.substring(with: nx.range) }
+        if let p = segs[..<idx].last(where: \.hasContent) { return p.range }
+        if let nx = segs[idx...].first(where: \.hasContent) { return nx.range }
         return nil
     }
 

@@ -97,6 +97,64 @@ final class DatabaseRoastTests: XCTestCase {
         }
     }
 
+    // MARK: Shortcuts
+
+    private func keyEvent(_ code: UInt16, _ mods: NSEvent.ModifierFlags) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0, context: nil,
+                         characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code)!
+    }
+
+    private func consoleWith(_ sql: String) -> ConsoleView {
+        let c = console()
+        let w = NSWindow(contentRect: c.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        w.contentView = c
+        addTeardownBlock { w.contentView = nil }
+        c.sqlTextViewForTesting.string = sql
+        return c
+    }
+
+    func testRunScriptKeyIsOptionCommandReturn() {
+        let c = console()
+        XCTAssertEqual(c.runScriptButtonForTesting.keyEquivalentModifierMask, [.command, .option])
+        XCTAssertTrue(c.runScriptButtonForTesting.toolTip?.contains("⌥⌘↩") ?? false)
+        XCTAssertTrue(c.statusTextForTesting.contains("⌥⌘↩ runs the whole script"), c.statusTextForTesting)
+    }
+
+    func testCommandShiftReturnFormatsStatementUnderCursor() {
+        let c = consoleWith("select 1;\nselect a,b from t")
+        let tv = c.sqlTextViewForTesting
+        tv.allowsUndo = true
+        tv.setSelectedRange(NSRange(location: 20, length: 0))
+        XCTAssertTrue(c.performKeyEquivalent(with: keyEvent(36, [.command, .shift])))
+        let out = tv.string
+        XCTAssertTrue(out.hasPrefix("select 1;\n"), out)
+        XCTAssertNotEqual(out, "select 1;\nselect a,b from t")
+        XCTAssertFalse(out.hasSuffix(";"), out)
+        XCTAssertEqual(tv.selectedRange.length, 0)
+        XCTAssertGreaterThanOrEqual(tv.selectedRange.location, 10)
+        tv.undoManager?.undo()
+        XCTAssertEqual(tv.string, "select 1;\nselect a,b from t")
+    }
+
+    func testFormatSelectionOnly() {
+        let c = consoleWith("select a,b from t; select c,d from u")
+        let tv = c.sqlTextViewForTesting
+        tv.allowsUndo = true
+        let sel = NSRange(location: 0, length: 19) // "select a,b from t; "
+        tv.setSelectedRange(sel)
+        c.formatSQL()
+        XCTAssertTrue(tv.string.hasSuffix("select c,d from u"), tv.string)
+        XCTAssertNotEqual(tv.string, "select a,b from t; select c,d from u")
+    }
+
+    func testFormatInvalidLeavesText() {
+        let c = consoleWith("select (a from t")
+        let tv = c.sqlTextViewForTesting
+        tv.setSelectedRange(NSRange(location: 3, length: 0))
+        c.formatSQL()
+        XCTAssertEqual(tv.string, "select (a from t")
+    }
+
     func testSnapshots() {
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {

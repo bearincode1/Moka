@@ -4,6 +4,39 @@ import MokaAgents
 
 /// One SQL console: editor + run controls + results grid + status line.
 @MainActor
+/// Entry points the app target uses to format SQL (⌥⌘L).
+public enum SQLReformat {
+    /// Formats the SQL console that holds `responder`; false when the responder is not inside one.
+    @MainActor public static func reformatConsole(containing responder: NSResponder?) -> Bool {
+        var v = responder as? NSView
+        while let cur = v {
+            if let c = cur as? ConsoleView { c.performReformat(); return true }
+            v = cur.superview
+        }
+        return false
+    }
+
+    /// Formats the selection (or, with none, the whole text view) as one undoable edit. False when it can't be tokenized.
+    @MainActor public static func format(_ tv: NSTextView) -> Bool {
+        let sel = tv.selectedRange
+        let range = sel.length > 0 ? sel : NSRange(location: 0, length: (tv.string as NSString).length)
+        let original = (tv.string as NSString).substring(with: range)
+        guard var out = SQLFormatter.format(original) else { return false }
+        if sel.length > 0, !original.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(";") {
+            var t = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.hasSuffix(";") { t.removeLast() }
+            out = t
+        }
+        guard out != original else { return true }
+        guard tv.shouldChangeText(in: range, replacementString: out) else { return true }
+        tv.textStorage?.replaceCharacters(in: range, with: out)
+        tv.didChangeText()
+        tv.undoManager?.setActionName("Format SQL")
+        tv.setSelectedRange(NSRange(location: range.location, length: 0))
+        return true
+    }
+}
+
 final class ConsoleView: NSView, NSMenuDelegate {
     let service: DatabaseService
     private(set) var connectionID: UUID?
@@ -15,7 +48,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
     private let connPopup = FlatMenuButton(tip: "Connection")
     private let dbPopup = FlatMenuButton(tip: "Database")
     private lazy var runButton = ToolbarIconButton(symbol: "play.fill", tip: "Run statement (⌘↩)", target: self, action: #selector(runStatement))
-    private lazy var runAllButton = ToolbarIconButton(symbol: "forward.fill", tip: "Run script (⌘⇧↩)", target: self, action: #selector(runScript))
+    private lazy var runAllButton = ToolbarIconButton(symbol: "forward.fill", tip: "Run script (⌥⌘↩)", target: self, action: #selector(runScript))
     private lazy var cancelButton = ToolbarIconButton(symbol: "stop.fill", tip: "Cancel", target: self, action: #selector(cancel))
     /// Roast twins of run / cancel (enamel `run` and `stop`); `applyRoastHeader()` shows one set and hides the other.
     private lazy var roastRunButton = RoastButton(kind: .icon(.run, fallbackSymbol: "play.fill"), title: "", target: self, action: #selector(runStatement))
@@ -138,8 +171,38 @@ final class ConsoleView: NSView, NSMenuDelegate {
     /// How many visible run buttons bind ⌘↩ (must be one).
     var keyEquivalentOwnersForTesting: Int { visibleRunButtonsForTesting.filter { $0.keyEquivalent == "\r" }.count }
 
+    var sqlTextViewForTesting: NSTextView { editor.sqlTextView }
+    var runScriptButtonForTesting: NSButton { runAllButton }
+    var statusTextForTesting: String { statusLabel.stringValue }
+
+    /// Formats the selection, or else the statement under the cursor, as one undoable edit.
+    func formatSQL() {
+        let tv = editor.sqlTextView
+        let ns = tv.string as NSString
+        let sel = tv.selectedRange
+        let range: NSRange
+        if sel.length > 0 { range = sel }
+        else if let r = SQLText.statementRange(at: sel.location, in: tv.string) { range = r }
+        else { NSSound.beep(); return }
+        let original = ns.substring(with: range)
+        guard var out = SQLFormatter.format(original) else { NSSound.beep(); return }
+        // The formatter terminates with `;`; keep that only when the original had one.
+        if !original.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(";") {
+            var t = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.hasSuffix(";") { t.removeLast() }
+            out = t
+        }
+        guard out != original else { return }
+        guard tv.shouldChangeText(in: range, replacementString: out) else { return }
+        tv.textStorage?.replaceCharacters(in: range, with: out)
+        tv.didChangeText()
+        tv.undoManager?.setActionName("Format SQL")
+        tv.setSelectedRange(NSRange(location: range.location, length: 0))
+    }
+    func performReformat() { formatSQL() }
+
     private func setup() {
-        runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .shift]
+        runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .option]
         updateRunButtons()
         roastObserver = RoastAppearanceObserver { [weak self] in self?.applyRoastHeader() }
         connPopup.onSelect = { [weak self] _ in self?.connectionChanged() }
@@ -209,7 +272,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         }
         grid.onSubmitted = { [weak self] report in self?.submitted(report) }
         applyRoastHeader()
-        setStatus("Ready. ⌘↩ runs the statement under the cursor, ⌘⇧↩ runs the whole script.", error: false)
+        setStatus("Ready. ⌘↩ runs the statement under the cursor, ⌥⌘↩ runs the whole script.", error: false)
     }
 
     func applySettings(_ s: AppSettings) {
@@ -334,6 +397,10 @@ final class ConsoleView: NSView, NSMenuDelegate {
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, event.keyCode == 36 || event.keyCode == 76,
            grid.containsFirstResponder, grid.hasPendingChanges {
             grid.submit()
+            return true
+        }
+        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.command, .shift], event.keyCode == 36 || event.keyCode == 76 {
+            formatSQL()
             return true
         }
         return super.performKeyEquivalent(with: event)
