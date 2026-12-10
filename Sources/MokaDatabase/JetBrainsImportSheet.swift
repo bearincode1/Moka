@@ -27,11 +27,16 @@ struct JetBrainsImportModel {
         for s in sources { append(s.0, s.1) }
     }
 
+    /// Adds a source's rows. A source whose directory is already listed is ignored. A row that matches an existing
+    /// Moka connection or an earlier row is flagged as a duplicate ("Already in Moka") and starts unticked.
     mutating func append(_ source: JetBrainsSource, _ candidates: [JetBrainsCandidate]) {
+        let dir = source.directory.standardizedFileURL.path
+        guard !sources.contains(where: { $0.directory.standardizedFileURL.path == dir }) else { return }
         let idx = sources.count
         sources.append(source)
         for c in candidates {
-            let dup = c.config.map { JetBrainsImport.isDuplicate($0, of: existing) } ?? false
+            let earlier = rows.compactMap(\.candidate.config)
+            let dup = c.config.map { JetBrainsImport.isDuplicate($0, of: existing + earlier) } ?? false
             rows.append(Row(source: idx, candidate: c, isDuplicate: dup, isChecked: c.config != nil && !dup))
         }
     }
@@ -52,7 +57,10 @@ struct JetBrainsImportModel {
                        savePassword: (String, UUID) -> Void = { PasswordStore.save($0, for: $1) }) -> Result {
         var out: [ConnectionConfig] = []
         var copied = 0, need = 0
+        var done: [ConnectionConfig] = []
         for (cfg, uuid) in selectedConfigs() {
+            if JetBrainsImport.isDuplicate(cfg, of: done) { continue }
+            done.append(cfg)
             var c = cfg
             c.id = UUID()
             if c.auth == .password {
@@ -90,6 +98,7 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")
     private(set) var buttons: DialogButtonRow!
     private static var presented: [JetBrainsImportSheet] = []
+    private var confirmed = false
 
     private enum Item { case header(String), row(Int) }
     private var items: [Item] = []
@@ -176,6 +185,8 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
         window.beginSheet(panel) { [weak self] _ in
             guard let self else { return }
             Self.presented.removeAll { $0 === self }
+            // Run after the sheet has ended so a follow-up alert sheet never overlaps it.
+            if self.confirmed { self.confirmed = false; self.onImport?(self.model) }
         }
     }
 
@@ -198,8 +209,8 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
     @objc private func cancelTapped() { close() }
     @objc private func importTapped() {
         guard model.canImport else { return }
+        confirmed = true
         close()
-        onImport?(model)
     }
 
     @objc private func chooseFolder() {

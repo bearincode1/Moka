@@ -178,7 +178,7 @@ final class JetBrainsImportTests: XCTestCase {
     }
 
     func testImportCopiesPasswordsOnlyForUserPasswordConnections() {
-        let m = model([candidate("p", "P"), candidate("v", "V", auth: .vault), candidate("n", "N", auth: .none)])
+        let m = model([candidate("p", "P", host: "h1"), candidate("v", "V", host: "h2", auth: .vault), candidate("n", "N", host: "h3", auth: .none)])
         var looked: [String] = []; var saved: [(String, UUID)] = []
         let r = m.performImport(lookupPassword: { looked.append($0); return "pw" }, savePassword: { saved.append(($0, $1)) })
         XCTAssertEqual(looked, ["p"])
@@ -212,5 +212,45 @@ final class JetBrainsImportTests: XCTestCase {
         let s = JetBrainsImportModel.folderSource(URL(fileURLWithPath: "/tmp/proj"))
         XCTAssertEqual(s.title, "proj")
         XCTAssertEqual(s.directory.path, "/tmp/proj/.idea")
+    }
+
+    // MARK: Fix round 1
+
+    func testKeychainMissForOneItem() {
+        let m = model([candidate("a", "A", host: "h1"), candidate("b", "B", host: "h2")])
+        var saved = 0
+        let r = m.performImport(lookupPassword: { $0 == "a" ? "pw" : nil }, savePassword: { _, _ in saved += 1 })
+        XCTAssertEqual(r.copied, 1); XCTAssertEqual(r.needPassword, 1); XCTAssertEqual(saved, 1)
+    }
+
+    func testAppendKeepsRowMapping() {
+        var m = model([candidate("a", "A", host: "h1")])
+        m.append(JetBrainsSource(title: "T", directory: URL(fileURLWithPath: "/other")), [candidate("b", "B", host: "h2")])
+        XCTAssertEqual(m.rows.map(\.source), [0, 1])
+        m.setChecked(false, row: 0)
+        XCTAssertEqual(m.selectedConfigs().map(\.uuid), ["b"])
+        let r = m.performImport(lookupPassword: { _ in "pw" }, savePassword: { _, _ in })
+        XCTAssertEqual(r.configs.map(\.name), ["B"])
+    }
+
+    func testCandidateVersusCandidateDuplicateStartsUnticked() {
+        var m = JetBrainsImportModel(sources: [
+            (JetBrainsSource(title: "A", directory: URL(fileURLWithPath: "/a")), [candidate("a", "One")]),
+            (JetBrainsSource(title: "B", directory: URL(fileURLWithPath: "/b")), [candidate("b", "Two")]),
+        ], existing: [])
+        XCTAssertTrue(m.rows[0].isChecked)
+        XCTAssertTrue(m.rows[1].isDuplicate); XCTAssertFalse(m.rows[1].isChecked)
+        m.setChecked(true, row: 1)
+        let r = m.performImport(lookupPassword: { _ in nil }, savePassword: { _, _ in })
+        XCTAssertEqual(r.configs.count, 1)
+    }
+
+    func testSameFolderAppendedTwiceAddsNothing() {
+        var m = JetBrainsImportModel(sources: [], existing: [])
+        let src = JetBrainsSource(title: "S", directory: URL(fileURLWithPath: "/folder/.idea"))
+        m.append(src, [candidate("a", "A")])
+        m.append(src, [candidate("a", "A")])
+        XCTAssertEqual(m.rows.count, 1)
+        XCTAssertEqual(m.sources.count, 1)
     }
 }
