@@ -122,6 +122,10 @@ final class VaultClientTests: XCTestCase {
         XCTAssertNil(other)
         let same = await redirect(to: "https://vault.test/v1/y")
         XCTAssertEqual(same?.url?.path, "/v1/y")
+        let downgraded = await redirect(to: "http://vault.test/v1/y")
+        XCTAssertNil(downgraded, "the token must not follow a redirect to plain http")
+        let otherPort = await redirect(to: "https://vault.test:8443/v1/y")
+        XCTAssertNil(otherPort)
     }
 
     func testOtherVaultErrorShowsVaultText() async {

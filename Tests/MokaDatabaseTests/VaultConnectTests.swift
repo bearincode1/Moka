@@ -159,6 +159,9 @@ final class VaultConnectTests: XCTestCase {
         XCTAssertTrue(DatabaseClient.isConnectionLost(DatabaseError.message("Connection failed: Broken pipe")))
         XCTAssertFalse(DatabaseClient.isConnectionLost(DatabaseError.message("Unknown table 'foo' (1146)")))
         XCTAssertFalse(DatabaseClient.isConnectionLost(DatabaseError.message("Access denied for user 'x' (1045)")))
+        // Server text is embedded in the message: a SQL error that mentions the phrase is not a lost connection.
+        XCTAssertFalse(DatabaseClient.isConnectionLost(DatabaseError.message("You have an error in your SQL syntax near 'connection closed' (1064)")))
+        XCTAssertFalse(DatabaseClient.isConnectionLost(DatabaseError.message("Unknown table 'connection closed' (1146)")))
     }
 
     func testLostConnectionIsEvictedNotReplayedAndNextRunReconnects() async {

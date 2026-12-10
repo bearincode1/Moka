@@ -215,7 +215,8 @@ public enum DatabaseClient {
         if let e = error as? MySQLError, case .closed = e { return true }
         if error is IOError || error is ChannelError { return true }
         let m = error.localizedDescription.lowercased()
-        return m.contains("connection closed") || m.hasPrefix("connection failed:") || m == "not connected."
+        // Anchored to the drivers' own texts: server errors embed arbitrary text, so `contains` would misfire.
+        return m.hasPrefix("connection closed") || m.hasPrefix("connection failed:") || m == "not connected."
     }
 
     public static func connect(_ original: ConnectionConfig, password originalPassword: String?) async throws -> DatabaseConnection {

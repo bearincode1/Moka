@@ -84,8 +84,13 @@ enum VaultClient {
 
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            let from = response.url?.host?.lowercased(), to = request.url?.host?.lowercased()
-            completionHandler(from != nil && from == to ? request : nil)
+            // The token header travels with the redirect: follow only to the same scheme, host and port.
+            func origin(_ u: URL?) -> String? {
+                guard let u, let host = u.host?.lowercased(), let scheme = u.scheme?.lowercased() else { return nil }
+                return "\(scheme)://\(host):\(u.port.map(String.init) ?? "")"
+            }
+            let from = origin(response.url)
+            completionHandler(from != nil && from == origin(request.url) ? request : nil)
         }
 
         convenience init(path: String) throws {
