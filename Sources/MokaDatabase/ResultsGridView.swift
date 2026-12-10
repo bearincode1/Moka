@@ -10,7 +10,7 @@ final class GridTableView: NSTableView {
     var onDeleteRows: (() -> Bool)?
     @objc func copy(_ sender: Any?) { onCopy?() }
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(copy(_:)) { return !selectedRowIndexes.isEmpty }
+        if item.action == #selector(copy(_:)) { return numberOfRows > 0 }
         return super.validateUserInterfaceItem(item)
     }
     override func keyDown(with event: NSEvent) {
@@ -149,7 +149,8 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         transposeButton.font = UI.Font.ui(UI.Font.caption)
         transposeButton.contentTintColor = DBChrome.secondary
         copyFormatButton.setItems(ResultFormat.allCases.filter(\.isClipboard).map { ($0.title, $0) })
-        copyFormatButton.select(ResultFormat.allCases.filter(\.isClipboard).firstIndex(of: CopyPreference.format) ?? 0)
+        syncCopyFormat()
+        NotificationCenter.default.addObserver(self, selector: #selector(syncCopyFormat), name: CopyPreference.changed, object: nil)
         copyFormatButton.onSelect = { [weak self] i in
             if let f = self?.copyFormatButton.items[i].object as? ResultFormat { CopyPreference.format = f }
         }
@@ -685,6 +686,10 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     // MARK: Copy / menu
 
     var copyFormatTitleForTesting: String { copyFormatButton.items[copyFormatButton.selectedIndex].title }
+
+    @objc private func syncCopyFormat() {
+        copyFormatButton.select(ResultFormat.allCases.filter(\.isClipboard).firstIndex(of: CopyPreference.format) ?? 0)
+    }
 
     @objc private func toggleCopyHeader(_ sender: NSMenuItem) { CopyPreference.includeHeader.toggle() }
 

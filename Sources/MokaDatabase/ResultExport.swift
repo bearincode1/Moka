@@ -151,10 +151,16 @@ public enum ResultFormat: String, CaseIterable {
 public struct CopyPreference {
     static let formatKey = "moka.db.copyFormat"
     static let headerKey = "moka.db.copyHeader"
+    /// Posted when the copy format changes, so every grid's popup can follow.
+    public static let changed = Notification.Name("moka.db.copyFormatChanged")
 
     public static var format: ResultFormat {
         get { UserDefaults.standard.string(forKey: formatKey).flatMap(ResultFormat.init(rawValue:)).flatMap { $0.isClipboard ? $0 : nil } ?? .tsv }
-        set { if newValue.isClipboard { UserDefaults.standard.set(newValue.rawValue, forKey: formatKey) } }
+        set {
+            guard newValue.isClipboard else { return }
+            UserDefaults.standard.set(newValue.rawValue, forKey: formatKey)
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
     }
 
     public static var includeHeader: Bool {

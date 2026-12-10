@@ -86,6 +86,22 @@ final class UITests: XCTestCase {
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), ResultExport.csv(result, rows: [0], header: true))
     }
 
+    func testCommandCWithNoSelectionCopiesAllMatchingRows() throws {
+        let (grid, table, result) = sampleGrid()
+        table.deselectAll(nil)
+        let gridTable = try XCTUnwrap(table as? GridTableView)
+        XCTAssertTrue(gridTable.validateUserInterfaceItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "")))
+        grid.copySelection()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), ResultExport.tsv(result, rows: [0, 1, 2], header: false))
+    }
+
+    func testCopyFormatPopupFollowsOtherGrid() {
+        let (_, _, _) = sampleGrid()
+        let (second, _, _) = sampleGrid()
+        CopyPreference.format = .json
+        XCTAssertEqual(second.copyFormatTitleForTesting, "JSON")
+    }
+
     func testCopyFormatPopupShowsCurrent() {
         let (grid, _, _) = sampleGrid()
         XCTAssertEqual(grid.copyFormatTitleForTesting, "TSV")
