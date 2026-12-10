@@ -112,7 +112,7 @@ final class VaultConnectTests: XCTestCase {
 
     func testRejectionAtLaterStatementDoesNotReplayScript() async {
         let live = Fake(rejectAt: 1)
-        let (v, calls) = console(live: live, sql: "update t set a = 1;\nselect 2;") { Fake(rejectAt: nil) }
+        let (v, calls) = console(live: live, sql: "select 1;\nselect 2;") { Fake(rejectAt: nil) }
         v.run(script: true)
         await v.waitForRunForTesting()
         XCTAssertEqual(calls(), 0)
