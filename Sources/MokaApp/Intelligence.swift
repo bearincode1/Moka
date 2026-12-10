@@ -457,12 +457,12 @@ extension ProjectWindowController {
         let excluded = settings.excludedFolders + projectSettings.excludedFolders
         let recent = ctx.documents.map(\.path).reversed()
         let consoleSources = [
-            ConsoleSearch.Source(store: ConnectionStore(fileURL: databaseStoreURL)) { [weak self] f in
+            ConsoleSearch.Source(store: projectDatabaseStore) { [weak self] f in
                 guard let self else { return }
                 self.showTool(.database)
                 self.databasePanel?.openConsoleFile(f)
             },
-            ConsoleSearch.Source(store: ConnectionStore(fileURL: AppEnvironment.shared.store.baseURL.appendingPathComponent("databases.json"))) { f in
+            ConsoleSearch.Source(store: AppDelegate.globalDatabaseStore) { f in
                 AppDelegate.showGlobalDatabaseWindow().openConsole(f)
             },
         ]
@@ -475,7 +475,7 @@ extension ProjectWindowController {
                     self.openFile(ctx.path + "/" + rel)
                 }
             }
-            items += ConsoleSearch.items(q, sources: consoleSources, limit: q.isEmpty ? 5 : 8)
+            items += await ConsoleSearch.items(q, sources: consoleSources, limit: q.isEmpty ? 5 : 8)
             if !q.isEmpty {
                 if let index = ctx.index {
                     items += await index.search(q, kinds: nil, limit: 15).map { self.paletteItem(for: $0) }

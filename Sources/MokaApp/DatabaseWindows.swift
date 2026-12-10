@@ -9,10 +9,12 @@ extension AppDelegate {
         Self.showGlobalDatabaseWindow()
     }
 
+    /// The global connections store, created once and shared by the Database Explorer window and Search Everywhere.
+    static let globalDatabaseStore = ConnectionStore(fileURL: AppEnvironment.shared.store.baseURL.appendingPathComponent("databases.json"))
+
     @discardableResult
     static func showGlobalDatabaseWindow() -> DatabaseWindowController {
-        let url = AppEnvironment.shared.store.baseURL.appendingPathComponent("databases.json")
-        return DatabaseWindowController.show(store: ConnectionStore(fileURL: url), projectRoot: nil,
+        DatabaseWindowController.show(store: globalDatabaseStore, projectRoot: nil,
                                              settings: AppEnvironment.shared.settings, title: "Database Explorer")
     }
 }
@@ -24,7 +26,7 @@ extension ProjectWindowController {
 
     /// Opens this project's data sources in their own window.
     func openProjectDatabaseWindow() {
-        DatabaseWindowController.show(store: ConnectionStore(fileURL: databaseStoreURL), projectRoot: project.rootPath,
+        DatabaseWindowController.show(store: projectDatabaseStore, projectRoot: project.rootPath,
                                       settings: settings, title: "Database — \(project.name)",
                                       assistantAllowed: !projectSettings.disabledPlugins.contains(.agents))
     }

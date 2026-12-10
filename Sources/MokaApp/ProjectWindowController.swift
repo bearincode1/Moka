@@ -71,6 +71,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let problemsPanel = ResultsPanel()
     var gitPanel: GitToolWindow?
     var databasePanel: DatabasePanel?
+    /// The project's connections store, created once and shared by the database panel, its window and Search Everywhere.
+    lazy var projectDatabaseStore = ConnectionStore(fileURL: databaseStoreURL)
     /// Created the first time Containers is shown; nil while the Kubernetes & Docker plugin is off.
     var containersPanel: ContainersPanel?
     /// Runs kubectl and docker for the Containers panel.
@@ -1044,7 +1046,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             return gitPanel ?? NSView()
         case .database:
             if databasePanel == nil {
-                let p = DatabasePanel(store: ConnectionStore(fileURL: databaseStoreURL), projectRoot: project.rootPath, settings: settings)
+                let p = DatabasePanel(store: projectDatabaseStore, projectRoot: project.rootPath, settings: settings)
                 p.onOpenInNewWindow = { [weak self] in self?.openProjectDatabaseWindow() }
                 databasePanel = p
             }

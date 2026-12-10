@@ -36,24 +36,42 @@ enum ConsoleSearch {
         var open: @MainActor (ConsoleFile) -> Void
     }
 
-    @MainActor
-    static func items(_ q: String, sources: [Source], limit: Int) -> [PaletteItem] {
+    struct Hit: Sendable {
+        var file: ConsoleFile
+        var connectionName: String
+        var database: String?
+        var source: Int
+    }
+
+    /// Lists and ranks consoles off the main actor (disk reads); checks for cancellation between sources.
+    nonisolated static func search(_ q: String, stores: [ConnectionStore], limit: Int) async -> [Hit] {
         var entries: [Entry] = []
-        var openers: [URL: @MainActor (ConsoleFile) -> Void] = [:]
-        var databases: [UUID: String] = [:]
-        for s in sources {
-            let connections = s.store.connections
-            let names = Dictionary(uniqueKeysWithValues: connections.map { ($0.id, $0.name) })
-            for c in connections { databases[c.id] = c.database ?? "" }
-            for (id, list) in s.store.consoleFiles.allConsoles(connections: connections.map(\.id)) {
-                for f in list { entries.append((f, names[id] ?? "")); openers[f.url] = s.open }
+        var info: [URL: (Int, String?)] = [:]
+        for (i, store) in stores.enumerated() {
+            if Task.isCancelled { return [] }
+            let connections = store.connections
+            let names = Dictionary(connections.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+            let dbs = Dictionary(connections.map { ($0.id, $0.database) }, uniquingKeysWith: { a, _ in a })
+            for (id, list) in store.consoleFiles.allConsoles(connections: connections.map(\.id)) {
+                for f in list {
+                    entries.append((f, names[id] ?? ""))
+                    info[f.url] = (i, f.database ?? (dbs[id] ?? nil).flatMap { $0.isEmpty ? nil : $0 })
+                }
             }
         }
+        if Task.isCancelled { return [] }
         return rankConsoles(q, consoles: entries, limit: limit).map { f, conn in
-            let db = f.database ?? databases[f.connectionID].flatMap { $0.isEmpty ? nil : $0 }
-            let subtitle = db.map { "\(conn) · \($0)" } ?? conn
-            let open = openers[f.url]
-            return PaletteItem(title: f.name, subtitle: subtitle, icon: "cylinder.split.1x2") { open?(f) }
+            Hit(file: f, connectionName: conn, database: info[f.url]?.1, source: info[f.url]?.0 ?? 0)
+        }
+    }
+
+    @MainActor
+    static func items(_ q: String, sources: [Source], limit: Int) async -> [PaletteItem] {
+        let hits = await search(q, stores: sources.map(\.store), limit: limit)
+        return hits.map { h in
+            let subtitle = h.database.map { "\(h.connectionName) · \($0)" } ?? h.connectionName
+            let open = sources[h.source].open
+            return PaletteItem(title: h.file.name, subtitle: subtitle, icon: "cylinder.split.1x2") { open(h.file) }
         }
     }
 
@@ -62,7 +80,7 @@ enum ConsoleSearch {
     static func showPalette(over controller: DatabaseWindowController, palette: PaletteController) {
         let source = Source(store: controller.store) { [weak controller] f in controller?.openConsole(f) }
         palette.show(over: controller.window, title: "Consoles", placeholder: "Type to search consoles") { q in
-            items(q, sources: [source], limit: 30)
+            await items(q, sources: [source], limit: 30)
         }
     }
 }
