@@ -56,7 +56,7 @@ enum XLSXWriter {
                 guard i < row.count, let v = row[i] else { continue }
                 let r = ref(i, rowNo)
                 widths[i] = max(widths[i], Double(min(v.count, maxCellChars)))
-                if kinds[i] == .number, isNumber(v) {
+                if kinds[i] == .number, isNumber(v), significantDigits(v) <= 15 {
                     cells += #"<c r="\#(r)" t="n"><v>\#(v)</v></c>"#
                 } else if kinds[i] == .date, let (serial, hasTime) = serial(v) {
                     cells += #"<c r="\#(r)" s="\#(hasTime ? 3 : 2)"><v>\#(serial)</v></c>"#
@@ -88,6 +88,13 @@ enum XLSXWriter {
 
     private static func isNumber(_ s: String) -> Bool {
         s.range(of: #"^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil
+    }
+
+    /// Digits in the mantissa, ignoring sign, leading zeros, the decimal point and any exponent.
+    /// Excel stores numbers as doubles, so more than 15 would be silently rounded.
+    private static func significantDigits(_ s: String) -> Int {
+        let mantissa = s.split(whereSeparator: { $0 == "e" || $0 == "E" }).first ?? ""
+        return mantissa.filter { $0.isNumber }.drop(while: { $0 == "0" }).count
     }
 
     /// Excel serial for "yyyy-MM-dd" or "yyyy-MM-dd[ T]HH:mm:ss[.fff]"; day 0 is 1899-12-30.

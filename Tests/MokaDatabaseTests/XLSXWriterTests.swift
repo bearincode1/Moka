@@ -101,4 +101,12 @@ final class XLSXWriterTests: XCTestCase {
         XCTAssertTrue(x.contains(">ab<"))
         XCTAssertFalse(x.contains("\u{1}"))
     }
+
+    func testLongIntegersStayStrings() throws {
+        let r = QueryResult(columns: ["id"], columnTypes: ["bigint"],
+                            rows: [["9007199254740993"], ["123456789012345"]])
+        let x = try sheet(r)
+        XCTAssertTrue(x.contains(#"<c r="A2" t="inlineStr"><is><t xml:space="preserve">9007199254740993</t></is></c>"#), x)
+        XCTAssertTrue(x.contains(#"<c r="A3" t="n"><v>123456789012345</v></c>"#), x)
+    }
 }
