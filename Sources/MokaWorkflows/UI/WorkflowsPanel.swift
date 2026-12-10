@@ -42,6 +42,7 @@ import MokaCore
     private let git: WorkflowGit
     let sidebar = WorkflowSidebar()
     private let split = ThemedSplitView()
+    private var sidebarWidth: CGFloat = 280
     private let right = ThemedView()
     /// The selected run's view.
     private(set) var runView: RunView?
@@ -77,6 +78,24 @@ import MokaCore
     }
 
     // MARK: Public API
+
+    public var detailCornerRadius: CGFloat {
+        get { right.cornerRadius }
+        set { right.cornerRadius = newValue }
+    }
+
+    public var isSidebarHidden: Bool {
+        get { sidebar.isHidden }
+        set {
+            guard newValue != sidebar.isHidden else { return }
+            if newValue { sidebarWidth = sidebar.frame.width }
+            sidebar.isHidden = newValue
+            split.adjustSubviews()
+            if !newValue, sidebarWidth >= 200 {
+                split.setPosition(sidebarWidth, ofDividerAt: 0)
+            }
+        }
+    }
 
     /// The run shown in the content area.
     public var selectedRunID: UUID? { if case .run(let id) = selection { return id }; return nil }

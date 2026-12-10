@@ -59,6 +59,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// center: editors over the bottom dock
     let rightSplit = ThemedSplitView()
     let leftDock = ToolDock(anchor: .left)
+    private lazy var leftPanelButton = ToolbarIconButton(symbol: "sidebar.left", tip: "Show Left Panel",
+                                                        target: self, action: #selector(toggleLeftPanel(_:)))
     let rightDock = ToolDock(anchor: .right)
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
@@ -296,7 +298,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let savedWidth = UserDefaults.standard.double(forKey: rightDockWidthKey)
         if savedWidth > 100 { rightDockWidth = savedWidth }
         bottomDock.isHidden = true
-        for d in [leftDock, rightDock, bottomDock] { let a = d; a.onHide = { [weak self, weak a] in
+        for d in [rightDock, bottomDock] { let a = d; a.onHide = { [weak self, weak a] in
             guard let self, let t = a?.tool else { return }
             self.hideDock(t.anchor)
         } }
@@ -399,10 +401,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         // sidebar, so they take the island radius here too.
         (agentsPanel?.detailPane as? ThemedView)?.cornerRadius = radius
         agentReview?.cornerRadius = radius
-        // The task board and the workflows tool take the place of the whole split, and the review banner is a surface of
-        // its own above the editor.
+        // The board, workflow detail and review banner each form their own surface.
         taskManagerController?.panel.cornerRadius = radius
-        workflowsPanel?.cornerRadius = radius
+        workflowsPanel?.detailCornerRadius = radius
         reviewBanner.cornerRadius = radius
         reviewBanner.bottomBorder = !style.islands
         updateReviewBannerGap()
@@ -448,7 +449,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        var items: [NSToolbarItem.Identifier] = [.init("project"), .init("vcs"), .flexibleSpace, .init("runConfig"), .init("run"),
+        var items: [NSToolbarItem.Identifier] = [.init("leftPanel"), .init("project"), .init("vcs"), .flexibleSpace, .init("runConfig"), .init("run"),
                                                  .init("debug"), .init("stop"), .space, .init("search")]
         if agentsEnabled && repository != nil { items.append(Self.newSessionItemID) }
         if taskManagerEnabled { items.append(Self.newTaskItemID) }
@@ -468,6 +469,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         let item = NSToolbarItem(itemIdentifier: id)
         switch id.rawValue {
+        case "leftPanel":
+            item.label = "Toggle Left Panel"
+            item.autovalidates = false
+            updateLeftPanelButton()
+            item.view = leftPanelButton
         case "project":
             projectButton.title = project.name
             projectButton.font = UI.Font.ui(UI.Font.base, .semibold)
@@ -1007,7 +1013,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func visibleTool(at anchor: ToolAnchor) -> StatusBar.Tool? {
         if let workspaceTool { return anchor == .left ? workspaceTool : nil }
-        switch anchor { case .left: return leftTool; case .right: return rightTool; case .bottom: return activeTool }
+        switch anchor { case .left: return leftDock.isHidden ? nil : leftTool; case .right: return rightTool; case .bottom: return activeTool }
     }
 
     func toggleBottomTool(_ tool: StatusBar.Tool) { toggleTool(tool) }
@@ -1292,6 +1298,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     private func applyDockSizes(_ anchor: ToolAnchor, minFraction: CGFloat = 0) {
         switch anchor {
         case .left:
+            guard !leftDock.isHidden else { return }
             mainSplit.setPosition(CGFloat(min(max(state.sidebarWidth, 200), 520)), ofDividerAt: 0)
         case .right:
             let total = mainSplit.bounds.width
@@ -1306,10 +1313,44 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
     }
 
+    private var isLeftPanelHidden: Bool {
+        switch workspaceTool {
+        case .workflows: return workflowsPanel?.isSidebarHidden ?? true
+        case .review: return reviewPanel?.isSidebarHidden ?? true
+        case .taskManager: return true
+        default: return leftDock.isHidden
+        }
+    }
+
+    private func updateLeftPanelButton() {
+        let label = isLeftPanelHidden ? "Show Left Panel" : "Hide Left Panel"
+        leftPanelButton.isEnabled = workspaceTool != .taskManager
+        leftPanelButton.toolTip = label
+        leftPanelButton.setAccessibilityLabel(label)
+    }
+
+    @objc private func toggleLeftPanel(_ sender: Any?) {
+        switch workspaceTool {
+        case .workflows: workflowsPanel?.isSidebarHidden.toggle()
+        case .review: reviewPanel?.isSidebarHidden.toggle()
+        case .taskManager: return
+        default:
+            guard leftTool != nil else { showTool(.project); return }
+            let width = CGFloat(state.sidebarWidth)
+            leftDock.isHidden.toggle()
+            mainSplit.adjustSubviews()
+            if !leftDock.isHidden {
+                mainSplit.setPosition(width, ofDividerAt: 0)
+            }
+        }
+        updateStripes()
+    }
+
     func updateStripes() {
-        let active: Set<StatusBar.Tool> = workspaceTool.map { [$0] } ?? Set([leftTool, rightTool, activeTool].compactMap { $0 })
+        let active: Set<StatusBar.Tool> = workspaceTool.map { [$0] } ?? Set([visibleTool(at: .left), rightTool, activeTool].compactMap { $0 })
         leftStripe.setActive(active)
         rightStripe.setActive(active)
+        updateLeftPanelButton()
     }
 
     /// Load symbols only while the Project outline is expanded.

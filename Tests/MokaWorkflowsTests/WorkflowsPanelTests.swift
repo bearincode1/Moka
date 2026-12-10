@@ -61,6 +61,27 @@ final class WorkflowsPanelTests: XCTestCase {
         return panel.sidebar.recipeMenu(forRow: row)
     }
 
+    func testSidebarSharesWindowBackdropAndCanBeHiddenWithoutClearingRun() throws {
+        let completed = run("Cart", minutesAgo: 1)
+        let panel = WorkflowsPanel(runner: try runner([completed]), library: library(), git: FakeGit())
+        panel.layoutSubtreeIfNeeded()
+        let runView = try XCTUnwrap(panel.runView)
+        let originalWidth = runView.frame.width
+        XCTAssertTrue(panel.sidebar.usesWindowBackdrop)
+
+        panel.isSidebarHidden = true
+        panel.layoutSubtreeIfNeeded()
+        XCTAssertTrue(panel.sidebar.isHidden)
+        XCTAssertGreaterThan(runView.frame.width, originalWidth)
+        XCTAssertEqual(panel.selectedRunID, completed.id)
+
+        panel.isSidebarHidden = false
+        panel.layoutSubtreeIfNeeded()
+        XCTAssertFalse(panel.sidebar.isHidden)
+        XCTAssertTrue(panel.runView === runView)
+        XCTAssertEqual(runView.frame.width, originalWidth, accuracy: 1)
+    }
+
     func testSidebarRowsShowTaskKeyAndTooltipListsProvenance() throws {
         var jira = run("Login fix", minutesAgo: 5)
         jira.taskOrigin = TaskOrigin(source: .jira, key: "ABC-12", url: nil, title: "Fix login")

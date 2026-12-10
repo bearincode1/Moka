@@ -93,6 +93,19 @@ import MokaReview
     private var searchText = ""
     private let split = ThemedSplitView()
     private var listPane: NSView!
+    public var isSidebarHidden: Bool {
+        get { listPane.isHidden }
+        set {
+            guard newValue != listPane.isHidden else { return }
+            listPane.isHidden = newValue
+            listWidthPref.isActive = !newValue && split.isVertical
+            listHeightPref.isActive = !newValue && !split.isVertical
+            split.adjustSubviews()
+            didPositionSplit = false
+            needsLayout = true
+        }
+    }
+
     /// The rounded surface holding the detail pane (tests).
     private(set) var detailSurface: ThemedView!
 
@@ -498,8 +511,9 @@ import MokaReview
             st.setHuggingPriority(.defaultLow, for: .vertical); st.setClippingResistancePriority(.defaultLow, for: .vertical)
         }
 
-        // The list and the detail are rounded surfaces of their own with a gap between them, like the Workflows tool.
         let leftSurface = Self.surface(left, fill: { $0.panel })
+        leftSurface.cornerRadius = 0
+        leftSurface.usesWindowBackdrop = true
         let rightSurface = Self.surface(right, fill: { $0.editor })
         detailSurface = rightSurface
         split.isVertical = true
@@ -614,7 +628,8 @@ import MokaReview
     public override func layout() {
         super.layout()
         let wantVertical = bounds.width >= 760
-        guard bounds.width > 0, bounds.height > 0, split.isVertical != wantVertical || !didPositionSplit else { return }
+        guard !isSidebarHidden, bounds.width > 0, bounds.height > 0,
+              split.isVertical != wantVertical || !didPositionSplit else { return }
         didPositionSplit = true
         split.isVertical = wantVertical
         listWidthPref.isActive = wantVertical
@@ -622,11 +637,14 @@ import MokaReview
         listHeightPref.isActive = !wantVertical
         split.adjustSubviews()
         let target = wantVertical ? listWidthPref.constant : listHeightPref.constant
-        DispatchQueue.main.async { [weak self] in self?.split.setPosition(target, ofDividerAt: 0) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isSidebarHidden, self.split.isVertical == wantVertical else { return }
+            self.split.setPosition(target, ofDividerAt: 0)
+        }
     }
 
     public func splitViewDidResizeSubviews(_ notification: Notification) {
-        guard NSEvent.pressedMouseButtons != 0, let p = listPane else { return }
+        guard NSEvent.pressedMouseButtons != 0, let p = listPane, !p.isHidden else { return }
         if split.isVertical, p.frame.width > 150 { listWidthPref.constant = p.frame.width }
         if !split.isVertical, p.frame.height > 100 { listHeightPref.constant = p.frame.height }
     }

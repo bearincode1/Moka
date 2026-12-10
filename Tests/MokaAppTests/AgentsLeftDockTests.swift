@@ -95,6 +95,27 @@ final class AgentsLeftDockTests: XCTestCase {
         XCTAssertTrue(c.agentsPanel?.detailView.inspectorShown ?? false)
     }
 
+    func testToolbarTogglesAgentListWhileKeepingConversation() throws {
+        let busy = session("Busy")
+        let c = try controller([busy])
+        c.focusAgentSession(busy.id)
+        let toolbar = try XCTUnwrap(c.window?.toolbar)
+        let item = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier.rawValue == "leftPanel" })
+        let button = try XCTUnwrap(item.view as? NSButton)
+        XCTAssertEqual(button.toolTip, "Hide Left Panel")
+
+        button.performClick(nil)
+        XCTAssertTrue(c.leftDock.isHidden)
+        XCTAssertTrue(c.conversationVisible)
+        XCTAssertEqual(button.toolTip, "Show Left Panel")
+
+        button.performClick(nil)
+        XCTAssertFalse(c.leftDock.isHidden)
+        XCTAssertTrue(c.conversationVisible)
+        XCTAssertEqual(c.agentsPanel?.selectedSessionID, busy.id)
+        XCTAssertEqual(button.toolTip, "Hide Left Panel")
+    }
+
     /// In a full window, with the details beside it, the conversation title is shown whole while there is room.
     func testConversationTitleIsWholeInTheCentre() throws {
         try RoastTestTheme.with(dark: true, roast: true) {

@@ -544,7 +544,7 @@ final class RecipeItem {
     }
 
     private func build() {
-        fill = { $0.panel.blended(withFraction: $0.isDark ? 0.18 : 0.025, of: .black) ?? $0.panel }
+        usesWindowBackdrop = true
         rightBorder = false
         for outline in [runsOutline, recipesOutline] {
             outline.dataSource = self

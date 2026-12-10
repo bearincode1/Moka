@@ -52,12 +52,15 @@ final class ReviewSidebarRoastTests: XCTestCase {
         }
     }
 
-    func testListAndDetailAreRoundedSurfacesWithAGap() {
+    func testListSharesWindowBackdropBesideRoundedDetail() {
         for dark in [false, true] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let p = panel()
                 XCTAssertEqual(p.detailSurface.cornerRadius, UI.Radius.large)
-                XCTAssertEqual((p.listPaneForTesting as? ThemedView)?.cornerRadius, UI.Radius.large)
+                let sidebar = p.listPaneForTesting as? ThemedView
+                XCTAssertEqual(sidebar?.usesWindowBackdrop, true)
+                XCTAssertEqual(sidebar?.cornerRadius, 0)
+                XCTAssertFalse(p.listPaneForTesting.isOpaque)
                 XCTAssertEqual(p.splitForTesting.dividerThickness, UI.Space.s, "a gap, not a hairline, between list and detail")
                 XCTAssertEqual(p.splitForTesting.frame.minX, UI.Space.s, "inset from the window like the Flows tool")
                 // The panel sits straight on the window backdrop in the app; give the snapshot one.
@@ -67,6 +70,22 @@ final class ReviewSidebarRoastTests: XCTestCase {
                 ViewSnapshot.write(backdrop, size: p.frame.size, dark: dark, name: "review-panel-\(dark ? "dark" : "light")-roast")
             }
         }
+    }
+
+    func testSidebarCanBeHiddenAndRestoredWithoutReplacingDetail() {
+        let p = panel()
+        let detail = p.detailSurface
+
+        p.isSidebarHidden = true
+        p.layoutSubtreeIfNeeded()
+        XCTAssertTrue(p.listPaneForTesting.isHidden)
+        XCTAssertTrue(p.detailSurface === detail)
+        XCTAssertFalse(p.detailSurface.isHidden)
+
+        p.isSidebarHidden = false
+        p.layoutSubtreeIfNeeded()
+        XCTAssertFalse(p.listPaneForTesting.isHidden)
+        XCTAssertTrue(p.detailSurface === detail)
     }
 
     func testOtherThemesKeepTodaysRows() {

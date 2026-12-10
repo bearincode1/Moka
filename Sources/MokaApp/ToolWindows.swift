@@ -232,13 +232,23 @@ final class ToolDock: ThemedView {
         themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshRoastHeader() }
         }
-        let hide = NSButton(image: NSImage(systemSymbolName: "minus", accessibilityDescription: "Hide")!.withSymbolConfiguration(.init(pointSize: 12, weight: .medium))!,
-                            target: self, action: #selector(hideTapped))
-        hide.isBordered = false
-        hide.toolTip = "Hide (⇧⎋)"
-        hide.contentTintColor = .secondaryLabelColor
         for v in [header, content] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
-        for v in [titleLabel, hide] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; header.addSubview(v) }
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(titleLabel)
+        if anchor != .left {
+            let image = NSImage(systemSymbolName: "minus", accessibilityDescription: "Hide")!
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))!
+            let hide = NSButton(image: image, target: self, action: #selector(hideTapped))
+            hide.isBordered = false
+            hide.toolTip = "Hide (⇧⎋)"
+            hide.contentTintColor = .secondaryLabelColor
+            hide.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(hide)
+            NSLayoutConstraint.activate([
+                hide.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -10),
+                hide.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            ])
+        }
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -246,8 +256,6 @@ final class ToolDock: ThemedView {
             header.heightAnchor.constraint(equalToConstant: UI.Control.header),
             titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 12),
             titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            hide.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -10),
-            hide.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             content.topAnchor.constraint(equalTo: header.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -409,7 +417,8 @@ extension ProjectWindowController {
             return
         }
         savedToolLayout = [leftTool, rightTool, activeTool].compactMap { $0 }
-        for a in [ToolAnchor.left, .right, .bottom] where visibleTool(at: a) != nil { hideDock(a) }
+        if leftTool != nil || visibleTool(at: .left) != nil { hideDock(.left) }
+        for a in [ToolAnchor.right, .bottom] where visibleTool(at: a) != nil { hideDock(a) }
     }
 }
 
