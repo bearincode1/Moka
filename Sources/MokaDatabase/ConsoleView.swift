@@ -49,6 +49,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
     var onTitleChange: ((String) -> Void)?
     /// Persistent console file (DataGrip-style). nil for throwaway consoles (e.g. "Open Table Data").
     private(set) var consoleFile: ConsoleFile?
+    /// Called after the console is written to disk (the Consoles list refreshes its edit times).
+    var onSaved: (() -> Void)?
     private var fileStore: ConsoleFileStore?
     private var saveTask: Task<Void, Never>?
 
@@ -86,6 +88,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
     func saveNow() {
         guard let f = consoleFile, let store = fileStore else { return }
         store.save(f, sql: editor.sqlText, database: database)
+        onSaved?()
     }
 
     init(service: DatabaseService, settings: AppSettings, connectionID: UUID?, database: String?, initialSQL: String = "") {

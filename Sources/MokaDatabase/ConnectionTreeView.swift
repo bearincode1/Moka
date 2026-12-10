@@ -455,7 +455,11 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         if let n = node(s), case .consoleFile(let f) = n.kind { NSWorkspace.shared.activateFileViewerSelecting([f.url]) }
     }
     @objc private func renameConsoleAction(_ s: Any?) {
-        guard let n = node(s), case .consoleFile(let f) = n.kind, let store = consoleFiles else { return }
+        if let n = node(s), case .consoleFile(let f) = n.kind { renameConsole(f) }
+    }
+    /// Asks for a new name and renames the console (also used by the Consoles list).
+    func renameConsole(_ f: ConsoleFile) {
+        guard let store = consoleFiles else { return }
         guard let r = FormPanel(title: "Rename console", fields: [.text("Name", initial: f.name)], confirm: "Rename").runModal() else { return }
         if let renamed = store.rename(f, to: r[0]) {
             delegate?.tree(self, didRename: f, to: renamed)
@@ -463,7 +467,11 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         } else { NSSound.beep() }
     }
     @objc private func deleteConsoleAction(_ s: Any?) {
-        guard let n = node(s), case .consoleFile(let f) = n.kind, let store = consoleFiles else { return }
+        if let n = node(s), case .consoleFile(let f) = n.kind { deleteConsole(f) }
+    }
+    /// Confirms and deletes the console (also used by the Consoles list).
+    func deleteConsole(_ f: ConsoleFile) {
+        guard let store = consoleFiles else { return }
         let a = NSAlert()
         a.messageText = "Delete console “\(f.name)”?"
         a.informativeText = "The query text is deleted."

@@ -216,4 +216,39 @@ final class UITests: XCTestCase {
         await panel.shutdown()
         XCTAssertEqual(files.read(saved), "SELECT count() FROM events;")
     }
+
+    func testConsolesListFiltersAndHidesEmptyGroups() {
+        _ = NSApplication.shared
+        let dir = NSTemporaryDirectory() + "moka-ui4-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let files = ConsoleFileStore(directory: URL(fileURLWithPath: dir))
+        let a = UUID(), b = UUID()
+        _ = files.create(connection: a, database: "shop", sql: "select revenue from orders")
+        _ = files.create(connection: a, database: nil, sql: "select 1")
+        _ = files.create(connection: b, database: nil, sql: "select 2")
+        let list = ConsolesListView(files: files, connections: { [(id: a, name: "Alpha"), (id: b, name: "Beta")] })
+        list.frame = NSRect(x: 0, y: 0, width: 300, height: 400)
+        list.reload()
+        XCTAssertEqual(list.visibleNamesForTesting.count, 5)  // 2 headers + 3 consoles
+        list.filterText = "revenue"
+        XCTAssertEqual(list.visibleNamesForTesting, ["Alpha", "console"])
+        list.filterText = "REVENUE"
+        XCTAssertEqual(list.visibleNamesForTesting, ["Alpha", "console"])
+    }
+
+    func testOpeningDeletedConsoleDoesNothing() {
+        _ = NSApplication.shared
+        let dir = NSTemporaryDirectory() + "moka-ui5-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let store = ConnectionStore(fileURL: URL(fileURLWithPath: dir).appendingPathComponent("p-databases.json"))
+        let cfg = ConnectionConfig(name: "c", kind: .clickhouse, host: "127.0.0.1", port: 1)
+        store.upsert(cfg)
+        let files = store.consoleFiles
+        let saved = files.create(connection: cfg.id, database: nil, sql: "select 1")
+        let panel = DatabasePanel(store: store, projectRoot: dir, settings: AppSettings())
+        try? FileManager.default.removeItem(at: saved.url)
+        panel.openConsoleFile(saved)
+        XCTAssertEqual(panel.openConsoleCountForTesting, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.url.path))
+    }
 }
