@@ -240,15 +240,7 @@ struct SettingsView: View {
 
     private var editorTab: some View {
         SettingsPage {
-            SettingsSection("Typography") {
-                SettingsRow("Font", caption: "PostScript name") {
-                    FieldText("Font (PostScript name)", text: $model.settings.fontName, label: "Font")
-                }
-                SettingsRow("Font size", controlWidth: 140) {
-                    FieldStepper(value: Binding(get: { Int(model.settings.fontSize) }, set: { model.settings.fontSize = Double($0) }),
-                                 range: 8...32, label: "Font size", unit: "pt")
-                }
-            }
+            TypographySection(model: model)
             SettingsSection("Indentation") {
                 SettingsRow("Tab width", controlWidth: 140) {
                     FieldStepper(value: $model.settings.tabWidth, range: 1...8, label: "Tab width")

@@ -33,6 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let consolePalette = PaletteController()
         DatabaseWindowController.searchHandler = { ConsoleSearch.showPalette(over: $0, palette: consolePalette) }
         BundledFonts.register()
+        // Before any window exists: views take their fonts and heights from UI.Font when they are built.
+        let settings = AppEnvironment.shared.settings
+        UITokens.interface = UITokens.Interface(settingsFamily: settings.interfaceFontFamily, size: settings.interfaceFontSize)
         startThemes()
         ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme)
         NotificationCenter.default.addObserver(forName: .mokaSettingsChanged, object: nil, queue: .main) { _ in
@@ -89,11 +92,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         UserDefaults.standard.set(projectWindows.map { $0.project.rootPath }, forKey: openLastKey)
-        for w in projectWindows where !w.confirmCloseAll() { return .terminateCancel }
+        for w in projectWindows where !w.confirmCloseAll() { Relaunch.pending = false; return .terminateCancel }
         for w in projectWindows { w.shutdown() }
         Task { await DatabaseWindowController.closeAll() }
         return .terminateNow
     }
+
+    func applicationWillTerminate(_ notification: Notification) { Relaunch.launchIfPending() }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 

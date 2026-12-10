@@ -117,8 +117,13 @@ public struct LanguageServerCommand: Codable, Hashable, Sendable {
 
 /// Global, per-user settings. Stored in ~/Library/Application Support/Moka/settings.json.
 public struct AppSettings: Codable, Equatable, Sendable {
+    /// The code editor's font (PostScript name) and size; also the terminal, diffs and result grids.
     public var fontName: String = "JetBrainsMono-Regular"
     public var fontSize: Double = 13
+    /// The interface typeface (a family name, or `UITokens.systemFamily` for SF Pro) and its base size in points.
+    /// Read at launch: a change applies when Moka restarts.
+    public var interfaceFontFamily: String = UITokens.interfaceDefaultFamily
+    public var interfaceFontSize: Double = UITokens.interfaceBaseSize
     public var tabWidth: Int = 4
     public var insertSpaces: Bool = true
     public var theme: String = "system"   // system | light | dark
@@ -207,6 +212,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         fontName = (try? c.decode(String.self, forKey: .fontName)) ?? d.fontName
         if fontName == "SF Mono" { fontName = d.fontName }   // old default → PhpStorm's JetBrains Mono
         fontSize = (try? c.decode(Double.self, forKey: .fontSize)) ?? d.fontSize
+        interfaceFontFamily = (try? c.decode(String.self, forKey: .interfaceFontFamily)) ?? d.interfaceFontFamily
+        interfaceFontSize = (try? c.decode(Double.self, forKey: .interfaceFontSize)) ?? d.interfaceFontSize
         tabWidth = (try? c.decode(Int.self, forKey: .tabWidth)) ?? d.tabWidth
         insertSpaces = (try? c.decode(Bool.self, forKey: .insertSpaces)) ?? d.insertSpaces
         theme = (try? c.decode(String.self, forKey: .theme)) ?? d.theme

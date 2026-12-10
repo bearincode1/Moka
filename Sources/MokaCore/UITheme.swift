@@ -23,15 +23,15 @@ public enum UI {
         public static func monoUI(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
             make(family: UITokens.current.monoFamily, size: size, weight: weight, monospacedFallback: true)
         }
-        /// Heading font: the theme's heading family (the app typeface in its bold face), else system semibold.
+        /// Heading font: the theme's heading family (semibold; the app typeface in its bold face), else system semibold.
         public static func heading(_ size: CGFloat = 18) -> NSFont {
             headingFont(family: UITokens.current.headingFamily, size: size)
         }
 
         static func headingFont(family: String?, size: CGFloat) -> NSFont {
-            guard let family else { return .systemFont(ofSize: size, weight: .semibold) }
-            // A display face (Fraunces) carries a heading at regular weight; the app's own typeface needs its bold.
-            let font = make(family: family, size: size, weight: family == UITokens.appFamily ? .bold : .regular)
+            guard let family else { return .systemFont(ofSize: scaled(size), weight: .semibold) }
+            // A display face (Fraunces) carries a heading at regular weight; a text face needs its semibold or bold.
+            let font = make(family: family, size: size, weight: family == "Fraunces" ? .regular : .semibold)
             return family == "Fraunces" && font.familyName == family ? soft(font) : font
         }
 
@@ -44,9 +44,16 @@ public enum UI {
             return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
         }
 
-        /// A font of `family` at `size` and `weight`; the system font (monospaced when asked) when the family is nil,
-        /// not installed, or resolves to a different family.
+        /// `size` times the interface scale from Settings (1 until the app applies it).
+        public static func scaled(_ size: CGFloat) -> CGFloat {
+            guard let scale = UITokens.interface?.scale, scale != 1 else { return size }
+            return (size * scale * 2).rounded() / 2
+        }
+
+        /// A font of `family` at `size` (times the interface scale) and `weight`; the system font (monospaced when
+        /// asked) when the family is nil, not installed, or resolves to a different family.
         static func make(family: String?, size: CGFloat, weight: NSFont.Weight, monospacedFallback: Bool = false) -> NSFont {
+            let size = scaled(size)
             let fallback: NSFont = monospacedFallback ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
             guard let family else { return fallback }
             if family == UITokens.appFamily {
@@ -63,7 +70,14 @@ public enum UI {
     /// Spacing scale 4 / 8 / 12 / 16 / 24.
     public enum Space { public static let xs: CGFloat = 4, s: CGFloat = 8, m: CGFloat = 12, l: CGFloat = 16, xl: CGFloat = 24 }
     /// Control heights: 24 small (toolbars, strips), 28 regular (dialogs, inputs); rows are 24, section headers 32.
-    public enum Control { public static let small: CGFloat = 24, regular: CGFloat = 28, row: CGFloat = 24, header: CGFloat = 32 }
+    /// Above the default interface size they grow with it, so larger text still fits.
+    public enum Control {
+        public static var small: CGFloat { grown(24) }
+        public static var regular: CGFloat { grown(28) }
+        public static var row: CGFloat { grown(24) }
+        public static var header: CGFloat { grown(32) }
+        private static func grown(_ height: CGFloat) -> CGFloat { max(height, Font.scaled(height).rounded()) }
+    }
     /// Corner radii from the active theme: 4 small (rows, pills), 6 medium (buttons, inputs), 10 large (cards, composer);
     /// the Roast themes use 6 / 10 / 16.
     public enum Radius {
