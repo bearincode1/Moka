@@ -128,8 +128,10 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
             store: SessionStore(directory: directory), settings: settings, projectSettings: ProjectSettings(), profiles: profiles)
         self.manager = manager
         manager.updateConfiguration(settings: settings, profiles: profiles)
-        let agents = assistant ?? AgentsPanel(manager: manager, settings: settings, externalScanner: nil, conversationsOnly: true)
-        if assistant == nil {
+        if let agents = assistant {
+            agents.apply(settings: settings)
+        } else {
+            let agents = AgentsPanel(manager: manager, settings: settings, externalScanner: nil, conversationsOnly: true)
             assistant = agents
             split.addArrangedSubview(agents)
             split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
@@ -138,16 +140,16 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
             width.isActive = true
             assistantWidth = width
             agents.isHidden = assistantHidden
-            // One detail view is shared by all sessions, so suggestions reach whichever session is shown.
-            panel.onSelectionChange = { [weak panel, weak agents] in agents?.detailView.suggestions = [panel?.selectionAttachment].compactMap { $0 } }
+            // One detail view is shared by all sessions, so suggestions reach whichever session is shown (and the draft).
+            panel.onSelectionChange = { [weak panel, weak agents] in agents?.setEditorSuggestions([panel?.selectionAttachment].compactMap { $0 }) }
             panel.onSelectionChange?()
-        }
-        // Seed the first conversation so the column is not empty; later opens keep whatever the user has.
-        if manager.sessions.isEmpty {
-            do { agents.select(try manager.conversation(title: "SQL Assistant", profileID: profile.id)) }
-            catch { window?.presentError(error) }
-        } else if agents.selectedSessionID == nil, let first = manager.sessions.first {
-            agents.select(first.id)
+            // Seed the first conversation so the column is not empty; otherwise show the most recent one.
+            if manager.sessions.isEmpty {
+                do { agents.select(try manager.conversation(title: "SQL Assistant", profileID: profile.id)) }
+                catch { window?.presentError(error) }
+            } else if let latest = manager.sessions.max(by: { $0.lastActivity < $1.lastActivity }) {
+                agents.select(latest.id)
+            }
         }
         window?.toolbar?.validateVisibleItems()
     }

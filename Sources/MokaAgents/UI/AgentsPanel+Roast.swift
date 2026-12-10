@@ -139,7 +139,7 @@ extension AgentsPanel {
         r.bottomBar.isHidden = !isRoast
         r.bottomHeight.constant = isRoast ? AgentsRoastChrome.roastBottomHeight : 0
         r.plus?.isHidden = isRoast   // new session moves to the bottom bar
-        sourcesButton.isHidden = isRoast
+        sourcesButton.isHidden = isRoast || conversationsOnly   // no outside scanner: nothing to filter by
         applyRoastSourcesTitle()
         refreshRoastEmptyImage()
         updateEmptyState(isEmpty: listIsEmpty)
@@ -160,7 +160,7 @@ extension AgentsPanel {
 
     func applyRoastSourcesTitle() {
         roast.sources?.title = Self.sourcesTitle(sources)
-        roast.sources?.isHidden = !IconCatalog.isRoast(for: table)
+        roast.sources?.isHidden = !IconCatalog.isRoast(for: table) || conversationsOnly
     }
 
     func updateEmptyState(isEmpty: Bool) {

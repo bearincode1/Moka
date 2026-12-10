@@ -128,6 +128,28 @@ final class ConversationModeTests: XCTestCase {
         XCTAssertEqual(chat.rowBranchTexts, ["", ""], "rows show no branch or checkout line")
     }
 
+    func testConversationModeHidesSourcesFilter() throws {
+        let m = try manager(seed: [record("Chat", conversation: true)])
+        let chat = AgentsPanel(manager: m, settings: AppSettings(), hosted: false, externalScanner: nil, conversationsOnly: true)
+        host(chat)
+        XCTAssertNil(chat.visibleSourcesButtonForTesting, "no Mine / Outside filter without an outside scanner")
+        let project = AgentsPanel(manager: m, settings: AppSettings(), hosted: false, externalScanner: nil)
+        host(project)
+        XCTAssertNotNil(project.visibleSourcesButtonForTesting, "the default panel keeps its filter")
+    }
+
+    func testConversationModeSelectsSessionOlderThanRecent() throws {
+        var old = record("Old chat", conversation: true)
+        old.lastActivity = Date().addingTimeInterval(-86_400 * 30)
+        let m = try manager(seed: [old])
+        let chat = AgentsPanel(manager: m, settings: AppSettings(), hosted: false, externalScanner: nil, conversationsOnly: true)
+        host(chat)
+        chat.select(old.id)
+        XCTAssertEqual(chat.listMode, .history)
+        XCTAssertEqual(chat.rowTitles, ["Old chat"])
+        XCTAssertEqual(chat.selectedSessionID, old.id)
+    }
+
     func testConversationModeDraftStartsAConversation() async throws {
         let m = try manager()
         let panel = AgentsPanel(manager: m, settings: AppSettings(), hosted: false, externalScanner: nil, conversationsOnly: true)

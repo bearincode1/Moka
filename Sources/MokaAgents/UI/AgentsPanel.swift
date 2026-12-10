@@ -89,7 +89,7 @@ import MokaGit
     private struct PendingPermission: Equatable { var id: UUID; var allow: String?; var reject: String?; var title: String }
 
     private let manager: SessionManager
-    private let settings: AppSettings
+    private var settings: AppSettings
     let headerBox = ThemedView()
     let titleLabel = oneLineLabel(size: 13, weight: .semibold)
     let countsLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
@@ -360,7 +360,8 @@ import MokaGit
         listModeControl.select(0, notify: false)
         listModeControl.toolTip = "Recent: the last 3 days, and anything running or waiting for you. History: every session."
         detail.onOpenFile = onOpenFile
-        detail.onOpenInWindow = { [weak self] id in self?.openInWindow(id) }
+        // A detached window would outlive the database window's manager, which is shut down with the assistant.
+        if !conversationsOnly { detail.onOpenInWindow = { [weak self] id in self?.openInWindow(id) } }
         applyHostRules()
         detail.onContinueExternal = { [weak self] s in Task { @MainActor in _ = await self?.continueExternal(s) } }
         for st in [leftPane, rightPane] as [NSView] {
@@ -450,6 +451,9 @@ import MokaGit
     @objc func newSession() {
         if conversationsOnly, onNewSession == nil { showConversationDraft() } else { onNewSession?() }
     }
+
+    /// New settings for the next drafts (agent profiles, default agent); the open views keep what they show.
+    public func apply(settings: AppSettings) { self.settings = settings }
 
     /// "+" in conversation mode: a draft with the agent and model pickers (no Where), shown in the conversation's place.
     private func showConversationDraft() {
@@ -594,11 +598,13 @@ import MokaGit
     }
 
     var draftViewForTesting: NewSessionDraftView? { draft }
-    /// Row titles in table order: the draft as "New session", sessions by title; headers and other rows left out.
+    /// Whether the conversation menu offers "Open in New Window" (tests).
+    var offersOpenInWindowForTesting: Bool { detail.onOpenInWindow != nil }
     /// The branch / checkout line each session row shows (tests).
     var rowBranchTexts: [String] {
         rows.indices.compactMap { i in (table.view(atColumn: 0, row: i, makeIfNecessary: true) as? SessionRowView)?.branchText }
     }
+    /// Row titles in table order: the draft as "New session", sessions by title; headers and other rows left out.
     var rowTitlesForTesting: [String] {
         rows.compactMap {
             switch $0 {
