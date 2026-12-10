@@ -48,7 +48,8 @@ import SwiftUI
 
     func testPagesHoldTheirKitControls() {
         page(.editor) { host in
-            XCTAssertEqual(all(FieldTextBox.self, in: host).count, 3, "font, shell, excluded folders")
+            XCTAssertEqual(all(FieldTextBox.self, in: host).count, 2, "shell, excluded folders")
+            XCTAssertGreaterThanOrEqual(all(FieldPopUpButton.self, in: host).count, 2, "interface and editor fonts")
         }
         page(.servers) { host in
             XCTAssertEqual(all(FieldPopUpButton.self, in: host).count, 2, "PHP and Python servers")
