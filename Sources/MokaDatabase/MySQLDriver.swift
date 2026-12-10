@@ -28,6 +28,7 @@ final class MySQLTextCommand: MySQLCommand, @unchecked Sendable {
     var rows: [[String?]] = []
     var truncated = false
     var affectedRows: Int?
+    var warningsCount: Int?
     var info: String = ""
 
     init(sql: String, maxRows: Int) { self.sql = sql; self.maxRows = maxRows }
@@ -47,6 +48,7 @@ final class MySQLTextCommand: MySQLCommand, @unchecked Sendable {
             if packet.isOK {
                 let ok = try packet.decode(MySQLProtocol.OK_Packet.self, capabilities: capabilities)
                 affectedRows = Int(ok.affectedRows)
+                warningsCount = ok.warningsCount.map { Int($0) }
                 info = ok.info
                 state = .done
                 return MySQLCommandState(done: true)
@@ -206,6 +208,7 @@ final class MySQLDriver: DatabaseConnection, @unchecked Sendable {
         var r = QueryResult(columns: cmd.columns.map(\.name), columnTypes: cmd.columns.map(MySQLDriver.typeName),
                             rows: cmd.rows, affectedRows: cmd.affectedRows, elapsed: Date().timeIntervalSince(start),
                             truncated: cmd.truncated)
+        r.warningCount = cmd.warningsCount
         if cmd.columns.isEmpty { r.message = cmd.info.isEmpty ? "OK" : cmd.info }
         return r
     }
@@ -215,14 +218,24 @@ final class MySQLDriver: DatabaseConnection, @unchecked Sendable {
     }
 
     func execute(_ sql: String, maxRows: Int, database: String?) async throws -> QueryResult {
+        try await execute(sql, maxRows: maxRows, database: database, onEvent: { _ in })
+    }
+
+    func execute(_ sql: String, maxRows: Int, database: String?, onEvent: @escaping @Sendable (RunEvent) -> Void) async throws -> QueryResult {
         guard !closed else { throw DatabaseError.notConnected }
-        return try await ScriptRunner.run(sql, config: config, database: database ?? currentDB, sendsUse: true) { stmt, db in
+        return try await ScriptRunner.run(sql, config: config, database: database ?? currentDB, sendsUse: true, onEvent: onEvent) { stmt, db in
             try await self.lock.withLock {
                 if let db, db != self.currentDB {
                     _ = try await self.raw("USE \(db.sqlIdent)", maxRows: 1)
                     self.currentDB = db
                 }
-                return try await self.raw(stmt, maxRows: maxRows)
+                var r = try await self.raw(stmt, maxRows: maxRows)
+                // Same lock acquisition and connection, so SHOW WARNINGS sees this statement's warnings.
+                if let n = r.warningCount, n > 0,
+                   let w = try? await self.raw("SHOW WARNINGS", maxRows: 1000) {
+                    r.warnings = w.rows.map { "\($0.first.flatMap { $0 } ?? ""): \($0.count > 2 ? ($0[2] ?? "") : "")" }
+                }
+                return r
             }
         }
     }
