@@ -56,4 +56,4 @@ Issues and pull requests are welcome. Fork the repository, work on a branch and 
 
 ## License
 
-[MIT](LICENSE) © Bear in Code
+[MIT](LICENSE) © Daniel Sánchez Otero
