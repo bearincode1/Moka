@@ -199,12 +199,12 @@ public enum DatabaseClient {
         }
     }
 
-    /// True when the server refused the login (MySQL 1045, ClickHouse code 516 / HTTP 401, 403): stale Vault credentials look like this.
+    /// True when the server refused the login (MySQL 1045 "Access denied for user", ClickHouse AUTHENTICATION_FAILED / code 516):
+    /// stale Vault credentials look like this. Privilege errors (1044, 1142, 1227) are not login rejections.
     static func isCredentialRejection(_ error: Error) -> Bool {
         let m = error.localizedDescription.lowercased()
-        return m.contains("access denied") || m.contains("1045") || m.contains("authentication_failed")
-            || m.contains("authentication failed") || m.contains("code: 516") || m.contains("code 516")
-            || m.contains("(516)") || m.contains("http 401") || m.contains("http 403")
+        if m.contains("access denied for user"), m.contains("(1045)") || m.contains("error 1045") { return true }
+        return m.contains("authentication_failed") || m.contains("code: 516")
     }
 
     public static func connect(_ original: ConnectionConfig, password originalPassword: String?) async throws -> DatabaseConnection {

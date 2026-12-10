@@ -190,6 +190,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
     var sqlTextViewForTesting: NSTextView { editor.sqlTextView }
     var runScriptButtonForTesting: NSButton { runAllButton }
     private let copyLoginButton = NSButton(title: "Copy `vault login`", target: nil, action: nil)
+    func copyLoginForTesting() { copyVaultLogin() }
     var copyLoginVisibleForTesting: Bool { !copyLoginButton.isHidden }
     var statusTextForTesting: String { statusLabel.stringValue }
     var selectedResultsTabForTesting: String { resultTabs.selectedIndex == 0 ? "Results" : "Output" }
@@ -569,8 +570,10 @@ final class ConsoleView: NSView, NSMenuDelegate {
             let started = Date()
             // The driver reports from its own task: events hop to the main queue in order, and a flag notes a reported failure.
             let sawFailure = FailureFlag()
+            let anyFinished = FailureFlag()
             let onEvent: @Sendable (RunEvent) -> Void = { [weak self] e in
                 if case .failed = e { sawFailure.set() }
+                if case .finished = e { anyFinished.set() }
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.logOutput(e) } }
             }
             do {
@@ -580,8 +583,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
                 let r: QueryResult
                 do {
                     r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
-                } catch where DatabaseClient.isCredentialRejection(error) && self.service.store.connection(id: id)?.auth == .vault {
-                    // Vault credentials expired while connected: fetch fresh ones and run once more; a second rejection is shown as is.
+                } catch where !anyFinished.isSet && DatabaseClient.isCredentialRejection(error) && self.service.store.connection(id: id)?.auth == .vault {
+                    // Vault credentials expired while connected: fetch fresh ones and run once more, but only when no statement has run yet (never replay a script); a second rejection is shown as is.
                     conn = try await self.service.reconnect(id)
                     r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
                 }
