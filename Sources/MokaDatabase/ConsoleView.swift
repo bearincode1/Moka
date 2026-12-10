@@ -194,6 +194,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
     var outputTextsForTesting: [String] { outputLog.entries.map(\.text) }
     func waitForRunForTesting() async { await runTask?.value }
     func cancelForTesting() { cancel() }
+    func showOutputForTesting() { showOutputTab() }
     func clearOutputForTesting() { outputView.clearButtonForTesting.performClick(nil) }
     func clickOutputEntryForTesting(_ i: Int) { outputView.clickEntryForTesting(i) }
 

@@ -12,10 +12,14 @@ public struct OutputEntry: Sendable {
 public final class OutputLog {
     public static let limit = 1000
     public private(set) var entries: [OutputEntry] = []
+    /// Entries appended since the last `clear` (trimmed ones included): `entries` holds the last `entries.count` of them.
+    public private(set) var total = 0
+    /// Bumped by `clear`, so a view knows its shown lines no longer belong to this log.
+    public private(set) var generation = 0
 
     public init() {}
 
-    public func clear() { entries.removeAll() }
+    public func clear() { entries.removeAll(); total = 0; generation += 1 }
 
     public func append(_ e: RunEvent, at date: Date = Date()) {
         switch e {
@@ -42,6 +46,7 @@ public final class OutputLog {
 
     private func add(_ date: Date, _ sev: OutputEntry.Severity, _ text: String, _ sql: String? = nil) {
         entries.append(OutputEntry(date: date, severity: sev, text: text, statementSQL: sql))
+        total += 1
         if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
     }
 }

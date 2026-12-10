@@ -369,6 +369,47 @@ final class UITests: XCTestCase {
         XCTAssertEqual(files.read(file), "select 1")
     }
 
+    private func outputView(_ log: OutputLog) -> OutputView {
+        _ = NSApplication.shared
+        let v = OutputView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        v.reload(log)
+        return v
+    }
+
+    func testOutputViewAppendsIncrementallyAndMatchesFullRebuild() {
+        let log = OutputLog()
+        let v = outputView(log)
+        for i in 0..<25 {
+            log.append(i % 7 == 3 ? .failed(index: 0, message: "bad \(i)") : .info("line \(i)"))
+            v.reload(log)
+        }
+        XCTAssertEqual(v.entryCountForTesting, 25)
+        XCTAssertEqual(v.stringForTesting, outputView(log).stringForTesting)
+    }
+
+    func testOutputViewDropsLeadingLinesWhenLogTrims() {
+        let log = OutputLog()
+        let v = outputView(log)
+        for i in 0..<(OutputLog.limit + 5) { log.append(.info("line \(i)")); v.reload(log) }
+        XCTAssertEqual(v.entryCountForTesting, OutputLog.limit)
+        XCTAssertTrue(v.stringForTesting.contains("line 5\n"))
+        XCTAssertFalse(v.stringForTesting.contains("line 4\n"))
+        XCTAssertEqual(v.stringForTesting, outputView(log).stringForTesting)
+    }
+
+    func testOutputViewHiddenRebuildsOnceWhenShownAndClearResets() {
+        let log = OutputLog()
+        let v = outputView(log)
+        v.isHidden = true
+        for i in 0..<5 { log.append(.info("hidden \(i)")); v.reload(log) }
+        XCTAssertEqual(v.entryCountForTesting, 0)
+        v.isHidden = false
+        XCTAssertEqual(v.entryCountForTesting, 5)
+        log.clear(); log.append(.info("fresh")); v.reload(log)
+        XCTAssertEqual(v.entryCountForTesting, 1)
+        XCTAssertTrue(v.stringForTesting.contains("fresh"))
+    }
+
     func testCancelAndReadOnlyLogged() async {
         let console = makeOutputConsole(sql: "select 1")
         console.cancelForTesting()
@@ -397,6 +438,7 @@ final class UITests: XCTestCase {
         let console = makeOutputConsole(sql: "select 1;\nselect 22;")
         console.run(script: true)
         await console.waitForRunForTesting()
+        console.showOutputForTesting()
         let tv = console.sqlTextViewForTesting
         let stmt = console.outputLog.entries[2].statementSQL ?? ""
         XCTAssertTrue(stmt.hasPrefix("select 22"))
