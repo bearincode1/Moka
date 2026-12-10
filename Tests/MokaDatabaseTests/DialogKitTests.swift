@@ -48,7 +48,7 @@ import AppKit
             XCTAssertEqual(boxes.count, 6, "name, host, port, user, password, database")
             XCTAssertEqual(boxes.filter { $0.field is NSSecureTextField }.count, 1)
             XCTAssertEqual(boxes.first { $0.field.accessibilityLabel() == "Host" }?.field.stringValue, "127.0.0.1")
-            XCTAssertEqual(all(FieldPopUpButton.self, in: editor.view).count, 1)
+            XCTAssertEqual(all(FieldPopUpButton.self, in: editor.view).count, 2, "authentication and colour")
             window.close()
         }
     }

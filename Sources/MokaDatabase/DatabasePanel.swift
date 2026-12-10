@@ -491,8 +491,11 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         let vc = ConnectionEditorController(model: model, onSave: { [weak self] in
             guard let self else { return }
             let cfg = model.config
-            if model.passwordDidChange || isNew {
-                if model.password.isEmpty { PasswordStore.delete(for: cfg.id) } else { PasswordStore.save(model.password, for: cfg.id) }
+            if let pw = model.passwordToStore {
+                if model.passwordDidChange || isNew { PasswordStore.save(pw, for: cfg.id) }
+            } else if model.auth != .password || model.passwordDidChange || isNew {
+                // Vault and No auth keep nothing in the Keychain; a stale password is removed.
+                PasswordStore.delete(for: cfg.id)
             }
             let wasConnected = self.service.isConnected(cfg.id)
             self.store.upsert(cfg)

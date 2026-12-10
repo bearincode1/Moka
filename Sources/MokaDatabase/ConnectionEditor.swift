@@ -20,6 +20,9 @@ final class ConnectionEditorModel: ObservableObject {
     @Published var sshPort: String
     @Published var sshUser: String
     @Published var sshKey: String
+    @Published var auth: DatabaseAuth
+    /// Vault settings being edited. `tokenFile` is empty while it is the default, so the field shows its placeholder.
+    @Published var vault: VaultSettings
     @Published var testing = false
     @Published var testResult: String?
     @Published var testOK = false
@@ -33,8 +36,16 @@ final class ConnectionEditorModel: ObservableObject {
 
     static let colors = ["none", "red", "orange", "yellow", "green", "blue", "purple", "gray"]
 
-    init(config: ConnectionConfig, password: String?, technology: DataSourceTechnology? = nil) {
+    static let defaultTokenFile = VaultSettings().tokenFile
+
+    init(config: ConnectionConfig, password: String?, technology: DataSourceTechnology? = nil,
+         environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.technology = technology
+        auth = config.auth
+        var v = config.vault ?? VaultSettings()
+        if v.tokenFile == Self.defaultTokenFile { v.tokenFile = "" }
+        if v.address.trimmingCharacters(in: .whitespaces).isEmpty, let env = environment["VAULT_ADDR"] { v.address = env }
+        vault = v
         id = config.id; name = config.name; kind = config.kind; host = config.host; port = String(config.port)
         user = config.user; self.password = password ?? ""; initialPassword = password ?? ""
         database = config.database ?? ""; useTLS = config.useTLS; tlsVerify = config.tlsVerify
@@ -48,19 +59,29 @@ final class ConnectionEditorModel: ObservableObject {
         if Int(port) == old.defaultPort(tls: oldTLS) || port.isEmpty { port = String(kind.defaultPort(tls: useTLS)) }
     }
 
+    /// The Keychain password to save: only for User & Password; Vault and No auth keep none.
+    var passwordToStore: String? { auth == .password && !password.isEmpty ? password : nil }
+
     var config: ConnectionConfig {
-        ConnectionConfig(id: id, name: name.isEmpty ? "\(host)" : name, kind: kind, host: host,
+        var cfg = ConnectionConfig(id: id, name: name.isEmpty ? "\(host)" : name, kind: kind, host: host,
                          port: Int(port) ?? kind.defaultPort(tls: useTLS), user: user,
                          database: database.isEmpty ? nil : database, useTLS: useTLS, tlsVerify: tlsVerify,
                          ssh: useSSH ? SSHTunnelConfig(host: sshHost, port: Int(sshPort) ?? 22, user: sshUser, identityFile: sshKey.isEmpty ? nil : sshKey) : nil,
                          readOnly: readOnly, color: color == "none" ? nil : color)
+        cfg.authMode = auth == .password ? nil : auth
+        if auth == .vault {
+            var v = vault
+            if v.tokenFile.trimmingCharacters(in: .whitespaces).isEmpty { v.tokenFile = Self.defaultTokenFile }
+            cfg.vault = v
+        }
+        return cfg
     }
 
     var passwordDidChange: Bool { password != initialPassword }
 
     func test() {
         testing = true; testResult = nil; serverVersion = nil
-        let cfg = config, pw = password
+        let cfg = config, pw = passwordToStore ?? ""
         Task {
             do {
                 let c = try await DatabaseClient.connect(cfg, password: pw.isEmpty ? nil : pw)
@@ -128,8 +149,19 @@ struct ConnectionEditorForm: View {
                     field("Name") { FieldText("Shown in the database tree", text: $model.name, label: "Name") }
                     pair({ field("Host") { FieldText("Host", text: $model.host) } },
                          { field("Port", width: 96) { FieldText("Port", text: $model.port) } })
-                    pair({ field("User") { FieldText("User", text: $model.user) } },
-                         { field("Password") { FieldText("Password", text: $model.password, secure: true) } })
+                    field("Authentication", width: 220) {
+                        FieldChoice(titles: Self.authTitles, selection: Self.authOrder.firstIndex(of: model.auth) ?? 0,
+                                    label: "Authentication") { model.auth = Self.authOrder[$0] }
+                    }
+                    switch model.auth {
+                    case .password:
+                        pair({ field("User") { FieldText("User", text: $model.user) } },
+                             { field("Password") { FieldText("Password", text: $model.password, secure: true) } })
+                    case .none:
+                        field("User") { FieldText("User", text: $model.user) }
+                    case .vault:
+                        vaultFields
+                    }
                     field("Database (optional)") { FieldText("All databases", text: $model.database, label: "Database") }
                     check("Read-only (refuse writes)", $model.readOnly)
                     testRow
@@ -161,6 +193,26 @@ struct ConnectionEditorForm: View {
         .font(Font(UI.Font.ui(UI.Font.base)))
         .tint(Color(nsColor: theme.accent))
         .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
+    }
+
+    private static let authOrder: [DatabaseAuth] = [.password, .vault, .none]
+    private static let authTitles = ["User & Password", "Vault", "No auth"]
+    private static let secretTypes: [VaultSecretType] = [.dynamicRole, .keyValue]
+
+    @ViewBuilder private var vaultFields: some View {
+        field("Address") { FieldText("e.g.: https://vault.example.com:8200", text: $model.vault.address, label: "Vault address") }
+        field("Secret") { FieldText("e.g.: database/creds/my-role", text: $model.vault.secret, label: "Vault secret") }
+        field("Token file") { FieldText("Default: $HOME/.vault-token", text: $model.vault.tokenFile, label: "Vault token file") }
+        field("SSL certificate") { FieldText("Path to certificate", text: $model.vault.caCertificate, label: "Vault SSL certificate") }
+        field("Namespace") { FieldText("e.g.: namespace", text: $model.vault.namespace, label: "Vault namespace") }
+        field("Secret type", width: 220) {
+            FieldChoice(titles: ["Dynamic role", "Key/value"],
+                        selection: Self.secretTypes.firstIndex(of: model.vault.secretType) ?? 0,
+                        label: "Secret type") { model.vault.secretType = Self.secretTypes[$0] }
+        }
+        let kv = model.vault.secretType == .keyValue
+        pair({ field("Username key") { FieldText("e.g.: username", text: $model.vault.usernameKey, label: "Vault username key") }.disabled(!kv) },
+             { field("Password key") { FieldText("e.g.: password", text: $model.vault.passwordKey, label: "Vault password key") }.disabled(!kv) })
     }
 
     private var testRow: some View {

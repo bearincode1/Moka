@@ -189,6 +189,9 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     var sqlTextViewForTesting: NSTextView { editor.sqlTextView }
     var runScriptButtonForTesting: NSButton { runAllButton }
+    private let copyLoginButton = NSButton(title: "Copy `vault login`", target: nil, action: nil)
+    func copyLoginForTesting() { copyVaultLogin() }
+    var copyLoginVisibleForTesting: Bool { !copyLoginButton.isHidden }
     var statusTextForTesting: String { statusLabel.stringValue }
     var selectedResultsTabForTesting: String { resultTabs.selectedIndex == 0 ? "Results" : "Output" }
     var outputTextsForTesting: [String] { outputLog.entries.map(\.text) }
@@ -284,9 +287,20 @@ final class ConsoleView: NSView, NSMenuDelegate {
         statusBox.topBorder = true
         statusBox.translatesAutoresizingMaskIntoConstraints = false
         statusBox.addSubview(statusLabel)
+        copyLoginButton.isBordered = false
+        copyLoginButton.font = UI.Font.ui(UI.Font.caption)
+        copyLoginButton.contentTintColor = UI.Status.danger
+        copyLoginButton.target = self; copyLoginButton.action = #selector(copyVaultLogin)
+        copyLoginButton.isHidden = true
+        copyLoginButton.setContentHuggingPriority(.required, for: .horizontal)
+        copyLoginButton.translatesAutoresizingMaskIntoConstraints = false
+        statusBox.addSubview(copyLoginButton)
+        statusLabel.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         NSLayoutConstraint.activate([
+            copyLoginButton.trailingAnchor.constraint(equalTo: statusBox.trailingAnchor, constant: -10),
+            copyLoginButton.centerYAnchor.constraint(equalTo: statusBox.centerYAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: statusBox.leadingAnchor, constant: 10),
-            statusLabel.trailingAnchor.constraint(equalTo: statusBox.trailingAnchor, constant: -10),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: copyLoginButton.leadingAnchor, constant: -8),
             statusLabel.centerYAnchor.constraint(equalTo: statusBox.centerYAnchor),
             statusBox.heightAnchor.constraint(equalToConstant: UI.Control.small),
         ])
@@ -467,7 +481,13 @@ final class ConsoleView: NSView, NSMenuDelegate {
         guard let id = connectionID, let conn = service.liveConnection(id) else { return }
         setStatus("Cancelling…", error: false)
         logOutput(.info("Cancelled."))
-        Task { await conn.cancelCurrentQuery() }
+        Task { [weak self] in
+            await conn.cancelCurrentQuery()
+            if let failure = (conn as? MySQLDriver)?.takeCancelFailure() {
+                self?.setStatus(failure, error: true)
+                self?.logOutput(.failed(index: 0, message: failure))
+            }
+        }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -556,15 +576,37 @@ final class ConsoleView: NSView, NSMenuDelegate {
             let started = Date()
             // The driver reports from its own task: events hop to the main queue in order, and a flag notes a reported failure.
             let sawFailure = FailureFlag()
+            let anyFinished = FailureFlag()
             let onEvent: @Sendable (RunEvent) -> Void = { [weak self] e in
                 if case .failed = e { sawFailure.set() }
+                if case .finished = e { anyFinished.set() }
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.logOutput(e) } }
             }
+            var used: DatabaseConnection?
+            var retryThrew = false
             do {
                 let wasLive = self.service.isConnected(id)
-                let conn = try await self.service.connection(for: id)
+                let isVault = self.service.store.connection(id: id)?.auth == .vault
+                var conn: DatabaseConnection
+                do { conn = try await self.service.connection(for: id) }
+                catch where isVault && DatabaseClient.isCredentialRejection(error) {
+                    // The server refused freshly fetched Vault credentials: fetch again once more before giving up.
+                    conn = try await self.service.connection(for: id)
+                }
+                used = conn
                 if !wasLive { self.logConnected(id) }
-                let r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
+                let r: QueryResult
+                do {
+                    r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
+                } catch where !anyFinished.isSet && DatabaseClient.isCredentialRejection(error) && self.service.store.connection(id: id)?.auth == .vault {
+                    // Vault credentials expired while connected: fetch fresh ones and run once more, but only when no statement has run yet (never replay a script); a second rejection is shown as is.
+                    let stale = conn
+                    used = nil
+                    do { conn = try await self.service.reconnect(id, replacing: stale) }
+                    catch { retryThrew = true; throw error }
+                    used = conn
+                    r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
+                }
                 await Self.flushMainQueue()
                 self.grid.tableNameHint = SQLText.tableName(in: statements.last ?? "") ?? "table_name"
                 var editing = GridEditability.none
@@ -582,9 +624,14 @@ final class ConsoleView: NSView, NSMenuDelegate {
                 if confirmWrites { self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: r.elapsed), for: id) }
                 self.refreshSchema()
             } catch {
-                let msg = error.localizedDescription
+                var msg = error.localizedDescription
+                if let dead = used, DatabaseClient.isConnectionLost(error) {
+                    // The socket is gone; never re-run the statement (the server may have run it). The next run connects fresh.
+                    await self.service.markDead(id, ifCurrent: dead)
+                    msg += " Run again to reconnect."
+                }
                 self.setStatus(msg, error: true)
-                if !sawFailure.isSet { onEvent(.failed(index: 0, message: msg)) }
+                if !sawFailure.isSet || retryThrew { onEvent(.failed(index: 0, message: msg)) }
                 await Self.flushMainQueue()
                 self.showOutputTab()
                 if confirmWrites { self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: Date().timeIntervalSince(started), failed: true), for: id) }
@@ -634,6 +681,13 @@ final class ConsoleView: NSView, NSMenuDelegate {
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
         statusLabel.textColor = error ? UI.Status.danger : DBChrome.secondary
         statusLabel.toolTip = s
+        copyLoginButton.isHidden = !(error && s.contains("`vault login`"))
+    }
+
+    /// Offered next to the "Run `vault login`" message: puts the command on the pasteboard.
+    @objc private func copyVaultLogin() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("vault login", forType: .string)
     }
 
     // MARK: History

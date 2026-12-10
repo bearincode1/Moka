@@ -1,4 +1,6 @@
 import Foundation
+import MySQLNIO
+import NIOCore
 
 public enum DatabaseKind: String, Codable, CaseIterable, Sendable {
     case mysql, clickhouse   // MariaDB works via mysql
@@ -24,6 +26,29 @@ public struct SSHTunnelConfig: Codable, Hashable, Sendable {
     }
 }
 
+public enum DatabaseAuth: String, Codable, Sendable, CaseIterable { case password, vault, none }
+
+public enum VaultSecretType: String, Codable, Sendable, CaseIterable { case dynamicRole, keyValue }
+
+public struct VaultSettings: Codable, Hashable, Sendable {
+    public var address: String
+    public var secret: String
+    public var tokenFile: String
+    public var caCertificate: String
+    public var namespace: String
+    public var secretType: VaultSecretType
+    public var usernameKey: String
+    public var passwordKey: String
+
+    public init(address: String = "", secret: String = "", tokenFile: String = "~/.vault-token",
+                caCertificate: String = "", namespace: String = "", secretType: VaultSecretType = .dynamicRole,
+                usernameKey: String = "username", passwordKey: String = "password") {
+        self.address = address; self.secret = secret; self.tokenFile = tokenFile
+        self.caCertificate = caCertificate; self.namespace = namespace; self.secretType = secretType
+        self.usernameKey = usernameKey; self.passwordKey = passwordKey
+    }
+}
+
 public struct ConnectionConfig: Codable, Hashable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
@@ -43,6 +68,12 @@ public struct ConnectionConfig: Codable, Hashable, Identifiable, Sendable {
     public var color: String?
     /// Schemas shown in the tree (PhpStorm "Schemas" tab). nil = all schemas.
     public var schemaFilter: [String]? = nil
+    /// How the connection gets its credentials; nil (old saved JSON) means user & password.
+    public var authMode: DatabaseAuth? = nil
+    /// Vault settings, used when `authMode == .vault`.
+    public var vault: VaultSettings? = nil
+
+    public var auth: DatabaseAuth { authMode ?? .password }
 
     public func showsSchema(_ name: String) -> Bool { schemaFilter.map { $0.contains(name) } ?? true }
 
@@ -153,7 +184,43 @@ extension DatabaseConnection {
 }
 
 public enum DatabaseClient {
-    public static func connect(_ config: ConnectionConfig, password: String?) async throws -> DatabaseConnection {
+    /// The user and password to actually log in with, per the connection's auth mode. Vault credentials live only in memory.
+    static func resolveCredentials(
+        _ config: ConnectionConfig, password: String?,
+        vault: (VaultSettings) async throws -> VaultCredentials = { try await VaultClient.credentials($0) }
+    ) async throws -> (ConnectionConfig, String?) {
+        switch config.auth {
+        case .password: return (config, password)
+        case .none: return (config, nil)
+        case .vault:
+            guard let settings = config.vault else { throw DatabaseError.message("Vault settings are missing for this connection.") }
+            let creds = try await vault(settings)
+            var resolved = config
+            resolved.user = creds.username
+            return (resolved, creds.password)
+        }
+    }
+
+    /// True when the server refused the login (MySQL 1045 "Access denied for user", ClickHouse AUTHENTICATION_FAILED / code 516):
+    /// stale Vault credentials look like this. Privilege errors (1044, 1142, 1227) are not login rejections.
+    static func isCredentialRejection(_ error: Error) -> Bool {
+        let m = error.localizedDescription.lowercased()
+        if m.contains("access denied for user"), m.contains("(1045)") || m.contains("error 1045") { return true }
+        return m.contains("authentication_failed") || m.contains("code: 516")
+    }
+
+    /// True when the socket itself is gone (a Vault lease expiring on MySQL closes the connection): the connection can never work again.
+    static func isConnectionLost(_ error: Error) -> Bool {
+        if let e = error as? DatabaseError, case .notConnected = e { return true }
+        if let e = error as? MySQLError, case .closed = e { return true }
+        if error is IOError || error is ChannelError { return true }
+        let m = error.localizedDescription.lowercased()
+        // Anchored to the drivers' own texts: server errors embed arbitrary text, so `contains` would misfire.
+        return m.hasPrefix("connection closed") || m.hasPrefix("connection failed:") || m == "not connected."
+    }
+
+    public static func connect(_ original: ConnectionConfig, password originalPassword: String?) async throws -> DatabaseConnection {
+        let (config, password) = try await resolveCredentials(original, password: originalPassword)
         var effective = config
         var tunnel: SSHTunnel?
         if let ssh = config.ssh, !ssh.host.isEmpty {
