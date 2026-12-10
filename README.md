@@ -36,7 +36,7 @@ the result. Written in Swift and AppKit: no JVM, no Electron.
 
 ## Install
 
-Moka is built from source. You need macOS 14 or later and Xcode (Swift 5.10 or later).
+Moka is built from source. You need macOS 14 or later and Xcode 26 or later (Swift 6.2 or later).
 
 ```sh
 git clone https://github.com/bearincode1/Moka.git

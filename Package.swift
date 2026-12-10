@@ -8,7 +8,9 @@ let package = Package(
         .executable(name: "Moka", targets: ["MokaApp"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.2.0"),
+        // 1.99 is the first release with LocalProcessError, which MokaTerminal uses. It needs Swift tools 6.2: with an
+        // older toolchain resolution fails here, instead of quietly falling back to 1.2x and failing to compile.
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.99.0"),
         // Vendored with a fix for empty-password caching_sha2 auth (see Vendor/mysql-nio/MOKA-PATCH.md).
         .package(path: "Vendor/mysql-nio"),
     ],
