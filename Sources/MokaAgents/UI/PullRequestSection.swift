@@ -92,8 +92,8 @@ import MokaReview
 
     // MARK: Review fixes
 
-    static let fixModeTip = "What Moka does when the request gets review comments, failing checks or a conflict: only collect them (Manual), have the agent prepare fixes for you to push (Prepare fixes), or prepare and push them (Full auto)."
-    static let fixModeLabels: [FixMode: String] = [.manual: "Manual", .prepare: "Prepare fixes", .auto: "Full auto"]
+    nonisolated static let fixModeTip = "What Moka does when the request gets review comments, failing checks or a conflict: only collect them (Manual), have the agent prepare fixes for you to push (Prepare fixes), or prepare and push them (Full auto)."
+    nonisolated static let fixModeLabels: [FixMode: String] = [.manual: "Manual", .prepare: "Prepare fixes", .auto: "Full auto"]
 
     /// Review fixes are offered for a plain session's own open request while its worktree is there.
     static func showsFixes(_ r: AgentSessionRecord) -> Bool {

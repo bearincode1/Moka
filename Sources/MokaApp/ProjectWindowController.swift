@@ -71,6 +71,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let problemsPanel = ResultsPanel()
     var gitPanel: GitToolWindow?
     var databasePanel: DatabasePanel?
+    /// The project's connections store, created once and shared by the database panel, its window and Search Everywhere.
+    lazy var projectDatabaseStore = ConnectionStore(fileURL: databaseStoreURL)
     /// Created the first time Containers is shown; nil while the Kubernetes & Docker plugin is off.
     var containersPanel: ContainersPanel?
     /// Runs kubectl and docker for the Containers panel.
@@ -1044,7 +1046,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             return gitPanel ?? NSView()
         case .database:
             if databasePanel == nil {
-                let p = DatabasePanel(store: ConnectionStore(fileURL: databaseStoreURL), projectRoot: project.rootPath, settings: settings)
+                let p = DatabasePanel(store: projectDatabaseStore, projectRoot: project.rootPath, settings: settings)
                 p.onOpenInNewWindow = { [weak self] in self?.openProjectDatabaseWindow() }
                 databasePanel = p
             }
@@ -1758,30 +1760,6 @@ extension ProjectWindowController: @MainActor ProjectActions {
     @objc func decreaseFontSize(_ sender: Any?) { environment.update { $0.fontSize = max(8, $0.fontSize - 1) } }
 
     @objc func reindexProject(_ sender: Any?) { startIndexing(current, force: true) }
-}
-
-/// Detects a quick double tap of Shift (Search Everywhere).
-struct DoubleShiftTracker {
-    private var lastShiftUp: TimeInterval = 0
-    private var shiftDown = false
-    private var dirty = false
-
-    mutating func handle(_ event: NSEvent) -> Bool {
-        if event.type == .keyDown { dirty = true; lastShiftUp = 0; return false }
-        let shift = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift
-        let none = event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
-        if shift && !shiftDown { shiftDown = true; dirty = false; return false }
-        if none && shiftDown {
-            shiftDown = false
-            if dirty { lastShiftUp = 0; return false }
-            let now = event.timestamp
-            if lastShiftUp > 0 && now - lastShiftUp < 0.4 { lastShiftUp = 0; return true }
-            lastShiftUp = now
-            return false
-        }
-        if !shift && !none { dirty = true; shiftDown = false }
-        return false
-    }
 }
 
 /// A borderless toolbar button that shows the enamel icon under a Roast theme (untinted) and today's SF Symbol (with the

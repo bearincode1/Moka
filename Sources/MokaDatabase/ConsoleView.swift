@@ -2,6 +2,46 @@ import AppKit
 import MokaCore
 import MokaAgents
 
+/// Entry points the app target uses to format SQL (⌥⌘L).
+public enum SQLReformat {
+    /// Formats the SQL console that holds `responder`; false when the responder is not inside one.
+    @MainActor public static func reformatConsole(containing responder: NSResponder?) -> Bool {
+        var v = responder as? NSView
+        while let cur = v {
+            if let c = cur as? ConsoleView { c.performReformat(); return true }
+            v = cur.superview
+        }
+        return false
+    }
+
+    /// Formats the selection (or, with none, the whole text view) as one undoable edit. False when it can't be tokenized.
+    @MainActor public static func format(_ tv: NSTextView) -> Bool {
+        let sel = tv.selectedRange
+        let range = sel.length > 0 ? sel : NSRange(location: 0, length: (tv.string as NSString).length)
+        return replaceFormatted(in: tv, range: range)
+    }
+
+    /// Replaces `range` with its formatted SQL as one undoable edit, cursor at the range start.
+    /// The formatter terminates with `;`; that is kept only when the original had one.
+    /// False (text untouched) when the formatter returns nil.
+    @MainActor static func replaceFormatted(in tv: NSTextView, range: NSRange) -> Bool {
+        let original = (tv.string as NSString).substring(with: range)
+        guard var out = SQLFormatter.format(original) else { return false }
+        if !original.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(";") {
+            out = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if out.hasSuffix(";") { out.removeLast() }
+            // A `-- comment` before the `;` leaves a newline behind: trim again so formatting is idempotent.
+            out = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard out != original, tv.shouldChangeText(in: range, replacementString: out) else { return true }
+        tv.textStorage?.replaceCharacters(in: range, with: out)
+        tv.didChangeText()
+        tv.undoManager?.setActionName("Format SQL")
+        tv.setSelectedRange(NSRange(location: range.location, length: 0))
+        return true
+    }
+}
+
 /// One SQL console: editor + run controls + results grid + status line.
 @MainActor
 final class ConsoleView: NSView, NSMenuDelegate {
@@ -12,10 +52,14 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     private let editor: SQLEditorHost
     private let grid = ResultsGridView()
+    let outputLog = OutputLog()
+    private let outputView = OutputView()
+    private let resultTabs = FlatTabBar(titles: ["Results", "Output"])
+    private let resultsPane = ThemedView()
     private let connPopup = FlatMenuButton(tip: "Connection")
     private let dbPopup = FlatMenuButton(tip: "Database")
     private lazy var runButton = ToolbarIconButton(symbol: "play.fill", tip: "Run statement (⌘↩)", target: self, action: #selector(runStatement))
-    private lazy var runAllButton = ToolbarIconButton(symbol: "forward.fill", tip: "Run script (⌘⇧↩)", target: self, action: #selector(runScript))
+    private lazy var runAllButton = ToolbarIconButton(symbol: "forward.fill", tip: "Run script (⌥⌘↩)", target: self, action: #selector(runScript))
     private lazy var cancelButton = ToolbarIconButton(symbol: "stop.fill", tip: "Cancel", target: self, action: #selector(cancel))
     /// Roast twins of run / cancel (enamel `run` and `stop`); `applyRoastHeader()` shows one set and hides the other.
     private lazy var roastRunButton = RoastButton(kind: .icon(.run, fallbackSymbol: "play.fill"), title: "", target: self, action: #selector(runStatement))
@@ -49,6 +93,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
     var onTitleChange: ((String) -> Void)?
     /// Persistent console file (DataGrip-style). nil for throwaway consoles (e.g. "Open Table Data").
     private(set) var consoleFile: ConsoleFile?
+    /// Called after the console is written to disk (the Consoles list refreshes its edit times).
+    var onSaved: (() -> Void)?
     private var fileStore: ConsoleFileStore?
     private var saveTask: Task<Void, Never>?
 
@@ -70,7 +116,11 @@ final class ConsoleView: NSView, NSMenuDelegate {
     /// The file is being deleted: stop auto-saving into it.
     func detachWithoutSaving() { saveTask?.cancel(); consoleFile = nil; fileStore = nil }
 
-    @objc private func sqlChanged() { scheduleSave() }
+    /// True when the text or schema changed since the file was loaded or last written: only then does `saveNow` write, so a
+    /// host that closes with an untouched buffer never overwrites edits made to the same console in another host.
+    private var dirty = false
+
+    @objc private func sqlChanged() { dirty = true; scheduleSave() }
 
     private func scheduleSave() {
         guard consoleFile != nil else { return }
@@ -84,8 +134,10 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     /// Writes the console to disk immediately (also called on close/quit).
     func saveNow() {
-        guard let f = consoleFile, let store = fileStore else { return }
+        guard dirty, let f = consoleFile, let store = fileStore else { return }
+        dirty = false
         store.save(f, sql: editor.sqlText, database: database)
+        onSaved?()
     }
 
     init(service: DatabaseService, settings: AppSettings, connectionID: UUID?, database: String?, initialSQL: String = "") {
@@ -135,8 +187,67 @@ final class ConsoleView: NSView, NSMenuDelegate {
     /// How many visible run buttons bind ⌘↩ (must be one).
     var keyEquivalentOwnersForTesting: Int { visibleRunButtonsForTesting.filter { $0.keyEquivalent == "\r" }.count }
 
+    var sqlTextViewForTesting: NSTextView { editor.sqlTextView }
+    var runScriptButtonForTesting: NSButton { runAllButton }
+    var statusTextForTesting: String { statusLabel.stringValue }
+    var selectedResultsTabForTesting: String { resultTabs.selectedIndex == 0 ? "Results" : "Output" }
+    var outputTextsForTesting: [String] { outputLog.entries.map(\.text) }
+    func waitForRunForTesting() async { await runTask?.value }
+    func cancelForTesting() { cancel() }
+    func showOutputForTesting() { showOutputTab() }
+    func clearOutputForTesting() { outputView.clearButtonForTesting.performClick(nil) }
+    func clickOutputEntryForTesting(_ i: Int) { outputView.clickEntryForTesting(i) }
+
+    // MARK: Output
+
+    /// Appends to the output log and refreshes the Output tab. Main actor only.
+    private func logOutput(_ e: RunEvent) {
+        outputLog.append(e)
+        outputView.reload(outputLog)
+    }
+
+    private func showOutputTab() { resultTabs.select(1, notify: true) }
+
+    private func showResultsPane(_ index: Int) {
+        grid.isHidden = index != 0
+        outputView.isHidden = index != 1
+    }
+
+    /// Selects the statement in the editor when its text is still there.
+    private func selectStatementInEditor(_ sql: String) {
+        let tv = editor.sqlTextView
+        let r = (tv.string as NSString).range(of: sql)
+        guard r.location != NSNotFound else { return }
+        tv.setSelectedRange(r)
+        tv.scrollRangeToVisible(r)
+        focusEditor()
+    }
+
+    /// Formats the selection, or else the statement under the cursor, as one undoable edit.
+    func formatSQL() {
+        let tv = editor.sqlTextView
+        let sel = tv.selectedRange
+        let range: NSRange
+        if sel.length > 0 { range = sel }
+        else if let r = SQLText.statementRange(at: sel.location, in: tv.string) { range = r }
+        else { NSSound.beep(); return }
+        if !SQLReformat.replaceFormatted(in: tv, range: range) { NSSound.beep() }
+    }
+    func performReformat() { formatSQL() }
+    /// ⌥⌘L (Code ▸ Reformat Code): in the responder chain of every host, so it works in the standalone Database window too.
+    @objc func reformatCode(_ sender: Any?) { formatSQL() }
+
+    /// True when the window's first responder is this console or something inside it (a grid cell editor counts).
+    private var focusIsInside: Bool {
+        guard var r = window?.firstResponder else { return false }
+        if let tv = r as? NSTextView, tv.isFieldEditor, let d = tv.delegate as? NSResponder { r = d }
+        guard let v = r as? NSView else { return false }
+        return v === self || v.isDescendant(of: self)
+    }
+    var focusIsInsideForTesting: Bool { focusIsInside }
+
     private func setup() {
-        runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .shift]
+        runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .option]
         updateRunButtons()
         roastObserver = RoastAppearanceObserver { [weak self] in self?.applyRoastHeader() }
         connPopup.onSelect = { [weak self] _ in self?.connectionChanged() }
@@ -185,10 +296,29 @@ final class ConsoleView: NSView, NSMenuDelegate {
         split.translatesAutoresizingMaskIntoConstraints = false
         editor.translatesAutoresizingMaskIntoConstraints = false
         grid.translatesAutoresizingMaskIntoConstraints = false
+        resultsPane.translatesAutoresizingMaskIntoConstraints = false
+        resultTabs.translatesAutoresizingMaskIntoConstraints = false
+        outputView.translatesAutoresizingMaskIntoConstraints = false
+        outputView.isHidden = true
+        resultsPane.addSubview(grid); resultsPane.addSubview(outputView); resultsPane.addSubview(resultTabs)
+        NSLayoutConstraint.activate([
+            resultTabs.topAnchor.constraint(equalTo: resultsPane.topAnchor), resultTabs.leadingAnchor.constraint(equalTo: resultsPane.leadingAnchor),
+            resultTabs.trailingAnchor.constraint(equalTo: resultsPane.trailingAnchor),
+            grid.topAnchor.constraint(equalTo: resultTabs.bottomAnchor), grid.bottomAnchor.constraint(equalTo: resultsPane.bottomAnchor),
+            grid.leadingAnchor.constraint(equalTo: resultsPane.leadingAnchor), grid.trailingAnchor.constraint(equalTo: resultsPane.trailingAnchor),
+            outputView.topAnchor.constraint(equalTo: resultTabs.bottomAnchor), outputView.bottomAnchor.constraint(equalTo: resultsPane.bottomAnchor),
+            outputView.leadingAnchor.constraint(equalTo: resultsPane.leadingAnchor), outputView.trailingAnchor.constraint(equalTo: resultsPane.trailingAnchor),
+        ])
+        resultTabs.onSelect = { [weak self] i in self?.showResultsPane(i) }
+        outputView.onSelectStatement = { [weak self] sql in self?.selectStatementInEditor(sql) }
+        outputView.onClear = { [weak self] in
+            guard let self else { return }
+            self.outputLog.clear(); self.outputView.reload(self.outputLog)
+        }
         split.addArrangedSubview(editor)
-        split.addArrangedSubview(grid)
+        split.addArrangedSubview(resultsPane)
         editor.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
-        grid.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
+        resultsPane.heightAnchor.constraint(greaterThanOrEqualToConstant: 80 + UI.Control.header).isActive = true
         addSubview(headerBox); addSubview(split); addSubview(statusBox)
         NSLayoutConstraint.activate([
             headerBox.topAnchor.constraint(equalTo: topAnchor), headerBox.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -206,7 +336,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         }
         grid.onSubmitted = { [weak self] report in self?.submitted(report) }
         applyRoastHeader()
-        setStatus("Ready. ⌘↩ runs the statement under the cursor, ⌘⇧↩ runs the whole script.", error: false)
+        setStatus("Ready. ⌘↩ runs the statement under the cursor, ⌥⌘↩ runs the whole script.", error: false)
     }
 
     func applySettings(_ s: AppSettings) {
@@ -297,14 +427,27 @@ final class ConsoleView: NSView, NSMenuDelegate {
         reloadDatabases()
         onTitleChange?(title)
         // Connect eagerly so databases / completion become available.
+        let wasLive = service.isConnected(id)
         Task { [weak self] in
-            do { _ = try await self?.service.connection(for: id); self?.refreshSchema() }
-            catch { self?.setStatus(error.localizedDescription, error: true) }
+            do {
+                _ = try await self?.service.connection(for: id)
+                if !wasLive { self?.logConnected(id) }
+                self?.refreshSchema()
+            } catch {
+                self?.setStatus(error.localizedDescription, error: true)
+                self?.logOutput(.failed(index: 0, message: error.localizedDescription))
+            }
         }
+    }
+
+    private func logConnected(_ id: UUID) {
+        if let name = service.store.connection(id: id)?.name { logOutput(.info("Connected to \(name)")) }
     }
 
     private func databaseChanged() {
         database = dbPopup.selectedObject as? String
+        dirty = true
+        if let d = database { logOutput(.info("Database changed to \(d)")) }
         onTitleChange?(title)
         refreshSchema()
         saveNow()
@@ -323,6 +466,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
     @objc private func cancel() {
         guard let id = connectionID, let conn = service.liveConnection(id) else { return }
         setStatus("Cancelling…", error: false)
+        logOutput(.info("Cancelled."))
         Task { await conn.cancelCurrentQuery() }
     }
 
@@ -331,6 +475,14 @@ final class ConsoleView: NSView, NSMenuDelegate {
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, event.keyCode == 36 || event.keyCode == 76,
            grid.containsFirstResponder, grid.hasPendingChanges {
             grid.submit()
+            return true
+        }
+        // Run / format shortcuts belong to the console only while focus is inside it (not the project's code editor).
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if isReturn, !focusIsInside, mods == .command || mods == [.command, .shift] || mods == [.command, .option] { return false }
+        if mods == [.command, .shift], isReturn {
+            formatSQL()
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -364,7 +516,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
     func run(script: Bool) {
         guard !running else { return }
         guard let id = connectionID, let cfg = service.store.connection(id: id) else {
-            setStatus("Select a connection first.", error: true); return
+            setStatus("Select a connection first.", error: true)
+            logOutput(.failed(index: 0, message: "Select a connection first.")); return
         }
         let text = editor.sqlText as NSString
         let sel = editor.sqlSelection
@@ -373,9 +526,12 @@ final class ConsoleView: NSView, NSMenuDelegate {
         else if sel.length > 0 { sql = text.substring(with: sel) }
         else { sql = SQLText.statement(at: sel.location, in: text as String) ?? "" }
         let statements = SQLText.split(sql)
-        guard !statements.isEmpty else { setStatus("Nothing to run.", error: true); return }
+        guard !statements.isEmpty else { setStatus("Nothing to run.", error: true); logOutput(.failed(index: 0, message: "Nothing to run.")); return }
         if cfg.readOnly, let bad = statements.first(where: { !SQLText.isReadOnly($0) }) {
-            setStatus("Connection \"\(cfg.name)\" is read-only; refusing \(SQLText.firstKeyword(bad)?.uppercased() ?? "statement").", error: true)
+            let refusal = "Connection \"\(cfg.name)\" is read-only; refusing \(SQLText.firstKeyword(bad)?.uppercased() ?? "statement")."
+            setStatus(refusal, error: true)
+            logOutput(.failed(index: 0, message: refusal))
+            showOutputTab()
             return
         }
         perform(sql: sql, statements: statements, confirmWrites: true)
@@ -391,16 +547,25 @@ final class ConsoleView: NSView, NSMenuDelegate {
             guard let self else { return }
             defer { self.running = false }
             if confirmWrites, self.grid.hasPendingChanges {
-                if !(await self.confirmDiscardEdits()) { self.setStatus("Cancelled.", error: false); return }
+                if !(await self.confirmDiscardEdits()) { self.setStatus("Cancelled.", error: false); self.logOutput(.info("Cancelled.")); return }
             }
             if confirmWrites, let unsafe = statements.first(where: { SQLText.isUnsafeWrite($0) }) {
                 let ok = await self.confirmUnsafe(unsafe)
-                if !ok { self.setStatus("Cancelled.", error: false); return }
+                if !ok { self.setStatus("Cancelled.", error: false); self.logOutput(.info("Cancelled.")); return }
             }
             let started = Date()
+            // The driver reports from its own task: events hop to the main queue in order, and a flag notes a reported failure.
+            let sawFailure = FailureFlag()
+            let onEvent: @Sendable (RunEvent) -> Void = { [weak self] e in
+                if case .failed = e { sawFailure.set() }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.logOutput(e) } }
+            }
             do {
+                let wasLive = self.service.isConnected(id)
                 let conn = try await self.service.connection(for: id)
-                let r = try await conn.execute(sql, maxRows: limit, database: db)
+                if !wasLive { self.logConnected(id) }
+                let r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
+                await Self.flushMainQueue()
                 self.grid.tableNameHint = SQLText.tableName(in: statements.last ?? "") ?? "table_name"
                 var editing = GridEditability.none
                 if statements.count == 1, !r.columns.isEmpty, SQLText.firstKeyword(statements[0]) == "select" {
@@ -411,6 +576,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
                     }
                 } else { self.lastRun = nil }
                 self.grid.show(r, editing: editing)
+                if !r.columns.isEmpty { self.resultTabs.select(0, notify: true) }
                 self.showStatus(r)
                 if let n = self.pendingNotice { self.pendingNotice = nil; self.statusLabel.stringValue = n + " · " + self.statusLabel.stringValue; self.statusLabel.toolTip = self.statusLabel.stringValue }
                 if confirmWrites { self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: r.elapsed), for: id) }
@@ -418,9 +584,17 @@ final class ConsoleView: NSView, NSMenuDelegate {
             } catch {
                 let msg = error.localizedDescription
                 self.setStatus(msg, error: true)
+                if !sawFailure.isSet { onEvent(.failed(index: 0, message: msg)) }
+                await Self.flushMainQueue()
+                self.showOutputTab()
                 if confirmWrites { self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: Date().timeIntervalSince(started), failed: true), for: id) }
             }
         }
+    }
+
+    /// Suspends until every block already queued on the main queue has run (pending run events applied).
+    private static func flushMainQueue() async {
+        await withCheckedContinuation { cont in DispatchQueue.main.async { cont.resume() } }
     }
 
     private func confirmUnsafe(_ stmt: String) async -> Bool {
@@ -455,7 +629,9 @@ final class ConsoleView: NSView, NSMenuDelegate {
     }
 
     private func setStatus(_ s: String, error: Bool) {
-        statusLabel.stringValue = s
+        // The status line is one line; the Output tab holds the full text.
+        statusLabel.stringValue = s.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
         statusLabel.textColor = error ? UI.Status.danger : DBChrome.secondary
         statusLabel.toolTip = s
     }
@@ -513,4 +689,12 @@ final class ConsoleView: NSView, NSMenuDelegate {
             }
         }
     }
+}
+
+/// Set from the driver's task when a `.failed` event was reported.
+private final class FailureFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.lock(); value = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
 }

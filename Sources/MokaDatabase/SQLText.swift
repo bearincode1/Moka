@@ -89,6 +89,11 @@ public enum SQLText {
 
     /// The statement under the cursor (UTF-16 offset). After a `;` at end of line the previous statement wins.
     public static func statement(at offset: Int, in sql: String) -> String? {
+        statementRange(at: offset, in: sql).map { (sql as NSString).substring(with: $0) }
+    }
+
+    /// The trimmed UTF-16 range of the statement under the cursor (see `statement(at:in:)`).
+    public static func statementRange(at offset: Int, in sql: String) -> NSRange? {
         let ns = sql as NSString
         let segs = segments(sql)
         guard !segs.isEmpty else { return nil }
@@ -114,12 +119,12 @@ public enum SQLText {
         if idx > 0, segs[idx].hasContent, off < segs[idx].range.location,
            let prev = segs[..<idx].last(where: \.hasContent) {
             let line = ns.lineRange(for: NSRange(location: off, length: 0))
-            if ns.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return ns.substring(with: prev.range) }
+            if ns.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return prev.range }
         }
-        if segs[idx].hasContent { return ns.substring(with: segs[idx].range) }
+        if segs[idx].hasContent { return segs[idx].range }
         // Empty segment: nearest previous with content, else next.
-        if let p = segs[..<idx].last(where: \.hasContent) { return ns.substring(with: p.range) }
-        if let nx = segs[idx...].first(where: \.hasContent) { return ns.substring(with: nx.range) }
+        if let p = segs[..<idx].last(where: \.hasContent) { return p.range }
+        if let nx = segs[idx...].first(where: \.hasContent) { return nx.range }
         return nil
     }
 
@@ -199,5 +204,95 @@ public enum SQLText {
               let m = re.firstMatch(in: sql, range: NSRange(location: 0, length: (sql as NSString).length)) else { return nil }
         let raw = (sql as NSString).substring(with: m.range(at: 1)).replacingOccurrences(of: "`", with: "")
         return raw.split(separator: ".").last.map(String.init)
+    }
+}
+
+/// One lexical token of a SQL script (see `SQLText.tokens`).
+public struct SQLToken: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case word, quotedIdent, string, number, comment, op, comma, lparen, rparen, semicolon, whitespace
+    }
+    public var kind: Kind
+    public var text: String
+    public init(kind: Kind, text: String) { self.kind = kind; self.text = text }
+}
+
+extension SQLText {
+    /// Lossless token stream (concatenating every token's text gives back `sql`).
+    /// Quoting rules match `segments`: `'…'`, `"…"`, `` `…` ``, `--` (always, even without a following space: ClickHouse), `#` and `/* */`
+    /// comments, backslash escapes outside backticks and doubled quotes. Returns nil for an unclosed string,
+    /// quoted name or block comment.
+    public static func tokens(_ sql: String) -> [SQLToken]? {
+        let u = Array(sql.utf16)
+        let n = u.count
+        var out: [SQLToken] = []
+        var i = 0
+
+        func isSpace(_ c: UInt16) -> Bool { c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 11 || c == 0xA0 }
+        func isDigit(_ c: UInt16) -> Bool { c >= 48 && c <= 57 }
+        func isLetter(_ c: UInt16) -> Bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36 || c > 127 }
+        func str(_ a: Int, _ b: Int) -> String { String(decoding: u[a..<b], as: UTF16.self) }
+        func add(_ k: SQLToken.Kind, _ s: Int) { out.append(SQLToken(kind: k, text: str(s, i))) }
+
+        let ops3: Set<String> = ["<=>", "->>"]
+        let ops2: Set<String> = ["<=", ">=", "<>", "!=", "==", "||", "&&", "::", "->", ":=", "<<", ">>"]
+
+        while i < n {
+            let c = u[i]
+            let s = i
+            if isSpace(c) {
+                while i < n && isSpace(u[i]) { i += 1 }
+                add(.whitespace, s)
+            } else if c == ch("'") || c == ch("\"") || c == ch("`") {
+                i += 1
+                var closed = false
+                while i < n {
+                    if u[i] == ch("\\") && c != ch("`") { i += 2; continue }
+                    if u[i] == c {
+                        if i + 1 < n && u[i + 1] == c { i += 2; continue }
+                        i += 1; closed = true; break
+                    }
+                    i += 1
+                }
+                if !closed { return nil }
+                add(c == ch("'") ? .string : .quotedIdent, s)
+            } else if (c == ch("-") && i + 1 < n && u[i + 1] == ch("-")) || c == ch("#") {
+                while i < n && u[i] != 10 && u[i] != 13 { i += 1 }
+                add(.comment, s)
+            } else if c == ch("/") && i + 1 < n && u[i + 1] == ch("*") {
+                i += 2
+                var closed = false
+                while i + 1 < n {
+                    if u[i] == ch("*") && u[i + 1] == ch("/") { i += 2; closed = true; break }
+                    i += 1
+                }
+                if !closed { return nil }
+                add(.comment, s)
+            } else if c == ch("(") { i += 1; add(.lparen, s)
+            } else if c == ch(")") { i += 1; add(.rparen, s)
+            } else if c == ch(",") { i += 1; add(.comma, s)
+            } else if c == ch(";") { i += 1; add(.semicolon, s)
+            } else if isDigit(c) {
+                while i < n {
+                    let d = u[i]
+                    if isDigit(d) || isLetter(d) { i += 1; continue }
+                    if d == ch(".") && i + 1 < n && isDigit(u[i + 1]) { i += 1; continue }
+                    if (d == ch("+") || d == ch("-")) && i + 1 < n && isDigit(u[i + 1]) && i > s + 1
+                        && (u[i - 1] == ch("e") || u[i - 1] == ch("E")) && (isDigit(u[i - 2]) || u[i - 2] == ch(".")) { i += 1; continue }
+                    break
+                }
+                add(.number, s)
+            } else if isLetter(c) || c == ch("@") {
+                while i < n && u[i] == ch("@") { i += 1 }
+                while i < n && (isLetter(u[i]) || isDigit(u[i])) { i += 1 }
+                if i == s + 1 && c == ch("@") { add(.op, s) } else { add(.word, s) }
+            } else {
+                i += 1
+                if i + 1 < n, ops3.contains(str(s, i + 2)) { i += 2 }
+                else if i < n, ops2.contains(str(s, i + 1)) { i += 1 }
+                add(.op, s)
+            }
+        }
+        return out
     }
 }

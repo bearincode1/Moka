@@ -5,6 +5,47 @@ final class ResultTests: XCTestCase {
     let result = QueryResult(columns: ["id", "name", "note"], columnTypes: ["int", "varchar(20)", "text"],
                              rows: [["1", "Ann, \"A\"", nil], ["2", "Bob", "line1\nline2"], ["3", "O'Neil", ""]])
 
+    func testTextTable() {
+        XCTAssertEqual(ResultExport.textTable(result), """
+        ```
+        id | name     | note
+        ---+----------+------------
+        1  | Ann, "A" | NULL
+        2  | Bob      | line1⏎line2
+        3  | O'Neil   |
+        ```
+        """)
+    }
+
+    func testTextTableTruncatesAndCountsCharacters() {
+        let long = String(repeating: "x", count: 70)
+        let r = QueryResult(columns: ["a", "b"], rows: [[long, "Zoë 🚀"], ["s", "abcdef"]])
+        let lines = ResultExport.textTable(r).components(separatedBy: "\n")
+        XCTAssertTrue(lines[3].hasPrefix(String(repeating: "x", count: 59) + "… | Zoë 🚀"))
+        XCTAssertEqual(lines[3].count, 60 + 3 + 5)
+        XCTAssertEqual(lines[4], "s" + String(repeating: " ", count: 59) + " | abcdef")
+        XCTAssertEqual(lines[2], String(repeating: "-", count: 61) + "+" + "-------")
+    }
+
+    func testTextTableEmpty() {
+        let r = QueryResult(columns: ["id", "name"], rows: [])
+        XCTAssertEqual(ResultExport.textTable(r), "```\nid | name\n---+-----\n```")
+        XCTAssertEqual(ResultExport.textTable(QueryResult()), "")
+    }
+
+    func testCopyPreferenceDefaults() {
+        let d = UserDefaults.standard
+        let saved = (d.object(forKey: "moka.db.copyFormat"), d.object(forKey: "moka.db.copyHeader"))
+        defer { d.set(saved.0, forKey: "moka.db.copyFormat"); d.set(saved.1, forKey: "moka.db.copyHeader") }
+        d.removeObject(forKey: "moka.db.copyFormat"); d.removeObject(forKey: "moka.db.copyHeader")
+        XCTAssertEqual(CopyPreference.format, .tsv)
+        XCTAssertFalse(CopyPreference.includeHeader)
+        CopyPreference.format = .json
+        XCTAssertEqual(CopyPreference.format, .json)
+        CopyPreference.format = .xlsx
+        XCTAssertEqual(CopyPreference.format, .json)
+    }
+
     func testCSV() {
         XCTAssertEqual(ResultExport.csv(result), "id,name,note\n1,\"Ann, \"\"A\"\"\",\n2,Bob,\"line1\nline2\"\n3,O'Neil,")
         XCTAssertEqual(ResultExport.csv(result, rows: [1], header: false), "2,Bob,\"line1\nline2\"")
@@ -77,9 +118,24 @@ final class ResultTests: XCTestCase {
         if case .cancelled = ClickHouseDriver.parseError(Data("Code: 394. DB::Exception: Query was cancelled. (QUERY_WAS_CANCELLED)".utf8), status: 500) {} else { XCTFail() }
     }
 
+    func testClickHouseErrorWrittenInJSONOutputFormat() {
+        // Newer ClickHouse servers write the exception inside the requested
+        // output format: empty name/type rows, then the message as a JSON string.
+        let body = "[]\n[]\n[\"Code: 60. DB::Exception: Unknown table expression identifier 'wsm_x' in scope SELECT * FROM wsm_x. Maybe you meant db.wsm_y?. (UNKNOWN_TABLE) (version 25.3.1.1 (official build))\"]\n"
+        guard case .message(let m) = ClickHouseDriver.parseError(Data(body.utf8), status: 404) else { return XCTFail() }
+        XCTAssertEqual(m, "Unknown table expression identifier 'wsm_x' in scope SELECT * FROM wsm_x. Maybe you meant db.wsm_y?. (UNKNOWN_TABLE)")
+        let obj = #"{"exception": "Code: 62. DB::Exception: Syntax error. (SYNTAX_ERROR) (version 25.3.1.1)"}"#
+        guard case .message(let m2) = ClickHouseDriver.parseError(Data(obj.utf8), status: 400) else { return XCTFail() }
+        XCTAssertEqual(m2, "Syntax error. (SYNTAX_ERROR)")
+    }
+
     func testJSONLiteRoundTrip() throws {
         let v = try JSONLite.parse(#"{"a":[1,2.50,"x"],"b":null,"c":{"d":true}}"#)
         XCTAssertEqual(v.render(), #"{"a":[1,2.50,"x"],"b":null,"c":{"d":true}}"#)
     }
-}
 
+    func testCSVFormatHonoursHeaderFlag() {
+        XCTAssertFalse(ResultFormat.csv.encode(result, table: "t", header: false).hasPrefix("id,name,note"))
+        XCTAssertTrue(ResultFormat.csv.encode(result, table: "t", header: true).hasPrefix("id,name,note"))
+    }
+}

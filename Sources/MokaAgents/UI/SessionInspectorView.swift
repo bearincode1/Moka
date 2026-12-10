@@ -30,7 +30,6 @@ import MokaGitUI
     private let scroll = NSScrollView()
     let stack = NSStackView()
     let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold)
-    private var themeObserver: NSObjectProtocol?
     private var signature = ""
     private var shownFiles: [PendingReviewFile] = []
     private var shownHistory: [HistoryFile] = []
@@ -54,13 +53,11 @@ import MokaGitUI
         preferred.isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
-    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
+    @objc private func themeDidChange() { update() }
 
     private func build() {
         let title = titleLabel
-        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.update() }
-        }
+        NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: ThemeRegistry.didChange, object: nil)
         title.stringValue = "Details"
         let hide = ToolbarIconButton(symbol: "sidebar.right", tip: "Hide Session Details (⌥⌘I)", target: self, action: #selector(hideTapped))
         let doc = FlippedView()

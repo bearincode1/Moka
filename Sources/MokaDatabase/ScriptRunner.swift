@@ -23,6 +23,14 @@ final class AsyncLock: @unchecked Sendable {
     }
 }
 
+/// Progress of a script run, one `started` and then `finished` or `failed` per statement.
+public enum RunEvent: Sendable {
+    case started(index: Int, sql: String, database: String?)
+    case finished(index: Int, result: QueryResult)
+    case failed(index: Int, message: String)
+    case info(String)
+}
+
 /// Runs a multi-statement script statement by statement; returns the last statement's result
 /// with a message summarising earlier ones.
 enum ScriptRunner {
@@ -39,6 +47,7 @@ enum ScriptRunner {
     ///   - sendsUse: whether `USE x` is forwarded to the server (MySQL) or only tracked client-side (ClickHouse).
     ///   - run: executes one statement within the given database context.
     static func run(_ sql: String, config: ConnectionConfig, database: String?, sendsUse: Bool,
+                    onEvent: @Sendable (RunEvent) -> Void = { _ in },
                     run: (String, String?) async throws -> QueryResult) async throws -> QueryResult {
         let statements = SQLText.split(sql)
         guard !statements.isEmpty else { return QueryResult(message: "Nothing to execute.") }
@@ -53,16 +62,22 @@ enum ScriptRunner {
             do {
                 if let target = useTarget(stmt) {
                     db = target
+                    onEvent(.started(index: i, sql: stmt, database: db))
                     if sendsUse { last = try await run(stmt, db) } else { last = QueryResult(message: "Database changed to \(target)") }
                     if !sendsUse { last.message = "Database changed to \(target)" }
+                    onEvent(.info("Database changed to \(target)"))
                 } else {
+                    onEvent(.started(index: i, sql: stmt, database: db))
                     last = try await run(stmt, db)
                 }
+                onEvent(.finished(index: i, result: last))
             } catch let e as DatabaseError {
+                onEvent(.failed(index: i, message: e.localizedDescription))
                 if case .cancelled = e { throw e }
                 if statements.count > 1 { throw DatabaseError.message("Statement \(i + 1) of \(statements.count) failed: \(e.localizedDescription)") }
                 throw e
             } catch {
+                onEvent(.failed(index: i, message: error.localizedDescription))
                 if statements.count > 1 { throw DatabaseError.message("Statement \(i + 1) of \(statements.count) failed: \(error.localizedDescription)") }
                 throw error
             }

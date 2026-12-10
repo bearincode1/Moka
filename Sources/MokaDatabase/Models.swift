@@ -64,11 +64,17 @@ public struct QueryResult: Sendable {
     public var elapsed: TimeInterval
     public var truncated: Bool
     public var message: String?
+    /// Number of warnings the server reported for the statement (MySQL); nil when unknown.
+    public var warningCount: Int?
+    /// "Level: Message" lines from `SHOW WARNINGS`.
+    public var warnings: [String]
 
     public init(columns: [String] = [], columnTypes: [String] = [], rows: [[String?]] = [], affectedRows: Int? = nil,
-                elapsed: TimeInterval = 0, truncated: Bool = false, message: String? = nil) {
+                elapsed: TimeInterval = 0, truncated: Bool = false, message: String? = nil,
+                warningCount: Int? = nil, warnings: [String] = []) {
         self.columns = columns; self.columnTypes = columnTypes; self.rows = rows
         self.affectedRows = affectedRows; self.elapsed = elapsed; self.truncated = truncated; self.message = message
+        self.warningCount = warningCount; self.warnings = warnings
     }
 }
 
@@ -128,6 +134,8 @@ public protocol DatabaseConnection: AnyObject, Sendable {
     func execute(_ sql: String, maxRows: Int) async throws -> QueryResult
     /// Like `execute`, but runs in the given database context (nil = connection default / last `USE`).
     func execute(_ sql: String, maxRows: Int, database: String?) async throws -> QueryResult
+    /// Like `execute(_:maxRows:database:)`, reporting per-statement progress through `onEvent`.
+    func execute(_ sql: String, maxRows: Int, database: String?, onEvent: @escaping @Sendable (RunEvent) -> Void) async throws -> QueryResult
     func databases() async throws -> [String]
     func tables(in database: String) async throws -> [TableInfo]
     func columns(of table: String, in database: String) async throws -> [ColumnInfo]
@@ -135,6 +143,13 @@ public protocol DatabaseConnection: AnyObject, Sendable {
     func createStatement(of table: String, in database: String) async throws -> String
     func cancelCurrentQuery() async
     func close() async
+}
+
+extension DatabaseConnection {
+    /// Default: no events (test fakes and drivers that do not report progress).
+    public func execute(_ sql: String, maxRows: Int, database: String?, onEvent: @escaping @Sendable (RunEvent) -> Void) async throws -> QueryResult {
+        try await execute(sql, maxRows: maxRows, database: database)
+    }
 }
 
 public enum DatabaseClient {

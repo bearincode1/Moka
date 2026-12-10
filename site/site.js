@@ -1,6 +1,8 @@
 (() => {
 const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
 const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const root = document.documentElement, darkMQ = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => root.dataset.theme ? root.dataset.theme === 'dark' : darkMQ.matches;
 
 /* Films wait while their tile is off screen. */
 const seen = new Map();
@@ -15,273 +17,385 @@ let uid = 0;
 const cup = () => { const id = 'cup' + (++uid); return `<svg class="cup ico" viewBox="20 0 150 165" aria-hidden="true"><clipPath id="${id}"><path d="M38 70H128L120 140Q119 152 107 152H59Q47 152 46 140Z"/></clipPath><rect class="s" x="77" y="0" width="12" height="150" rx="6"/><g clip-path="url(#${id})"><rect class="c" x="30" y="82" width="110" height="80"/></g><path class="o" d="M38 70H128L120 140Q119 152 107 152H59Q47 152 46 140Z"/><path class="o" d="M128 86C160 84 158 126 123 124"/></svg>`; };
 $$('[data-pot]').forEach(e => { e.innerHTML = pot(e.dataset.pot); });
 
-/* ---------- hero: one run, from task to merged request ---------- */
-const HS = [
-  { t: 'Explore the code', who: 'researcher, Claude Code', doing: 'Reading the billing code', out: 'Lines are rounded before they are added up.', tok: 6200 },
-  { t: 'Propose the change', who: 'spec-writer, Claude Code', doing: 'Writing the proposal', out: 'proposal.md, design.md, tasks.md and one spec delta.', tok: 9400 },
-  { t: 'Approve change', gate: 1 },
-  { loop: 'apply ⇄ review' },
-  { t: 'Apply the tasks', who: 'coder, Codex', in: 1, doing: 'Editing InvoiceTotals.php', out: ['3 of 3 tasks done, 2 files changed.', 'One finding addressed, 1 file changed.'], tok: 11800 },
-  { t: 'Run the tests', who: 'validator', in: 1, doing: 'php artisan test', out: ['212 passed.', '213 passed.'], tok: 900 },
-  { t: 'Code review', who: 'reviewer, Claude Code', in: 1, doing: 'Reading the diff and the spec', out: ['Changes requested: the discount case has no test.', 'Approved, no blocking findings.'], tok: 7300 },
-  { t: 'Archive into openspec/', who: 'coder, Codex', doing: 'Moving the change', out: 'The spec delta is now part of openspec/specs.', tok: 2100 }];
-const hero = $('#heroWin'), card = $('#liveCard');
-let hs, ho, hTok, hPass, hRun, hPr;
-hero.innerHTML = `<div class="wbar"><i></i><i></i><i></i><b>billing-api</b><span class="br">agent/fix-invoice-rounding</span></div>
-<div class="wbody"><aside class="isl runs"><h4>Recipes</h4>
-<div class="rc on"><b>Fix invoice rounding</b><span>openspec-change</span><em class="st" id="hRunSt"></em></div>
-<div class="rc"><b>Export orders as CSV</b><span>feature-pipeline</span><em class="st wait">Tasting</em></div>
-<div class="rc"><b>Why is login flaky?</b><span>investigate</span><em class="st done">Served</em></div></aside>
-<section class="isl runv"><header><h3>Fix invoice rounding</h3><span class="pill">openspec-change</span><span class="tok" id="hTok"></span></header>
-<ol class="tl" id="hSteps"></ol><div class="prb" id="hPr"></div></section></div>`;
-function hDraw() {
-  $('#hSteps').innerHTML = HS.map((s, i) => {
-    if (s.loop) return `<li class="lp"><i class="dot"></i><div><b>${s.loop}</b></div><u>${hPass ? `pass ${hPass} of 3` : 'up to 3 passes'}</u></li>`;
-    const st = hs[i], out = st === 'todo' ? '' : ho[i];
-    return `<li class="${st}${s.in ? ' in' : ''}"><i class="dot"></i><div><b>${s.t}</b><span>${s.gate ? 'you' : s.who}</span>${out ? `<p>${st === 'run' ? pot('hot') : ''}${out}</p>` : ''}</div></li>`;
-  }).join('');
-  $('#hTok').textContent = hTok ? (hTok / 1000).toFixed(1) + 'k tokens' : '';
-  const e = $('#hRunSt'); e.className = 'st ' + hRun[0]; e.textContent = hRun[1];
-  const p = $('#hPr'); p.innerHTML = hPr; p.classList.toggle('on', !!hPr);
-}
-function place() { const s = $$('#board .slot')[+card.dataset.c || 0]; card.style.width = s.offsetWidth + 'px'; card.style.transform = `translate(${s.offsetLeft}px,${s.offsetTop}px)`; }
-function setCard(c, sub) { card.dataset.c = c; card.querySelector('em').textContent = sub; place(); }
-addEventListener('resize', place);
-if (document.fonts) document.fonts.ready.then(place);
-function hReset() { hs = HS.map(() => 'todo'); ho = []; hTok = 0; hPass = 0; hRun = ['', 'Not started']; hPr = ''; }
-async function film() {
-  const step = async (i, ms, end = 'done', out) => { hs[i] = 'run'; ho[i] = HS[i].doing; hDraw(); await sleep(ms, hero); hs[i] = end; ho[i] = out ?? HS[i].out; hTok += HS[i].tok; hDraw(); };
-  for (;;) {
-    hReset(); hDraw(); setCard(0, 'Not started');
-    await sleep(1500, hero);
-    hRun = ['run', 'Brewing…']; setCard(1, 'Run in progress');
-    await step(0, 1500); await step(1, 1700);
-    hs[2] = 'wait'; ho[2] = 'Waiting for you'; hRun = ['wait', 'Needs you']; hDraw(); await sleep(2000, hero);
-    hs[2] = 'done'; ho[2] = 'Approved'; hRun = ['run', 'Brewing…']; hDraw(); await sleep(450, hero);
-    for (hPass = 1; hPass <= 2; hPass++) {
-      for (const i of [4, 5, 6]) hs[i] = 'todo';
-      await step(4, 1500, 'done', HS[4].out[hPass - 1]); await step(5, 1000, 'done', HS[5].out[hPass - 1]);
-      await step(6, 1600, hPass === 1 ? 'warn' : 'done', HS[6].out[hPass - 1]); await sleep(600, hero);
-    }
-    hPass = 2; await step(7, 1100);
-    hRun = ['wait', 'Tasting']; hPr = '<b>Request #128 opened.</b> Checks are running.'; setCard(2, 'Request #128 open'); hDraw(); await sleep(2300, hero);
-    hPr = '<b>Request #128.</b> Checks passed.'; hDraw(); await sleep(1500, hero);
-    hRun = ['done', 'Served']; hPr = '<b>Merged.</b> Clean Up removed the worktree and its branches.'; setCard(3, 'Merged'); hDraw(); await sleep(4600, hero);
-  }
-}
-if (RM) { hReset(); hs = ['done', 'done', 'done', '', 'run', 'todo', 'todo', 'todo']; ho = [HS[0].out, HS[1].out, 'Approved', '', HS[4].doing]; hTok = 15600; hPass = 1; hRun = ['run', 'Brewing…']; hDraw(); setCard(1, 'Run in progress'); }
-else film();
+/* ---------- the players: Moka's screens played from the app's own captures (screens/*.svg) ----------
+   Every state is a real capture of the scene. The live window is one inline SVG; going to another state, only what
+   differs moves: parts that are gone fade out, new parts fade in from the top down, parts that only moved slide to
+   their place, and the badges the app spins turn as they do in the app (once every 1.1 s). */
+const schemes = [];   // each player's scheme follower: followScheme() calls them
 
-/* ---------- recipes ---------- */
-const S = (t, role) => ({ t, role }), G = t => ({ t, gate: 1 }), L = (t, max, kids, twice) => ({ t, max, kids, twice }), P = kids => ({ par: 1, kids });
-const LOOPR = (t, first) => L(t, 3, [S(first, 'coder'), S('Run the tests', 'validator'), S('Code review', 'reviewer')], 1);
-const RECIPES = {
-  'feature-pipeline': [S('Write requirements', 'spec-writer'), L('design ⇄ design review', 2, [S('Design', 'designer'), S('Review the design', 'reviewer')]), G('Approve spec'), S('Plan the tasks', 'planner'),
-    L('code ⇄ review', 3, [S('Implement', 'coder'), P([S('Correctness review', 'reviewer'), S('Test review', 'reviewer')]), S('Aggregate findings', 'reviewer')], 1), S('Validate', 'validator')],
-  'explore-plan-build': [S('Explore the code', 'researcher'), S('Plan with a runnable check', 'planner'), G('Approve plan'), L('build ⇄ check', 3, [S('Build', 'coder'), S('Run the check', 'validator')], 1), S('Code review', 'reviewer')],
-  'tdd': [L('failing test', 2, [S('Write a failing test', 'coder'), S('Confirm it fails for the right reason', 'validator')]), L('implement until green', 4, [S('Implement', 'coder'), S('Run the tests', 'validator')], 1), S('Code review', 'reviewer')],
-  'openspec-change': [S('Explore the code', 'researcher'), S('Propose the change', 'spec-writer'), G('Approve change'), LOOPR('apply ⇄ review', 'Apply the tasks'), S('Archive into openspec/', 'coder')],
-  'openspec-cli': [S('Check the OpenSpec CLI', 'validator'), S('Explore the code', 'researcher'), L('write ⇄ validate', 3, [S('Write the change', 'spec-writer'), S('openspec validate --strict', 'validator')], 1), G('Approve change'), LOOPR('apply ⇄ review', 'Apply the tasks'), S('openspec archive', 'validator')],
-  'bugfix': [S('Analyze the root cause', 'researcher'), G('Approve bugfix spec'), LOOPR('fix ⇄ review', 'Fix'), S('Verify the fix', 'validator')],
-  'quick-fix': [S('Write a short spec', 'spec-writer'), G('Approve spec'), LOOPR('implement ⇄ review', 'Implement')],
-  'goal': [L('work ⇄ check', 10, [S('Work toward the goal', 'coder'), S('Check it is fully met', 'validator')], 1)],
-  'investigate': [S('Research and write a cited report', 'researcher')] };
-const ABOUT = {
-  'feature-pipeline': 'A spec-driven feature: requirements, design, an approved spec, code with parallel reviews, then validation.',
-  'explore-plan-build': 'Explore, plan with a check you can run, then build until that check passes.',
-  'tdd': 'A failing test first, then implement until it is green.',
-  'openspec-change': 'An OpenSpec-style change: proposal, design, tasks and spec deltas. No CLI needed.',
-  'openspec-cli': 'OpenSpec with its CLI. The change is written until openspec validate --strict passes.',
-  'bugfix': 'Find the root cause, approve a bugfix spec, fix, review and verify.',
-  'quick-fix': 'A short spec, your approval, then implement and review.',
-  'goal': 'Work and check until the goal is fully met, up to 10 passes.',
-  'investigate': 'One read-only researcher writes a cited report. No code changes.' };
-let cur = 'feature-pipeline', tok = 0, gateGo = null, nid = 0;
-$('#recipes').innerHTML = Object.keys(RECIPES).map(n => `<li><button type="button" data-r="${n}" aria-pressed="false"><code>${n}</code><small>${ABOUT[n]}</small></button></li>`).join('');
-const mark = list => list.forEach(n => { n.id = nid++; if (n.kids) mark(n.kids); });
-const leaves = list => list.flatMap(n => n.kids ? leaves(n.kids) : [n]);
-const chain = a => a.map(nd).join('<span class="ln"></span>');
-function nd(n) {
-  if (n.par) return `<div class="par">${n.kids.map(nd).join('')}</div>`;
-  if (n.kids) return `<div class="grp" id="g${n.id}"><span class="gl">${n.t}<em>up to ${n.max}</em></span><div class="gin">${chain(n.kids)}</div></div>`;
-  return `<div class="nd${n.gate ? ' gate' : ''}" id="n${n.id}"><b>${n.t}</b><i>${n.gate ? 'you approve' : n.role}</i></div>`;
+/* frames: fetched and parsed once, kept as detached SVG documents */
+const docs = new Map();
+const getDoc = url => {
+  if (!docs.has(url)) docs.set(url, fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error(url + ' ' + r.status)))
+    .then(t => new DOMParser().parseFromString(t, 'image/svg+xml').documentElement));
+  return docs.get(url);
+};
+
+// Longest common subsequence of two frames' parts: what is in both stays still.
+function align(a, b) {
+  const n = a.length, m = b.length, w = m + 1, L = new Uint16Array((n + 1) * w);
+  for (let x = n - 1; x >= 0; x--) for (let y = m - 1; y >= 0; y--)
+    L[x * w + y] = a[x] === b[y] ? L[(x + 1) * w + y + 1] + 1 : Math.max(L[(x + 1) * w + y], L[x * w + y + 1]);
+  const out = [];
+  let x = 0, y = 0;
+  while (x < n || y < m) {
+    if (x < n && y < m && a[x] === b[y]) { out.push(['keep', x, y]); x++; y++; }
+    else if (y < m && (x === n || L[x * w + y + 1] >= L[(x + 1) * w + y])) out.push(['add', -1, y++]);
+    else out.push(['drop', x++, -1]);
+  }
+  return out;
 }
-const badge = (c, l) => { const b = $('#rstate'); b.className = 'badge ' + c; b.textContent = l; };
-const say = t => { $('#rstatus').textContent = t; };
-const setN = (n, c) => { $('#n' + n.id).className = 'nd' + (n.gate ? ' gate' : '') + (c ? ' ' + c : ''); };
-function showRecipe(name) {
-  cur = name; tok++; gateGo = null; nid = 0; mark(RECIPES[name]);
-  $('#flow').innerHTML = chain(RECIPES[name]); $('#rname').textContent = `.moka/workflows/${name}.workflow.json`;
-  badge('', 'Not started'); $('#rrun').textContent = 'Run recipe'; say(ABOUT[name]);
-  $$('#recipes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.r === name));
-}
-async function runList(list, t, failLast) {
-  for (let k = 0; k < list.length; k++) {
-    const n = list[k]; if (t !== tok) return;
-    if (n.par) await Promise.all(n.kids.map(x => runList([x], t, false)));
-    else if (n.kids) {
-      const passes = n.twice ? 2 : 1;
-      for (let p = 1; p <= passes; p++) {
-        if (t !== tok) return;
-        if (p > 1) { await sleep(RM ? 0 : 700); if (t !== tok) return; leaves(n.kids).forEach(x => setN(x, '')); }
-        $(`#g${n.id} em`).textContent = `pass ${p} of ${n.max}`;
-        await runList(n.kids, t, p < passes);
+
+const SPIN = 1100;
+const syncSpin = n => { for (const g of n.matches('.spin') ? [n] : n.querySelectorAll('.spin')) g.style.animationDelay = -(performance.now() % SPIN) + 'ms'; };
+
+/* One live window in `stage`, in place of its still image. */
+function liveWindow(stage) {
+  const still = $('img.f', stage);
+  let live = null, liveDefs = null, running = [], height = 1;
+  const have = new Set(), keyOf = new WeakMap();
+  const adopt = n => { const c = document.importNode(n, true); keyOf.set(c, n.outerHTML); syncSpin(c); return c; };
+  const addDefs = doc => { for (const d of doc.querySelector('defs').children) if (!have.has(d.id)) { have.add(d.id); liveDefs.append(document.importNode(d, true)); } };
+  const parts = doc => [...doc.children].filter(n => n.localName !== 'defs');
+
+  function mount(doc) {
+    live = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    live.setAttribute('viewBox', doc.getAttribute('viewBox'));
+    height = +doc.getAttribute('viewBox').split(/\s+/)[3] || 1;
+    live.setAttribute('class', 'live');
+    live.setAttribute('role', 'img');
+    liveDefs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    live.append(liveDefs);
+    addDefs(doc);
+    for (const n of parts(doc)) live.append(adopt(n));
+    still.after(live);
+    still.hidden = true;
+  }
+
+  function settle() {
+    for (const a of running) a.finish();
+    running = [];
+    for (const n of live.querySelectorAll(':scope > .out')) n.remove();
+  }
+
+  // mode: 'flow' (another state: only the differences move), 'fade' (the colours: a short cross-fade), 'cut' (reduced motion)
+  function go(doc, mode) {
+    if (!live) { mount(doc); return; }
+    settle();
+    addDefs(doc);
+    const old = parts(live).filter(n => n !== liveDefs), next = parts(doc);
+    let steps = align(old.map(n => keyOf.get(n)), next.map(n => n.outerHTML));
+    const dropped = [], added = [];
+    // A part in both frames that only changed its place in the painting order is the same part: it stays, unanimated.
+    const spare = new Map();
+    for (const [kind, x] of steps) if (kind === 'drop') { const k = keyOf.get(old[x]); (spare.get(k) || spare.set(k, []).get(k)).push(x); }
+    const reused = new Set();
+    for (const st of steps) if (st[0] === 'add') { const c = spare.get(next[st[2]].outerHTML); if (c && c.length) { const x = c.shift(); reused.add(x); st[0] = 'keep'; st[1] = x; } }
+    // A part (or up to three) kept alone among parts that change (a word both texts happen to share) changes with them: otherwise it
+    // stays put while the lines around it go and come, and the text reads as garbled in between.
+    for (let j = 1; j < steps.length; j++) {
+      if (steps[j][0] !== 'keep' || steps[j - 1][0] === 'keep') continue;
+      let e = j; while (e < steps.length && steps[e][0] === 'keep') e++;
+      if (e < steps.length && e - j <= 3) for (let q = j; q < e; q++) steps[q] = ['split', steps[q][1], steps[q][2]];
+    }
+    steps = steps.flatMap(st => {
+      if (st[0] !== 'split') return [st];
+      if (reused.delete(st[1])) return [['add', -1, st[2]]];   // its old copy is dropped where it stood
+      return [['drop', st[1], -1], ['add', -1, st[2]]];
+    });
+    let at = liveDefs;
+    for (const [kind, x, y] of steps) {
+      if (kind === 'drop' && reused.has(x)) continue;
+      const node = kind === 'add' ? adopt(next[y]) : old[x];
+      at.after(node); at = node;
+      if (kind === 'drop') dropped.push(node); else if (kind === 'add') added.push(node);
+    }
+    if (mode === 'cut') { dropped.forEach(n => n.remove()); return; }
+    if (mode === 'fade') {
+      for (const n of added) running.push(n.animate({ opacity: [0, 1] }, { duration: 320, easing: 'ease' }));
+      for (const n of dropped) { n.classList.add('out'); running.push(n.animate({ opacity: [1, 0] }, { duration: 320, easing: 'ease', fill: 'forwards' })); }
+      Promise.all(running.map(a => a.finished)).then(() => dropped.forEach(n => n.isConnected && n.remove())).catch(() => {});
+      return;
+    }
+    // Where a part is on the page, transforms and all (an SVG box leaves out the transform of a part's own group).
+    const base = live.getBoundingClientRect(), scale = height / Math.max(1, base.height);
+    const bbox = n => { const r = n.getBoundingClientRect(); return { x: (r.left - base.left) * scale, y: (r.top - base.top) * scale, width: r.width * scale, height: r.height * scale }; };
+    // Parts that only moved: rows pushed along a list (up or down a little), or a block of parts that all moved by the
+    // same offset (a card going to another column). A part is the same when its markup is, but for where it is (its
+    // placing, and clips and shadows placed with it) and the box it fills is the same size; it slides to its new place.
+    const sig = k => k.replace(/url\(#[\w-]+\)/g, 'url()').replace(/ (d|transform|id)="[^"]*"/g, ' $1');
+    const pool = new Map();
+    for (const n of dropped) { const k = sig(keyOf.get(n)); (pool.get(k) || pool.set(k, []).get(k)).push([n, bbox(n)]); }
+    const near = (a, b) => Math.abs(a.width - b.width) < 0.6 && Math.abs(a.height - b.height) < 0.6;
+    const off = (a, b) => Math.round(a.x - b.x) + ',' + Math.round(a.y - b.y);
+    const cands = [];
+    for (const n of added) { const c = pool.get(sig(keyOf.get(n))); if (c) cands.push([n, bbox(n), c]); }
+    const offsets = new Map();
+    for (const [, b, c] of cands) for (const [, ob] of c) if (near(ob, b)) { const k = off(ob, b); offsets.set(k, (offsets.get(k) || 0) + 1); }
+    const moved = new Set(), blocks = new Map();
+    for (const [n, b, c] of cands) {
+      let best = -1, score = -Infinity;
+      c.forEach(([, ob], j) => {
+        if (!near(ob, b)) return;
+        const v = offsets.get(off(ob, b)) * 1e4 - Math.hypot(ob.x - b.x, ob.y - b.y);
+        if (v > score) { score = v; best = j; }
+      });
+      if (best < 0) continue;
+      const [gone, ob] = c[best], dx = ob.x - b.x, dy = ob.y - b.y, k = off(ob, b);
+      const block = offsets.get(k) >= 4 && Math.abs(dx) + Math.abs(dy) > 3;
+      if (!block && (Math.abs(dx) > 3 || Math.abs(dy) > 160)) continue;
+      c.splice(best, 1);
+      moved.add(n);
+      if (block) {   // carried over with its whole block, below
+        const g = blocks.get(k) || blocks.set(k, { dx, dy, from: [], to: [], news: [] }).get(k);
+        g.from.push(ob); g.to.push(b); g.news.push(n);
+        continue;
       }
-    } else if (n.gate) {
-      setN(n, 'wait'); badge('wait', 'Needs you'); say(`${n.t}: the run waits here until you approve.`);
-      const e = $('#n' + n.id); e.insertAdjacentHTML('beforeend', '<button class="nbtn" type="button">Approve</button>');
-      await new Promise(r => { gateGo = r; }); if (t !== tok) return;
-      e.querySelector('.nbtn').remove(); setN(n, 'done'); badge('run', 'Running');
-    } else {
-      const bad = failLast && k === list.length - 1;
-      setN(n, 'run'); say(`${n.role}: ${n.t.toLowerCase()}`);
-      await sleep(RM ? 0 : 800 + Math.random() * 500); if (t !== tok) return;
-      setN(n, bad ? 'fail' : 'done');
-      if (bad) say(n.role === 'reviewer' ? 'The review requested changes, so the loop runs again.' : 'The check failed, so the loop runs again.');
+      gone.remove();
+      running.push(n.animate({ translate: [`${dx}px ${dy}px`, '0px 0px'] }, { duration: 520, easing: 'cubic-bezier(.25,.8,.25,1)' }));
     }
-  }
-}
-async function runRecipe() {
-  showRecipe(cur); const t = tok; badge('run', 'Running'); $('#rrun').textContent = 'Restart';
-  await runList(RECIPES[cur], t, false); if (t !== tok) return;
-  badge('done', 'Completed'); $('#rrun').textContent = 'Run again';
-  say(cur === 'investigate' ? 'The report is ready to read. Nothing was changed.' : 'Run completed in its own worktree. Finish opens the pull request.');
-}
-$('#recipes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showRecipe(b.dataset.r); });
-$('#rrun').addEventListener('click', runRecipe);
-$('#flow').addEventListener('click', e => { if (e.target.closest('.nbtn') && gateGo) { const g = gateGo; gateGo = null; g(); } });
-showRecipe(cur);
-if (!RM) onceVisible($('#flow')).then(() => { if (tok === 1) runRecipe(); });
-
-/* ---------- approval gate ---------- */
-{
-  const g = $('#gate'), st = $('#gstate'), mk = $('#gmark'), note = $('#gnote'), chg = $('#gchg'), ok = $('#gok');
-  const first = { mark: mk.textContent, note: note.innerHTML };
-  let approved = false;
-  chg.addEventListener('click', async () => {
-    chg.hidden = true; ok.disabled = true; st.textContent = 'spec-writer is revising…';
-    await sleep(RM ? 0 : 1400);
-    mk.textContent = 'Add up net × VAT across the lines and round the invoice total once.'; mk.classList.add('rev');
-    note.innerHTML = '<b>spec-writer</b>Revised in the same session.'; st.textContent = 'Waiting for you'; ok.disabled = false;
-  });
-  ok.addEventListener('click', () => {
-    approved = !approved; g.classList.toggle('ok', approved);
-    if (approved) { st.textContent = 'Approved. Apply starts.'; chg.hidden = true; ok.textContent = 'Start over'; }
-    else { st.textContent = 'Waiting for you'; chg.hidden = false; ok.textContent = 'Approve'; mk.textContent = first.mark; mk.classList.remove('rev'); note.innerHTML = first.note; }
-  });
-}
-
-/* ---------- pull request ---------- */
-{
-  const DESC = ["## What\nAdd up net × VAT across the invoice's lines and round once, instead of rounding every line.\n\n## Why\nPer-line rounding drifted from the stored total by a cent on invoices with several lines (LOC-3).\n\n## How it was checked\n- php artisan test: 213 passed\n- New test: InvoiceTotalsTest::multi_line_total\n- Code review: approved on pass 2",
-    "Round invoice totals once, after adding up the lines.\n\nFixes LOC-3: totals were off by a cent on invoices with several lines, because every line was rounded before the sum.\n\nChanged\n- app/Billing/InvoiceTotals.php\n- tests/InvoiceTotalsTest.php\n\nChecked\n- 213 tests pass, one of them new\n- Reviewed twice; the second pass had no blocking findings"];
-  const sheet = $('#sheet'), d = $('#desc');
-  let di = 0, turn = 0;
-  const rail = k => $$('#prRail li').forEach((li, i) => li.classList.toggle('on', i < k));
-  async function draft() {
-    const my = ++turn, T = DESC[di]; rail(0);
-    if (RM) { d.textContent = T; rail(4); return; }
-    d.classList.add('typing');
-    for (let i = 0; i <= T.length; i += 3) { if (my !== turn) return; d.textContent = T.slice(0, i); await sleep(14); }
-    d.textContent = T; d.classList.remove('typing');
-    for (let k = 1; k <= 4; k++) { await sleep(k === 1 ? 800 : 1500, sheet); if (my !== turn) return; rail(k); }
-  }
-  d.textContent = DESC[0];
-  onceVisible(sheet).then(draft);
-  $('#regen').addEventListener('click', () => { di = 1 - di; draft(); });
-}
-
-/* ---------- sessions ---------- */
-{
-  const ORDER = ['starting', 'working', 'approval', 'working', 'review', 'pr', 'done'];
-  const LABEL = { starting: 'Grinding…', working: 'Brewing…', approval: 'Wants to run a command', review: '3 files to review', pr: 'Request open', done: 'Served' };
-  const GROUPS = [['approval', 'Needs you'], ['working', 'Brewing'], ['review', 'Ready for review'], ['pr', 'In review'], ['done', 'Served']];
-  const SES = [{ t: 'Fix invoice rounding', a: 'Codex', w: 'worktree', k: 1 }, { t: 'Export orders as CSV', a: 'Claude Code', w: 'worktree', k: 2 }, { t: 'Rename Customer to Account', a: 'GitHub Copilot', w: 'here', k: 4 }, { t: 'Why is login flaky?', a: 'Gemini CLI', w: 'worktree', k: 5 }, { t: 'Bump PHPUnit to 11', a: 'OpenCode', w: 'worktree', k: 6 }];
-  const el = $('#slist');
-  function draw() {
-    let h = '<header><h4>Agents</h4><span class="wbtn q">New Session</span></header>';
-    for (const [key, name] of GROUPS) {
-      const rows = SES.filter(s => { const st = ORDER[s.k]; return (st === 'starting' ? 'working' : st) === key; });
-      if (!rows.length) continue;
-      h += `<h6>${name}<i>${rows.length}</i></h6>` + rows.map(s => { const st = ORDER[s.k]; return `<div class="srow s-${st}">${st === 'working' || st === 'starting' ? cup() : '<i class="sdot"></i>'}<div><b>${s.t}</b><span>${s.a}, ${s.w}</span></div><em>${LABEL[st]}</em></div>`; }).join('');
+    // A block (a card going to another column): the old one travels on top of everything, all of it (its background,
+    // shadow and badges too), to where the new one is; the new one shows there as it lands.
+    const MOVE = 760, around = (bs, m = 14) => {
+      const x0 = Math.min(...bs.map(r => r.x)) - m, y0 = Math.min(...bs.map(r => r.y)) - m;
+      return { x0, y0, x1: Math.max(...bs.map(r => r.x + r.width)) + m, y1: Math.max(...bs.map(r => r.y + r.height)) + m };
+    };
+    // A part belongs to the block when its middle is in the block's area (a card's background is larger than its lines).
+    const inside = (r, a) => r.x + r.width / 2 >= a.x0 && r.y + r.height / 2 >= a.y0 && r.x + r.width / 2 <= a.x1 && r.y + r.height / 2 <= a.y1
+      && r.width < (a.x1 - a.x0) * 1.6 && r.height < (a.y1 - a.y0) * 1.8;
+    const landing = [], carried = new Set();
+    // the longest way last, so it travels over the others
+    for (const { dx, dy, from, to, news } of [...blocks.values()].sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy))) {
+      const src = around(from), dst = around(to);
+      // Mostly the same parts, or it is not a block that moved (a few short words two texts share, say): those fade.
+      if (from.length < 0.35 * dropped.filter(n => !carried.has(n) && inside(bbox(n), src)).length) { news.forEach(n => moved.delete(n)); continue; }
+      landing.push(dst);
+      for (const n of dropped) {
+        if (carried.has(n) || !inside(bbox(n), src)) continue;
+        carried.add(n);
+        n.classList.add('out');
+        live.append(n);
+        running.push(n.animate([{ translate: '0px 0px', opacity: 1 }, { opacity: 1, offset: 0.82 }, { translate: `${-dx}px ${-dy}px`, opacity: 0 }],
+          { duration: MOVE + 140, easing: 'cubic-bezier(.3,.7,.3,1)', fill: 'forwards' }));
+      }
     }
-    el.innerHTML = h;
+    const lands = n => landing.some(a => inside(bbox(n), a));
+    // What is gone fades first, before anything new takes its place.
+    for (const n of dropped) {
+      if (!n.isConnected || carried.has(n)) continue;
+      n.classList.add('out');
+      running.push(n.animate({ opacity: [1, 0] }, { duration: 180, easing: 'ease-out', fill: 'forwards' }));
+    }
+    // Then what is new arrives from the top down: a pane's lines come in one after the other (quicker when much changes).
+    for (const n of added) if (lands(n)) running.push(n.animate({ opacity: [0, 1] }, { duration: 260, delay: MOVE - 120, easing: 'ease-out', fill: 'backwards' }));
+    const fresh = added.filter(n => !moved.has(n) && !lands(n)).map(n => [n, bbox(n)]);
+    const ys = fresh.map(([, b]) => b.y), top = Math.min(...ys), span = Math.max(1, Math.max(...ys) - top);
+    const sweep = fresh.length > 200 ? 450 : Math.min(900, fresh.length * 16);
+    const big = height * height * 0.032;   // a pane, not a line
+    for (const [n, b] of fresh) {
+      const large = b.width * b.height > big;
+      const delay = 160 + Math.round(Math.min(1, (b.y - top) / span) * sweep);
+      running.push(n.animate(large ? { opacity: [0, 1] } : { opacity: [0, 1], translate: ['0px 3px', '0px 0px'] },
+        { duration: large ? 280 : 340, delay, easing: 'ease-out', fill: 'backwards' }));
+    }
+    Promise.all(running.map(a => a.finished)).then(() => dropped.forEach(n => n.isConnected && n.remove())).catch(() => {});
   }
-  draw();
-  if (!RM) (async () => { for (let i = 0; ; i++) { await sleep(2100, el); const s = SES[i % SES.length]; s.k = (s.k + 1) % ORDER.length; draw(); } })();
+
+  return { go, label: t => (live || still).setAttribute(live ? 'aria-label' : 'alt', t), get mounted() { return !!live; } };
 }
 
-/* ---------- permissions ---------- */
-{
-  const CARDS = [
-    { h: 'Codex wants to run a command', c: 'php artisan test --filter=InvoiceTotals', b: ['Allow once', 'Always allow', 'Reject'] },
-    { h: 'Claude Code wants to edit a file', c: 'app/Billing/InvoiceTotals.php', b: ['Allow once', 'Always allow', 'Reject'] },
-    { h: 'Changed on disk by Fix invoice rounding', c: 'InvoiceTotals.php has unsaved edits of yours', b: ['Reload', 'Keep mine', 'Compare'] }];
-  const box = $('#perm'), log = $('#plog');
-  let i = 0; const done = [];
-  function draw() {
-    const c = CARDS[i];
-    box.innerHTML = `<div class="ui isl float pcard"><b>${c.h}</b><code>${c.c}</code><footer>${c.b.map((b, k) => `<button class="wbtn${k ? ' q' : ''}" type="button">${b}</button>`).join('')}</footer></div>`;
-    log.innerHTML = done.slice(0, 2).map(t => `<li>${t}</li>`).join('');
+/* A player: states in order, a Pause button and a step bar under the window, the page's light or dark. */
+function player(box, { states, file, alt, hold, controls, onShow, label }) {
+  const stage = $('.stage', box), win = liveWindow(stage);
+  let i = 0, scheme = 'light', playing = !RM, timer = 0, token = 0, started = false;
+  controls.innerHTML = `<button class="key sm d" type="button">Pause</button><ol class="seg hsteps">${
+    states.map((st, k) => `<li><button type="button" data-k="${k}">${st[1]}</button></li>`).join('')}</ol>`;
+  if (controls.classList.contains('dk')) $('ol', controls).classList.add('dk');
+  controls.setAttribute('role', 'group');
+  controls.setAttribute('aria-label', label);
+  const playBtn = $('.key', controls), marks = $$('ol button', controls);
+
+  function mark() {
+    marks.forEach((m, k) => m.setAttribute('aria-pressed', k === i));
+    box.dataset.frame = file(i, scheme);
+    win.label(alt(i));
+    onShow && onShow(i, scheme);
   }
-  box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; done.unshift(`${b.textContent}: ${CARDS[i].c}`); i = (i + 1) % CARDS.length; draw(); box.querySelector('button').focus({ preventScroll: true }); });
-  draw();
-}
 
-/* ---------- review ---------- */
-{
-  const MON = [['Risk', 60], ['Security', 88], ['Tests', 66], ['CI', 100], ['Coverage', 48], ['Size', 70]];
-  const tone = v => v >= 80 ? 'var(--meadow)' : v >= 60 ? 'var(--marigold)' : 'var(--poppy)';
-  $('#mons').innerHTML = MON.map(([n, v], i) => `<div class="mon"><span>${n}</span><i style="--v:${v}%;--c:${tone(v)};--d:${i * 90}ms"></i><u>${v}</u></div>`).join('');
-  const score = $('#score');
-  const fillDial = () => { score.classList.add('on'); $('.va', score).style.strokeDashoffset = (326.7 * (1 - .72)).toFixed(1); };
-  RM ? fillDial() : onceVisible(score).then(() => setTimeout(fillDial, 250));
-  const FIND = [
-    { lv: 0, sev: 'High', c: 'var(--poppy)', at: 'app/Billing/InvoiceTotals.php:45', t: 'The total is rounded before the discount is applied, so a full discount can leave 0.01 to pay.', ev: 'InvoiceTotalsTest has no case with a discount.' },
-    { lv: 1, sev: 'Medium', c: 'var(--marigold)', at: 'app/Http/Controllers/InvoiceController.php:112', t: 'After an edit, the new total is not checked against the stored one.', ev: 'store() validates the total, update() does not.' },
-    { lv: 2, sev: 'Low', c: 'var(--lagoon)', at: 'tests/InvoiceTotalsTest.php:20', t: 'The test is named multi_line_total but builds an invoice with one line.', ev: 'The factory call on line 22 creates a single line.' }];
-  let level = 1; const choice = {};
-  function draw() {
-    $('#findings').innerHTML = FIND.map((f, i) => f.lv > level ? '' : `<div class="finding ${choice[i] || ''}"><header><span class="sev" style="--c:${f.c}">${f.sev}</span><code>${f.at}</code></header><p>${f.t}</p><p class="ev">Evidence: ${f.ev}</p><div class="btns"><button class="btn sm${choice[i] === 'acc' ? '' : ' quiet'}" type="button" data-f="${i}" data-c="acc">${choice[i] === 'acc' ? 'Accepted' : 'Accept'}</button><button class="btn sm quiet" type="button" data-f="${i}" data-c="rej">${choice[i] === 'rej' ? 'Rejected' : 'Reject'}</button></div></div>`).join('');
-    $$('#pick button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.l === level));
+  async function show(k, s = scheme, how) {
+    const me = ++token;
+    clearTimeout(timer);
+    let doc;
+    try { doc = await getDoc(file(k, s)); } catch { return; }
+    if (me !== token) return;
+    const colours = s !== scheme;
+    i = k; scheme = s;
+    win.go(doc, RM ? 'cut' : how || (colours ? 'fade' : 'flow'));
+    mark();
+    schedule();
   }
-  $('#findings').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const i = b.dataset.f; choice[i] = choice[i] === b.dataset.c ? '' : b.dataset.c; draw(); $(`#findings [data-f="${i}"][data-c="${b.dataset.c}"]`).focus({ preventScroll: true }); });
-  $('#pick').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { level = +b.dataset.l; draw(); } });
-  $('#post').addEventListener('click', () => { const n = FIND.filter((f, i) => f.lv <= level && choice[i] === 'acc').length; $('#posted').textContent = n ? `${n} ${n === 1 ? 'finding goes' : 'findings go'} to the request as ${n === 1 ? 'an inline comment' : 'inline comments'}. This page posts nothing.` : 'Accept a finding first.'; });
-  draw();
+
+  function schedule() {
+    clearTimeout(timer);
+    if (!playing) return;
+    const me = token;
+    getDoc(file((i + 1) % states.length, scheme)).catch(() => {});
+    timer = setTimeout(() => onceVisible(box).then(() => { if (me === token && playing) show((i + 1) % states.length); }), hold(i));
+  }
+
+  function setPlaying(on) {
+    playing = on;
+    playBtn.textContent = on ? 'Pause' : 'Play';
+    playBtn.setAttribute('aria-label', (on ? 'Pause ' : 'Play ') + label.toLowerCase());
+    if (on && started) schedule(); else clearTimeout(timer);
+  }
+
+  // Nothing is fetched until the window comes near the screen; the still image stands in until then.
+  const start = () => { if (started) return; started = true; show(i, scheme); };
+  marks.forEach(m => m.addEventListener('click', () => { started = true; show(+m.dataset.k); }));
+  playBtn.addEventListener('click', () => setPlaying(!playing));
+  schemes.push(s => {
+    if (!started) { scheme = s; const f = $('img.f', stage); if (f.getAttribute('src') !== file(i, s)) f.src = file(i, s); box.dataset.frame = file(i, s); return; }
+    if (s !== scheme) show(i, s);
+  });
+  setPlaying(playing);
+  onceVisible(box).then(start);
+  mark();
+  return { show: (k, how) => { started = true; return show(k, scheme, how); }, get i() { return i; }, get scheme() { return scheme; } };
 }
 
-/* ---------- the IDE: six built-in themes, blame in the gutter ---------- */
+/* ---------- the hero: one run of openspec-change, on its Steps or Map tab ----------
+   The click areas sit on the real controls, at the frames the capture read from the app's views (screens/hero.json). */
+const RUN = [
+  ['explore', 'explore', 'its explore step running'],
+  ['propose', 'propose', 'explore done and its propose step writing the change'],
+  ['gate', 'approve', 'the run waiting for you at the approve-change gate, with the proposal Round invoice totals once and the buttons Request changes and Approve'],
+  ['apply', 'apply', 'the change approved and the apply loop on its first pass'],
+  ['review', 'review', 'the first review asking for changes: credit notes still round every line'],
+  ['tests', 'test', 'the apply loop on pass 2 of 3 with the tests running'],
+  ['archive', 'archive', 'the second review approving the change and the archive step running'],
+  ['done', 'done', 'the run finished and the archive step reporting the files it wrote'],
+];
+const runFile = (k, t, s) => `screens/hero-${k + 1}-${RUN[k][0]}-${t}-${s}.svg`;
+const runAlt = (k, t) => `The Moka window on the project billing-api, the Recipes tool on its ${t === 'map' ? 'Map' : 'Steps'} tab: the run Fix invoice rounding of the openspec-change recipe, with ${RUN[k][2]}.`;
 {
-  const T = {
-    'Light Roast': { back: '#F6EFE4B3', panel: '#FFFDF9E6', text: '#2A231D', dim: '#76695C', line: '#5A3C1E24', sel: '#5A3C1E12', kw: '#7E4B78', str: '#4A7A3A', fn: '#33668F', num: '#A65A26' },
-    'Dark Roast': { back: '#171411C7', panel: '#2C2722E6', text: '#EDE5D8', dim: '#9A8E80', line: '#FFEED71F', sel: '#FFF0DC14', kw: '#C29BBB', str: '#94BC80', fn: '#88B5D6', num: '#DDA078' },
-    'Tundra': { back: '#080C11F2', panel: '#1C232A', text: '#C9D4DE', dim: '#8894A0', line: '#2D353D', sel: '#C9D4DE18', kw: '#A58CC7', str: '#99CFA3', fn: '#8ABDE4', num: '#E8C88F' },
-    'Terracotta': { back: '#E7DAD1F2', panel: '#FBF5F0', text: '#4A382C', dim: '#766559', line: '#E3D6CA', sel: '#4A382C17', kw: '#9D5680', str: '#497125', fn: '#426A98', num: '#BD4A2D' },
-    'Moka Glass Dark': { back: '#2B2D30B8', panel: '#1E1F22F0', text: '#BCBEC4', dim: '#7A7E85', line: '#FFFFFF1F', sel: '#FFFFFF14', kw: '#CF8E6D', str: '#6AAB73', fn: '#56A8F5', num: '#2AACB8' },
-    'Moka Glass Light': { back: '#F7F8FAB8', panel: '#FFFFFFF0', text: '#080808', dim: '#767A8A', line: '#0000001F', sel: '#0000000F', kw: '#0033B3', str: '#067D17', fn: '#00627A', num: '#1750EB' } };
-  const win = $('#ideWin'), ed = $('#ed');
-  const BL = ['03.11.26 Ana Ruiz', '07.12.26 Leo Marín'];
-  const TIP = ['4c1f9a2, Ana Ruiz, 3 Nov 2026: Add invoice totals', 'b7e02d5, Leo Marín, 7 Dec 2026: Round invoice totals once'];
-  const CODE = [
-    [0, '<span class="tk">final class</span> <span class="tf">InvoiceTotals</span>'], [0, '{'],
-    [0, '    <span class="tk">public function</span> <span class="tf">total</span>(Invoice $invoice): Money'], [0, '    {'],
-    [1, '        $sum = <span class="tn">0</span>;'],
-    [0, '        <span class="tk">foreach</span> ($invoice-&gt;lines <span class="tk">as</span> $line) {'],
-    [1, '            $sum += $line-&gt;net * (<span class="tn">1</span> + $line-&gt;vatRate);'],
-    [0, '        }'], [0, ''],
-    [1, '        <span class="tk">return</span> Money::<span class="tf">fromFloat</span>(<span class="tf">round</span>($sum, <span class="tn">2</span>), <span class="ts">\'EUR\'</span>);'],
-    [0, '    }'], [0, '}']];
-  ed.innerHTML = CODE.map(([b, h], i) => `<div class="el${b ? ' new' : ''}"><span class="bl" title="${TIP[b]}">${BL[b]}</span><span class="no">${36 + i}</span><span>${h || ' '}</span></div>`).join('');
-  const root = document.documentElement, dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-  $('#themes').innerHTML = Object.keys(T).map(n => `<button type="button" aria-pressed="false">${n}</button>`).join('');
-  function setTheme(n) { for (const k in T[n]) win.style.setProperty('--w-' + k, T[n][k]); $$('#themes button').forEach(b => b.setAttribute('aria-pressed', b.textContent === n)); }
-  $('#themes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTheme(b.textContent); });
-  $('#blame').addEventListener('change', e => ed.classList.toggle('noblame', !e.target.checked));
-  setTheme(dark ? 'Dark Roast' : 'Light Roast');
+  const box = $('#hero'), GATE = 2, PROPOSE = 1;
+  let tab = 'steps', hits = {};
+  const hitBox = $('.hits', box);
+  const area = (key, label) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'hit'; b.dataset.key = key; b.setAttribute('aria-label', label); b.hidden = true; hitBox.append(b); return b; };
+  const areas = { 'tab-steps': area('tab-steps', 'Steps tab'), 'tab-map': area('tab-map', 'Map tab'),
+    'request-changes': area('request-changes', 'Request changes'), approve: area('approve', 'Approve') };
+  const place = k => {
+    const f = hits[`hero-${k + 1}-${RUN[k][0]}-${tab}`] || {};
+    for (const [key, b] of Object.entries(areas)) {
+      const r = f[key];
+      b.hidden = !r;
+      if (r) Object.assign(b.style, { left: r[0] / 13.6 + '%', top: r[1] / 8.6 + '%', width: r[2] / 13.6 + '%', height: r[3] / 8.6 + '%' });
+    }
+    areas['tab-steps'].setAttribute('aria-pressed', tab === 'steps');
+    areas['tab-map'].setAttribute('aria-pressed', tab === 'map');
+    box.classList.toggle('wait', k === GATE);
+  };
+  const p = player(box, {
+    states: RUN, label: 'The run', controls: $('#heroPlay'),
+    file: (k, s) => runFile(k, tab, s), alt: k => runAlt(k, tab),
+    hold: k => k === GATE ? 10000 : k === RUN.length - 1 ? 7000 : 4600,
+    onShow: place,
+  });
+  hitBox.addEventListener('click', e => {
+    const b = e.target.closest('.hit'); if (!b) return;
+    const key = b.dataset.key;
+    if (key === 'tab-steps' || key === 'tab-map') { tab = key.slice(4); p.show(p.i); }
+    else if (key === 'approve') p.show(GATE + 1);
+    else if (key === 'request-changes') p.show(PROPOSE);   // the gate's revise step: propose runs again
+  });
+  fetch('screens/hero.json').then(r => r.json()).then(j => { hits = j.frames; place(p.i); }).catch(() => {});
 }
 
-/* ---------- docs, top bar, copy ---------- */
+/* ---------- the other screens, each a few states of its own scene ---------- */
+{
+  const win = 'The Moka window on the project billing-api';
+  const PLAYS = {
+    map: { label: 'The map', states: RUN, file: (k, s) => runFile(k, 'map', s), alt: k => runAlt(k, 'map'), hold: k => k === RUN.length - 1 ? 6000 : 3800 },
+    gate: { label: 'The gate', hold: k => k === 2 ? 6500 : 3200, states: [
+      ['read', 'read', 'the proposal Round invoice totals once shown as a document, with the buttons Request changes and Approve under it'],
+      ['select', 'select', 'a passage of the proposal selected and a Comment button above it'],
+      ['comment', 'comment', 'a comment on that passage asking which rounding, the passage highlighted and Request changes enabled']],
+      alt: (k, st) => `${win}: the run Fix invoice rounding waits at the approve-change gate, ${st[2]}.` },
+    tasks: { label: 'The board', hold: k => k === 4 ? 6000 : 3400, states: [
+      ['beans', 'beans', 'in Beans, not started'],
+      ['approve', 'approve', 'in Brewing, its recipe waiting for your approval'],
+      ['running', 'brewing', 'in Brewing, its recipe running'],
+      ['review', 'tasting', 'in Tasting, its recipe in review'],
+      ['served', 'served', 'in Served, done']],
+      alt: (k, st) => `The Tasks board with four columns, Beans, Brewing, Tasting and Served. The card Fix invoice rounding is ${st[2]}.` },
+    agents: { label: 'The session', hold: k => k === 0 ? 5200 : k === 2 ? 6500 : 3600, states: [
+      ['ask', 'ask', 'a card asking to allow a test command, with Always Allow, Allow and Reject'],
+      ['run', 'allow', 'the command allowed and the tests running'],
+      ['answer', 'answer', 'the tests passed and the agent reporting the new total and the two files it changed']],
+      alt: (k, st) => `The Agents tool with four sessions in the list. The session Fix invoice rounding shows what the agent read and edited, and ${st[2]}.` },
+    finish: { label: 'Finishing', hold: k => k === 1 ? 5600 : 3400, states: [
+      ['writing', 'writing', 'the agent writing the request title and description'],
+      ['written', 'written', 'the title and description written from the request and the changed files'],
+      ['merge', 'merge', 'Merge locally chosen, with the merge strategy and removing the worktree afterwards']],
+      alt: (k, st) => `The Finish Session sheet: push and open a pull or merge request, merge locally or discard, with ${st[2]}.` },
+    review: { label: 'The review', hold: k => k === 3 ? 7000 : 2200, states: [
+      ['context', 'context', 'the reviewer gathering context'],
+      ['diff', 'diff', 'the reviewer analysing the diff'],
+      ['validate', 'validate', 'the reviewer validating its findings'],
+      ['score', 'score', 'score 78 of 100, Needs attention, the six monitors, one finding to fix about credit notes and one advisory about tests']],
+      alt: (k, st) => `A review brief: ${st[2]}.` },
+  };
+  for (const box of $$('.player[data-play]')) {
+    const name = box.dataset.play, c = PLAYS[name];
+    const controls = document.createElement('div');
+    controls.className = 'play';
+    box.after(controls);
+    if (box.closest('.sdeck')) controls.classList.add('dk');
+    player(box, { label: c.label, states: c.states, hold: c.hold, controls,
+      file: c.file || ((k, s) => `screens/${name}-${k + 1}-${c.states[k][0]}-${s}.svg`),
+      alt: k => c.alt(k, c.states[k]) });
+  }
+}
+
+/* ---------- the screens: Moka's own windows as SVG, in Light Roast or Dark Roast with the page ---------- */
+let followScheme = () => {};
+{
+  const T = [['Light Roast', 'light-roast', '#FFFDF9', '#2A231D', '#7E4B78'], ['Dark Roast', 'dark-roast', '#2C2722', '#EDE5D8', '#C29BBB'],
+    ['Moka Glass Light', 'moka-glass-light', '#FFFFFF', '#080808', '#0033B3'], ['Moka Glass Dark', 'moka-glass-dark', '#1E1F22', '#BCBEC4', '#CF8E6D'],
+    ['Tundra', 'tundra', '#1C232A', '#C9D4DE', '#A58CC7'], ['Terracotta', 'terracotta', '#FBF5F0', '#4A382C', '#9D5680']];
+  const ide = $('#ideShot');
+  $('#themes').innerHTML = T.map(([n, id, k, kc, dot]) => `<button class="tkey" type="button" data-id="${id}" aria-pressed="false" style="--k:${k};--kc:${kc};--dot:${dot}">${n}</button>`).join('');
+  let picked = false;
+  // Another theme cross-fades in over the one shown (a cut under reduced motion, or before the first picture is in).
+  let fadeToken = 0;
+  const setTheme = async id => {
+    $$('#themes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.id === id));
+    const src = `screens/editor-${id}.svg`, me = ++fadeToken;
+    $$('.xf', ide.parentElement).forEach(x => x.remove());
+    if (ide.getAttribute('src') === src) return;
+    if (RM || !ide.complete || !ide.naturalWidth) { ide.src = src; return; }
+    const next = ide.cloneNode(); next.removeAttribute('id'); next.className = 'xf'; next.alt = ''; next.loading = 'eager'; next.src = src;
+    try { await next.decode(); } catch { if (me === fadeToken) ide.src = src; return; }
+    if (me !== fadeToken) return;
+    ide.after(next);
+    await next.animate({ opacity: [0, 1] }, { duration: 360, easing: 'ease' }).finished.catch(() => {});
+    if (me !== fadeToken) return;
+    ide.src = src;
+    try { await ide.decode(); } catch {}
+    if (me === fadeToken) next.remove();
+  };
+  $('#themes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { picked = true; setTheme(b.dataset.id); } });
+  followScheme = () => {
+    const s = isDark() ? 'dark' : 'light';
+    $$('img[data-s]').forEach(i => { const src = `screens/${i.dataset.s}-${s}.svg`; if (i.getAttribute('src') !== src) i.src = src; });
+    if (!picked) setTheme(s + '-roast');
+    schemes.forEach(f => f(s));
+  };
+  followScheme();
+}
+
+/* ---------- docs, top bar, light and dark, copy ---------- */
 {
   const docs = $$('.doc');
   $('#docnav').innerHTML = docs.map(d => `<a href="#docs-${d.id.slice(2)}">${d.dataset.t}</a>`).join('');
@@ -293,9 +407,22 @@ if (!RM) onceVisible($('#flow')).then(() => { if (tok === 1) runRecipe(); });
     if (m && jump) $('#docs').scrollIntoView();
   }
   addEventListener('hashchange', () => route(true)); route(true);
-  const bar = $('#bar'), heroRow = $('.hero');
-  const onScroll = () => bar.classList.toggle('on', scrollY > heroRow.offsetHeight * .6);
+
+  const nav = $('#nav');
+  const onScroll = () => nav.classList.toggle('scrolled', scrollY > 8);
   addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  /* The top bar marks the chapter that crosses the middle of the window. */
+  const links = $$('nav a', nav);
+  const spy = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) links.forEach(a => a.setAttribute('aria-current', a.hash === '#' + e.target.id)); }, { rootMargin: '-45% 0px -54% 0px' });
+  $$('.chap').forEach(c => spy.observe(c));
+  const top = new IntersectionObserver(es => { if (es[0].isIntersecting) links.forEach(a => a.removeAttribute('aria-current')); }, { rootMargin: '-45% 0px -54% 0px' });
+  top.observe($('.hero'));
+
+  const sw = $('#sw');
+  const sync = () => { sw.setAttribute('aria-checked', isDark()); followScheme(); };
+  sw.addEventListener('click', () => { root.dataset.theme = isDark() ? 'light' : 'dark'; try { localStorage.setItem('moka-theme', root.dataset.theme); } catch {} sync(); });
+  darkMQ.addEventListener('change', sync); sync();
+
   $('#copy').addEventListener('click', async e => {
     const text = $('#cmd').textContent;
     try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; }
