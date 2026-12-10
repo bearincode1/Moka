@@ -78,6 +78,25 @@ final class LaunchSheetTests: XCTestCase {
         XCTAssertFalse(set.setTestCommandShown)
     }
 
+    /// The tests line sat next to a spacer with no width of its own, collapsed to a sliver and wrapped one letter per
+    /// line: recipes that run the tests opened a sheet taller than the screen.
+    func testTestsLineStaysOneShortRow() throws {
+        let quick = WorkflowRecipe(version: 1, name: "tested", description: nil, inputs: [:], steps: [
+            .step(StepNode(id: "run-tests", role: "validator", prompt: "Run the tests.", command: "{{project.testCommand}}")),
+        ])
+        let entry = RecipeEntry(name: "tested", scope: .project, url: nil, text: "", recipe: quick, error: nil)
+        let plain = RecipeEntry(name: "plain", scope: .project, url: nil, text: "", recipe: WorkflowRecipe(
+            version: 1, name: "plain", description: nil, inputs: [:], steps: [
+                .step(StepNode(id: "run-tests", role: "validator", prompt: "Run the tests.")),
+            ]), error: nil)
+        for command in ["", "swift build && swift test"] {
+            let with = makeSheet(entry, quick, testCommand: command)
+            let without = makeSheet(plain, plain.recipe!, testCommand: command)
+            XCTAssertLessThan(with.contentHeight - without.contentHeight, 60, "the tests line adds one row, not a column")
+            XCTAssertEqual(with.contentHeight, with.fittingHeight, accuracy: 0.5)
+        }
+    }
+
     func testSheetRefitsWhenIssueLinesComeAndGo() throws {
         let (entry, r) = try investigate()
         let sheet = makeSheet(entry, r)

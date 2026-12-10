@@ -79,7 +79,9 @@ public struct LaunchCarry: Equatable, Sendable {
     /// For a recipe that runs the project's test command: how its tests will run, and Set… when no command is set.
     private let testCommand: String
     private let onSetTestCommand: (() -> Void)?
-    private let testCommandLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
+    /// One line that truncates: a wrapping label has no width of its own, so next to the row's spacer it collapsed to
+    /// a sliver and wrapped one letter per line, making the sheet taller than the screen.
+    private let testCommandLabel = lineLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
     private let setTestCommandButton = WorkflowButton(title: "Set…", style: .secondary, size: .small, target: nil, action: nil)
     private var testCommandRow: NSView?
 
@@ -431,6 +433,7 @@ public struct LaunchCarry: Equatable, Sendable {
         views += [baseLabel, warning]
         if let recipe = entry.recipe, Self.usesTestCommand(recipe) {
             testCommandLabel.stringValue = Self.testCommandLine(testCommand)
+            testCommandLabel.toolTip = testCommandLabel.stringValue
             setTestCommandButton.target = self
             setTestCommandButton.action = #selector(setTestCommandTapped)
             setTestCommandButton.isHidden = !testCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
