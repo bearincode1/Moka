@@ -29,6 +29,10 @@ final class TaskManagerPanel: ThemedView {
         @Published var jiraEnabled = false
         @Published var message = ""
         @Published var workflowsAvailable = false
+        /// The people filter: `TaskPerson` ids; empty shows everyone.
+        @Published var selectedPeople: Set<String> = []
+        @Published var currentUserKey: String?
+        @Published var avatarImages: [URL: NSImage] = [:]
         weak var panel: TaskManagerPanel?
     }
 
@@ -45,10 +49,30 @@ final class TaskManagerPanel: ThemedView {
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(tasks: [TaskRecord], source: TaskSource, jiraEnabled: Bool, status: String = "") {
-        model.tasks = tasks.filter { $0.source == source }
+        let shown = tasks.filter { $0.source == source }
+        if model.source != source { model.selectedPeople = [] }
+        model.tasks = shown
         model.source = source
+        // Forget people who no longer have tasks here, so a stale filter never empties the board.
+        let present = Set(TaskPerson.people(in: shown, me: model.currentUserKey).map(\.id))
+        if !model.selectedPeople.isSubset(of: present) { model.selectedPeople.formIntersection(present) }
         model.jiraEnabled = jiraEnabled
         model.message = status
+    }
+
+    /// Who is signed in to the source and the assignees' pictures loaded so far.
+    func configurePeople(currentUserKey: String?, avatars: [URL: Data]) {
+        if model.currentUserKey != currentUserKey { model.currentUserKey = currentUserKey }
+        guard Set(avatars.keys) != Set(model.avatarImages.keys) else { return }
+        var images = model.avatarImages.filter { avatars[$0.key] != nil }
+        for (url, data) in avatars where images[url] == nil { images[url] = NSImage(data: data) }
+        model.avatarImages = images
+    }
+
+    /// The people filter's selection, for tests.
+    var selectedPeople: Set<String> {
+        get { model.selectedPeople }
+        set { model.selectedPeople = newValue }
     }
 
     func configureActivity(_ activity: [UUID: [TaskActivity]]) {
@@ -183,8 +207,13 @@ private struct TaskWorkspace: View {
     private var look: TaskBoardLook { _ = themeTick; return TaskBoardLook(dark: scheme == .dark) }
 
     private var matches: [TaskRecord] {
-        model.tasks.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.key.localizedCaseInsensitiveContains(query) }
+        TaskPerson.filter(model.tasks, by: model.selectedPeople)
+            .filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.key.localizedCaseInsensitiveContains(query) }
     }
+
+    private var people: [TaskPerson] { TaskPerson.people(in: model.tasks, me: model.currentUserKey) }
+
+    private func avatar(_ url: URL?) -> NSImage? { url.flatMap { model.avatarImages[$0] } }
 
     /// "12 tasks · 3 brewing".
     static func counts(_ tasks: [TaskRecord]) -> String {
@@ -197,6 +226,8 @@ private struct TaskWorkspace: View {
         let look = look
         VStack(spacing: 0) {
             header(look)
+            let people = people
+            if people.contains(where: { !$0.isUnassigned }) { peopleFilter(people, look: look) }
             if !model.message.isEmpty {
                 Label(model.message, systemImage: "info.circle")
                     .font(look.ui(12)).foregroundStyle(look.ink(.marigold))
@@ -231,7 +262,7 @@ private struct TaskWorkspace: View {
         HStack(alignment: .center, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(model.source == .jira ? "Sprint" : "Tasks").font(look.heading(22)).foregroundStyle(look.text)
-                Text(Self.counts(model.tasks)).font(look.mono(11)).foregroundStyle(look.secondary).lineLimit(1)
+                Text(Self.counts(model.selectedPeople.isEmpty ? model.tasks : TaskPerson.filter(model.tasks, by: model.selectedPeople))).font(look.mono(11)).foregroundStyle(look.secondary).lineLimit(1)
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
@@ -263,6 +294,7 @@ private struct TaskWorkspace: View {
                     model.panel?.onRefresh?()
                     query = ""
                     selection = nil
+                    model.selectedPeople = []
                 } label: {
                     Text(source == .local ? "Local" : "Jira")
                         .font(look.ui(12, on ? .semibold : .medium))
@@ -282,6 +314,62 @@ private struct TaskWorkspace: View {
         .background(look.quietFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Source")
+    }
+
+    /// Everyone with a task on the board as a row of overlapping faces, as on a Jira board: click a face to show only
+    /// their tasks, click more to add people, click again to drop them. Unassigned work has its own face at the end.
+    private func peopleFilter(_ people: [TaskPerson], look: TaskBoardLook) -> some View {
+        let accent = look.color(look.chrome.accent)
+        return HStack(spacing: 10) {
+            HStack(spacing: -5) {
+                ForEach(Array(people.enumerated()), id: \.element.id) { index, person in
+                    let on = model.selectedPeople.contains(person.id)
+                    Button {
+                        if on { model.selectedPeople.remove(person.id) } else { model.selectedPeople.insert(person.id) }
+                        selection = nil
+                    } label: {
+                        PersonAvatar(look: look, name: person.name, image: avatar(person.avatarURL), size: 30,
+                                     unassigned: person.isUnassigned)
+                            .padding(2)
+                            .background(look.panel, in: Circle())
+                            .overlay { Circle().strokeBorder(on ? accent : .clear, lineWidth: 2) }
+                            .offset(y: on ? -2 : 0)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .zIndex(on ? 1000 : Double(people.count - index))
+                    .help(person.help(isMe: person.id == model.currentUserKey))
+                    .accessibilityLabel(person.help(isMe: person.id == model.currentUserKey))
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: model.selectedPeople)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Filter by assignee")
+            if let me = model.currentUserKey, people.contains(where: { $0.id == me }) {
+                let mine = model.selectedPeople == [me]
+                Button { model.selectedPeople = mine ? [] : [me]; selection = nil } label: {
+                    Text("Only my tasks")
+                        .font(look.ui(12, mine ? .semibold : .medium))
+                        .foregroundStyle(mine ? look.primaryText : look.text)
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(mine ? look.primaryFill : look.quietFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(mine ? .isSelected : [])
+            }
+            if !model.selectedPeople.isEmpty {
+                Button { model.selectedPeople = []; selection = nil } label: {
+                    Label("Clear filter (\(model.selectedPeople.count))", systemImage: "xmark.circle.fill")
+                        .font(look.ui(12, .medium)).foregroundStyle(look.secondary)
+                        .frame(height: 26).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 18).padding(.bottom, 8)
     }
 
     private func searchBox(_ look: TaskBoardLook) -> some View {
@@ -324,7 +412,7 @@ private struct TaskWorkspace: View {
                     if members.isEmpty {
                         VStack(spacing: 6) {
                             Image(systemName: symbol(status)).font(.system(size: 18, weight: .light))
-                            Text(query.isEmpty ? "No tasks" : "No matches").font(look.ui(12))
+                            Text(query.isEmpty && model.selectedPeople.isEmpty ? "No tasks" : "No matches").font(look.ui(12))
                         }
                         .foregroundStyle(look.secondary.opacity(0.7))
                         .frame(maxWidth: .infinity).padding(.vertical, 22)
@@ -378,10 +466,10 @@ private struct TaskWorkspace: View {
                 HStack(spacing: 10) {
                     if let owner = task.assignee {
                         HStack(spacing: 5) {
-                            Text(Self.initials(owner)).font(look.ui(9, .bold)).foregroundStyle(look.ink(.lagoon))
-                                .frame(width: 18, height: 18).background(look.disc(.lagoon), in: Circle())
+                            PersonAvatar(look: look, name: owner, image: avatar(task.assigneeAvatarURL), size: 20)
                             Text(owner)
                         }
+                        .help("Assigned to \(owner)")
                     }
                     if let sprint = task.sprint { Label(sprint, systemImage: "flag") }
                     Spacer(minLength: 0)
@@ -443,13 +531,6 @@ private struct TaskWorkspace: View {
         }
     }
 
-    /// "Dani Sanchez" → "DS"; one word → its first two letters.
-    static func initials(_ name: String) -> String {
-        let words = name.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "_" || $0 == "-" })
-        let letters = words.count > 1 ? words.prefix(2).compactMap(\.first).map(String.init).joined() : String(name.prefix(2))
-        return letters.uppercased()
-    }
-
     // MARK: Detail
 
     private func detail(_ task: TaskRecord, look: TaskBoardLook) -> some View {
@@ -485,7 +566,13 @@ private struct TaskWorkspace: View {
                     }.buttonStyle(.plain).help("Change task status")
                     if task.assignee != nil || task.sprint != nil {
                         VStack(alignment: .leading, spacing: 6) {
-                            if let owner = task.assignee { field("Assignee", owner, look: look) }
+                            if let owner = task.assignee {
+                                HStack(spacing: 8) {
+                                    Text("Assignee").font(look.ui(12)).foregroundStyle(look.secondary).frame(width: 64, alignment: .leading)
+                                    PersonAvatar(look: look, name: owner, image: avatar(task.assigneeAvatarURL), size: 22)
+                                    Text(owner).font(look.ui(13)).foregroundStyle(look.text)
+                                }
+                            }
                             if let sprint = task.sprint { field("Sprint", sprint, look: look) }
                         }
                     }
@@ -569,6 +656,92 @@ private struct TaskWorkspace: View {
         case .review: "eye"
         case .done: "checkmark"
         }
+    }
+}
+
+enum TaskWorkspaceInitials {
+    /// "Dani Sanchez" → "DS"; one word → its first two letters.
+    static func of(_ name: String) -> String {
+        let words = name.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "_" || $0 == "-" })
+        let letters = words.count > 1 ? words.prefix(2).compactMap(\.first).map(String.init).joined() : String(name.prefix(2))
+        return letters.uppercased()
+    }
+}
+
+/// Someone tasks are assigned to, as the board's people filter lists them.
+struct TaskPerson: Identifiable, Equatable {
+    /// The filter's id for tasks nobody is assigned to.
+    static let unassignedID = "moka.unassigned"
+
+    let id: String
+    let name: String
+    let avatarURL: URL?
+    let count: Int
+
+    var isUnassigned: Bool { id == Self.unassignedID }
+
+    func help(isMe: Bool) -> String {
+        let tasks = "\(count) task\(count == 1 ? "" : "s")"
+        return isUnassigned ? "Unassigned · \(tasks)" : "\(name)\(isMe ? " (you)" : "") · \(tasks)"
+    }
+
+    /// Everyone with a task in `tasks`: `me` first, then by name, then a face for unassigned work if there is any.
+    static func people(in tasks: [TaskRecord], me: String?) -> [TaskPerson] {
+        var found: [String: TaskPerson] = [:]
+        var unassigned = 0
+        for task in tasks {
+            guard let key = task.assigneeKey else { unassigned += 1; continue }
+            let known = found[key]
+            found[key] = TaskPerson(id: key, name: known?.name ?? task.assignee ?? key,
+                                    avatarURL: known?.avatarURL ?? task.assigneeAvatarURL, count: (known?.count ?? 0) + 1)
+        }
+        let sorted = found.values.sorted { a, b in
+            if (a.id == me) != (b.id == me) { return a.id == me }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+        return unassigned > 0 ? sorted + [TaskPerson(id: unassignedID, name: "Unassigned", avatarURL: nil, count: unassigned)] : sorted
+    }
+
+    /// The tasks assigned to any of `selected`; everything when nobody is selected.
+    static func filter(_ tasks: [TaskRecord], by selected: Set<String>) -> [TaskRecord] {
+        guard !selected.isEmpty else { return tasks }
+        return tasks.filter { selected.contains($0.assigneeKey ?? unassignedID) }
+    }
+}
+
+/// A person's picture in a circle; without one, their initials on an enamel disc that always gets the same colour for
+/// the same name.
+struct PersonAvatar: View {
+    let look: TaskBoardLook
+    let name: String
+    var image: NSImage?
+    var size: CGFloat = 20
+    var unassigned = false
+
+    static func stripe(for name: String) -> ChromeTheme.Stripe {
+        let stripes = ChromeTheme.Stripe.allCases
+        let sum = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+        return stripes[sum % stripes.count]
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+            } else if unassigned {
+                Image(systemName: "person.fill.questionmark")
+                    .font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(look.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(look.quietFill)
+            } else {
+                let stripe = Self.stripe(for: name)
+                Text(TaskWorkspaceInitials.of(name))
+                    .font(look.ui(max(8, size * 0.4), .bold)).foregroundStyle(look.ink(stripe))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(look.disc(stripe))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
     }
 }
 

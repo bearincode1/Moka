@@ -223,6 +223,8 @@ final class TaskManagerController {
         updateActivity()
         panel.configure(tasks: tasks, source: source, jiraEnabled: jiraEnabled,
                         status: errorText ?? (isLoading ? "Loading…" : ""))
+        let people = source == .jira ? jiraProvider : nil
+        panel.configurePeople(currentUserKey: people?.currentUserKey, avatars: people?.avatars ?? [:])
     }
 
     /// The board presents the shared editor in the window it lives in.

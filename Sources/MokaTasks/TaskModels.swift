@@ -98,6 +98,10 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: Date
     public var updatedAt: Date
     public var assignee: String?
+    /// The assignee's stable id in the task's source (a Jira account id); nil for local tasks, where the name is the id.
+    public var assigneeID: String?
+    /// Where the assignee's picture lives (a Jira avatar); the board loads it through its provider.
+    public var assigneeAvatarURL: URL?
     public var sprint: String?
     public var priority: TaskPriority?
     public var linkedSessionID: UUID?
@@ -126,7 +130,7 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, key, title, description, status, source, sourceURL, sourceStatusID, sourceStatusName
-        case statusMappingMissing, createdAt, updatedAt, assignee, sprint, priority, linkedSessionID, images
+        case statusMappingMissing, createdAt, updatedAt, assignee, assigneeID, assigneeAvatarURL, sprint, priority, linkedSessionID, images
     }
 
     /// Records saved before images existed decode with none.
@@ -145,10 +149,19 @@ public struct TaskRecord: Codable, Identifiable, Hashable, Sendable {
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         assignee = try container.decodeIfPresent(String.self, forKey: .assignee)
+        assigneeID = try container.decodeIfPresent(String.self, forKey: .assigneeID)
+        assigneeAvatarURL = try container.decodeIfPresent(URL.self, forKey: .assigneeAvatarURL)
         sprint = try container.decodeIfPresent(String.self, forKey: .sprint)
         priority = try container.decodeIfPresent(TaskPriority.self, forKey: .priority)
         linkedSessionID = try container.decodeIfPresent(UUID.self, forKey: .linkedSessionID)
         images = try container.decodeIfPresent([TaskImage].self, forKey: .images) ?? []
+    }
+
+    /// Who the board's people filter files this task under: the assignee's id, else their name; nil when unassigned.
+    public var assigneeKey: String? {
+        if let assigneeID, !assigneeID.isEmpty { return assigneeID }
+        guard let name = assignee?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        return name
     }
 
     public var origin: TaskOrigin {
@@ -183,9 +196,16 @@ public protocol TaskProvider: AnyObject {
     func move(_ task: TaskRecord, to status: TaskStatus) async throws -> TaskRecord
     func availableMoves(for task: TaskRecord) async throws -> [TaskStatus]
     func refresh() async throws -> [TaskRecord]
+    /// The `assigneeKey` of the person signed in to this source, when the source knows it.
+    var currentUserKey: String? { get }
+    /// Assignee pictures loaded so far, by `assigneeAvatarURL`.
+    var avatars: [URL: Data] { get }
 }
 
 public extension TaskProvider {
+    var currentUserKey: String? { nil }
+    var avatars: [URL: Data] { [:] }
+
     func availableMoves(for task: TaskRecord) async throws -> [TaskStatus] {
         TaskStatus.allCases.filter { $0 != task.status }
     }
