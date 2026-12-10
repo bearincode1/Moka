@@ -6,8 +6,11 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 VERSION=${MOKA_VERSION:-0.1.0}
 
-swift build -c release --product Moka
-BIN=$(swift build -c release --show-bin-path)
+# MOKA_UNIVERSAL=1 builds for Apple silicon and Intel in one binary (used for releases).
+ARCH_FLAGS=()
+[[ "${MOKA_UNIVERSAL:-}" == 1 ]] && ARCH_FLAGS=(--arch arm64 --arch x86_64)
+swift build -c release "${ARCH_FLAGS[@]}" --product Moka
+BIN=$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path)
 
 APP="$ROOT/dist/Moka.app"
 rm -rf "$APP"
@@ -63,6 +66,14 @@ codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 cat > "$ROOT/dist/moka" <<'SH'
 #!/bin/sh
 # moka [path]  — open a project folder or file in Moka
+# moka --update  — install the latest release
+# moka --version — print the installed version
+case "${1:-}" in
+  --update)
+    exec /bin/sh -c "$(curl -fsSL https://raw.githubusercontent.com/bearincode1/Moka/main/install.sh)" ;;
+  --version)
+    exec defaults read /Applications/Moka.app/Contents/Info CFBundleShortVersionString ;;
+esac
 target="${1:-.}"
 target="$(cd "$(dirname "$target")" 2>/dev/null && pwd)/$(basename "$target")"
 [ "$1" = "" ] && target="$(pwd)"

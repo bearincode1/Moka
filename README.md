@@ -36,19 +36,21 @@ the result. Written in Swift and AppKit: no JVM, no Electron.
 
 ## Install
 
-Moka is built from source. You need macOS 14 or later and Xcode 26 or later (Swift 6.2 or later).
+You need macOS 14 or later, on Apple silicon or Intel. No Xcode needed:
 
 ```sh
-git clone https://github.com/bearincode1/Moka.git
-cd Moka
-make install
+curl -fsSL https://raw.githubusercontent.com/bearincode1/Moka/main/install.sh | sh
 ```
 
-This builds Moka (a couple of minutes the first time), copies `Moka.app` to `/Applications` and installs the `moka`
-command in `/usr/local/bin`, which may ask for your password. Then open a project with `moka ~/code/my-project`, or
-from **File › Open…**. To update, `git pull` and `make install` again; `make uninstall` removes both.
+This downloads the latest release, copies `Moka.app` to `/Applications` and installs the `moka` command in
+`/usr/local/bin`, which may ask for your password. Then open a project with `moka ~/code/my-project`, or from
+**File › Open…**. To update, run `moka --update`; `moka --version` shows what you have.
 
-Because you build it on your own Mac, macOS opens it without any Gatekeeper warning.
+Moka is not notarized by Apple. Installed this way macOS opens it normally; if you download `Moka.zip` from the
+releases page in a browser instead, macOS blocks it the first time: allow it in **System Settings › Privacy & Security**.
+
+**From source** (needs Xcode 26 or later, Swift 6.2): `git clone https://github.com/bearincode1/Moka.git && cd Moka && make install`. To
+update, `git pull` and `make install` again; `make uninstall` removes Moka either way.
 
 For agents, install and log in to the CLI of the one you use (for example `claude` or `codex`); Moka starts it
 through `npx`, so Node.js is needed too. Language servers such as `intelephense`, `pyright` or
@@ -60,6 +62,7 @@ through `npx`, so Node.js is needed too. Language servers such as `intelephense`
 make run ARGS=~/code/project   # debug build
 make test                      # everyday test run
 make test-all                  # every test, before a merge
+make release VERSION=0.2.0     # build a universal app and publish it as a GitHub release
 ```
 
 `make help` lists every target.

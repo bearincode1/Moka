@@ -6,7 +6,7 @@ APP_DIR ?= /Applications
 BINDIR  ?= /usr/local/bin
 
 .DEFAULT_GOAL := help
-.PHONY: help app install install-files uninstall run test test-all clean
+.PHONY: help app install install-files release uninstall run test test-all clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  make %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -23,6 +23,9 @@ install-files:
 	@if [ -w "$(BINDIR)" ]; then install -m 755 dist/moka "$(BINDIR)/moka"; \
 	else echo "Installing $(BINDIR)/moka needs your password:"; sudo install -m 755 dist/moka "$(BINDIR)/moka"; fi
 	@echo "Installed $(BINDIR)/moka. Open a project with: moka ~/code/my-project"
+
+release: ## Build a universal app and publish it on GitHub (make release VERSION=0.2.0)
+	@scripts/release.sh $(VERSION)
 
 uninstall: ## Remove Moka.app and the `moka` command (your settings stay)
 	@rm -rf "$(APP_DIR)/Moka.app"
