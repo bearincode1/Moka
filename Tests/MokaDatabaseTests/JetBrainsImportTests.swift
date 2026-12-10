@@ -145,4 +145,72 @@ final class JetBrainsImportTests: XCTestCase {
         XCTAssertFalse(JetBrainsImport.isDuplicate(v2, of: [v1]))
         XCTAssertTrue(JetBrainsImport.isDuplicate(v1, of: [v1]))
     }
+
+    // MARK: Import sheet model
+
+    private func candidate(_ uuid: String, _ name: String, host: String = "h", auth: DatabaseAuth = .password, supported: Bool = true) -> JetBrainsCandidate {
+        var cfg = ConnectionConfig(name: name, kind: .mysql, host: host, port: 3306, user: "u", database: "d")
+        cfg.authMode = auth
+        return JetBrainsCandidate(uuid: uuid, name: name, driver: supported ? "mysql_8" : "postgresql", config: supported ? cfg : nil)
+    }
+
+    private func model(_ cands: [JetBrainsCandidate], existing: [ConnectionConfig] = []) -> JetBrainsImportModel {
+        JetBrainsImportModel(sources: [(JetBrainsSource(title: "S", directory: URL(fileURLWithPath: "/nonexistent")), cands)], existing: existing)
+    }
+
+    func testDuplicatesStartUnticked() {
+        let existing = candidate("x", "Dup", host: "dup.example").config!
+        let m = model([candidate("a", "A"), candidate("x", "Dup", host: "dup.example")], existing: [existing])
+        let rows = m.rows
+        XCTAssertTrue(rows[0].isChecked); XCTAssertFalse(rows[0].isDuplicate)
+        XCTAssertFalse(rows[1].isChecked); XCTAssertTrue(rows[1].isDuplicate)
+        XCTAssertEqual(m.selectedConfigs().map(\.uuid), ["a"])
+    }
+
+    func testUnsupportedRowsCannotBeChecked() {
+        var m = model([candidate("a", "A", supported: false)])
+        XCTAssertFalse(m.rows[0].isSupported)
+        XCTAssertFalse(m.rows[0].isChecked)
+        m.setChecked(true, row: 0)
+        XCTAssertFalse(m.rows[0].isChecked)
+        XCTAssertTrue(m.selectedConfigs().isEmpty)
+        XCTAssertFalse(m.canImport)
+    }
+
+    func testImportCopiesPasswordsOnlyForUserPasswordConnections() {
+        let m = model([candidate("p", "P"), candidate("v", "V", auth: .vault), candidate("n", "N", auth: .none)])
+        var looked: [String] = []; var saved: [(String, UUID)] = []
+        let r = m.performImport(lookupPassword: { looked.append($0); return "pw" }, savePassword: { saved.append(($0, $1)) })
+        XCTAssertEqual(looked, ["p"])
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(saved[0].0, "pw")
+        XCTAssertEqual(r.configs.count, 3)
+        XCTAssertEqual(saved[0].1, r.configs.first { $0.name == "P" }!.id)
+        XCTAssertEqual(r.copied, 1); XCTAssertEqual(r.needPassword, 0)
+        XCTAssertEqual(Set(r.configs.map(\.id)).count, 3)
+    }
+
+    func testImportWithoutCopyPasswordsNeverReadsKeychain() {
+        var m = model([candidate("p", "P")])
+        m.copyPasswords = false
+        var called = false
+        let r = m.performImport(lookupPassword: { _ in called = true; return "pw" }, savePassword: { _, _ in called = true })
+        XCTAssertFalse(called)
+        XCTAssertEqual(r.configs.count, 1)
+        XCTAssertEqual(r.needPassword, 1)
+    }
+
+    func testSummaryText() {
+        XCTAssertEqual(JetBrainsImportModel.summary(imported: 3, copied: 1, needPassword: 1),
+                       "Imported 3 connections. 1 password copied; 1 needs a password.")
+        XCTAssertEqual(JetBrainsImportModel.summary(imported: 1, copied: 2, needPassword: 2),
+                       "Imported 1 connection. 2 passwords copied; 2 need a password.")
+        XCTAssertEqual(JetBrainsImportModel.summary(imported: 2, copied: 0, needPassword: 0), "Imported 2 connections.")
+    }
+
+    func testFolderSourceUsesIdeaAndFolderName() {
+        let s = JetBrainsImportModel.folderSource(URL(fileURLWithPath: "/tmp/proj"))
+        XCTAssertEqual(s.title, "proj")
+        XCTAssertEqual(s.directory.path, "/tmp/proj/.idea")
+    }
 }

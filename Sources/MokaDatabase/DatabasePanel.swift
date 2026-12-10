@@ -253,6 +253,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         func add(_ t: String, _ a: Selector) { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; menu.addItem(i) }
         add("Data Source…", #selector(newDataSource))
         add("Import from .env", #selector(importEnv))
+        add("Import from DataGrip / PhpStorm…", #selector(importJetBrains))
         if tree.selectedConnectionID != nil { add("Duplicate", #selector(duplicateSelected)) }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 2), in: sender)
     }
@@ -309,6 +310,22 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         alert.messageText = added == 0 ? "Connections already exist" : "Imported \(added) connection\(added == 1 ? "" : "s")"
         alert.informativeText = added == 0 ? "" : "Passwords were stored in the Keychain."
         alert.runModal()
+    }
+
+    @objc private func importJetBrains() {
+        guard let window else { return }
+        let sheet = JetBrainsImportSheet(sources: JetBrainsImport.sources(projectRoot: projectRoot), existing: store.connections)
+        sheet.onImport = { [weak self, weak window] model in
+            guard let self else { return }
+            let result = model.performImport()
+            for cfg in result.configs { self.store.upsert(cfg) }
+            guard let window else { return }
+            let alert = NSAlert()
+            alert.messageText = "Import finished"
+            alert.informativeText = JetBrainsImportModel.summary(imported: result.configs.count, copied: result.copied, needPassword: result.needPassword)
+            alert.beginSheetModal(for: window)
+        }
+        sheet.present(in: window)
     }
 
     @objc private func refreshTree() { tree.refreshSelection() }

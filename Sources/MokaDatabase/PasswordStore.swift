@@ -33,6 +33,19 @@ public enum PasswordStore {
         return String(data: d, encoding: .utf8)
     }
 
+    /// Reads a password DataGrip / PhpStorm saved in the macOS Keychain for a data source UUID (read-only).
+    public static func loadJetBrains(uuid: String) -> String? {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "IntelliJ Platform DB — \(uuid)",
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+
     public static func delete(for id: UUID) {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
