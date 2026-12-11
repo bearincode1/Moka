@@ -38,7 +38,7 @@ extension WorkflowRunner {
         do {
             try await walk(recipe.steps, prefix: nil, run: id, loop: nil)
             try Task.checkCancellation()
-            update(id, event: ("✓ Run completed", "ok")) { $0.status = .completed }
+            update(id, event: ("✓ Run completed · Finish… to open the PR or merge", "ok")) { $0.status = .completed }
             await restoreWritableAtEnd(id)
         } catch is CancellationError {
             // Superseded: whoever cancelled owns the run's state.

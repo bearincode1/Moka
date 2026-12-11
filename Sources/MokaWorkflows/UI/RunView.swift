@@ -274,7 +274,7 @@ import MokaTasks
         case .running: return "Running"
         case .needsUser: return "Needs you"
         case .paused: return "Paused"
-        case .completed: return "Completed"
+        case .completed: return "Ready to finish"
         case .inReview: return "In review"
         case .failed: return "Failed"
         case .stopped: return "Stopped"

@@ -56,7 +56,7 @@ set. Old flow runs and the sessions they started are no longer shown.
 
 ### The run view
 
-- **Header**: the recipe and run title, the status (Running, Needs you, Paused, Completed, Failed), and a provenance
+- **Header**: the recipe and run title, the status (Running, Needs you, Paused, Ready to finish, In review, Finished, Failed), and a provenance
   row: the task the run started from (`Jira ABC-12 · Fix login`, or `Task LOC-3 · …` for a local task; the key opens the
   ticket when the task has a web URL), or "Started without a task", then the branch and base commit
   (`⎇ agent/fix-login @ a1b2c3d`, or just the base commit before the branch exists). Then the run's cost so far, and
@@ -165,7 +165,8 @@ request: it pushes the code to the same request, replaces its title and descript
 **Delete Run…** offers **Delete Run and Worktree** or **Delete Run Only**. Both delete the
 run's step sessions.
 
-After a pull or merge request is opened the run is **In review**, not finished: Moka follows the request, and the
+When its last step is done the run is **Ready to finish** (↑): the code is in its worktree, and **Finish…** is what
+is left. After a pull or merge request is opened the run is **In review**, not finished: Moka follows the request, and the
 header offers **Open PR**. The run becomes **Finished · Merged** or **Finished · Closed** when the request is merged or
 closed; the session's details then offer **Clean Up…** to remove the worktree and branches. Deleting the run and its
 worktree while the request is open asks whether to **Close the PR too** or **Leave it open**. A run never merges on its

@@ -112,10 +112,10 @@ final class WorkflowsPanelTests: XCTestCase {
         panel.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
         panel.layoutSubtreeIfNeeded()
 
-        XCTAssertEqual(panel.sidebar.runRowTexts, ["✓ Cart", "✓ Login fix  ABC-12"], "the key is secondary text after the title")
+        XCTAssertEqual(panel.sidebar.runRowTexts, ["↑ Cart", "↑ Login fix  ABC-12"], "the key is secondary text after the title")
         XCTAssertEqual(panel.sidebar.runRowTooltip(jira.id),
-                       "Completed · <1 min\nTask: Jira ABC-12 · Fix login\nBranch: moka/fix-login\nBase commit: base")
-        XCTAssertEqual(panel.sidebar.runRowTooltip(standalone.id), "Completed · <1 min\nBase commit: base",
+                       "Ready to finish · <1 min\nTask: Jira ABC-12 · Fix login\nBranch: moka/fix-login\nBase commit: base")
+        XCTAssertEqual(panel.sidebar.runRowTooltip(standalone.id), "Ready to finish · <1 min\nBase commit: base",
                        "no task line for a standalone run")
     }
 
@@ -444,9 +444,9 @@ final class WorkflowsPanelTests: XCTestCase {
                                                       needs: .approval)]
         XCTAssertEqual(WorkflowStyle.statusText(r), "Needs you · Approve spec")
         r.status = .completed
-        XCTAssertEqual(WorkflowStyle.statusText(r), "Completed · 12 min")
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Ready to finish · 12 min")
         r.updatedAt = start.addingTimeInterval(59)
-        XCTAssertEqual(WorkflowStyle.statusText(r), "Completed · <1 min")
+        XCTAssertEqual(WorkflowStyle.statusText(r), "Ready to finish · <1 min")
         r.status = .failed("boom")
         XCTAssertEqual(WorkflowStyle.statusText(r), "Failed · boom")
         r.status = .paused("Interrupted by quit")

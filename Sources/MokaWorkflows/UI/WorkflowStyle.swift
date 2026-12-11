@@ -43,7 +43,8 @@ import MokaTasks
         case .running: return "◐"
         case .needsUser: return "▲"
         case .paused: return "‖"
-        case .completed, .finished: return "✓"
+        case .finished: return "✓"
+        case .completed: return "↑"   // the steps are done; Finish is what is left
         case .inReview: return "◇"
         case .failed: return "✗"
         case .stopped: return "■"
@@ -55,8 +56,8 @@ import MokaTasks
         case .running: return RV.orange
         case .needsUser: return RV.accent
         case .paused: return RV.yellow
-        case .completed, .finished: return RV.green
-        case .inReview: return RV.blue
+        case .finished: return RV.green
+        case .completed, .inReview: return RV.blue
         case .failed: return RV.red
         case .stopped: return RV.dim
         }
@@ -86,7 +87,8 @@ import MokaTasks
         case .running: return StateBadge.Look(symbol: nil, tint: tint, spinning: true)
         case .needsUser: return StateBadge.Look(symbol: "hand.raised.fill", tint: tint)
         case .paused: return StateBadge.Look(symbol: "pause.fill", tint: tint)
-        case .completed, .finished: return StateBadge.Look(symbol: "checkmark", tint: tint)
+        case .finished: return StateBadge.Look(symbol: "checkmark", tint: tint)
+        case .completed: return StateBadge.Look(symbol: "arrow.up", tint: tint)
         case .inReview: return StateBadge.Look(symbol: "diamond", tint: tint)
         case .failed: return StateBadge.Look(symbol: "xmark", tint: tint)
         case .stopped: return StateBadge.Look(symbol: "stop.fill", tint: tint)
@@ -161,7 +163,7 @@ import MokaTasks
             if waiting?.needs == .nothingToReview { title = "Nothing to review" }
             return ["Needs you", title].compactMap { $0 }.joined(separator: " · ")
         case .paused(let reason): return ["Paused", reason].compactMap { $0 }.joined(separator: " · ")
-        case .completed: return "Completed · \(duration(run.updatedAt.timeIntervalSince(run.createdAt)))"
+        case .completed: return "Ready to finish · \(duration(run.updatedAt.timeIntervalSince(run.createdAt)))"
         case .failed(let message): return "Failed · \(message)"
         case .stopped: return "Stopped"
         case .inReview(let url): return "In review · \(url)"

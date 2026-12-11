@@ -57,7 +57,7 @@ final class RunnerCoreTests: XCTestCase {
         XCTAssertEqual(run.executions["a"]?.sessionID, host.starts[0].id)
         XCTAssertEqual(runner.prompt(id, key: "a"), host.starts[0].prompt)
         host.complete(host.starts[0].id, "ok"); await settle()
-        XCTAssertEqual(runner.run(id)?.events.map(\.text), ["● a started · p", "└ a done · no verdict", "✓ Run completed"])
+        XCTAssertEqual(runner.run(id)?.events.map(\.text), ["● a started · p", "└ a done · no verdict", "✓ Run completed · Finish… to open the PR or merge"])
         XCTAssertEqual(runner.run(id)?.latest, ["a": "a"])
     }
 
