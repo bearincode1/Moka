@@ -450,13 +450,35 @@ public struct Finisher {
     }
 
     private func openRequest(_ rec: AgentSessionRecord, title: String, body: String) async throws -> String {
-        try await requestBackend(rec).createRequest(title: title, body: body, source: rec.branch, target: requestTarget(rec))
+        try await requestBackend(rec).createRequest(title: title, body: body, source: rec.branch, target: await requestTarget(rec))
     }
 
-    private func requestTarget(_ rec: AgentSessionRecord) -> String {
-        var target = rec.baseBranch
-        if target.hasPrefix("origin/") { target.removeFirst("origin/".count) }
-        return target
+    /// The branch the request merges into, which must exist on origin: the session's base when the server has it, else
+    /// that branch's upstream, else origin's default branch. A base that was only ever local (the checkout was on an
+    /// unpushed branch when the session started) would give a request against nothing. When origin cannot be asked,
+    /// the base as it is.
+    func requestTarget(_ rec: AgentSessionRecord) async -> String {
+        var base = rec.baseBranch
+        if base.hasPrefix("origin/") { base.removeFirst("origin/".count) }
+        let cwd = rec.worktreePath
+        func onServer(_ b: String) async -> Bool? {
+            guard let r = try? await Shell.run("git", ["ls-remote", "--heads", "origin", "refs/heads/\(b)"], cwd: cwd),
+                  r.succeeded else { return nil }
+            return !r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard let has = await onServer(base) else { return base }
+        if has { return base }
+        if let up = try? await Shell.run("git", ["rev-parse", "--abbrev-ref", "\(base)@{upstream}"], cwd: mainWorktree), up.succeeded {
+            var u = up.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            if u.hasPrefix("origin/") { u.removeFirst("origin/".count) }
+            if !u.isEmpty, u != base, await onServer(u) == true { return u }
+        }
+        if let head = try? await Shell.run("git", ["ls-remote", "--symref", "origin", "HEAD"], cwd: cwd), head.succeeded,
+           let line = head.stdout.split(separator: "\n").first(where: { $0.hasPrefix("ref: refs/heads/") }),
+           let name = line.dropFirst("ref: refs/heads/".count).split(whereSeparator: { $0 == "\t" || $0 == " " }).first {
+            return String(name)
+        }
+        return base
     }
 
     func requestBackend(_ rec: AgentSessionRecord, pushed: Bool = true) async throws -> ReviewBackend {
@@ -486,7 +508,7 @@ public struct Finisher {
         let tip = try await push(rec, confirmed: [])
         manager.recordTip(id, tip)
         if let open { return (open.url, seen) }
-        let url = try await b.createDraftRequest(title: title, body: body, source: rec.branch, target: requestTarget(rec))
+        let url = try await b.createDraftRequest(title: title, body: body, source: rec.branch, target: await requestTarget(rec))
         guard manager.attachSpecRequest(id, url: url) else {
             throw fail("Opened \(url), but could not read its number to watch it.")
         }

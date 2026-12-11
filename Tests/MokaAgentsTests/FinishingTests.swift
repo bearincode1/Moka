@@ -332,6 +332,39 @@ final class FinishingTests: XCTestCase {
         XCTAssertEqual(rec(m, id)?.status, .done)
     }
 
+    /// A session started from a local branch the server has never seen: the request goes to origin's default branch,
+    /// not to a branch that does not exist there (GitLab then shows no changes and a conflict).
+    func testRequestTargetsTheDefaultBranchWhenTheBaseWasNeverPushed() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        _ = try await git(["push", "-u", "origin", "main"])
+        _ = try await git(["checkout", "-b", "feature/local-only"])
+        let m = try manager(); let id = try await session(m)
+        XCTAssertEqual(rec(m, id)?.baseBranch, "feature/local-only")
+        let mock = MockBackend()
+        let f = Finisher(manager: m, mainWorktree: repo, backend: mock)
+        try await f.commitPending(id, message: "x")
+        _ = try await f.run(id, .pushAndOpenRequest(title: "T", body: "B"), removeWorktree: false)
+        XCTAssertEqual(mock.calls.map(\.target), ["main"])
+    }
+
+    /// A base the server has keeps being the target.
+    func testRequestTargetsThePushedBase() async throws {
+        let bare = tempRoot + "/origin.git"
+        _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
+        _ = try await git(["remote", "add", "origin", bare])
+        _ = try await git(["push", "-u", "origin", "main"])
+        _ = try await git(["checkout", "-b", "release/1"])
+        _ = try await git(["push", "origin", "release/1"])
+        let m = try manager(); let id = try await session(m)
+        let mock = MockBackend()
+        let f = Finisher(manager: m, mainWorktree: repo, backend: mock)
+        try await f.commitPending(id, message: "x")
+        _ = try await f.run(id, .pushAndOpenRequest(title: "T", body: "B"), removeWorktree: false)
+        XCTAssertEqual(mock.calls.map(\.target), ["release/1"])
+    }
+
     func testRequestWithNoCommitsIsRefusedBeforePushing() async throws {
         let bare = tempRoot + "/origin.git"
         _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
