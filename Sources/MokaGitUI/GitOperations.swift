@@ -8,9 +8,23 @@ public struct GitOperations: Sendable {
 
     // MARK: plumbing
 
+    /// How long a command that found the index locked waits before each new try (seconds, about 3 s in all).
+    public static let defaultLockRetryDelays: [Double] = [0.2, 0.4, 0.8, 1.6]
+    nonisolated(unsafe) static var lockRetryDelays = defaultLockRetryDelays
+
+    /// Whether git failed only because another git process holds the index (`index.lock`): an agent's or an editor's
+    /// `git status` in the same worktree holds it for a moment.
+    static func isIndexLockBusy(_ r: GitResult) -> Bool {
+        r.stderr.contains("index.lock") && r.stderr.contains("File exists")
+    }
+
     @discardableResult
     func git(_ args: [String], stdin: String? = nil) async throws -> String {
-        let r = try await GitRunner.run(args, cwd: root, stdin: stdin)
+        var r = try await GitRunner.run(args, cwd: root, stdin: stdin)
+        for delay in Self.lockRetryDelays where !r.succeeded && Self.isIndexLockBusy(r) {
+            try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            r = try await GitRunner.run(args, cwd: root, stdin: stdin)
+        }
         guard r.succeeded else {
             let msg = r.stderr.isEmpty ? r.stdout : r.stderr
             throw GitError.commandFailed(command: "git " + (args.first ?? ""), message: msg)

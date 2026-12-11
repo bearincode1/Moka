@@ -108,6 +108,9 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     /// When the gate's round in the draft PR was answered with changes (in Moka or from the PR): reviews and comments
     /// after it were not acted on, so the next round counts them.
     public var specAnsweredAt: Date?
+    /// Approval gates of a run reviewed in a draft PR: why the latest revision could not be published there, while it
+    /// is not (Retry publishes it again); nil once it is.
+    public var specPublishError: String?
 
     public init(key: String, nodeID: String, state: NodeState = .pending, needs: NeedsUserReason? = nil,
                 sessionID: UUID? = nil, launchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
@@ -156,6 +159,7 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         specSeenReviews = try c.decodeIfPresent([String].self, forKey: .specSeenReviews)
         specRoundStart = try c.decodeIfPresent(Date.self, forKey: .specRoundStart)
         specAnsweredAt = try c.decodeIfPresent(Date.self, forKey: .specAnsweredAt)
+        specPublishError = try c.decodeIfPresent(String.self, forKey: .specPublishError)
     }
 }
 

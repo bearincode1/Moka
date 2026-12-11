@@ -29,6 +29,34 @@ final class GitOperationsTests: XCTestCase {
         try await ops.commit(message: msg)
     }
 
+    /// Another git process (an agent's, an editor's) holding the index for a moment does not fail a commit.
+    func testWriteWaitsForAnIndexLockHeldBriefly() async throws {
+        try write("a.txt", "one\n")
+        let lock = dir + "/.git/index.lock"
+        FileManager.default.createFile(atPath: lock, contents: Data())
+        Task.detached {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? FileManager.default.removeItem(atPath: lock)
+        }
+        try await ops.stageAll()
+        try await ops.commit(message: "First")
+        let log = try await ops.log(limit: 1)
+        XCTAssertEqual(log.first?.subject, "First")
+    }
+
+    func testIndexLockThatStaysFailsWithGitsMessage() async throws {
+        try write("a.txt", "one\n")
+        FileManager.default.createFile(atPath: dir + "/.git/index.lock", contents: Data())
+        GitOperations.lockRetryDelays = [0.01, 0.01]
+        defer { GitOperations.lockRetryDelays = GitOperations.defaultLockRetryDelays }
+        do {
+            try await ops.stageAll()
+            XCTFail("a lock that stays must fail")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("index.lock"), error.localizedDescription)
+        }
+    }
+
     func testStageUnstageCommitAndLog() async throws {
         try write("a.txt", "one\n")
         var st = try await ops.status()

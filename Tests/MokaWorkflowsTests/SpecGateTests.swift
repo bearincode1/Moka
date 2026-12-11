@@ -109,6 +109,67 @@ final class SpecGateTests: XCTestCase {
         XCTAssertEqual(host.starts.last?.title, "My run · after")
     }
 
+    func testRetryOpensTheDraftAfterAFailure() async throws {
+        let publisher = FakeSpecPublisher()
+        publisher.failure = PublishFailure()
+        let (runner, _, _, id) = try await launch(inPR: true, publisher: publisher)
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.specPublishError, "gh: not logged in")
+
+        publisher.failure = nil
+        let opened = await runner.retrySpecPublish(id, key: gate)
+        XCTAssertTrue(opened)
+        let e = try XCTUnwrap(runner.run(id)?.executions[gate])
+        XCTAssertEqual(e.specPR, "https://github.com/o/r/pull/7")
+        XCTAssertNil(e.specPublishError)
+        XCTAssertEqual(e.state, .needsUser, "the gate still waits, now in the draft too")
+        XCTAssertEqual(publisher.calls, [.init(title: "Spec: My run", body: SpecReview.requestBody(firstArtifact: "# Req v1"),
+                                               message: "Spec: coupons")])
+        XCTAssertEqual(runner.waitingSpecGate(anchor: try XCTUnwrap(runner.run(id)?.anchorSession))?.url,
+                       "https://github.com/o/r/pull/7")
+        XCTAssertTrue(runner.run(id)?.events.contains { $0.text == "Opened draft PR #7 for approve-spec" } == true)
+        let again = await runner.retrySpecPublish(id, key: gate)
+        XCTAssertFalse(again, "a gate already in a draft is not published again")
+        XCTAssertEqual(publisher.calls.count, 1)
+    }
+
+    func testRetryThatFailsAgainKeepsTheReason() async throws {
+        let publisher = FakeSpecPublisher()
+        publisher.failure = PublishFailure()
+        let (runner, _, _, id) = try await launch(inPR: true, publisher: publisher)
+        let opened = await runner.retrySpecPublish(id, key: gate)
+        XCTAssertFalse(opened)
+        XCTAssertEqual(runner.run(id)?.executions[gate]?.specPublishError, "gh: not logged in")
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.approval))
+    }
+
+    func testApprovalViewOffersRetryWhenTheDraftFailed() async throws {
+        let publisher = FakeSpecPublisher()
+        publisher.failure = PublishFailure()
+        let (runner, _, _, id) = try await launch(inPR: true, publisher: publisher)
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.tapArtifact("requirements")
+        let detail = try XCTUnwrap(view.detailView as? ApprovalDetailView)
+        XCTAssertEqual(detail.prLineText, "Could not open the draft PR: gh: not logged in")
+        XCTAssertEqual(detail.prButtonTitle, "Retry")
+
+        publisher.failure = nil
+        detail.tapOpenPR()
+        try await waitUntil { runner.run(id)?.executions[self.gate]?.specPR != nil }
+        view.tapArtifact("requirements")
+        let after = try XCTUnwrap(view.detailView as? ApprovalDetailView)
+        XCTAssertEqual(after.prLineText, "In review in draft PR #7")
+        XCTAssertEqual(after.prButtonTitle, "Open PR")
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            await settle()
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTFail("timed out")
+    }
+
     func testReplayDoesNotPublishAgain() async throws {
         let publisher = FakeSpecPublisher()
         publisher.seen = [["r1"]]

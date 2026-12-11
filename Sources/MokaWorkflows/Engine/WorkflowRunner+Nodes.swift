@@ -337,7 +337,7 @@ extension WorkflowRunner {
         // Reviews and comments made after the last round was answered (while the step revised) were not acted on: they
         // count in this round. What earlier rounds saw stays seen, even if this read fails.
         var published: (url: String, seen: [String])?
-        var publishFailed = false
+        var publishFailed: String?
         let previous = run.executions[key]
         let answeredAt = previous?.specPR != nil ? previous?.specAnsweredAt : nil
         if run.specReviewInPR == true, let text = firstText, let revision = stored.first?.revision {
@@ -348,7 +348,7 @@ extension WorkflowRunner {
                     message: SpecReview.commitMessage(run, revision: revision), seenBefore: answeredAt)
             } catch {
                 if error is CancellationError { throw error }
-                publishFailed = true
+                publishFailed = error.localizedDescription
                 update(id, event: ("Could not open the draft PR: \(error.localizedDescription)", "warn")) { _ in }
             }
             try Task.checkCancellation()
@@ -363,9 +363,11 @@ extension WorkflowRunner {
                 e.specPR = published.url
                 e.specSeenReviews = Set(kept + published.seen).sorted()
                 e.specRoundStart = answeredAt ?? roundStart
-            } else if publishFailed {
-                // This revision is not in the PR: the gate waits locally.
+                e.specPublishError = nil
+            } else if let publishFailed {
+                // This revision is not in the PR: the gate waits locally until Retry publishes it.
                 e.specPR = nil; e.specSeenReviews = nil; e.specRoundStart = nil
+                e.specPublishError = publishFailed
             }
             if stored.isEmpty == false { e.specAnsweredAt = nil }
             e.state = .needsUser

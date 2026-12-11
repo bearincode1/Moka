@@ -32,6 +32,40 @@ extension WorkflowRunner {
         }
     }
 
+    /// Publishes the waiting gate's latest revision in the run's draft PR after publishing it failed (a busy git lock, a
+    /// push refused, no login): the gate then waits on the draft too. False, with the reason kept on the gate, when it
+    /// fails again; false and nothing done when the gate does not wait, is in a draft already or the run is local.
+    @discardableResult
+    public func retrySpecPublish(_ id: UUID, key: String) async -> Bool {
+        guard let run = run(id), run.specReviewInPR == true, let e = run.executions[key], e.state == .needsUser,
+              e.needs == .approval, e.specPR == nil, case .approval(let node)? = run.recipe.node(e.nodeID),
+              let first = node.artifacts.first, let revision = run.revisions[first],
+              let url = Self.artifactURL(run, first), let text = try? String(contentsOf: url, encoding: .utf8)
+        else { return false }
+        let started = now()
+        do {
+            guard let publisher = specPublisher else { throw SpecPublishUnavailable() }
+            let published = try await publisher.publishSpec(
+                run: run, title: SpecReview.requestTitle(run), body: SpecReview.requestBody(firstArtifact: text),
+                message: SpecReview.commitMessage(run, revision: revision), seenBefore: e.specAnsweredAt)
+            guard let current = self.run(id)?.executions[key], current.state == .needsUser, current.needs == .approval,
+                  current.specPR == nil else { return false }   // answered in Moka meanwhile
+            let number = PullRequestRef.number(fromURL: published.url).map { " #\($0)" } ?? ""
+            update(id, event: ("Opened draft PR\(number) for \(e.nodeID)", "ok")) { r in
+                r.executions[key]?.specPR = published.url
+                r.executions[key]?.specSeenReviews = published.seen.sorted()
+                r.executions[key]?.specRoundStart = e.specAnsweredAt ?? started
+                r.executions[key]?.specPublishError = nil
+            }
+            return true
+        } catch {
+            update(id, event: ("Could not open the draft PR: \(error.localizedDescription)", "warn")) { r in
+                r.executions[key]?.specPublishError = error.localizedDescription
+            }
+            return false
+        }
+    }
+
     /// The draft of the run anchored by `anchor` was closed or merged: a gate in review there (waiting or revising)
     /// is answered in Moka from now on, and the run publishes no more revisions.
     private func specDraftEnded(anchor: UUID, state: PullRequestStatus.State) {

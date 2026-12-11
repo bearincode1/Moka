@@ -78,9 +78,20 @@ import MokaReview
         case let state?: stateLabel.stringValue = "\(WorkflowStyle.glyph(for: state)) \(state.rawValue)"
         }
         approveButton.isEnabled = answerable
-        let inPR = execution?.state == .needsUser ? execution?.specPR.flatMap { PullRequestRef.number(fromURL: $0) } : nil
-        prLabel.stringValue = inPR.map { "In review in draft PR #\($0)" } ?? ""
-        prRow.isHidden = inPR == nil
+        let waiting = execution?.state == .needsUser && execution?.needs == .approval
+        let inPR = waiting ? execution?.specPR.flatMap { PullRequestRef.number(fromURL: $0) } : nil
+        let publishError = waiting && execution?.specPR == nil ? execution?.specPublishError : nil
+        if let inPR {
+            prLabel.stringValue = "In review in draft PR #\(inPR)"
+            prLabel.toolTip = nil
+            openPRButton.title = "Open PR"
+        } else if let publishError {
+            prLabel.stringValue = "Could not open the draft PR: \(publishError)"
+            prLabel.toolTip = prLabel.stringValue
+            openPRButton.title = "Retry"
+        }
+        if !retrying { openPRButton.isEnabled = true }
+        prRow.isHidden = inPR == nil && publishError == nil
         let stored = execution?.draftComments ?? []
         if stored != comments { comments = stored }
         reloadRevisions()
@@ -104,6 +115,7 @@ import MokaReview
     var revisionTitles: [String] { revisionPopup.itemTitles }
     var prLineText: String? { prRow.isHidden ? nil : prLabel.stringValue }
     func tapOpenPR() { openPRTapped() }
+    var prButtonTitle: String { openPRButton.title }
     var selectedArtifact: String? { node.artifacts.indices.contains(tabBar.selectedIndex) ? node.artifacts[tabBar.selectedIndex] : nil }
     func setComment(_ s: String) {
         comment.string = s
@@ -327,10 +339,23 @@ import MokaReview
 
     // MARK: Layout
 
+    /// Open PR, or Retry when publishing the revision in the draft failed.
     @objc private func openPRTapped() {
-        guard let url = execution?.specPR.flatMap(URL.init(string:)) else { return }
-        onOpenURL?(url)
+        if let url = execution?.specPR.flatMap(URL.init(string:)) {
+            onOpenURL?(url)
+            return
+        }
+        guard execution?.specPublishError != nil, !retrying else { return }
+        retrying = true
+        openPRButton.isEnabled = false
+        prLabel.stringValue = "Opening the draft PR…"
+        Task { [weak self, runner, runID, key] in
+            await runner.retrySpecPublish(runID, key: key)
+            self?.retrying = false
+            self?.openPRButton.isEnabled = true
+        }
     }
+    private var retrying = false
 
     private func build() {
         openPRButton.target = self

@@ -127,7 +127,9 @@ pushed, and those made while the step was revising the last one:
 You can still answer the gate in Moka at any time; whichever answer comes first wins. If the draft is closed or merged,
 the run says "Draft PR #N was closed. Answer ‹gate› here.", the gate waits for you in Moka, and later revisions stay in
 Moka. If the draft can't be opened (no GitHub or GitLab remote, the CLI is signed out, a secret check fails…), the run
-logs "Could not open the draft PR: ‹reason›" and the gate waits for you in Moka as usual.
+logs "Could not open the draft PR: ‹reason›" and the gate waits for you in Moka as usual. The gate shows the reason
+with **Retry**: fix the cause and Retry publishes the waiting revision in the draft, and the gate then waits on it too.
+A git command that finds the worktree's index locked by another git process waits up to about 3 seconds for it.
 
 On GitLab, Moka sees each reviewer's current state only, with no time: a reviewer who asks for changes, sees the
 revision and asks for changes again looks unchanged, so the gate keeps waiting. Answer that round in Moka (or have
