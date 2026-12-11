@@ -290,9 +290,13 @@ public struct LaunchCarry: Equatable, Sendable {
     var mapNodeIDs: [String] { map?.nodeIDs ?? [] }
     var mapHeight: CGFloat { map?.frame.height ?? 0 }
     var contentHeight: CGFloat { panel.contentView?.frame.height ?? 0 }
-    var fittingHeight: CGFloat {
-        panel.contentView?.layoutSubtreeIfNeeded()
-        return panel.contentView?.fittingSize.height ?? 0
+    var fittingHeight: CGFloat { naturalHeight }
+    /// Whether Start lies inside the sheet's content.
+    var startIsVisible: Bool {
+        guard let row = buttonRow else { return false }
+        root.layoutSubtreeIfNeeded()
+        let f = row.convert(row.bounds, to: root)
+        return f.minY >= 0 && f.maxY <= root.bounds.height + 0.5
     }
     /// `role · access · profile · model` per row.
     var roleRows: [String] {
@@ -466,7 +470,7 @@ public struct LaunchCarry: Equatable, Sendable {
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let buttons = NSStackView(views: [spacer] + cancelTwin.views + startTwin.views)
         buttons.spacing = 8
-        views.append(buttons)
+        buttonRow = buttons
 
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
@@ -474,14 +478,34 @@ public struct LaunchCarry: Equatable, Sendable {
         stack.spacing = 14
         stack.setCustomSpacing(8, after: headingRow)
         stack.setCustomSpacing(8, after: baseLabel)
-        stack.setCustomSpacing(22, after: issuesStack)
+        // The form scrolls when the sheet is capped to its window; Cancel and Start stay under it.
         stack.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(stack)
+        formStack = stack
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        formScroll.documentView = document
+        formScroll.drawsBackground = false
+        formScroll.hasVerticalScroller = true
+        formScroll.autohidesScrollers = true
+        formScroll.borderType = .noBorder
+        formScroll.translatesAutoresizingMaskIntoConstraints = false
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(formScroll)
+        root.addSubview(buttons)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
-            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: Self.topInset),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -24),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -Self.formGap),
+            document.widthAnchor.constraint(equalTo: formScroll.contentView.widthAnchor),
+            formScroll.topAnchor.constraint(equalTo: root.topAnchor),
+            formScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            formScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            buttons.topAnchor.constraint(equalTo: formScroll.bottomAnchor),
+            buttons.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            buttons.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+            buttons.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.bottomInset),
             root.widthAnchor.constraint(equalToConstant: 640),
         ])
         for v in views where v !== headingRow && v !== baseLabel {
@@ -551,14 +575,37 @@ public struct LaunchCarry: Equatable, Sendable {
         return grid
     }
 
-    /// Sizes the sheet to its content, so lines that come and go (issues, the uncommitted-changes warning) never
-    /// leave spare height for the role rows to absorb.
-    private func fitToContent() {
-        guard let root = panel.contentView else { return }
+    private static let topInset: CGFloat = 22, formGap: CGFloat = 22, bottomInset: CGFloat = 20
+    private let formScroll = NSScrollView()
+    private var formStack: NSStackView?
+    private var buttonRow: NSStackView?
+    /// The window the sheet is presented on, which caps its height.
+    private weak var hostWindow: NSWindow?
+
+    /// The height the whole form needs, buttons included, without scrolling.
+    var naturalHeight: CGFloat {
+        guard let formStack, let buttonRow else { return 0 }
         root.layoutSubtreeIfNeeded()
-        let height = root.fittingSize.height
-        guard height > 0, abs(root.frame.height - height) > 0.5 else { return }
-        panel.setContentSize(NSSize(width: root.frame.width, height: height))
+        return Self.topInset + formStack.fittingSize.height + Self.formGap + buttonRow.fittingSize.height + Self.bottomInset
+    }
+
+    /// The tallest the sheet may be: a little less than the window it is on (a taller sheet runs off the screen and
+    /// makes AppKit resize the window behind it), else than the screen.
+    private var heightLimit: CGFloat {
+        if let w = panel.sheetParent ?? hostWindow { return max(240, w.contentLayoutRect.height - 20) }
+        if let screen = NSScreen.main { return max(240, screen.visibleFrame.height - 80) }
+        return .greatestFiniteMagnitude
+    }
+
+    /// Sizes the sheet to its content, up to `heightLimit` (then the form scrolls), so lines that come and go
+    /// (issues, the uncommitted-changes warning) never leave spare height for the role rows to absorb.
+    private func fitToContent() {
+        let natural = naturalHeight
+        guard natural > 0 else { return }
+        let height = min(natural, heightLimit)
+        guard abs(root.frame.height - height) > 0.5 else { return }
+        panel.setContentSize(NSSize(width: 640, height: height))
+        root.layoutSubtreeIfNeeded()
     }
 
     private func caption(_ s: String) -> NSTextField { lineLabel(s, font: RV.sans(UI.Font.caption, .semibold), color: RV.secondary) }
@@ -622,6 +669,8 @@ public struct LaunchCarry: Equatable, Sendable {
 
     public func present(in window: NSWindow) {
         Self.presented.append(self)
+        hostWindow = window
+        fitToContent()
         window.beginSheet(panel) { [weak self] _ in
             guard let self else { return }
             Self.presented.removeAll { $0 === self }

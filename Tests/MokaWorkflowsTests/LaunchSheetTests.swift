@@ -181,6 +181,22 @@ final class LaunchSheetTests: XCTestCase {
 
     // MARK: Helpers
 
+    /// A recipe taller than the window: the sheet keeps within the window (it would otherwise run off the screen and
+    /// resize the window behind it), the form scrolls, and Start stays in view.
+    func testSheetStaysWithinASmallWindowAndKeepsStartInView() throws {
+        let (entry, r) = try investigate()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 420), styleMask: [.titled, .resizable],
+                              backing: .buffered, defer: false)
+        let before = window.frame
+        let sheet = makeSheet(entry, r)
+        XCTAssertGreaterThan(sheet.fittingHeight, 420, "the form is taller than this window")
+        sheet.present(in: window)
+        defer { window.endSheet(window.attachedSheet ?? window) }
+        XCTAssertLessThanOrEqual(sheet.contentHeight, 420 - 20)
+        XCTAssertTrue(sheet.startIsVisible, "Start sits under the scrolling form")
+        XCTAssertEqual(window.frame, before, "the window behind keeps its size")
+    }
+
     func testShowsRecipeMap() throws {
         let (entry, r) = try investigate()
         let sheet = makeSheet(entry, r)
