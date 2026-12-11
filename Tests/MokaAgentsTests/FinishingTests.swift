@@ -419,7 +419,7 @@ final class FinishingTests: XCTestCase {
         XCTAssertFalse(sheet.removeOptionVisible)
     }
 
-    func testFinishSheetHidesFixModeForRuns() async throws {
+    func testFinishSheetShowsTheRunsFixMode() async throws {
         let bare = tempRoot + "/origin.git"
         _ = try await Shell.output("git", ["init", "--bare", "-b", "main", bare], cwd: tempRoot)
         _ = try await git(["remote", "add", "origin", bare])
@@ -427,8 +427,10 @@ final class FinishingTests: XCTestCase {
         let id = try await m.start(title: "Run", prompt: "go", attachments: [], profileID: "fake", origin: .workflow)
         try await waitFor("done") { m.sessions.first { $0.id == id }?.status == .doneUnreviewed }
         let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: repo, backend: MockBackend(), defaultAction: "mr")
+        sheet.initialFixMode = .auto
         try await waitFor("request option") { sheet.selectedOption == .request }
-        XCTAssertFalse(sheet.fixModeVisible)
+        XCTAssertTrue(sheet.fixModeVisible, "a run's Finish offers Review fixes too")
+        XCTAssertEqual(sheet.chosenFixMode, .auto, "set to the mode chosen when the run was launched")
     }
 
     func testFinishSheetFixMode() async throws {

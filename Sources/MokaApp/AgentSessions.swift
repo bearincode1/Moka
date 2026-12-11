@@ -808,6 +808,8 @@ extension ProjectWindowController {
         guard let m = agentManager, let window else { return }
         let sheet = FinishSessionSheet(manager: m, sessionID: id, mainWorktree: project.rootPath,
                                      defaultAction: settings.defaultFinishAction)
+        // A run's anchor: Review fixes starts on the mode chosen when the run was launched.
+        sheet.initialFixMode = workflowRunner?.runs.first { $0.anchorSession == id }?.fixMode
         sheet.onFinished = { [weak self] _ in
             guard let self, let repo = self.repository else { return }
             Task { @MainActor in self.worktrees = (await self.loadWorktrees(repo)) ?? self.worktrees }

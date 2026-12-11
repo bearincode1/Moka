@@ -175,8 +175,9 @@ Review fix rounds (the agent fixing review comments, failing checks and conflict
 sessions: pick **Review fixes** at Finish (Manual, Prepare fixes, Full auto) and follow them in the session's Pull
 request details.
 
-Runs get them too. Pick **Review fixes** when you launch the run (Prepare fixes by default); the request takes that mode
-when the run enters review, unless you already set one on it. Each round goes to the session of the step that wrote
+Runs get them too. Pick **Review fixes** when you launch the run (Prepare fixes by default); Finish shows it again, set
+to that mode, and what you pick there is the request's mode. You can change it later in the session's Pull request
+details. Each round goes to the session of the step that wrote
 the code in the run's code loop (a new session, told what that step reported, if it was deleted). Then the loop's
 review step reviews what the round changed, and blocking findings get the agent one more turn. The loop's commands and
 checks run again before anything is pushed, and a failure stops the round for you. Each round ends with a line in the

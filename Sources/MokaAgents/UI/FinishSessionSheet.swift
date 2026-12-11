@@ -43,6 +43,10 @@ public final class FinishSessionSheet: NSObject {
     private let fixModeRow = NSStackView()
     var fixModeVisible: Bool { !fixModeRow.isHidden && !requestFields.isHidden }
     var chosenFixMode: FixMode { FixMode.allCases.indices.contains(fixModePopup.indexOfSelectedItem) ? FixMode.allCases[fixModePopup.indexOfSelectedItem] : .prepare }
+    /// The mode the Review fixes pop-up starts on (a run's: the one chosen when it was launched); Prepare fixes when nil.
+    public var initialFixMode: FixMode? {
+        didSet { fixModePopup.selectItem(at: FixMode.allCases.firstIndex(of: initialFixMode ?? .prepare) ?? 1) }
+    }
     func chooseFixModeForTesting(_ m: FixMode) { fixModePopup.selectItem(at: FixMode.allCases.firstIndex(of: m) ?? 1) }
     private let requestFields = NSStackView()
     private let strategyFields = NSStackView()
@@ -217,8 +221,8 @@ public final class FinishSessionSheet: NSObject {
         fixModeRow.orientation = .horizontal; fixModeRow.spacing = 8
         fixModeRow.addArrangedSubview(fieldLabel("Review fixes"))
         fixModeRow.addArrangedSubview(fixModePopup)
-        // A run's mode was chosen at launch and goes to its anchor when the run enters review.
-        fixModeRow.isHidden = specDraft || record?.origin == .workflow
+        // A run's too: it starts on the mode chosen at launch (`initialFixMode`), and what is picked here wins.
+        fixModeRow.isHidden = specDraft
         for view in [titleLabel, titleBox, descriptionRow, bodyScroll, writerNoteLabel, fixModeRow] as [NSView] {
             requestFields.addArrangedSubview(view)
         }
