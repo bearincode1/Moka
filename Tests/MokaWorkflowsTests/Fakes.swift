@@ -28,6 +28,8 @@ final class FakeSessionHost: WorkflowSessionHost {
     var sends: [(id: UUID, prompt: String)] = []
     var statuses: [UUID: SessionStatus] = [:]
     var replies: [UUID: String] = [:]
+    /// Every agent message of the session's last turn, oldest first, when a test gave more than one.
+    var replyLists: [UUID: [String]] = [:]
     /// Each session's error, as its transcript reports it.
     var errors: [UUID: String] = [:]
     var cancelled: [UUID] = []
@@ -83,7 +85,7 @@ final class FakeSessionHost: WorkflowSessionHost {
     }
 
     func status(_ id: UUID) -> SessionStatus? { statuses[id] }
-    func agentReplies(_ id: UUID) -> [String] { replies[id].map { [$0] } ?? [] }
+    func agentReplies(_ id: UUID) -> [String] { replyLists[id] ?? replies[id].map { [$0] } ?? [] }
     func queuedTurns(_ id: UUID) -> Int { queued[id] ?? 0 }
     func lastError(_ id: UUID) -> String? { errors[id] }
     func wasInterrupted(_ id: UUID) -> Bool { interrupted.contains(id) }
@@ -108,11 +110,19 @@ final class FakeSessionHost: WorkflowSessionHost {
     /// Ends the session's current turn with `reply`; a queued turn then starts in the same synchronous run.
     func complete(_ id: UUID, _ reply: String) {
         replies[id] = reply
+        replyLists[id] = nil
         set(id, .idle)
         if let n = queued[id], n > 0 {
             queued[id] = n - 1
             set(id, .working)
         }
+    }
+
+    /// Ends the session's current turn with several agent messages, oldest first.
+    func complete(_ id: UUID, replies list: [String]) {
+        replies[id] = list.last
+        replyLists[id] = list
+        set(id, .idle)
     }
 
     func set(_ id: UUID, _ status: SessionStatus) {

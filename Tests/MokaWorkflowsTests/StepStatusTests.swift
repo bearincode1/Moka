@@ -26,6 +26,18 @@ final class StepStatusTests: XCTestCase {
         XCTAssertEqual(host.starts.count, 1, "the next step does not start")
     }
 
+    func testTrailingMessageDoesNotHideTheStepsVerdict() async throws {
+        let (runner, host, _, _, _, store) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("check"), step("after"))))
+        await settle()
+        let report = "STATUS: done\nCHANGED: none\n- `composer test` — FAIL\n\nVERDICT: FAILED"
+        host.complete(try session(host, "check"), replies: [report, "Acknowledged."]); await settle()
+
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.executions["check"]?.verdict, .failed)
+        XCTAssertEqual(store.output(run: id, key: "check"), report, "the report is the step's result, not the aside after it")
+    }
+
     func testBlockedWithoutReason() async throws {
         let (runner, host, _, _, _, _) = makeRunner()
         let id = try await runner.launch(request(recipe(step("impl"))))

@@ -25,6 +25,21 @@ public enum StepText {
         return found
     }
 
+    /// A step's result from the agent messages of its turn, oldest first: the latest one that carries a result (a
+    /// `STATUS:` first line, a `VERDICT:` line or a questions list), else the last. An agent may add a short aside after
+    /// its report ("Acknowledged."); that aside must not replace the report and its verdict.
+    public static func finalReport(_ replies: [String]) -> String {
+        replies.last { carriesResult($0) } ?? replies.last ?? ""
+    }
+
+    static func carriesResult(_ reply: String) -> Bool {
+        if verdict(in: reply) != nil || questions(in: reply) != nil { return true }
+        guard let first = reply.components(separatedBy: .newlines)
+            .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return false }
+        let line = first.replacingOccurrences(of: #"^[\s`*_#>-]+"#, with: "", options: .regularExpression)
+        return line.range(of: #"^status\s*:"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// The questions of a questions reply, or nil when the reply has no Questions heading or no numbered question.
     public static func questions(in reply: String) -> [WorkflowQuestion]? {
         let lines = reply.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines)

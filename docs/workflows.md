@@ -198,8 +198,9 @@ run's Activity log: what it fixed and whether it pushed, has fixes ready, change
 just before it (`run-tests`; explore-plan-build and tdd use their `check` and `green` steps) and names that step in the
 review's `checks`. With a **test command** set for the project (Settings › Recipes › Tests), that step runs the command
 in the worktree and starts no agent; without one, the validator agent runs the tests as before. The launch sheet says
-which. The coder sees the last test run next to the findings, and a failing test is a blocking finding, so a loop
-doesn't approve until the tests pass. Don't want that? Duplicate the recipe and remove the step.
+which. The coder sees the last test run next to the findings. A check that failed, or an agent check that ended
+without a verdict (tests it could not run), makes the review ask for changes whatever the reviewer found, so a loop
+doesn't approve until the tests pass. A check that has not run yet does not count. Don't want that? Duplicate the recipe and remove the step.
 
 **One spec shape.** quick-fix and explore-plan-build ask the planner for the same one-screen document: a title, what
 is true when it's done, **Acceptance criteria** (`AC-1: <observable> — check: <how>`, 2 to 6), Approach, Changes,
@@ -232,7 +233,8 @@ approved, else `passed` (none when no branch gave one; under `any`, the winner's
 **The result contract.** Every recipe step's prompt ends with a short contract: work silently, keep only the final
 message, and start it with a `STATUS:` line (write steps add `CHANGED:` and `PROBLEMS:`). A step whose final message
 starts `STATUS: blocked — <reason>` fails with that reason, and its output is kept; **Retry** runs it again. No
-`STATUS` line means done. Agent sessions you start yourself never get the contract.
+`STATUS` line means done. When the agent adds a message after its report ("Acknowledged."), the report is kept: a
+step's result is its last message with a `STATUS:` line, a `VERDICT:` line or questions, else its last message. Agent sessions you start yourself never get the contract.
 
 **A step that runs a command.** When a step's `command` renders to text, Moka runs it in the worktree and starts no
 session: exit 0 is `passed`, anything else (or a timeout) `failed`. What later steps and reviews read is a digest: one

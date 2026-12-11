@@ -150,6 +150,36 @@ final class CommandReviewTests: XCTestCase {
         _ = id
     }
 
+    func testFailingCheckRequestsChangesWhenTheReviewerFindsNothing() async throws {
+        let (runner, _, _, _, commands, store) = makeRunner()
+        commands.enqueue(CommandResult(exitCode: 1, output: "1 failed: LoginTest", timedOut: false))
+        let id = try await runner.launch(request(recipe(command("run-tests"), review("rev", checks: ["run-tests"]))))
+        try await waitFor("the review") { runner.run(id)?.executions["rev"]?.state == .done }
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.executions["rev"]?.verdict, .changesRequested, "a failing test is a blocking finding")
+        XCTAssertTrue(store.output(run: id, key: "rev")?.contains("run-tests failed") == true)
+        XCTAssertTrue(run.events.contains { $0.text.contains("run-tests failed → changes requested") })
+    }
+
+    func testPassingCheckLeavesTheReviewApproved() async throws {
+        let (runner, _, _, _, commands, _) = makeRunner()
+        commands.enqueue(CommandResult(exitCode: 0, output: "all green", timedOut: false))
+        let id = try await runner.launch(request(recipe(command("run-tests"), review("rev", checks: ["run-tests"]))))
+        try await waitFor("the review") { runner.run(id)?.executions["rev"]?.state == .done }
+        XCTAssertEqual(runner.run(id)?.executions["rev"]?.verdict, .approved)
+    }
+
+    func testAgentCheckWithoutAResultRequestsChanges() async throws {
+        let (runner, host, _, _, _, store) = makeRunner()
+        let id = try await runner.launch(request(recipe(step("run-tests", role: "coder"), review("rev", checks: ["run-tests"]))))
+        await settle()
+        host.complete(try XCTUnwrap(host.starts.last?.id), "STATUS: done\nI could not run anything.")
+        try await waitFor("the review") { runner.run(id)?.executions["rev"]?.state == .done }
+        XCTAssertEqual(runner.run(id)?.executions["rev"]?.verdict, .changesRequested,
+                       "tests that gave no result have not passed")
+        XCTAssertTrue(store.output(run: id, key: "rev")?.contains("run-tests gave no result") == true)
+    }
+
     func testCheckThatHasNotRunIsSaidSo() async throws {
         let (runner, _, _, reviewer, _, _) = makeRunner()
         _ = try await runner.launch(request(recipe(review("rev", checks: ["later"]), command("later"))))

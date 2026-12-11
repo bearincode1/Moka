@@ -633,7 +633,7 @@ extension WorkflowRunner {
             endTurn(sid, .failure(SessionFailure(message: error.isEmpty ? "The session failed" : error)))
         case .idle, .doneUnreviewed, .done:
             guard w.begun || (w.settling && sessions.queuedTurns(sid) == 0) else { return }
-            endTurn(sid, .success(sessions.agentReplies(sid).last ?? ""))
+            endTurn(sid, .success(StepText.finalReport(sessions.agentReplies(sid))))
         }
     }
 }

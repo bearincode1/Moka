@@ -649,14 +649,34 @@ extension WorkflowRunner {
         }
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
-        let hasOutput = save(Self.reviewOutput(review.findings), run: id, key: key)
+        // A check that failed or gave no result blocks, whatever the reviewer made of it: tests that did not pass are
+        // a blocking finding, so a loop does not approve until they do.
+        let failedChecks = Self.failedChecks(node, run: self.run(id) ?? run)
+        let output = (failedChecks.map { "Check \($0)." } + [Self.reviewOutput(review.findings)])
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let hasOutput = save(output, run: id, key: key)
         let blocking = review.findings.filter { Self.isBlocking($0, node) }.count
-        let verdict: Verdict = blocking == 0 ? .approved : .changesRequested
-        let event = (blocking == 0 ? "no blocking findings → approved" : "\(blocking) blocking → changes requested")
+        let verdict: Verdict = blocking == 0 && failedChecks.isEmpty ? .approved : .changesRequested
+        var parts = failedChecks
+        if blocking > 0 { parts.append("\(blocking) blocking") }
+        let event = (parts.isEmpty ? "no blocking findings → approved" : parts.joined(separator: ", ") + " → changes requested")
             + (review.isDiffOnly ? " (diff only)" : "")
         launches[ref] = nil
         update(id, event: ("└ \(node.id): \(event)", blocking == 0 ? "ok" : "warn")) { r in
             Self.finish(&r, key: key, nodeID: node.id, verdict: verdict, hasOutput: hasOutput, at: now())
+        }
+    }
+
+    /// The review's checks that ran and did not pass, as "<id> failed" or "<id> gave no result" (an agent step that
+    /// ended without a verdict). A check that has not run yet is the recipe's order, not a failure.
+    static func failedChecks(_ node: ReviewNode, run: WorkflowRun) -> [String] {
+        node.checks.compactMap { nodeID in
+            guard let key = run.latest[nodeID], let execution = run.executions[key] else { return nil }
+            if let verdict = execution.verdict {
+                return verdict == .approved || verdict == .passed ? nil : "\(nodeID) failed"
+            }
+            if let code = execution.exitCode { return code == 0 ? nil : "\(nodeID) failed" }
+            return "\(nodeID) gave no result"
         }
     }
 

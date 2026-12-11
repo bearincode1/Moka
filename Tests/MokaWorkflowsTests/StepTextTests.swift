@@ -125,4 +125,26 @@ final class StepTextTests: XCTestCase {
     func testOnlyGeneralFeedbackIsTheTextAlone() {
         XCTAssertEqual(StepText.gateFeedback(comments: [], general: "  Shorter.  "), "Shorter.")
     }
+
+    // MARK: - Final report
+
+    func testFinalReportSkipsATrailingAcknowledgement() {
+        let report = "STATUS: done\nCHANGED: none\n- `composer test` — FAIL\n\nVERDICT: FAILED"
+        XCTAssertEqual(StepText.finalReport([report, "Acknowledged."]), report)
+    }
+
+    func testFinalReportIsTheLastReplyWhenNoneHasAResultLine() {
+        XCTAssertEqual(StepText.finalReport(["Looking at the code.", "# Spec\nThe document."]), "# Spec\nThe document.")
+        XCTAssertEqual(StepText.finalReport([]), "")
+    }
+
+    func testFinalReportTakesTheLatestOfSeveralResults() {
+        XCTAssertEqual(StepText.finalReport(["VERDICT: FAILED", "STATUS: done\nVERDICT: PASSED", "ok"]),
+                       "STATUS: done\nVERDICT: PASSED")
+    }
+
+    func testFinalReportKeepsAQuestionsReplyThatComesLast() {
+        let questions = "## Questions\n1. Which table? — Guess: invoices"
+        XCTAssertEqual(StepText.finalReport(["STATUS: done", questions]), questions)
+    }
 }
