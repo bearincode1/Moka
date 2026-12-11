@@ -14,6 +14,7 @@
       "onMaxIterations": "pause",
       "steps": [
         {
+          "allowQuestions": true,
           "continueSession": true,
           "id": "write-test",
           "prompt": "Write tests for this behavior. Write tests only: do not implement the behavior. If the tests need a new type or function to compile, add an empty stub so they fail on their assertions.\n\nBehavior:\n{{behavior}}\n\nTest command: {{project.testCommand}} (empty: use the project's usual one)\n\nFeedback from the red check (may be empty):\n{{confirm-red.output}}\n\nReply with the tests you added and the exact command that runs them.",

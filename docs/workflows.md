@@ -198,6 +198,12 @@ run's Activity log: what it fixed and whether it pushed, has fixes ready, change
 | **goal** | Work toward a goal | work ⇄ check until it's fully met (≤10 passes) |
 | **investigate** | Read-only question | one researcher step that writes a cited Markdown report |
 
+**Planning steps ask when in doubt.** Every step that plans or specifies work (quick-fix and explore-plan-build's
+`plan`, bugfix's `analyze`, feature-pipeline's `requirements`, `design-draft` and `plan`, tdd's `write-test`, and the
+OpenSpec recipes' `apply`) may stop with questions when something the code cannot answer would change the scope,
+user-visible behavior, compatibility or acceptance criteria; it decides smaller things itself and notes them as
+assumptions. The OpenSpec recipes' `propose` always asks first.
+
 **Tests run before every built-in review.** Each built-in recipe with a review runs the project's tests in a step
 just before it (`run-tests`; explore-plan-build and tdd use their `check` and `green` steps) and names that step in the
 review's `checks`. With a **test command** set for the project (Settings › Recipes › Tests), that step runs the command

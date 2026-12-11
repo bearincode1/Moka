@@ -166,8 +166,10 @@ public enum StepText {
                 + "and the trade-offs and options the code cannot settle, the ones whose answers would change the result most. "
                 + "You will get the answers, then do the task. " + questionFormat
         } else if allowQuestions {
-            p += "\n\nBefore writing it you may instead reply with at most 5 questions, only about things the code cannot "
-                + "answer and that would change the result. " + questionFormat
+            p += "\n\nBefore writing it: when something the code cannot answer would change the scope, user-visible "
+                + "behavior, compatibility or acceptance criteria, do not guess it: you may instead reply with at most 5 "
+                + "questions about such things. Decide anything smaller yourself and note it as an assumption in your result. "
+                + questionFormat
         }
         return p
     }

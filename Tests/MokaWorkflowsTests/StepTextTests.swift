@@ -75,6 +75,8 @@ final class StepTextTests: XCTestCase {
         XCTAssertTrue(p.hasPrefix("ROLE\n\nPROMPT\nWrite a to x/a.md.\nWrite b to x/b.md.\n\n" + StepText.contract), p)
         XCTAssertTrue(p.contains(StepText.contract + "\nStart your final message with these lines, then add only what the step asks you to reply with:\nSTATUS: done\nCHANGED: <files you changed, or none>\nPROBLEMS: <what failed, is still broken or was left undone, or none>\n\nBefore writing it"), p)
         XCTAssertTrue(p.contains("at most 5 questions"))
+        XCTAssertTrue(p.contains("scope, user-visible behavior, compatibility or acceptance criteria"), p)
+        XCTAssertTrue(p.contains("as an assumption"), "minor doubts are decided and recorded, not asked")
         XCTAssertTrue(p.hasSuffix(StepText.questionFormat))
         XCTAssertTrue(p.hasSuffix("## Questions\n1. <question>\n   Why: <what the answer decides>\n"
             + "   - <option> (recommended) — <what choosing it means>\n   - <option> — <what choosing it means>"))

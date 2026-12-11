@@ -701,6 +701,21 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.artifacts["proposal"], "openspec/changes/my-run/proposal.md")
     }
 
+    func testEveryPlanningStepMayAskWhenInDoubt() throws {
+        let planning: [String: [String]] = [
+            "quick-fix": ["plan"], "explore-plan-build": ["plan"], "bugfix": ["analyze"],
+            "feature-pipeline": ["requirements", "design-draft", "plan"], "tdd": ["write-test"],
+            "openspec-change": ["propose", "apply"], "openspec-cli": ["propose", "apply"],
+        ]
+        for (name, ids) in planning {
+            let r = try builtInRecipe(name)
+            for id in ids {
+                guard case .step(let s)? = r.node(id) else { XCTFail("\(name)/\(id)"); continue }
+                XCTAssertTrue(s.allowQuestions, "\(name)/\(id) asks when in doubt")
+            }
+        }
+    }
+
     func testOpenSpecCliPausesWhenTheCliIsMissing() async throws {
         let (runner, host, _, _, commands, _) = makeRunner()
         commands.enqueue(CommandResult(exitCode: 127, output: "openspec: command not found", timedOut: false))
