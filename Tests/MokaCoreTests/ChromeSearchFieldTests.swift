@@ -19,6 +19,20 @@ import AppKit
         XCTAssertEqual(text.midY, f.bounds.midY, accuracy: 1, "the text is centred in the box")
     }
 
+    /// While typing, the text sits where it is drawn, after the magnifier, not over the whole box.
+    func testTypingStartsAfterTheMagnifier() {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        let f = ChromeSearchField()
+        w.contentView?.addSubview(f)
+        f.frame = NSRect(x: 10, y: 10, width: 260, height: ChromeSearchField.height)
+        w.makeFirstResponder(f)
+        let editor = try! XCTUnwrap(f.currentEditor())
+        let inField = f.convert(editor.bounds, from: editor)
+        let cell = f.cell as! NSSearchFieldCell
+        XCTAssertGreaterThanOrEqual(inField.minX, cell.searchButtonRect(forBounds: f.bounds).maxX)
+        XCTAssertEqual(inField.midY, f.bounds.midY, accuracy: 1)
+    }
+
     func testThemeColours() {
         RoastTestTheme.with(dark: true, roast: true) {
             let f = ChromeSearchField()

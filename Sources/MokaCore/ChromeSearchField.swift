@@ -72,4 +72,14 @@ final class ChromeSearchFieldCell: NSSearchFieldCell {
         let h = ceil(f.ascender - f.descender + f.leading)
         return NSRect(x: rect.minX + 28, y: rect.minY + max(0, (rect.height - h) / 2), width: rect.width - 28 - 26, height: min(h, rect.height))
     }
+    // While typing, AppKit sizes the field editor from the whole box unless the cell hands it the text rect itself.
+    override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?,
+                         start selStart: Int, length selLength: Int) {
+        super.select(withFrame: searchTextRect(forBounds: rect), in: controlView, editor: textObj, delegate: delegate,
+                     start: selStart, length: selLength)
+    }
+    override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?,
+                       event: NSEvent?) {
+        super.edit(withFrame: searchTextRect(forBounds: rect), in: controlView, editor: textObj, delegate: delegate, event: event)
+    }
 }
