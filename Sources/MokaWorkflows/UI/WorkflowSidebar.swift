@@ -203,6 +203,15 @@ final class RecipeItem {
         (0..<runsOutline.numberOfRows).lazy.compactMap { self.runsOutline.item(atRow: $0) as? RunItem }
             .first { $0.run.id == id }
     }
+    /// The runs list's width and the width it is shown in (tests).
+    var runsListWidths: (list: CGFloat, visible: CGFloat) {
+        runsOutline.layoutSubtreeIfNeeded()
+        return (runsOutline.frame.width, runsOutline.enclosingScrollView?.contentView.bounds.width ?? 0)
+    }
+    /// Expands a run and everything under it (tests).
+    func expandRunFully(_ id: UUID) {
+        if let item = outlineItem(forRun: id) { runsOutline.expandItem(item, expandChildren: true) }
+    }
     var runsScrollOrigin: NSPoint { runsOutline.enclosingScrollView?.contentView.bounds.origin ?? .zero }
     func scrollRunsToBottom() { runsOutline.scrollRowToVisible(runsOutline.numberOfRows - 1) }
     private func nodeItem(run id: UUID, path: String) -> NodeItem? {
@@ -537,6 +546,8 @@ final class RecipeItem {
         outline.rowSizeStyle = .custom
         outline.rowHeight = 30
         outline.indentationPerLevel = 16
+        // Expanding nested steps would otherwise widen the column by their indentation, past the sidebar's edge.
+        outline.autoresizesOutlineColumn = false
         outline.intercellSpacing = NSSize(width: 0, height: 2)
         outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outline.focusRingType = .none
@@ -838,3 +849,4 @@ extension NSLayoutConstraint {
         return frame
     }
 }
+

@@ -102,6 +102,23 @@ final class WorkflowsPanelTests: XCTestCase {
         XCTAssertEqual(panel.sidebar.frame.width, 400, accuracy: 1, "a new detail does not reset the width")
     }
 
+    /// Expanding a run's nested steps keeps the list inside the sidebar instead of widening it by their indentation,
+    /// under the panel beside it.
+    func testExpandedNestedStepsStayInsideTheSidebar() throws {
+        let body: [WorkflowNode] = [step("apply"), step("run-tests"), step("review", role: "reviewer")]
+        var r = run("Invoice exemptions for test accounts", minutesAgo: 1)
+        r.recipe = recipe(step("explore"), .loop(RepeatNode(id: "apply-loop", steps: body, maxIterations: 3,
+                                                             stopCondition: .verdict(.approved, of: "review"), onMaxIterations: .pause)))
+        r.status = .running
+        let panel = WorkflowsPanel(runner: try runner([r]), library: library(), git: FakeGit())
+        panel.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        panel.layoutSubtreeIfNeeded()
+        panel.sidebar.expandRunFully(r.id)
+        panel.layoutSubtreeIfNeeded()
+        let w = panel.sidebar.runsListWidths
+        XCTAssertEqual(w.list, w.visible, accuracy: 0.5)
+    }
+
     func testSidebarRowsShowTaskKeyAndTooltipListsProvenance() throws {
         var jira = run("Login fix", minutesAgo: 5)
         jira.taskOrigin = TaskOrigin(source: .jira, key: "ABC-12", url: nil, title: "Fix login")
