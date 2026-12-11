@@ -833,7 +833,7 @@ final class RunViewTests: XCTestCase {
         XCTAssertTrue(detail.sendEnabled)
         detail.setAnswer(0, "SQLite")
         detail.tapSend(); await settle()
-        XCTAssertEqual(runner.run(id)?.executions["requirements"]?.questions?.map(\.answer), ["SQLite", nil])
+        XCTAssertEqual(runner.run(id)?.executions["requirements"]?.questions?.map(\.answer), ["SQLite", "one"])
         XCTAssertEqual(host.sends.last?.id, sid)
         XCTAssertTrue(host.sends.last?.prompt.contains("1. Which database? — SQLite") == true)
     }

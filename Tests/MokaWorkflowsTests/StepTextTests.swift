@@ -15,6 +15,46 @@ final class StepTextTests: XCTestCase {
         XCTAssertNil(StepText.questions(in: "## Questions\nnone"))
     }
 
+    func testQuestionsWithOptionsWhyAndARecommendation() {
+        let reply = """
+            I looked at the toggle first.
+
+            ## Questions
+            1. **Swap the light images on load?**
+               Why: decides whether index.html lines 93-223 change.
+               - Yes, include it (recommended) — fixes the flash for dark visitors
+               - No, a separate change — smaller diff
+            2. Default theme? — Guess: follow the OS
+            """
+        let q = try? XCTUnwrap(StepText.questions(in: reply))
+        XCTAssertEqual(q?.count, 2)
+        XCTAssertEqual(q?[0].text, "Swap the light images on load?")
+        XCTAssertEqual(q?[0].why, "decides whether index.html lines 93-223 change.")
+        XCTAssertEqual(q?[0].options, [
+            QuestionOption(label: "Yes, include it", detail: "fixes the flash for dark visitors", recommended: true),
+            QuestionOption(label: "No, a separate change", detail: "smaller diff"),
+        ])
+        XCTAssertEqual(q?[0].guess, "Yes, include it", "the recommended option is the guess")
+        XCTAssertEqual(q?[1].options, [QuestionOption(label: "follow the OS", recommended: true)], "a guess is the one option")
+        XCTAssertEqual(StepText.questionsNote(in: reply), "I looked at the toggle first.")
+        XCTAssertNil(StepText.questionsNote(in: "## Questions\n1. A? — Guess: b"))
+    }
+
+    func testAnswersWithAskBackAndFollowUps() {
+        var qs = [WorkflowQuestion(text: "A?", guess: "a"), WorkflowQuestion(text: "B?", guess: "b"),
+                  WorkflowQuestion(text: "C?", guess: "c")]
+        qs[1].answer = "bee"
+        qs[2].answer = "What does C change?"; qs[2].askedBack = true
+        let followUp = StepText.answers(qs, roundsLeft: 1)
+        XCTAssertTrue(followUp.hasPrefix("Answers:\n1. A? — a\n2. B? — bee\n3. C? — The user asks back: What does C change?\n\n"), followUp)
+        XCTAssertTrue(followUp.contains("answer the user's questions"), followUp)
+        XCTAssertTrue(followUp.contains("at most 1 more round"), followUp)
+        let last = StepText.answers(qs, roundsLeft: 0)
+        XCTAssertTrue(last.hasSuffix("Now do the task."), last)
+        XCTAssertTrue(last.contains("do not answer them in your reply"), last)
+        XCTAssertEqual(StepText.answers([WorkflowQuestion(text: "A?", guess: "a")]), "Answers:\n1. A? — a\n\nNow do the task.")
+    }
+
     func testQuestionsAreCappedAtFive() {
         let body = (1...7).map { "\($0). Q\($0)? — Guess: g" }.joined(separator: "\n")
         XCTAssertEqual(StepText.questions(in: "## Questions\n" + body)?.count, 5)
@@ -35,7 +75,19 @@ final class StepTextTests: XCTestCase {
         XCTAssertTrue(p.hasPrefix("ROLE\n\nPROMPT\nWrite a to x/a.md.\nWrite b to x/b.md.\n\n" + StepText.contract), p)
         XCTAssertTrue(p.contains(StepText.contract + "\nStart your final message with these lines, then add only what the step asks you to reply with:\nSTATUS: done\nCHANGED: <files you changed, or none>\nPROBLEMS: <what failed, is still broken or was left undone, or none>\n\nBefore writing it"), p)
         XCTAssertTrue(p.contains("at most 5 questions"))
-        XCTAssertTrue(p.hasSuffix("## Questions\n1. <question> — Guess: <guess>"))
+        XCTAssertTrue(p.hasSuffix(StepText.questionFormat))
+        XCTAssertTrue(p.hasSuffix("## Questions\n1. <question>\n   Why: <what the answer decides>\n"
+            + "   - <option> (recommended) — <what choosing it means>\n   - <option> — <what choosing it means>"))
+    }
+
+    func testComposeWithRequiredQuestionsAsksBeforeWriting() {
+        let role = WorkflowRole(id: "spec-writer", name: "", description: "", access: .readOnly, instructions: "ROLE")
+        let p = StepText.compose(role: role, prompt: "PROMPT", artifacts: [("change", "x/change.md")], allowQuestions: true,
+                                 requireQuestions: true)
+        XCTAssertTrue(p.contains("Do not write it yet."), p)
+        XCTAssertTrue(p.contains("between 1 and 5 questions"), p)
+        XCTAssertFalse(p.contains("you may instead"), p)
+        XCTAssertTrue(p.hasSuffix(StepText.questionFormat), p)
     }
 
     func testComposeForOtherReadOnlyStep() {

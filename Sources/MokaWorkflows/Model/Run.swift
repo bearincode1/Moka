@@ -50,14 +50,74 @@ public enum RunStatus: Codable, Equatable, Sendable {
     }
 }
 
+/// One of a question's suggested answers: a short label, what choosing it means, and whether the step recommends it.
+public struct QuestionOption: Codable, Equatable, Sendable {
+    public var label: String
+    public var detail: String
+    public var recommended: Bool
+
+    public init(label: String, detail: String = "", recommended: Bool = false) {
+        self.label = label; self.detail = detail; self.recommended = recommended
+    }
+
+    private enum CodingKeys: String, CodingKey { case label, detail, recommended }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = try c.decode(String.self, forKey: .label)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        recommended = try c.decodeIfPresent(Bool.self, forKey: .recommended) ?? false
+    }
+}
+
+/// A step's clarifying question: what it asks, what the answer decides (`why`), the answers it suggests, and its
+/// guess (the recommended option, sent when the user gives no answer). `answer` is the user's: an option's label, their
+/// own text, or, when `askedBack`, a question of theirs for the step.
 public struct WorkflowQuestion: Codable, Equatable, Sendable {
     public var text: String
+    public var why: String
+    public var options: [QuestionOption]
     public var guess: String
     public var answer: String?
+    public var askedBack: Bool
 
-    public init(text: String, guess: String, answer: String? = nil) {
-        self.text = text; self.guess = guess; self.answer = answer
+    public init(text: String, guess: String, answer: String? = nil, why: String = "", options: [QuestionOption]? = nil,
+                askedBack: Bool = false) {
+        self.text = text; self.guess = guess; self.answer = answer; self.why = why; self.askedBack = askedBack
+        self.options = options ?? (guess.isEmpty ? [] : [QuestionOption(label: guess, recommended: true)])
     }
+
+    /// The option to start from: the recommended one, else the first.
+    public var recommendedIndex: Int? { options.firstIndex { $0.recommended } ?? (options.isEmpty ? nil : 0) }
+
+    private enum CodingKeys: String, CodingKey { case text, why, options, guess, answer, askedBack }
+    /// Questions saved before options existed have only a guess: it becomes the one, recommended, option.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = try c.decode(String.self, forKey: .text)
+        guess = try c.decodeIfPresent(String.self, forKey: .guess) ?? ""
+        answer = try c.decodeIfPresent(String.self, forKey: .answer)
+        why = try c.decodeIfPresent(String.self, forKey: .why) ?? ""
+        askedBack = try c.decodeIfPresent(Bool.self, forKey: .askedBack) ?? false
+        options = try c.decodeIfPresent([QuestionOption].self, forKey: .options)
+            ?? (guess.isEmpty ? [] : [QuestionOption(label: guess, recommended: true)])
+    }
+}
+
+/// The user's answer to one question: the step's guess, their own text (an option's label or what they wrote), or a
+/// question of theirs back to the step.
+public enum QuestionAnswer: Equatable, Sendable {
+    case guess
+    case text(String)
+    case askBack(String)
+}
+
+/// An answered round of a step's questions, with the note the step wrote before them (its answers to the user's
+/// questions back, for one).
+public struct QuestionRound: Codable, Equatable, Sendable {
+    public var note: String?
+    public var questions: [WorkflowQuestion]
+
+    public init(note: String? = nil, questions: [WorkflowQuestion]) { self.note = note; self.questions = questions }
 }
 
 public struct NodeExecution: Codable, Equatable, Sendable {
@@ -86,6 +146,11 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     public var questions: [WorkflowQuestion]?
     public var answered = false
     public var answersSent = false
+    /// The current round's note (what the step wrote before its questions), the rounds answered before it, and whether
+    /// the user lets the step ask another round after these answers.
+    public var questionsNote: String?
+    public var questionRounds: [QuestionRound] = []
+    public var followUps = true
     public var continuedByUser = false
     /// Approval gates: whether the revisions the gate asks about are stored (a re-walk asks again without storing
     /// more), and the user's requested changes until the revise turn has made them. While that turn runs, `sessionID`
@@ -149,6 +214,9 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         questions = try c.decodeIfPresent([WorkflowQuestion].self, forKey: .questions)
         answered = try c.decodeIfPresent(Bool.self, forKey: .answered) ?? false
         answersSent = try c.decodeIfPresent(Bool.self, forKey: .answersSent) ?? false
+        questionsNote = try c.decodeIfPresent(String.self, forKey: .questionsNote)
+        questionRounds = try c.decodeIfPresent([QuestionRound].self, forKey: .questionRounds) ?? []
+        followUps = try c.decodeIfPresent(Bool.self, forKey: .followUps) ?? true
         continuedByUser = try c.decodeIfPresent(Bool.self, forKey: .continuedByUser) ?? false
         asked = try c.decodeIfPresent(Bool.self, forKey: .asked) ?? false
         pendingFeedback = try c.decodeIfPresent(String.self, forKey: .pendingFeedback)

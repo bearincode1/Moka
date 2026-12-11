@@ -1,13 +1,13 @@
 {
-  "description": "OpenSpec with its CLI: write openspec/changes/<id>/ → openspec validate --strict until it passes → approve → apply the tasks with review → openspec archive",
+  "description": "OpenSpec with its CLI: questions for you → write openspec/changes/<id>/ → openspec validate --strict until it passes → approve → apply the tasks with review → openspec archive",
   "inputs": {
     "change": {
       "kind": "prompt",
       "required": true
     },
     "changeId": {
-      "kind": "string",
-      "required": true
+      "default": "{{run.slug}}",
+      "kind": "string"
     }
   },
   "name": "openspec-cli",
@@ -42,7 +42,7 @@
       "onMaxIterations": "pause",
       "steps": [
         {
-          "allowQuestions": true,
+          "allowQuestions": "always",
           "artifacts": {
             "design": "openspec/changes/{{changeId}}/design.md",
             "proposal": "openspec/changes/{{changeId}}/proposal.md",
@@ -84,6 +84,7 @@
       "onMaxIterations": "pause",
       "steps": [
         {
+          "allowQuestions": true,
           "continueSession": true,
           "id": "apply",
           "prompt": "Apply the approved OpenSpec change `{{changeId}}`: implement the items in {{artifacts.tasks}} in order, following {{artifacts.design}}, so the code meets every requirement and scenario in openspec/changes/{{changeId}}/specs/. Mark each item you finish - [x] in tasks.md. Do not edit the other change files or openspec/specs/.\n\nReview findings to address (may be empty):\n{{review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}\n\nReply with the task numbers completed so far and anything left undone.",

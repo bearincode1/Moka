@@ -296,6 +296,9 @@ public final class WorkflowRunner {
             e.questions = nil // a step retried afresh may ask again
             e.answered = false
             e.answersSent = false
+            e.questionsNote = nil
+            e.questionRounds = []
+            e.followUps = true
             e.replyBaseline = nil
             e.continuedByUser = false // the re-run's output is the run's again
             r.executions[key] = e
@@ -420,17 +423,26 @@ public final class WorkflowRunner {
     }
 
     /// At a step waiting for answers to its questions (see `canAnswerQuestions`): stores each answer on its question
-    /// (nil, empty or missing: the step is sent the question's guess) and continues the run, whose walker sends the
-    /// answers to the step's session. Returns whether the answers were taken.
+    /// (`.guess`, empty or missing: the step is sent the question's guess; `.askBack`: a question for the step) and
+    /// whether the step may ask another round (`followUps`), then continues the run, whose walker sends the answers to
+    /// the step's session. Returns whether the answers were taken.
     @discardableResult
-    public func answerQuestions(_ id: UUID, key: String, answers: [String?]) -> Bool {
+    public func answerQuestions(_ id: UUID, key: String, answers: [QuestionAnswer], followUps: Bool = true) -> Bool {
         guard let e = waitingQuestions(id, key: key) else { return false }
         update(id, event: ("✎ \(e.nodeID) questions answered", "info")) { r in
             for i in r.executions[key]?.questions?.indices ?? 0..<0 {
-                let given = answers.indices.contains(i) ? answers[i] : nil
-                let answer = given?.trimmingCharacters(in: .whitespacesAndNewlines)
-                r.executions[key]?.questions?[i].answer = answer?.isEmpty == false ? answer : nil
+                var answer: String?, askedBack = false
+                switch answers.indices.contains(i) ? answers[i] : .guess {
+                case .guess: answer = nil
+                case .text(let t): answer = t
+                case .askBack(let t): answer = t; askedBack = true
+                }
+                answer = answer?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if answer?.isEmpty != false { answer = nil; askedBack = false }
+                r.executions[key]?.questions?[i].answer = answer
+                r.executions[key]?.questions?[i].askedBack = askedBack
             }
+            r.executions[key]?.followUps = followUps
             r.executions[key]?.answered = true
             r.executions[key]?.state = .running
             r.executions[key]?.needs = nil
@@ -438,6 +450,17 @@ public final class WorkflowRunner {
         }
         startWalker(id)
         return true
+    }
+
+    /// `answerQuestions` with plain answers: nil or empty for the guess.
+    @discardableResult
+    public func answerQuestions(_ id: UUID, key: String, answers: [String?]) -> Bool {
+        answerQuestions(id, key: key, answers: answers.map { $0.map(QuestionAnswer.text) ?? .guess })
+    }
+
+    /// The rounds of questions a step may still ask after the current one's answers.
+    static func questionRoundsLeft(_ e: NodeExecution) -> Int {
+        e.followUps ? max(0, StepText.maxQuestionRounds - e.questionRounds.count - 1) : 0
     }
 
     /// Whether the user can answer the step's questions now: it waits for answers and the run's walker has ended. A
@@ -750,6 +773,21 @@ public final class WorkflowRunner {
     /// The run's folder, `{{run.dir}}`, relative to its worktree.
     static func runDir(_ slug: String) -> String { ".moka/specs/\(slug)" }
 
+    /// The run's input values: the given ones, else each input's default. A default may use the run's values
+    /// (`{{run.slug}}`, the run's name in kebab-case); one with any other reference is used as written.
+    nonisolated static func inputValues(_ inputs: [String: WorkflowInput], given: [String: String],
+                                        run values: [String: String]) -> [String: String] {
+        let ctx = TemplateContext(inputs: [:], outputs: [:], verdicts: [:], artifacts: [:], run: values, loop: nil,
+                                  previousID: nil)
+        let defaults = inputs.compactMapValues { input -> String? in
+            guard let d = input.defaultValue else { return nil }
+            let refs = TemplateRenderer.references(in: d)
+            guard !refs.isEmpty, refs.allSatisfy({ if case .run = $0 { return true } else { return false } }) else { return d }
+            return (try? TemplateRenderer.render(d, ctx)) ?? d
+        }
+        return defaults.merging(given) { $1 }
+    }
+
     /// Makes the run's worktree writable or unwritable for the node about to run, calling the host only when that
     /// changes the state (or the state is unknown). A step calls it with its role's access; a `review` node calls it
     /// with `false`, a `command` node and an `approval` gate with `true`. A failure leaves the state unknown and is
@@ -825,8 +863,8 @@ public final class WorkflowRunner {
     static func declaredArtifacts(_ run: WorkflowRun) -> [(name: String, path: String?)] {
         var seen: Set<String> = []
         var result: [(name: String, path: String?)] = []
-        let inputs = run.recipe.inputs.compactMapValues(\.defaultValue).merging(run.inputs) { $1 }
         let values = ["dir": runDir(run.slug), "slug": run.slug, "branch": run.branch ?? "", "baseCommit": run.baseCommit]
+        let inputs = inputValues(run.recipe.inputs, given: run.inputs, run: values)
         func visit(_ nodes: [WorkflowNode], prefix: String?, loop: (iteration: Int, max: Int)?) {
             for node in nodes {
                 let key = prefix.map { "\($0)/\(node.id)" } ?? node.id

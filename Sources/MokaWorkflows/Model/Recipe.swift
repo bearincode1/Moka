@@ -182,6 +182,9 @@ public struct StepNode: Codable, Equatable, Sendable {
     public var continueSession: Bool
     public var captureOutput: Bool
     public var allowQuestions: Bool
+    /// `"allowQuestions": "always"`: the step must reply with its questions before it does the task (one round, as
+    /// with `allowQuestions`). Implies `allowQuestions`. In a repeat, only on its first pass.
+    public var requireQuestions: Bool
     /// A shell command that does the step instead of an agent when it renders to non-empty text (inputs, run and
     /// project values only); empty: the agent runs the step as written.
     public var command: String?
@@ -193,11 +196,12 @@ public struct StepNode: Codable, Equatable, Sendable {
     public init(id: String, title: String? = nil, description: String? = nil, role: String, prompt: String,
                 profile: String? = nil, model: String? = nil, artifacts: [String: String] = [:],
                 continueSession: Bool = false, captureOutput: Bool = true, allowQuestions: Bool = false,
-                command: String? = nil, commandTimeoutSec: Int? = nil) {
+                requireQuestions: Bool = false, command: String? = nil, commandTimeoutSec: Int? = nil) {
         self.id = id; self.title = title; self.description = description
         self.role = role; self.prompt = prompt; self.profile = profile; self.model = model
         self.artifacts = artifacts; self.continueSession = continueSession
-        self.captureOutput = captureOutput; self.allowQuestions = allowQuestions
+        self.captureOutput = captureOutput; self.allowQuestions = allowQuestions || requireQuestions
+        self.requireQuestions = requireQuestions
         self.command = command; self.commandTimeoutSec = commandTimeoutSec
     }
 
@@ -218,7 +222,17 @@ public struct StepNode: Codable, Equatable, Sendable {
         artifacts = try c.decodeIfPresent([String: String].self, forKey: .artifacts) ?? [:]
         continueSession = try c.decodeIfPresent(Bool.self, forKey: .continueSession) ?? false
         captureOutput = try c.decodeIfPresent(Bool.self, forKey: .captureOutput) ?? true
-        allowQuestions = try c.decodeIfPresent(Bool.self, forKey: .allowQuestions) ?? false
+        // `true`, `false` or `"always"`.
+        if let always = try? c.decodeIfPresent(String.self, forKey: .allowQuestions) {
+            guard always == "always" else {
+                throw DecodingError.dataCorruptedError(forKey: .allowQuestions, in: c, debugDescription:
+                    "Step \(id): allowQuestions is true, false or \"always\", not \"\(always)\"")
+            }
+            (allowQuestions, requireQuestions) = (true, true)
+        } else {
+            allowQuestions = try c.decodeIfPresent(Bool.self, forKey: .allowQuestions) ?? false
+            requireQuestions = false
+        }
         command = try c.decodeIfPresent(String.self, forKey: .command)
         commandTimeoutSec = try c.decodeIfPresent(Int.self, forKey: .commandTimeoutSec)
     }
@@ -235,7 +249,11 @@ public struct StepNode: Codable, Equatable, Sendable {
         if !artifacts.isEmpty { try c.encode(artifacts, forKey: .artifacts) }
         if continueSession { try c.encode(continueSession, forKey: .continueSession) }
         if !captureOutput { try c.encode(captureOutput, forKey: .captureOutput) }
-        if allowQuestions { try c.encode(allowQuestions, forKey: .allowQuestions) }
+        if requireQuestions {
+            try c.encode("always", forKey: .allowQuestions)
+        } else if allowQuestions {
+            try c.encode(allowQuestions, forKey: .allowQuestions)
+        }
         try c.encodeIfPresent(command, forKey: .command)
         try c.encodeIfPresent(commandTimeoutSec, forKey: .commandTimeoutSec)
     }

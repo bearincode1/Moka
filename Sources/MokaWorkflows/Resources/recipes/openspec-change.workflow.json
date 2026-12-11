@@ -1,5 +1,5 @@
 {
-  "description": "OpenSpec-style change: explore → propose (proposal, design, tasks, spec deltas) → approve → apply the tasks with review → archive into openspec/",
+  "description": "OpenSpec-style change: explore → questions for you → propose (proposal, design, tasks, spec deltas) → approve → apply the tasks with review → archive into openspec/",
   "inputs": {
     "change": {
       "kind": "prompt",
@@ -19,7 +19,7 @@
       "type": "step"
     },
     {
-      "allowQuestions": true,
+      "allowQuestions": "always",
       "artifacts": {
         "change": "{{run.dir}}/change.md"
       },
@@ -42,6 +42,7 @@
       "onMaxIterations": "pause",
       "steps": [
         {
+          "allowQuestions": true,
           "continueSession": true,
           "id": "apply",
           "prompt": "Apply the approved change in {{artifacts.change}}: implement the items under # Tasks in order, following # Design, so the code meets every requirement and scenario under # Spec delta. Do not edit that file (it is read-only) and do not touch openspec/ yet.\n\nReview findings to address (may be empty):\n{{review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}\n\nReply with the numbers of all the tasks completed so far (for example 1.1, 1.2) and anything left undone.",

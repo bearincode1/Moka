@@ -386,9 +386,10 @@ import MokaTasks
             show(view)
         } else if case .step = node, let execution, execution.state == .needsUser, execution.needs == .questions,
                   let questions = execution.questions {
-            let view = (detailView as? QuestionsDetailView).flatMap { $0.key == key ? $0 : nil }
+            // A new round of questions is a new pane.
+            let view = (detailView as? QuestionsDetailView).flatMap { $0.key == key && $0.questions == questions ? $0 : nil }
                 ?? QuestionsDetailView(runner: runner, runID: runID, key: key, title: node.displayTitle,
-                                       questions: questions)
+                                       execution: execution)
             show(view)
             view.update()
         } else if case .loop(let loop) = node, let execution, execution.state == .needsUser,

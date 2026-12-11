@@ -29,6 +29,16 @@ final class ContinueSessionTests: XCTestCase {
         return (runner, host, store, id, s0)
     }
 
+    func testRequiredQuestionsAreAskedOnTheFirstPassOnly() async throws {
+        let impl = WorkflowNode.step(StepNode(id: "impl", role: "coder", prompt: "pass {{loop.iteration}}",
+                                              continueSession: true, requireQuestions: true))
+        let (_, host, _, _, s0) = try await afterPass1(impl)
+        XCTAssertTrue(host.starts[0].prompt.contains("Do not write it yet."), "pass 1 asks first")
+        XCTAssertFalse(host.sends[0].prompt.contains("Do not write it yet."), "pass 2 does not ask again")
+        XCTAssertTrue(host.sends[0].prompt.contains("you may instead reply"), "pass 2 may still ask")
+        XCTAssertEqual(host.sends.map(\.id), [s0])
+    }
+
     func testSecondPassReusesSession() async throws {
         let (runner, host, store, id, s0) = try await afterPass1()
         XCTAssertEqual(runner.run(id)?.stepSessions["impl"], s0)

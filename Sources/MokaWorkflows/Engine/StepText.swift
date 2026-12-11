@@ -9,6 +9,8 @@ public enum StepStatus: Equatable, Sendable {
 
 public enum StepText {
     static let maxQuestions = 5
+    /// Rounds of questions a step may ask in one execution: the first and up to two follow-ups.
+    public static let maxQuestionRounds = 3
 
     /// The last `verdict: <value>` line of a reply, case-insensitive; `changes_requested` and `changesRequested` both match.
     public static func verdict(in reply: String) -> Verdict? {
@@ -40,28 +42,74 @@ public enum StepText {
         return line.range(of: #"^status\s*:"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    /// The questions of a questions reply, or nil when the reply has no Questions heading or no numbered question.
+    /// The questions of a questions reply, or nil when the reply has no Questions heading or no numbered question. A
+    /// question is a numbered line, optionally followed by a `Why:` line and bulleted options (`- <label> (recommended)
+    /// — <what it means>`); an older `— Guess: <guess>` after the question becomes its one, recommended, option.
     public static func questions(in reply: String) -> [WorkflowQuestion]? {
         let lines = reply.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines)
         guard let h = lines.firstIndex(where: { heading($0) == "questions" }) else { return nil }
 
         var qs: [WorkflowQuestion] = []
+        var current: (text: String, guess: String, why: String, options: [QuestionOption])?
+        func flush() {
+            guard let c = current, !c.text.isEmpty, qs.count < maxQuestions else { current = nil; return }
+            let options = c.options.isEmpty ? nil : c.options
+            let guess = c.options.first { $0.recommended }?.label ?? c.options.first?.label ?? c.guess
+            qs.append(WorkflowQuestion(text: c.text, guess: guess, why: c.why, options: options))
+            current = nil
+        }
         for line in lines[(h + 1)...] {
             if heading(line) != nil { break } // the next section
             let t = line.trimmingCharacters(in: .whitespaces)
-            guard let r = t.range(of: #"^\d+[.)]\s*"#, options: .regularExpression) else { continue }
-            let body = String(t[r.upperBound...]).replacingOccurrences(of: "**", with: "")
-            var text = body, guess = ""
-            if let g = body.range(of: #"\s*(—|–|-|\()?\s*guess\s*:\s*"#, options: [.regularExpression, .caseInsensitive]) {
-                text = String(body[..<g.lowerBound])
-                guess = String(body[g.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if guess.hasSuffix(")"), body[g.lowerBound...].contains("(") { guess.removeLast() }
+            if let r = t.range(of: #"^\d+[.)]\s*"#, options: .regularExpression) {
+                flush()
+                let body = String(t[r.upperBound...]).replacingOccurrences(of: "**", with: "")
+                var text = body, guess = ""
+                if let g = body.range(of: #"\s*(—|–|-|\()?\s*guess\s*:\s*"#, options: [.regularExpression, .caseInsensitive]) {
+                    text = String(body[..<g.lowerBound])
+                    guess = String(body[g.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    if guess.hasSuffix(")"), body[g.lowerBound...].contains("(") { guess.removeLast() }
+                }
+                current = (text.trimmingCharacters(in: .whitespaces), guess, "", [])
+            } else if current != nil, let r = t.range(of: #"^\**why\**\s*:\s*\**"#, options: [.regularExpression, .caseInsensitive]) {
+                current?.why = String(t[r.upperBound...]).replacingOccurrences(of: "**", with: "")
+                    .trimmingCharacters(in: .whitespaces)
+            } else if current != nil, let r = t.range(of: #"^[-*•]\s+"#, options: .regularExpression) {
+                if let option = Self.option(String(t[r.upperBound...])) { current?.options.append(option) }
             }
-            text = text.trimmingCharacters(in: .whitespaces)
-            if !text.isEmpty { qs.append(WorkflowQuestion(text: text, guess: guess)) }
-            if qs.count == maxQuestions { break }
         }
+        flush()
         return qs.isEmpty ? nil : qs
+    }
+
+    /// `Yes, include it (recommended) — fixes the flash`: the label, the detail after a dash, and the recommendation
+    /// mark (`(recommended)`, `[recommended]` or `**recommended**`, anywhere) taken out.
+    static func option(_ text: String) -> QuestionOption? {
+        var t = text
+        var recommended = false
+        if let r = t.range(of: #"\s*[(\[]?\**\s*recommended\s*\**[)\]]?"#, options: [.regularExpression, .caseInsensitive]) {
+            recommended = true
+            t.removeSubrange(r)
+        }
+        t = t.replacingOccurrences(of: "**", with: "")
+        var label = t, detail = ""
+        if let d = t.range(of: #"\s+(—|–|-)\s+"#, options: .regularExpression) {
+            label = String(t[..<d.lowerBound])
+            detail = String(t[d.upperBound...])
+        }
+        label = label.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ":")))
+        detail = detail.trimmingCharacters(in: .whitespaces)
+        return label.isEmpty ? nil : QuestionOption(label: label, detail: detail, recommended: recommended)
+    }
+
+    /// What a questions reply says before its Questions heading (the step's answers to the user's questions back, for
+    /// one); nil when nothing.
+    public static func questionsNote(in reply: String) -> String? {
+        let lines = reply.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines)
+        guard let h = lines.firstIndex(where: { heading($0) == "questions" }) else { return nil }
+        let note = lines[..<h].filter { $0.range(of: #"^\s*status\s*:"#, options: [.regularExpression, .caseInsensitive]) == nil }
+            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return note.isEmpty ? nil : note
     }
 
     /// A Markdown heading's text, lowercased and without decoration: `## **Questions:**` becomes "questions". Also a
@@ -96,9 +144,9 @@ public enum StepText {
     static let readOnlyEnding = "Start your final message with `STATUS: done`, then give only what the step asks you to reply with."
 
     /// Role instructions, the rendered prompt, what to do with the step's artifacts, then the result contract and the
-    /// ending for the kind of step, then the clarifying-questions paragraph.
+    /// ending for the kind of step, then the clarifying-questions paragraph (required ones: asked before the task).
     public static func compose(role: WorkflowRole, prompt: String, artifacts: [(name: String, path: String)],
-                               allowQuestions: Bool) -> String {
+                               allowQuestions: Bool, requireQuestions: Bool = false) -> String {
         var p = "\(role.instructions)\n\n\(prompt)"
         let ending: String
         switch role.access {
@@ -113,11 +161,21 @@ public enum StepText {
             }
         }
         p += "\n\n\(contract)\n\(ending)"
-        if allowQuestions {
-            p += "\n\nBefore writing it you may instead reply with at most 5 questions, only about things the code cannot answer and that would change the result. Give each your best guess. Format exactly:\n## Questions\n1. <question> — Guess: <guess>"
+        if requireQuestions {
+            p += "\n\nDo not write it yet. First reply only with between 1 and 5 questions for the user: what they want, the scope, "
+                + "and the trade-offs and options the code cannot settle, the ones whose answers would change the result most. "
+                + "You will get the answers, then do the task. " + questionFormat
+        } else if allowQuestions {
+            p += "\n\nBefore writing it you may instead reply with at most 5 questions, only about things the code cannot "
+                + "answer and that would change the result. " + questionFormat
         }
         return p
     }
+
+    /// How a step writes its questions: what each decides and 2 or 3 options, the recommended one marked.
+    static let questionFormat = "For each, say what the answer decides and give 2 or 3 options, best first, marking the "
+        + "one you recommend. Format exactly:\n## Questions\n1. <question>\n   Why: <what the answer decides>\n"
+        + "   - <option> (recommended) — <what choosing it means>\n   - <option> — <what choosing it means>"
 
     /// What a step's final message says about it, from its first non-empty line (case-insensitive, Markdown emphasis
     /// ignored): `STATUS: blocked` with an optional reason after a dash or colon, or done (also when there is no
@@ -168,11 +226,29 @@ public enum StepText {
         return String(q.prefix(149)) + "…" + String(q.suffix(150))
     }
 
-    /// What a step that asked questions is sent: each question, numbered from 1, with the user's answer or, when there
-    /// is none, its guess.
-    public static func answers(_ questions: [WorkflowQuestion]) -> String {
-        let lines = questions.enumerated().map { i, q in "\(i + 1). \(q.text) — \(q.answer ?? q.guess)" }
-        return "Answers:\n\(lines.joined(separator: "\n"))\n\nNow do the task."
+    /// What a step that asked questions is sent: each question, numbered from 1, with the user's answer (their
+    /// question back, when they asked one) or, when there is none, its guess. Then what to do next: with `roundsLeft`
+    /// it may ask again (and must, to answer the user's questions back); without, it does the task.
+    public static func answers(_ questions: [WorkflowQuestion], roundsLeft: Int = 0) -> String {
+        let lines = questions.enumerated().map { i, q in
+            let a = q.askedBack ? "The user asks back: \(q.answer ?? "")" : (q.answer ?? q.guess)
+            return "\(i + 1). \(q.text) — \(a)"
+        }
+        let askedBack = questions.contains { $0.askedBack && !($0.answer ?? "").isEmpty }
+        let rounds = roundsLeft == 1 ? "at most 1 more round" : "at most \(roundsLeft) more rounds"
+        let next: String
+        if roundsLeft > 0, askedBack {
+            next = "First answer the user's questions back in a few lines, then ask again: a ## Questions round in the "
+                + "same format with the questions still open, or one asking whether to go ahead (you have \(rounds))."
+        } else if roundsLeft > 0 {
+            next = "If an answer opens a new decision that would change the result, you may instead reply with another "
+                + "## Questions round in the same format (you have \(rounds)). Otherwise, now do the task."
+        } else if askedBack {
+            next = "Take the user's questions back into account, but do not answer them in your reply. Now do the task."
+        } else {
+            next = "Now do the task."
+        }
+        return "Answers:\n\(lines.joined(separator: "\n"))\n\n\(next)"
     }
 
     /// Lowercase, `[a-z0-9-]`, at most 40 characters; "run" when nothing is left.

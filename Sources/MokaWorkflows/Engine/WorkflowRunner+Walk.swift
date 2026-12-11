@@ -136,8 +136,10 @@ extension WorkflowRunner {
     ///
     /// Clarifying questions: a step with `allowQuestions` whose execution has none yet may reply with questions
     /// (`StepText.questions`). They are stored instead of the output and the run waits for the user, whose answers
-    /// (`answerQuestions`) go to the same session (`sendAnswers`); that turn's reply is captured as usual, a second
-    /// questions reply included: one round per execution. A retry resets the execution, so it may ask again.
+    /// (`answerQuestions`) go to the same session (`sendAnswers`). That turn may ask another round while the user lets it
+    /// (`followUps`) and rounds are left (`StepText.maxQuestionRounds`): the answered round moves to `questionRounds`.
+    /// Otherwise its reply is captured as usual, a questions reply included. A retry resets the execution, so it may ask
+    /// again.
     ///
     /// Replay: questions not answered yet are waited on again without running the step.
     func runStep(_ step: StepNode, key: String, previousID: String?, run id: UUID, loop: (Int, Int)?) async throws {
@@ -192,7 +194,9 @@ extension WorkflowRunner {
         } catch {
             throw fail(Self.describe(error))
         }
-        let prompt = StepText.compose(role: role, prompt: rendered, artifacts: artifacts, allowQuestions: step.allowQuestions)
+        // Required questions are asked on a loop's first pass only: later passes (a failed check, a review) only may ask.
+        let prompt = StepText.compose(role: role, prompt: rendered, artifacts: artifacts, allowQuestions: step.allowQuestions,
+                                      requireQuestions: step.requireQuestions && (loop?.0 ?? 1) == 1)
         let title = "\(run.title) · \(step.title ?? step.id)"
 
         do { try await ensureWritable(id, role.access == .write) } catch {
@@ -280,11 +284,22 @@ extension WorkflowRunner {
         // The turn may have ended just as the walker was stopped or superseded.
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
-        if step.allowQuestions, self.run(id)?.executions[key]?.questions == nil,
-           let questions = StepText.questions(in: reply) {
+        // A first round, or a follow-up the answers allowed (`questionRoundsLeft`).
+        let asked = self.run(id)?.executions[key]
+        let mayAsk = asked?.questions == nil || (asked.map { $0.answered && Self.questionRoundsLeft($0) > 0 } ?? false)
+        if step.allowQuestions, mayAsk, let questions = StepText.questions(in: reply) {
             launches[ref] = nil
             let count = questions.count == 1 ? "1 question" : "\(questions.count) questions"
-            update(id, event: ("▲ \(step.id) has \(count)", "warn")) { r in
+            let round = (asked?.questions == nil ? 0 : (asked?.questionRounds.count ?? 0) + 1) + 1
+            update(id, event: ("▲ \(step.id) has \(count)\(round > 1 ? " · round \(round)" : "")", "warn")) { r in
+                if let previous = r.executions[key]?.questions {
+                    let note = r.executions[key]?.questionsNote
+                    r.executions[key]?.questionRounds.append(QuestionRound(note: note, questions: previous))
+                }
+                r.executions[key]?.questionsNote = StepText.questionsNote(in: reply)
+                r.executions[key]?.answered = false
+                r.executions[key]?.answersSent = false
+                r.executions[key]?.followUps = true
                 r.executions[key]?.questions = questions
                 r.executions[key]?.state = .needsUser
                 r.executions[key]?.needs = .questions
@@ -321,7 +336,7 @@ extension WorkflowRunner {
                              worktree: String, readOnly: Bool, run: WorkflowRun, ref: ExecutionRef, token: UUID,
                              fail: (String) -> RunnerError) async throws -> (UUID, Bool) {
         let (id, key) = (ref.run, ref.key)
-        let text = StepText.answers(e.questions ?? [])
+        let text = StepText.answers(e.questions ?? [], roundsLeft: Self.questionRoundsLeft(e))
         let working = { (event: String) in
             self.updateExecution(id, key: key, nodeID: step.id, event: (event, "info")) { e in
                 e.state = .running
@@ -552,7 +567,7 @@ extension WorkflowRunner {
         }
         let values = ["dir": Self.runDir(run.slug), "slug": run.slug, "branch": run.branch ?? "",
                       "baseCommit": run.baseCommit]
-        let inputs = run.recipe.inputs.compactMapValues(\.defaultValue).merging(run.inputs) { $1 }
+        let inputs = Self.inputValues(run.recipe.inputs, given: run.inputs, run: values)
         return TemplateContext(inputs: inputs, outputs: outputs, verdicts: verdicts, artifacts: run.artifacts,
                                run: values, loop: loop.map { (iteration: $0.0, max: $0.1) }, previousID: previousID,
                                project: run.project ?? [:])

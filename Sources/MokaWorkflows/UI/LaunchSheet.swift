@@ -710,7 +710,9 @@ extension LaunchSheet: NSTextViewDelegate, NSTextFieldDelegate {
             area.textView.delegate = delegate
             text = area.textView; field = nil; view = area; firstResponder = area.textView
         case .string, .file:
-            let box = FieldTextBox(placeholder: input.defaultValue ?? "")
+            // A default made from the run's values (`{{run.slug}}`) is known only at launch: say where it comes from.
+            let d = input.defaultValue ?? ""
+            let box = FieldTextBox(placeholder: TemplateRenderer.references(in: d).isEmpty ? d : "Leave empty to use the run's title")
             box.field.delegate = delegate
             text = nil; field = box.field; firstResponder = box.field
             if input.kind == .file {

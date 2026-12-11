@@ -37,6 +37,30 @@ final class RecipeModelTests: XCTestCase {
         XCTAssertEqual(try RecipeCoding.encode(try RecipeCoding.decode(data)), data)
     }
 
+    func testAllowQuestionsAlwaysRequiresQuestionsAndRoundTrips() throws {
+        let json = """
+        {"version":1,"name":"r","steps":[
+          {"type":"step","id":"a","role":"r","prompt":"x","allowQuestions":"always"},
+          {"type":"step","id":"b","role":"r","prompt":"x","allowQuestions":true}]}
+        """
+        let r = try RecipeCoding.decode(Data(json.utf8))
+        guard case .step(let a) = r.steps[0], case .step(let b) = r.steps[1] else { return XCTFail() }
+        XCTAssertTrue(a.allowQuestions); XCTAssertTrue(a.requireQuestions)
+        XCTAssertTrue(b.allowQuestions); XCTAssertFalse(b.requireQuestions)
+        let text = String(decoding: try RecipeCoding.encode(r), as: UTF8.self)
+        XCTAssertTrue(text.contains("\"allowQuestions\" : \"always\""), text)
+        XCTAssertEqual(try RecipeCoding.decode(Data(text.utf8)), r)
+        XCTAssertThrowsError(try RecipeCoding.decode(Data(json.replacingOccurrences(of: "\"always\"", with: "\"sometimes\"").utf8)))
+    }
+
+    func testInputDefaultsMayUseTheRunsValues() {
+        let inputs = ["id": WorkflowInput(kind: .string, defaultValue: "{{run.slug}}"),
+                      "other": WorkflowInput(kind: .string, defaultValue: "{{task}} stays"),
+                      "given": WorkflowInput(kind: .string, defaultValue: "{{run.slug}}")]
+        let values = WorkflowRunner.inputValues(inputs, given: ["given": "mine"], run: ["slug": "add-dark-mode"])
+        XCTAssertEqual(values, ["id": "add-dark-mode", "other": "{{task}} stays", "given": "mine"])
+    }
+
     func testStepCommandRoundTripsAndIsOmittedWhenUnset() throws {
         let plain = WorkflowRecipe(version: 1, name: "t", description: nil, inputs: [:],
                                    steps: [.step(StepNode(id: "a", role: "validator", prompt: "p"))])

@@ -23,8 +23,14 @@ final class QuestionsTests: XCTestCase {
         try XCTUnwrap(runner.run(id)?.worktree) + "/.moka/specs/my-run/requirements.md"
     }
 
+    /// The first round's answers, with the note that the step may ask again (two rounds left).
     private func answersText(_ first: String, _ second: String) -> String {
-        "Answers:\n1. Which database? — \(first)\n2. How many coupons per order? — \(second)\n\nNow do the task."
+        let text = "Answers:\n1. Which database? — \(first)\n2. How many coupons per order? — \(second)\n\n"
+        let expected = StepText.answers([WorkflowQuestion(text: "Which database?", guess: first),
+                                         WorkflowQuestion(text: "How many coupons per order?", guess: second)], roundsLeft: 2)
+        XCTAssertTrue(expected.hasPrefix(text))
+        XCTAssertTrue(expected.contains("you may instead reply with another ## Questions round"))
+        return expected
     }
 
     /// Launches `asking()` then a planner step, and has the step reply with questions.
@@ -98,18 +104,47 @@ final class QuestionsTests: XCTestCase {
         XCTAssertEqual(host.sends.last?.prompt, answersText("SQLite", "one"))
     }
 
-    func testOnlyOneQuestionsRound() async throws {
+    func testFollowUpRoundsUpToThree() async throws {
         let (runner, host, store, id) = try await atQuestions()
         let s0 = host.starts[0].id
-        runner.answerQuestions(id, key: key, answers: [nil, nil]); await settle()
-        let again = "## Questions\n1. Really? — Guess: yes"
+        XCTAssertTrue(host.sends.isEmpty)
+        runner.answerQuestions(id, key: key, answers: [.text("SQLite"), .askBack("Why do you need a DB?")]); await settle()
+        XCTAssertTrue(host.sends.last?.prompt.contains("2. How many coupons per order? — The user asks back: Why do you need a DB?") == true)
+        XCTAssertTrue(host.sends.last?.prompt.contains("at most 2 more rounds") == true, host.sends.last?.prompt ?? "")
+
+        host.complete(s0, "Coupons are stored per order.\n\n## Questions\n1. Keep v1? — Guess: yes"); await settle()
+        var e = try XCTUnwrap(runner.run(id)?.executions[key])
+        XCTAssertEqual(e.state, .needsUser, "round 2 waits for the user")
+        XCTAssertEqual(e.questions?.map(\.text), ["Keep v1?"])
+        XCTAssertEqual(e.questionsNote, "Coupons are stored per order.")
+        XCTAssertEqual(e.questionRounds.count, 1)
+        XCTAssertEqual(e.questionRounds.first?.questions.map(\.answer), ["SQLite", "Why do you need a DB?"])
+        XCTAssertEqual(e.questionRounds.first?.questions.map(\.askedBack), [false, true])
+        XCTAssertNil(store.output(run: id, key: key))
+
+        runner.answerQuestions(id, key: key, answers: [.guess]); await settle()
+        XCTAssertTrue(host.sends.last?.prompt.contains("at most 1 more round") == true)
+        host.complete(s0, "## Questions\n1. Really? — Guess: yes"); await settle()
+        XCTAssertEqual(runner.run(id)?.executions[key]?.questionRounds.count, 2, "round 3")
+        runner.answerQuestions(id, key: key, answers: [.guess]); await settle()
+        XCTAssertTrue(host.sends.last?.prompt.hasSuffix("Now do the task.") == true, "no rounds left")
+
+        let again = "## Questions\n1. One more? — Guess: no"
         host.complete(s0, again); await settle()
-        let run = try XCTUnwrap(runner.run(id))
-        XCTAssertEqual(run.executions[key]?.state, .done, "a second questions reply is the step's output")
-        XCTAssertEqual(run.executions[key]?.questions?.count, 2, "the first round's questions are kept")
+        e = try XCTUnwrap(runner.run(id)?.executions[key])
+        XCTAssertEqual(e.state, .done, "a fourth questions reply is the step's output")
         XCTAssertEqual(store.output(run: id, key: key), again)
-        XCTAssertEqual(try String(contentsOfFile: try artifact(runner, id), encoding: .utf8), again)
         XCTAssertEqual(host.starts.last?.title, "My run · after")
+    }
+
+    func testNoFollowUpsWhenTheUserSaysSo() async throws {
+        let (runner, host, store, id) = try await atQuestions()
+        runner.answerQuestions(id, key: key, answers: [.guess, .guess], followUps: false); await settle()
+        XCTAssertTrue(host.sends.last?.prompt.hasSuffix("Now do the task.") == true)
+        let again = "## Questions\n1. Really? — Guess: yes"
+        host.complete(host.starts[0].id, again); await settle()
+        XCTAssertEqual(runner.run(id)?.executions[key]?.state, .done)
+        XCTAssertEqual(store.output(run: id, key: key), again)
     }
 
     func testRetryStartsAFreshRound() async throws {
@@ -301,25 +336,25 @@ final class QuestionsTests: XCTestCase {
         let detail = try XCTUnwrap(view.detailView as? QuestionsDetailView)
         XCTAssertEqual(detail.key, "p/ask")
         XCTAssertEqual(detail.questionTexts, ["Which database?", "How many coupons per order?"])
-        XCTAssertEqual(detail.placeholders, ["Postgres", "one"])
+        XCTAssertEqual(detail.answers, [.text("Postgres"), .text("one")], "the recommendations to start with")
         XCTAssertFalse(detail.sendEnabled, "a sibling still runs")
-        XCTAssertFalse(detail.bestGuessesEnabled)
+        XCTAssertFalse(detail.skipEnabled)
         XCTAssertEqual(detail.stateText, "Waiting for the other branches to finish.")
         detail.setAnswer(0, "SQLite")
         detail.tapSend()
-        XCTAssertEqual(detail.answers, ["SQLite", ""], "a rejected answer keeps the fields")
+        XCTAssertEqual(detail.answers, [.text("SQLite"), .text("one")], "a rejected answer keeps the choices")
         XCTAssertNil(runner.run(id)?.executions["p/ask"]?.questions?.first?.answer)
 
         host.complete(check, "ok"); await settle()
         XCTAssertTrue(view.detailView === detail)
         XCTAssertTrue(detail.sendEnabled)
-        XCTAssertTrue(detail.bestGuessesEnabled)
-        XCTAssertEqual(detail.answers, ["SQLite", ""])
-        detail.tapBestGuesses()
-        XCTAssertEqual(runner.run(id)?.executions["p/ask"]?.questions?.map(\.answer), [nil, nil],
-                       "best guesses sends no answers")
+        XCTAssertTrue(detail.skipEnabled)
+        XCTAssertEqual(detail.answers, [.text("SQLite"), .text("one")])
+        detail.tapSkip()
+        XCTAssertEqual(runner.run(id)?.executions["p/ask"]?.questions?.map(\.answer), ["SQLite", "one"],
+                       "skip sends what is chosen so far")
         await settle()
-        XCTAssertEqual(host.sends.last?.prompt, answersText("Postgres", "one"))
+        XCTAssertEqual(host.sends.last?.prompt, answersText("SQLite", "one"))
         XCTAssertTrue(view.detailView is StepDetailView, "the step works on the answers")
     }
 
@@ -331,8 +366,62 @@ final class QuestionsTests: XCTestCase {
         XCTAssertTrue(detail.sendEnabled)
         detail.setAnswer(1, "three")
         detail.tapSend()
-        XCTAssertEqual(runner.run(id)?.executions[key]?.questions?.map(\.answer), [nil, "three"])
+        XCTAssertEqual(runner.run(id)?.executions[key]?.questions?.map(\.answer), ["Postgres", "three"])
         await settle()
         XCTAssertEqual(host.sends.last?.prompt, answersText("Postgres", "three"))
+    }
+
+    func testQuestionsDetailGoesOneQuestionAtATimeThenReviews() async throws {
+        let (runner, host, _, id) = try await atQuestions()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.select(node: key)
+        let detail = try XCTUnwrap(view.detailView as? QuestionsDetailView)
+        XCTAssertEqual(detail.countText, "Question 1 of 2")
+        XCTAssertEqual(detail.roundText, "Round 1 of 3")
+        XCTAssertEqual(detail.nextTitle, "Next")
+        XCTAssertTrue(detail.askBackOffered)
+        detail.tapNext()
+        XCTAssertEqual(detail.countText, "Question 2 of 2")
+        detail.setAskBack(1, "Why per order?")
+        detail.tapBack()
+        XCTAssertEqual(detail.page, 0)
+        detail.tapNext(); detail.tapNext()
+        XCTAssertTrue(detail.onReview)
+        XCTAssertEqual(detail.countText, "Review")
+        XCTAssertEqual(detail.nextTitle, "Send answers")
+        XCTAssertEqual(runner.run(id)?.executions[key]?.answered, false, "nothing sent before Send")
+        detail.setFollowUps(false)
+        detail.tapNext(); await settle()
+        let e = try XCTUnwrap(runner.run(id)?.executions[key])
+        XCTAssertEqual(e.questions?.map(\.answer), ["Postgres", "Why per order?"])
+        XCTAssertEqual(e.questions?.map(\.askedBack), [false, true])
+        XCTAssertFalse(e.followUps)
+        XCTAssertTrue(host.sends.last?.prompt.contains("2. How many coupons per order? — The user asks back: Why per order?") == true)
+    }
+
+    func testQuestionsDetailShowsOptionsAndTheNextRound() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(asking())))
+        await settle()
+        let s0 = host.starts[0].id
+        host.complete(s0, """
+            ## Questions
+            1. Swap the images?
+               Why: decides the scope.
+               - No (recommended) — smaller diff
+               - Yes — fixes the flash
+            """); await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.select(node: key)
+        var detail = try XCTUnwrap(view.detailView as? QuestionsDetailView)
+        XCTAssertEqual(detail.choices, [.option(0)], "the recommended option is chosen")
+        detail.choose(0, .option(1))
+        detail.tapSend(); await settle()
+        XCTAssertEqual(runner.run(id)?.executions[key]?.questions?.first?.answer, "Yes")
+
+        host.complete(s0, "Done that.\n\n## Questions\n1. Keep v1? — Guess: yes"); await settle()
+        detail = try XCTUnwrap(view.detailView as? QuestionsDetailView, "round 2 is a new pane")
+        XCTAssertEqual(detail.questionTexts, ["Keep v1?"])
+        XCTAssertEqual(detail.roundText, "Round 2 of 3")
     }
 }

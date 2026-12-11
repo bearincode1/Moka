@@ -555,6 +555,7 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertTrue(propose.readOnly)
         XCTAssertTrue(propose.prompt.hasPrefix(try XCTUnwrap(builtInRole("change-proposer")).instructions), "the change proposer writes it")
         XCTAssertTrue(propose.prompt.contains("If a change id is given, use it exactly."))
+        XCTAssertTrue(propose.prompt.contains("Do not write it yet."), "propose always asks its questions first")
         for text in ["<<<output of explore\nNo openspec/ folder yet.", "## Questions", "Change id:", "# Proposal", "# Design",
                      "# Tasks", "# Spec delta: <capability>", "## ADDED Requirements", "## MODIFIED Requirements",
                      "## REMOVED Requirements", "### Requirement:", "#### Scenario:", "- **WHEN**", "- **THEN**"] {
@@ -589,6 +590,7 @@ final class BuiltInRecipeTests: XCTestCase {
         let apply = try start(host, "apply")
         XCTAssertFalse(apply.readOnly)
         XCTAssertTrue(apply.prompt.contains(".moka/specs/my-run/change.md"))
+        XCTAssertTrue(apply.prompt.contains("you may instead reply"), "apply may ask when the change is unclear")
         try await finish(host, "apply", "Completed tasks: 1.1")
         try await finish(host, "run-tests", "all passed\nVERDICT: PASSED")
         XCTAssertEqual(runner.run(id)?.executions["apply-loop[1]/review"]?.verdict, .changesRequested)
@@ -635,6 +637,7 @@ final class BuiltInRecipeTests: XCTestCase {
         let propose = try start(host, "propose")
         XCTAssertFalse(propose.readOnly)
         XCTAssertTrue(propose.prompt.hasPrefix(try XCTUnwrap(builtInRole("change-writer")).instructions))
+        XCTAssertTrue(propose.prompt.contains("Do not write it yet."), "the change writer always asks its questions first")
         for text in ["openspec/changes/add-two-factor/", "## ADDED Requirements", "#### Scenario:", "## Purpose",
                      "Write proposal to openspec/changes/add-two-factor/proposal.md"] {
             XCTAssertTrue(propose.prompt.contains(text), text)
@@ -664,6 +667,7 @@ final class BuiltInRecipeTests: XCTestCase {
         let apply = try start(host, "apply")
         XCTAssertFalse(apply.readOnly)
         XCTAssertTrue(apply.prompt.contains("Mark each item you finish - [x] in tasks.md"))
+        XCTAssertTrue(apply.prompt.contains("you may instead reply"), "apply may ask when the change is unclear")
         XCTAssertTrue(apply.prompt.contains("openspec/changes/add-two-factor/tasks.md"))
         try await finish(host, "apply", "Completed tasks: 1.1")
         try await finish(host, "run-tests", "all passed\nVERDICT: PASSED")
@@ -673,6 +677,28 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(run.status, .completed)
         XCTAssertEqual(run.executions["archive-gate[1]/archive"]?.verdict, .passed)
         XCTAssertEqual(commands.calls.count, 4)
+    }
+
+    func testOpenSpecCliWithoutAChangeIdUsesTheRunsName() async throws {
+        let (runner, host, _, _, commands, _) = makeRunner()
+        commands.enqueue(CommandResult(exitCode: 0, output: "2.3.0", timedOut: false))
+        commands.enqueue(CommandResult(exitCode: 0, output: "valid", timedOut: false))
+        let r = try builtInRecipe("openspec-cli")
+        XCTAssertFalse(r.inputs["changeId"]?.required ?? true, "the change id is optional")
+        let id = try await runner.launch(request(r, inputs: ["change": "Add dark mode"]))
+        await settle()
+        try await finish(host, "explore", "Explored.")
+        let propose = try start(host, "propose")
+        XCTAssertTrue(propose.prompt.contains("openspec/changes/my-run/"), "the run \"My run\" names the change")
+        let change = try XCTUnwrap(runner.run(id)?.worktree) + "/openspec/changes/my-run"
+        try FileManager.default.createDirectory(atPath: change, withIntermediateDirectories: true)
+        for file in ["proposal.md", "design.md", "tasks.md"] {
+            try "# \(file)".write(toFile: change + "/" + file, atomically: true, encoding: .utf8)
+        }
+        try await finish(host, "propose", "Wrote the change.")
+        XCTAssertEqual(commands.calls.count, 2)
+        XCTAssertEqual(commands.calls.last?.command, "openspec validate 'my-run' --strict --no-interactive")
+        XCTAssertEqual(runner.run(id)?.artifacts["proposal"], "openspec/changes/my-run/proposal.md")
     }
 
     func testOpenSpecCliPausesWhenTheCliIsMissing() async throws {

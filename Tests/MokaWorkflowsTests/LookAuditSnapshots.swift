@@ -83,4 +83,41 @@ final class LookAuditSnapshots: XCTestCase {
             }
         }
     }
+
+    func testQuestionsPane() async throws {
+        let (runner, host, _, _, _, _) = makeRunner()
+        let id = try await runner.launch(request(recipe(.step(StepNode(
+            id: "propose", role: "spec-writer", prompt: "Propose", artifacts: ["change": "{{run.dir}}/change.md"],
+            requireQuestions: true)))))
+        await MokaWorkflowsTests.settle()
+        host.complete(host.starts[0].id, """
+            ## Questions
+            1. Swap the hardcoded `-light.svg` images on load, so dark-mode visitors see no light flash?
+               Why: decides whether site/index.html lines 93-223 are part of this change.
+               - Yes, include it in this change (recommended) — a small script before first paint fixes the flash
+               - No, keep it for a separate change — smaller diff now; the flash stays
+            2. Consolidate the duplicated dark palette into one definition?
+               Why: touches the CSS structure; more diff now, less drift later.
+               - Yes, one source of truth (recommended) — one :root block for dark
+               - Leave it as is — no risk to the light theme
+            3. For a first-time visitor, follow the OS setting or default to dark? — Guess: follow the OS
+            """)
+        await MokaWorkflowsTests.settle()
+        for v in Self.variants {
+            RoastTestTheme.with(dark: v.dark, roast: v.roast) {
+                let pane = QuestionsDetailView(runner: runner, runID: id, key: "propose", title: "propose",
+                                               execution: runner.run(id)!.executions["propose"]!)
+                let host = WFCard(fill: { $0.panel }, radius: 0)
+                pin(pane, to: host)
+                shoot(host, NSSize(width: 900, height: 640), dark: v.dark, "questions-q1-\(v.tag)")
+                pane.setAnswer(1, "Only if the light theme output stays the same")
+                pane.tapNext()
+                shoot(host, NSSize(width: 900, height: 640), dark: v.dark, "questions-q2-\(v.tag)")
+                pane.tapNext(); pane.setAskBack(2, "What does the picker do on mobile?")
+                shoot(host, NSSize(width: 900, height: 640), dark: v.dark, "questions-q3-\(v.tag)")
+                pane.tapNext()
+                shoot(host, NSSize(width: 900, height: 640), dark: v.dark, "questions-review-\(v.tag)")
+            }
+        }
+    }
 }
