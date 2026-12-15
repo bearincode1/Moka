@@ -411,6 +411,8 @@ extension ProjectWindowController {
         panel.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
         // The sheet's outcome comes back through the anchor session's `finish` (see `mirrorFinish`).
         panel.onFinish = { [weak self] anchor in self?.presentFinishSession(anchor) }
+        panel.onSwitchWorktree = { [weak self] path in self?.goToWorktree(path) }
+        panel.currentWorktree = current?.path
         panel.onDeleted = { [weak self] deletion in _ = self?.deleteWorkflowRunSessions(deletion) }
         panel.onLaunch = { [weak self] entry in self?.presentWorkflowLaunch(entry) }
         panel.onOpenJSON = { [weak self] url in self?.openFile(url.path) }

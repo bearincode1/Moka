@@ -319,6 +319,39 @@ final class TranscriptRoastTests: XCTestCase {
         }
     }
 
+    /// Switch to Worktree fits the header at every width: its icon in a narrower one, its title in a wide one.
+    func testWorktreeButtonFitsTheHeader() {
+        for roast in [true, false] {
+            RoastTestTheme.with(dark: false, roast: roast) {
+                let (d, rec) = detail(status: .doneUnreviewed)
+                XCTAssertNil(d.shownWorktreeButton, "no host to switch")
+                d.onToggleInspector = {}
+                d.onOpenWorktree = { _ in }
+                for width in [400, 610, 730, 745, 760, 850] as [CGFloat] {
+                    d.window?.setContentSize(NSSize(width: width, height: 700))
+                    d.frame = NSRect(x: 0, y: 0, width: width, height: 700)
+                    for current in [nil, rec.worktreePath] {
+                        d.currentWorktree = current
+                        settle(d)
+                        XCTAssertEqual(d.bounds.width, width, "the header does not push the view wider (roast \(roast))")
+                        XCTAssertEqual(d.shownWorktreeButton === d.worktreeButton, width < 740)
+                        XCTAssertEqual(d.shownWorktreeText, current == nil ? "Switch to Worktree" : "Current Worktree")
+                        let frames = d.headerFramesForTesting
+                        for (i, a) in frames.enumerated() {
+                            XCTAssertLessThanOrEqual(a.1.maxX, width, "\(a.0) fits \(width) (roast \(roast))")
+                            for b in frames[(i + 1)...] {
+                                XCTAssertFalse(a.1.insetBy(dx: 1, dy: 1).intersects(b.1), "\(a.0) overlaps \(b.0) at \(width)")
+                            }
+                        }
+                    }
+                    if width == 760 || width == 610 {
+                        ViewSnapshot.write(d, size: d.bounds.size, dark: false, name: "session-worktree-\(Int(width))\(roast ? "-roast" : "")")
+                    }
+                }
+            }
+        }
+    }
+
     func testHeaderAndComposerFlipBothWays() {
         RoastTestTheme.with(dark: true, roast: true) {
             let (d, _) = detail()

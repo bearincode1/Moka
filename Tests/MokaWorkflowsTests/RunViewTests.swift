@@ -60,6 +60,32 @@ final class RunViewTests: XCTestCase {
         view.outline.rowTexts.first { $0.trimmingCharacters(in: .whitespaces).dropFirst(2).hasPrefix(title) }
     }
 
+    func testWorktreeButtonStates() throws {
+        var waiting = designRun()
+        waiting.worktree = nil
+        let here = designRun()
+        let runner = try runner([waiting, here])
+        let none = RunView(runner: runner, runID: waiting.id, git: FakeGit())
+        XCTAssertFalse(none.worktreeButton.isEnabled)
+        XCTAssertEqual(none.worktreeButton.toolTip, "The worktree has not been created yet (wf/coupon-codes)")
+
+        let view = RunView(runner: runner, runID: here.id, git: FakeGit())
+        XCTAssertTrue(view.worktreeButton.isEnabled)
+        XCTAssertEqual(view.worktreeButton.title, "", "icon alone in a narrow header")
+        XCTAssertTrue(view.worktreeButton.toolTip?.contains("wf/coupon-codes") == true)
+        view.setFrameSize(NSSize(width: 1100, height: 600))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(view.worktreeButton.title, "Switch to Worktree")
+        view.currentWorktree = worktree.path
+        XCTAssertEqual(view.worktreeButton.title, "Current Worktree")
+        XCTAssertEqual(view.worktreeButton.symbol, "checkmark")
+
+        try FileManager.default.removeItem(at: worktree)
+        view.currentWorktree = nil
+        XCTAssertFalse(view.worktreeButton.isEnabled)
+        XCTAssertEqual(view.worktreeButton.toolTip, "The worktree was removed (wf/coupon-codes)")
+    }
+
     func testOutlineShowsStateGlyphsBadgesAndVerdicts() throws {
         let run = designRun()
         let runner = try runner([run])

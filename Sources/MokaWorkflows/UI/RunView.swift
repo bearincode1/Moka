@@ -12,6 +12,10 @@ import MokaTasks
     var onOpenSession: ((UUID) -> Void)?
     /// Open a file (absolute path) at a 1-based line.
     var onOpenFile: ((String, Int) -> Void)?
+    /// Makes the run's worktree Moka's active one.
+    var onSwitchWorktree: ((String) -> Void)?
+    /// The worktree Moka is on (the panel keeps it up to date).
+    var currentWorktree: String? { didSet { if currentWorktree != oldValue { refreshWorktreeButton() } } }
     /// Finish the run: receives its anchor session, once the run's worktree is writable again.
     var onFinish: ((UUID) -> Void)?
     /// Opens the run's pull/merge request (Open PR while in review).
@@ -44,6 +48,9 @@ import MokaTasks
     private let usageLabel = WrapLabel("", font: WF.mono(11.5), color: RV.secondary)
     private let buttons: [Control: WorkflowButton]
     private let deleteButton = WorkflowButton(title: "", symbol: "trash", target: nil, action: nil)
+    /// Switch to Worktree; its icon alone below `worktreeTitleWidth`.
+    let worktreeButton = WorkflowButton(title: "", symbol: "folder", target: nil, action: nil)
+    static let worktreeTitleWidth: CGFloat = 900
     private let specStrip = NSStackView()
     private let tabBar = PillTabBar(titles: RunView.tabTitles, symbols: ["list.bullet", "point.3.connected.trianglepath.dotted", "clock"])
     static let tabTitles = ["Steps", "Map", "Activity"]
@@ -179,6 +186,7 @@ import MokaTasks
         usageLabel.isHidden = usage == nil
         let shown = Self.controls(for: run.status)
         for (control, button) in buttons { button.isHidden = !shown.contains(control) }
+        refreshWorktreeButton()
         refreshSpecStrip(run)
         outline.update(recipe: run.recipe, mode: .run(run))
         activity.update(events: run.events)
@@ -186,6 +194,22 @@ import MokaTasks
         shownStatus = run.status
         refreshMap(run)
         refreshDetail()
+    }
+
+    private func refreshWorktreeButton() {
+        guard let run = runner.run(runID) else { return }
+        let s = WorktreeSwitch(path: run.worktree, branch: run.branch, current: currentWorktree)
+        let title = bounds.width >= Self.worktreeTitleWidth ? s.title : ""
+        if worktreeButton.title != title { worktreeButton.title = title }
+        if worktreeButton.symbol != s.symbol { worktreeButton.symbol = s.symbol }
+        worktreeButton.isEnabled = s.isEnabled
+        worktreeButton.toolTip = s.toolTip
+        worktreeButton.setAccessibilityLabel(s.title)
+        worktreeButton.needsDisplay = true
+    }
+
+    @objc private func worktreeTapped() {
+        if let path = runner.run(runID)?.worktree { onSwitchWorktree?(path) }
     }
 
     /// The provenance row: "Jira ABC-12 · Fix login   ⎇ moka/fix-login @ a1b2c3d", or "Started without a task" for a run
@@ -544,6 +568,8 @@ import MokaTasks
             button.target = self
             button.action = #selector(controlTapped(_:))
         }
+        worktreeButton.target = self
+        worktreeButton.action = #selector(worktreeTapped)
         deleteButton.target = self
         deleteButton.action = #selector(deleteTapped)
         deleteButton.toolTip = "Delete Run…"
@@ -561,7 +587,7 @@ import MokaTasks
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let controls = Control.allCases.compactMap { buttons[$0] } as [NSView]
-        let titleRow = NSStackView(views: [titleLabel, recipeLabel, pillWithBadge, spacer] + controls + [deleteButton])
+        let titleRow = NSStackView(views: [titleLabel, recipeLabel, pillWithBadge, spacer, worktreeButton] + controls + [deleteButton])
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
         titleRow.spacing = 8
@@ -682,6 +708,7 @@ import MokaTasks
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.arrange(force: false)
+            if widthChanged { self.refreshWorktreeButton() }
             if !self.map.isHidden, widthChanged { self.placeMapDivider() }
         }
     }

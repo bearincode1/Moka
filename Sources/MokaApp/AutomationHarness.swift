@@ -9,6 +9,7 @@ import MokaCore
 ///   open <path>                open file in key project window
 ///   type <text>                insert text in the focused text view
 ///   key <chars> [cmd,shift,…]  synthesize a key press in the key window
+///   click <title>              press the first visible button with this title or accessibility label
 ///   eval-state <name>          dump a JSON-ish state summary to <name>.txt
 ///   agents open | new-fake <scenario> | snapshot   Agents tool (new-fake needs env MOKA_FAKE_AGENT)
 ///   review open | run | dump                      Review tool (run needs a selected request)
@@ -143,6 +144,12 @@ final class AutomationHarness {
                 tv.insertText(arg.replacingOccurrences(of: "\\n", with: "\n"), replacementRange: NSRange(location: NSNotFound, length: 0))
             }
         case "key": key(arg)
+        case "click":
+            func button(in v: NSView) -> NSButton? {
+                if let b = v as? NSButton, !b.isHiddenOrHasHiddenAncestor, b.title == arg || b.accessibilityLabel() == arg { return b }
+                return v.subviews.lazy.compactMap { button(in: $0) }.first
+            }
+            NSApp.windows.lazy.filter(\.isVisible).compactMap { $0.contentView.flatMap { button(in: $0) } }.first?.performClick(nil)
         case "select":
             // select <offset> [length]
             let nums = arg.split(separator: " ").compactMap { Int($0) }

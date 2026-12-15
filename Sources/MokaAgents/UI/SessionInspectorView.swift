@@ -185,7 +185,7 @@ import MokaGitUI
                  tip: r.worktreePath, dim: r.worktreeRemoved, style: style, mono: true))
         if r.worktreeRemoved { add(caption("The worktree was removed.", style)) }
         else {
-            let links = NSStackView(views: [link("Open", #selector(openWorktree), style), link("Reveal in Finder", #selector(reveal), style)])
+            let links = NSStackView(views: [link("Switch to Worktree", #selector(openWorktree), style), link("Reveal in Finder", #selector(reveal), style)])
             links.spacing = UI.Space.m
             add(links, indent: 22)
         }

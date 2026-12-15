@@ -92,6 +92,46 @@ extension SessionDetailView {
         roastSendButton.keyEquivalent = roast ? "\r" : ""
         roastSendButton.keyEquivalentModifierMask = roast ? .command : []
         roastFinishButton.keyEquivalent = ""
+        syncWorktreeButton()
+    }
+
+    func worktreeSwitch(_ rec: AgentSessionRecord) -> WorktreeSwitch {
+        WorktreeSwitch(path: rec.worktreePath, branch: rec.branch, current: currentWorktree, removed: rec.worktreeRemoved)
+    }
+
+    /// The header's Switch to Worktree button: what it says, and which of its three forms shows.
+    func syncWorktreeButton() {
+        let buttons: [NSButton] = [worktreeButton, worktreeTextButton, roastWorktreeButton]
+        guard let rec = record, externalSession == nil, rec.conversationOnly != true, onOpenWorktree != nil else {
+            for b in buttons { b.isHidden = true }
+            return
+        }
+        let s = worktreeSwitch(rec)
+        let title = (s.state == .current ? "✓ " : "") + s.title
+        for b in buttons {
+            b.isEnabled = s.isEnabled
+            b.toolTip = s.toolTip
+            b.needsDisplay = true
+        }
+        for b in [worktreeTextButton, roastWorktreeButton] as [NSButton] where b.title != title {
+            b.title = title
+            b.invalidateIntrinsicContentSize()
+        }
+        worktreeButton.setAccessibilityLabel(s.title)   // the titled ones read their title
+        worktreeButton.image = NSImage(systemSymbolName: s.symbol, accessibilityDescription: s.title)?
+            .withSymbolConfiguration(.init(pointSize: UI.Icon.small, weight: .regular))
+        worktreeButton.isHidden = worktreeTitleShown
+        worktreeTextButton.isHidden = !worktreeTitleShown || isRoastLayout
+        roastWorktreeButton.isHidden = !worktreeTitleShown || !isRoastLayout
+    }
+
+    /// The form of the Switch to Worktree button that shows, if any (tests).
+    var shownWorktreeButton: NSButton? {
+        ([worktreeButton, worktreeTextButton, roastWorktreeButton] as [NSButton]).first { !$0.isHidden }
+    }
+    /// What it says: its title, or the icon's label (tests).
+    var shownWorktreeText: String? {
+        shownWorktreeButton.map { $0 === worktreeButton ? $0.accessibilityLabel() ?? "" : $0.title.replacingOccurrences(of: "✓ ", with: "") }
     }
 
     // MARK: Test hooks

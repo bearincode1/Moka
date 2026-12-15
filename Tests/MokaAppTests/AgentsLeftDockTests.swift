@@ -213,6 +213,50 @@ final class AgentsLeftDockTests: XCTestCase {
         XCTAssertFalse(c.editorSplit.isHidden)
     }
 
+    func testSwitchToWorktreeKeepsTheConversation() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.switchToWorktree(path: root)
+        c.focusAgentSession(s.id)
+        let detail = try XCTUnwrap(c.agentsPanel?.detailView)
+        let button = try XCTUnwrap(detail.shownWorktreeButton)
+        XCTAssertEqual(detail.shownWorktreeText, "Switch to Worktree")
+        button.performClick(nil)
+        XCTAssertEqual(c.current.path, root + "/wt")
+        XCTAssertTrue(c.conversationVisible, "the conversation stays")
+        XCTAssertEqual(c.leftTool, .agents)
+        XCTAssertNil(c.activeTool, "a closed terminal stays closed")
+        XCTAssertEqual(detail.shownWorktreeText, "Current Worktree")
+        c.switchToWorktree(path: root)
+        XCTAssertEqual(detail.shownWorktreeText, "Switch to Worktree", "follows a switch made elsewhere")
+    }
+
+    func testSwitchToWorktreeMovesAnOpenTerminal() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.switchToWorktree(path: root)
+        c.showTool(.terminal)
+        XCTAssertEqual(c.terminalPanel.sessionCount(for: root), 1)
+        c.focusAgentSession(s.id)
+        c.agentsPanel?.onOpenWorktree?(s.worktreePath)
+        XCTAssertEqual(c.terminalPanel.sessionCount(for: root + "/wt"), 1)
+        XCTAssertEqual(c.terminalPanel.sessionCount(for: root), 1, "the other worktree's terminal stays")
+    }
+
+    func testRemovingTheCurrentWorktreeGoesBackToTheProject() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.switchToWorktree(path: root)
+        c.goToWorktree(s.worktreePath)
+        c.agentSessionChanged(s.id)
+        XCTAssertEqual(c.current.path, root + "/wt", "it is still there")
+        try FileManager.default.removeItem(atPath: root + "/wt")
+        c.agentSessionChanged(s.id)
+        XCTAssertEqual(c.current.path, root)
+        c.goToWorktree(s.worktreePath)
+        XCTAssertEqual(c.current.path, root, "a removed worktree is not switched to")
+    }
+
     func testAskAgentOpensAgentsWithTheChipAndSendsNothing() throws {
         let a = session("Fix rounding")
         let c = try controller([a])

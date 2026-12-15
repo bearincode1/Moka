@@ -7,6 +7,33 @@ import MokaGitUI
 // MARK: - Switcher
 
 extension ProjectWindowController {
+    /// Switch to Worktree on a session or a run: files, editor, Git and terminal move to its worktree while the
+    /// session or run stays on screen.
+    func goToWorktree(_ rawPath: String) {
+        let path = canonicalPath(rawPath)
+        guard FileManager.default.fileExists(atPath: path) else { NSSound.beep(); return }
+        switchToWorktree(path: path, focusEditor: false)
+        // An open terminal may be on another session's worktree even when Moka is already on this one.
+        if activeTool == .terminal { terminalPanel.show(worktreePath: path) }
+        keepWorktreeAfterSideEditor()
+        // A worktree made since the list was last read: its branch is the title, not its folder's name.
+        guard let repo = repository, !knowsWorktree(path: path) else { return }
+        Task {
+            worktrees = (await self.loadWorktrees(repo)) ?? worktrees
+            guard current.path == path else { return }
+            current.title = title(forWorktree: path)
+            updateWindowTitle()
+        }
+    }
+
+    /// Finishing or deleting a session can remove the worktree Moka is on: back to the project's own folder then.
+    func leaveRemovedWorktree() {
+        guard let current, current.path != canonicalPath(project.rootPath),
+              !FileManager.default.fileExists(atPath: current.path) else { return }
+        switchToWorktree(path: canonicalPath(project.rootPath), focusEditor: false)
+        keepWorktreeAfterSideEditor()
+    }
+
     @objc func showWorktreeSwitcher(_ sender: Any?) {
         guard let repo = repository else { return }
         Task {

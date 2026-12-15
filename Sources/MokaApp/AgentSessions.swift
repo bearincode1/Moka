@@ -306,7 +306,7 @@ extension ProjectWindowController {
         let i = SessionInspectorView(manager: m)
         i.onReview = { [weak self] id in self?.showAgentReview(id) }
         i.onReviewFile = { [weak self] id, file in self?.showAgentReview(id, file: file) }
-        i.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
+        i.onOpenWorktree = { [weak self] path in self?.goToWorktree(path) }
         i.onHide = { [weak self] in self?.toggleSessionDetails(nil) }
         i.onRefreshPullRequests = { [weak self] in
             guard let w = self?.prWatcher else { return }
@@ -363,12 +363,13 @@ extension ProjectWindowController {
         let p = AgentsPanel(manager: m, settings: settings, hosted: true)
         p.showsTitle = false   // the tool window dock already shows "Agents"
         p.onActivate = { [weak self] _ in
-            // Selecting a session shows its conversation; "Open Worktree" switches worktrees.
+            // Selecting a session shows its conversation; "Switch to Worktree" switches worktrees.
             self?.displayConversation(true)
         }
         p.onActivateExternal = { [weak self] _ in self?.displayConversation(true) }
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
-        p.onOpenWorktree = { [weak self] path in self?.displayConversation(false); self?.switchToWorktree(path: canonicalPath(path)) }
+        p.onOpenWorktree = { [weak self] path in self?.goToWorktree(path) }
+        p.currentWorktree = current?.path
         p.onNewSession = { [weak self] in self?.presentNewSession() }
         p.onRequestDraft = { [weak self] items, prompt in self?.presentNewSession(attachments: items, prompt: prompt) }
         p.onStartDraft = { [weak self] req in
@@ -600,6 +601,7 @@ extension ProjectWindowController {
 
     func agentSessionChanged(_ id: UUID) {
         guard let m = agentManager else { return }
+        leaveRemovedWorktree()
         guard let rec = m.sessions.first(where: { $0.id == id }) else {
             agentChangeThrottle.cancel(id)
             agentStatuses[id] = nil

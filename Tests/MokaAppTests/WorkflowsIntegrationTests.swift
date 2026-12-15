@@ -225,6 +225,26 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertNil(split.superview)
     }
 
+    func testSwitchToWorktreeFromARunStaysAfterLeavingRecipes() async throws {
+        let c = controller()
+        c.switchToWorktree(path: canonicalPath(root))
+        c.showTool(.project)
+        let worktree = canonicalPath(root) + "/wt"
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        var done = run("Done")
+        done.worktree = worktree
+        await install(try runner([done]), in: c)
+        c.focusWorkflowRun(done.id)
+        let view = try XCTUnwrap(c.workflowsPanel?.runView)
+        XCTAssertEqual(view.worktreeButton.accessibilityLabel(), "Switch to Worktree")
+        view.worktreeButton.performClick(nil)
+        XCTAssertEqual(c.current.path, worktree)
+        XCTAssertEqual(c.visibleTool(at: .left), .workflows, "the run stays on screen")
+        XCTAssertEqual(view.worktreeButton.accessibilityLabel(), "Current Worktree")
+        c.showTool(.project)
+        XCTAssertEqual(c.current.path, worktree, "leaving Recipes keeps the worktree chosen there")
+    }
+
     func testFinishingTheAnchorSessionFinishesTheRun() async throws {
         let anchor = UUID()
         var done = run("Done")

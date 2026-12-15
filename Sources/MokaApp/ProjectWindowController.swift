@@ -767,7 +767,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         return c
     }
 
-    func switchToWorktree(path: String, restoring: Bool = false) {
+    func switchToWorktree(path: String, restoring: Bool = false, focusEditor: Bool = true) {
         if let cur = current {
             if cur.path == path { return }
             autoSaveAll()
@@ -782,6 +782,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         current = ctx
         ctx.becameActive()
         state.activeWorktreePath = path
+        agentsPanel?.currentWorktree = path
+        workflowsPanel?.currentWorktree = path
 
         let saved = state.state(for: path)
         if ctx.expandedFolders.isEmpty { ctx.expandedFolders = saved.expandedFolders }
@@ -812,7 +814,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         updateStatusBar()
         refreshGitStatus()
         if !restoring { scheduleStateSave() }
-        ctx.activeDocument?.editor.focus()
+        if focusEditor { ctx.activeDocument?.editor.focus() }
         updateReviewBanner()
     }
 
@@ -1218,6 +1220,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case .workflows: return (workflowSplit, workflowEditor, workflowEditorPane)
         default: return nil
         }
+    }
+
+    /// Leaving Workflows brings back the worktree it was opened from; after the user switched on purpose, the one they
+    /// chose stays instead.
+    func keepWorktreeAfterSideEditor() {
+        guard previousSideContext != nil, let current else { return }
+        previousSideContext = (current.path, current.activeDocument?.path)
     }
 
     private func refreshSideEditor() {

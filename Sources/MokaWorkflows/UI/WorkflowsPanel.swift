@@ -14,6 +14,10 @@ import MokaCore
     public var onOpenSession: ((UUID) -> Void)?
     /// Open a file (absolute path) at a 1-based line.
     public var onOpenFile: ((String, Int) -> Void)?
+    /// Switch to Worktree in the run's header: makes this path Moka's active worktree.
+    public var onSwitchWorktree: ((String) -> Void)?
+    /// The worktree Moka is on, for that button.
+    public var currentWorktree: String? { didSet { runView?.currentWorktree = currentWorktree } }
     /// Finish a run: receives its anchor session, for the existing finish sheet.
     public var onFinish: ((UUID) -> Void)?
     /// Builds the live transcript of a session (the app supplies `SessionTranscriptPane`).
@@ -223,6 +227,8 @@ import MokaCore
         view.onOpenSession = { [weak self] in self?.onOpenSession?($0) }
         view.onOpenFile = { [weak self] path, line in self?.onOpenFile?(path, line) }
         view.onFinish = { [weak self] in self?.onFinish?($0) }
+        view.onSwitchWorktree = { [weak self] in self?.onSwitchWorktree?($0) }
+        view.currentWorktree = currentWorktree
         view.makeSessionView = { [weak self] in self?.makeSessionView?($0) }
         view.onDeleted = { [weak self] in self?.onDeleted?($0) }
         fillRight(with: view)

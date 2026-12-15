@@ -8,7 +8,12 @@ import MokaGit
 @MainActor public final class AgentsPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, NSMenuDelegate,
                                               NSMenuItemValidation {
     public var onOpenFile: ((String, Int) -> Void)? { didSet { detail.onOpenFile = onOpenFile } }
+    /// Switch to Worktree: makes this path Moka's active worktree.
     public var onOpenWorktree: ((String) -> Void)? { didSet { detail.onOpenWorktree = onOpenWorktree } }
+    /// The worktree Moka is on, for the Switch to Worktree buttons.
+    public var currentWorktree: String? {
+        didSet { for view in [detail] + detachedWindows.map(\.view) { view.currentWorktree = currentWorktree } }
+    }
     public var onReviewFile: ((UUID, PendingReviewFile) -> Void)?
     public var onActivate: ((AgentSessionRecord) -> Void)?
     private let hosted: Bool
@@ -997,7 +1002,7 @@ import MokaGit
         add("Rename…", #selector(menuRename(_:)))
         menu.addItem(.separator())
         if !conversationsOnly {
-            add("Open Worktree", #selector(menuOpenWorktree(_:)), enabled: !r.worktreeRemoved)
+            add("Switch to Worktree", #selector(menuOpenWorktree(_:)), enabled: !r.worktreeRemoved)
             add("Reveal in Finder", #selector(menuReveal(_:)), enabled: !r.worktreeRemoved)
             menu.addItem(.separator())
         }
@@ -1124,7 +1129,7 @@ import MokaGit
     private func openInWindow(_ id: UUID) {
         guard let rec = manager.sessions.first(where: { $0.id == id }) else { return }
         let view = SessionDetailView(manager: manager, settings: settings)
-        view.onOpenFile = onOpenFile; view.onOpenWorktree = onOpenWorktree; view.onFinish = onFinish; view.onReview = onReview
+        view.onOpenFile = onOpenFile; view.onOpenWorktree = onOpenWorktree; view.currentWorktree = currentWorktree; view.onFinish = onFinish; view.onReview = onReview
         view.onOpenHistoryFile = onOpenHistoryFile
         configure(view)
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720), styleMask: [.titled, .closable, .resizable, .miniaturizable],

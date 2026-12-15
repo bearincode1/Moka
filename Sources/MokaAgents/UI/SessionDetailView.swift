@@ -110,7 +110,8 @@ import MokaTasks
 @MainActor public final class SessionDetailView: NSView, NSTextViewDelegate {
     public private(set) var sessionID: UUID?
     var onOpenFile: ((String, Int) -> Void)?
-    var onOpenWorktree: ((String) -> Void)?
+    /// Makes the session's worktree Moka's active one; nil leaves the header's button out.
+    var onOpenWorktree: ((String) -> Void)? { didSet { syncWorktreeButton() } }
     var onFinish: ((UUID) -> Void)?
     var onReview: ((UUID) -> Void)?
     /// A changed file of a session whose worktree is gone, opened from its kept history.
@@ -168,7 +169,12 @@ import MokaTasks
     var onDelete: ((UUID) -> Void)?
     let reviewButton = FlatButton(title: "All Changes", style: .secondary, size: .small, target: nil, action: nil)
     let finishButton = FlatButton(title: "Finish…", style: .primary, size: .small, target: nil, action: nil)
-    private let worktreeButton: ToolbarIconButton
+    /// Switch to Worktree: a titled button (one per look) where there is room, the icon alone in a narrower header.
+    let worktreeButton: ToolbarIconButton
+    let worktreeTextButton = FlatButton(title: "Switch to Worktree", style: .secondary, size: .small, target: nil, action: nil)
+    let roastWorktreeButton = RoastButton(kind: .text(quiet: false), title: "Switch to Worktree", target: nil, action: nil)
+    /// The worktree Moka is on (the host keeps it up to date).
+    public var currentWorktree: String? { didSet { if currentWorktree != oldValue { syncWorktreeButton() } } }
     private let stopButton: ToolbarIconButton
     private let windowButton: ToolbarIconButton
     var divider: ThemedView!
@@ -209,7 +215,7 @@ import MokaTasks
     public init(manager: SessionManager, settings: AppSettings) {
         self.manager = manager
         self.settings = settings
-        worktreeButton = ToolbarIconButton(symbol: "folder", tip: "Open Worktree", target: nil, action: nil)
+        worktreeButton = ToolbarIconButton(symbol: "folder", tip: "Switch to Worktree", target: nil, action: nil)
         stopButton = ToolbarIconButton(symbol: "stop.fill", tip: "Stop", target: nil, action: nil)
         windowButton = ToolbarIconButton(symbol: "macwindow.badge.plus", tip: "Open in Window", target: nil, action: nil)
         moreButton = ToolbarIconButton(symbol: "ellipsis", tip: "More", target: nil, action: nil)
@@ -240,6 +246,7 @@ import MokaTasks
         reviewButton.toolTip = "Review changes"
         finishButton.target = self; finishButton.action = #selector(finish)
         for b in [worktreeButton, stopButton, windowButton] { b.target = self }
+        for b in [worktreeTextButton, roastWorktreeButton] as [NSButton] { b.target = self; b.action = #selector(openWorktree) }
         worktreeButton.action = #selector(openWorktree); stopButton.action = #selector(stop); windowButton.action = #selector(openWindow)
         // Header: [tile | title / agent · branch | spinner] pill on the left, actions on the right.
         headerSpinner.isDisplayedWhenStopped = false
@@ -273,9 +280,9 @@ import MokaTasks
         moreButton.target = self; moreButton.action = #selector(showMoreMenu)
         inspectorButton.target = self; inspectorButton.action = #selector(toggleInspector)
         inspectorButton.isHidden = true
-        // Stop / worktree / window live in the "…" menu; the buttons stay as state for the menu items.
-        for b in [worktreeButton, stopButton, windowButton] { b.isHidden = true }
-        let controls = NSStackView(views: [continueButton, resumeButton, reviewButton, roastChangesButton, finishButton, roastFinishButton, divider, moreButton, inspectorButton])
+        // Stop / window live in the "…" menu; the buttons stay as state for the menu items.
+        for b in [worktreeButton, worktreeTextButton, roastWorktreeButton, stopButton, windowButton] as [NSButton] { b.isHidden = true }
+        let controls = NSStackView(views: [continueButton, resumeButton, worktreeButton, worktreeTextButton, roastWorktreeButton, reviewButton, roastChangesButton, finishButton, roastFinishButton, divider, moreButton, inspectorButton])
         headerControls = controls
         controls.orientation = .horizontal; controls.spacing = UI.Space.xs; controls.alignment = .centerY
         controls.setCustomSpacing(UI.Space.s, after: finishButton); controls.setCustomSpacing(UI.Space.s, after: roastFinishButton)
@@ -596,7 +603,7 @@ import MokaTasks
         reviewButton.invalidateIntrinsicContentSize()
         reviewButton.needsDisplay = true
         reviewButton.isEnabled = true  // Files and Info remain available without pending changes.
-        worktreeButton.isEnabled = !rec.worktreeRemoved
+        syncWorktreeButton()
         stopButton.isEnabled = rec.status.isActive
         modeButton.isEnabled = !rec.worktreeRemoved
         applyComposerState(rec)
@@ -754,7 +761,8 @@ import MokaTasks
         menu.autoenablesItems = false
         add("Stop Agent", "stop.fill", #selector(stop), enabled: rec.status.isActive)
         menu.addItem(.separator())
-        add("Open Worktree", "folder", #selector(openWorktree), enabled: !rec.worktreeRemoved && onOpenWorktree != nil)
+        let worktree = worktreeSwitch(rec)
+        add(worktree.title, worktree.symbol, #selector(openWorktree), enabled: worktree.isEnabled && onOpenWorktree != nil)
         add("Reveal in Finder", "magnifyingglass", #selector(revealWorktree), enabled: !rec.worktreeRemoved)
         add("Copy Branch Name", "arrow.triangle.branch", #selector(copyBranch))
         if onOpenTerminal != nil { add("Open Terminal", "apple.terminal", #selector(openTerminal), enabled: !rec.worktreeRemoved) }
@@ -789,6 +797,10 @@ import MokaTasks
     /// monospaced face), or the view could never get narrow enough to switch.
     static let compactHeaderWidth: CGFloat = 600
     private(set) var compactHeader = false
+    /// From this width the Switch to Worktree button has its title; below it, its icon alone. The default
+    /// window with the details open leaves the conversation 760, which must show the title.
+    static let worktreeTitleWidth: CGFloat = 740
+    private(set) var worktreeTitleShown = false
     private weak var pillMin: NSLayoutConstraint?
 
     public override func layout() {
@@ -797,6 +809,11 @@ import MokaTasks
             compactHeader = compact
             pillMin?.constant = compact ? 120 : 200
             syncRoastControls()
+        }
+        let titled = bounds.width >= Self.worktreeTitleWidth
+        if titled != worktreeTitleShown {
+            worktreeTitleShown = titled
+            syncWorktreeButton()
         }
         super.layout()
     }
