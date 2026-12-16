@@ -35,7 +35,7 @@ public enum SessionGroup: String, CaseIterable, Sendable {
 
     public static func group(of status: SessionStatus) -> SessionGroup {
         switch status {
-        case .needsApproval, .needsInput: return .needsYou
+        case .needsApproval, .asking, .needsInput: return .needsYou
         case .starting, .working: return .working
         case .doneUnreviewed: return .readyForReview
         case .idle, .failed: return .idle

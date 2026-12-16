@@ -37,6 +37,10 @@ public final class ACPClient: @unchecked Sendable {
     /// Review mode: no file writes are advertised or served, and permission requests are answered automatically —
     /// read-like tools are allowed, everything else is rejected. Set before `start()`.
     public var readOnly = false
+    /// Shows the agent's questions. Set before `start()`: agents only offer theirs to a client that says it takes forms
+    /// (the Claude adapter turns its question tool off otherwise, the Codex one answers for the user). The task is
+    /// cancelled when the agent withdraws the question.
+    public var onQuestion: (@MainActor (QuestionForm, [String: Any]) async -> QuestionReply)?
     public private(set) var configOptions: [AgentConfigOption] = []
     /// The model the agent reports for the session (`models.currentModelId`), when it reports one.
     public private(set) var currentModel: String?
@@ -73,9 +77,11 @@ public final class ACPClient: @unchecked Sendable {
             DispatchQueue.main.async { self.onExit?(msg) }
         }
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1"
+        var capabilities: [String: Any] = ["fs": ["readTextFile": true, "writeTextFile": !readOnly], "terminal": false]
+        if onQuestion != nil { capabilities["elicitation"] = ["form": [String: Any]()] }
         let params: [String: Any] = [
             "protocolVersion": 1,
-            "clientCapabilities": ["fs": ["readTextFile": true, "writeTextFile": !readOnly], "terminal": false],
+            "clientCapabilities": capabilities,
             "clientInfo": ["name": "Moka", "version": version],
         ]
         do {
@@ -231,6 +237,10 @@ public final class ACPClient: @unchecked Sendable {
             }.value
             if let choice { return .success(["outcome": ["outcome": "selected", "optionId": choice]]) }
             return .success(["outcome": ["outcome": "cancelled"]])
+        case "elicitation/create":
+            guard let onQuestion, let form = QuestionForm(params: params) else { return .failure(Self.invalid("unsupported form")) }
+            guard let reply = await onQuestion(form, params).json else { return .failure(JSONRPCError(code: -32800, message: "question closed")) }
+            return .success(reply)
         case "fs/read_text_file":
             guard let path = params["path"] as? String else { return .failure(Self.invalid("missing path")) }
             guard let real = resolveInsideWorktree(path) else { return .failure(Self.outside) }

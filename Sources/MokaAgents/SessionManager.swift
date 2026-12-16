@@ -91,6 +91,11 @@ public final class SessionManager {
         var connecting: Task<ACPClient, Error>?
         var connectingClient: ACPClient?
         var pendingPermissions: [UUID: CheckedContinuation<String?, Never>] = [:]
+        /// Without a reply: the question outlived its turn, and the agent no longer waits for it.
+        var pendingQuestions: [UUID: (form: QuestionForm, reply: CheckedContinuation<QuestionReply, Never>?)] = [:]
+        var asksInTurn: Bool { pendingQuestions.values.contains { $0.reply != nil } }
+        /// Answers chosen but not sent yet, so showing another session does not lose them.
+        var questionDrafts: [UUID: [FormAnswer]] = [:]
         var queued: [PendingTurn] = []
         var turnTask: Task<Void, Never>?
         var turnActive = false
@@ -556,6 +561,10 @@ public final class SessionManager {
                 record.firstMessageTitle = nil
             }
         }
+        // A message in place of an answer.
+        if let rt = runtimes[id] {
+            for (q, p) in rt.pendingQuestions where p.reply == nil { closeQuestion(id, q, .cancelled, .withdraw) }
+        }
         enqueue(id, prompt: prompt, attachments: attachments, names: names)
     }
 
@@ -611,7 +620,7 @@ public final class SessionManager {
         }
     }
 
-    private func isBusy(_ s: SessionStatus) -> Bool { s == .working || s == .needsApproval }
+    private func isBusy(_ s: SessionStatus) -> Bool { s == .working || s.waitsInTurn }
 
     private func pump() {
         guard !isShutDown else { return }
@@ -709,11 +718,14 @@ public final class SessionManager {
     }
 
     private func finishTurn(_ id: UUID, _ rt: Runtime, _ reason: StopReason) async {
+        // Before anything else: an answer given from now on must not reach the agent outside a turn.
+        if reason == .end_turn { releaseQuestions(rt) }
         await updateReview(id, start: rt.turnStart)
+        if reason == .end_turn { releaseQuestions(rt) }
         let changes = !rt.review.pending.isEmpty
         answerAllPending(id, rt)
         if let cur = status(id) {
-            var next = nextStatus(cur == .needsApproval ? .working : cur, .turnEnded(reason), hasChanges: changes)
+            var next = nextStatus(cur.waitsInTurn ? .working : cur, .turnEnded(reason), hasChanges: changes)
             if changes && next == .idle { next = .doneUnreviewed }
             if cur == .failed || cur == .done { next = cur }
             // A reply that ends on a question waits for the user (who gets the badge and a notification). Not for a
@@ -723,6 +735,7 @@ public final class SessionManager {
                let reply = lastAgentReply(id), replyAsksUser(reply) {
                 next = .needsInput
             }
+            if next == .idle || next == .doneUnreviewed, !rt.pendingQuestions.isEmpty { next = .needsInput }
             setStatus(id, next)
         }
         mutate(id) { r in
@@ -777,6 +790,13 @@ public final class SessionManager {
         client.onPermission = { [weak self, weak rt] req in
             guard let self, let rt else { return nil }
             return await self.requestPermission(id, rt, req)
+        }
+        // A workflow's steps ask through the run's own question page, and nobody watches a flow's sessions.
+        if rec.origin == .agents, !client.readOnly {
+            client.onQuestion = { [weak self, weak rt] form, params in
+                guard let self, let rt else { return .cancel }
+                return await self.ask(id, rt, form, params)
+            }
         }
         client.onExit = { [weak self, weak rt, weak client] msg in
             guard let self, let rt, let client, rt.client === client || rt.connectingClient === client else { return }
@@ -848,6 +868,9 @@ public final class SessionManager {
             case .tool(let info): return "Tool: \(info.title) (\(info.status.rawValue))"
             case .plan: return nil
             case .permission(_, let r, let a): return "Permission: \(r.toolCall.title) -> \(a ?? "pending")"
+            case .question(_, let form, let outcome):
+                guard case .answered(let answers)? = outcome else { return nil }
+                return "Answered: " + zip(form.questions, answers).map { "\($0.text) -> \($1)" }.joined(separator: "; ")
             case .error(_, let t): return "Error: \(t)"
             case .instructions: return nil
             }
@@ -910,10 +933,77 @@ public final class SessionManager {
         guard let rt = runtimes[id], let c = rt.pendingPermissions.removeValue(forKey: permission) else { return }
         record(id, .answer(id: permission, option: optionId))
         c.resume(returning: optionId)
-        if rt.pendingPermissions.isEmpty, let s = status(id), s == .needsApproval {
-            setStatus(id, nextStatus(s, .permissionAnswered, hasChanges: false))
+        settleWaiting(id, rt)
+    }
+
+    /// The status after an approval or a question closed: what still waits, else the turn goes on.
+    private func settleWaiting(_ id: UUID, _ rt: Runtime) {
+        guard let s = status(id), s.waitsInTurn else { return }
+        let event: StatusEvent = !rt.pendingPermissions.isEmpty ? .permissionAsked
+            : rt.asksInTurn ? .questionAsked : .permissionAnswered
+        let next = nextStatus(s, event, hasChanges: false)
+        if next != s { setStatus(id, next) }
+    }
+
+    // MARK: Questions
+
+    private func ask(_ id: UUID, _ rt: Runtime, _ form: QuestionForm, _ params: [String: Any]) async -> QuestionReply {
+        if rt.stopRequested || isShutDown { return .cancel }
+        let qid = UUID()
+        record(id, .question(id: qid, params: params))
+        if form.outlivesTurn, !rt.turnActive {
+            rt.pendingQuestions[qid] = (form, nil)
+            if let s = status(id), !s.isActive { setStatus(id, .needsInput) }
+            mutate(id) { $0.unread = true }
+            return .withdraw
+        }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                rt.pendingQuestions[qid] = (form, c)
+                if let s = status(id), !s.waitsInTurn { setStatus(id, nextStatus(s, .questionAsked, hasChanges: false)) }
+                mutate(id) { $0.unread = true }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.closeQuestion(id, qid, .cancelled, .cancel) }
         }
     }
+
+    /// Sends the answers, one per question of the form; nil skips the questions. Answers that cannot be sent yet
+    /// (`QuestionForm.content`) are ignored.
+    public func answerQuestion(_ id: UUID, question: UUID, _ answers: [FormAnswer]?) {
+        guard let rt = runtimes[id], let (form, reply) = rt.pendingQuestions[question] else { return }
+        if let answers, form.content(answers) == nil { return }
+        let shown = answers.map(form.summary)
+        closeQuestion(id, question, shown.map { .answered($0) } ?? .skipped, answers.flatMap(form.content).map { .accept($0) } ?? .decline)
+        guard reply == nil else { return }
+        // The turn that asked is over: the answer starts the next one.
+        if let shown {
+            let text = zip(form.questions, shown).filter { !$1.isEmpty }.map { "> \($0.text)\n\n\($1)" }.joined(separator: "\n\n")
+            enqueue(id, prompt: text, attachments: [])
+        } else if rt.pendingQuestions.isEmpty, status(id) == .needsInput {
+            setStatus(id, rt.review.pending.isEmpty ? .idle : .doneUnreviewed)
+        }
+    }
+
+    /// The turn is over: questions that outlive it stay open, without the agent waiting for them.
+    private func releaseQuestions(_ rt: Runtime) {
+        for (q, p) in rt.pendingQuestions where p.form.outlivesTurn {
+            guard let reply = p.reply else { continue }
+            rt.pendingQuestions[q]?.reply = nil
+            reply.resume(returning: .withdraw)
+        }
+    }
+
+    private func closeQuestion(_ id: UUID, _ question: UUID, _ outcome: QuestionOutcome, _ reply: QuestionReply) {
+        guard let rt = runtimes[id], let pending = rt.pendingQuestions.removeValue(forKey: question) else { return }
+        rt.questionDrafts[question] = nil
+        record(id, .questionAnswer(id: question, outcome))
+        pending.reply?.resume(returning: reply)
+        settleWaiting(id, rt)
+    }
+
+    func questionDraft(_ id: UUID, question: UUID) -> [FormAnswer]? { runtimes[id]?.questionDrafts[question] }
+    func setQuestionDraft(_ id: UUID, question: UUID, _ answers: [FormAnswer]) { runtimes[id]?.questionDrafts[question] = answers }
 
     private func answerAllPending(_ id: UUID, _ rt: Runtime) {
         let pending = rt.pendingPermissions
@@ -922,9 +1012,8 @@ public final class SessionManager {
             record(id, .answer(id: pid, option: nil))
             c.resume(returning: nil)
         }
-        if !pending.isEmpty, let s = status(id), s == .needsApproval {
-            setStatus(id, nextStatus(s, .permissionAnswered, hasChanges: false))
-        }
+        for (q, p) in rt.pendingQuestions where p.reply != nil { closeQuestion(id, q, .cancelled, p.form.outlivesTurn ? .withdraw : .cancel) }
+        settleWaiting(id, rt)
     }
 
     // MARK: Cancel / stop
@@ -981,6 +1070,7 @@ public final class SessionManager {
             let pending = rt.pendingPermissions
             rt.pendingPermissions = [:]
             for (pid, c) in pending { record(id, .answer(id: pid, option: nil)); c.resume(returning: nil) }
+            for q in rt.pendingQuestions.keys { closeQuestion(id, q, .cancelled, .cancel) }
             rt.client?.cancel()
             rt.client?.stop()
             rt.client = nil

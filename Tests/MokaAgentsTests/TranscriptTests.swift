@@ -181,6 +181,7 @@ final class TranscriptTests: XCTestCase {
             case .tool(let i): return "tool:\(i.id):\(i.status):\(i.text)"
             case .plan(_, let e): return "plan:\(e.map { "\($0.content)/\($0.status)" })"
             case .permission(let id, let r, let a): return "perm:\(id):\(r.options.count):\(a ?? "nil")"
+            case .question(_, let f, let o): return "question:\(f.questions.count):\(String(describing: o))"
             case .error(_, let x): return "error:\(x)"
             case .instructions(_, let x, let f): return "instructions:\(x):\(f)"
             }

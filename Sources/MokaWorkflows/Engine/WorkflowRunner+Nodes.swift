@@ -499,7 +499,7 @@ extension WorkflowRunner {
             switch status {
             case .failed:
                 return nil
-            case .starting, .working, .needsApproval, .needsInput:
+            case .starting, .working, .needsApproval, .asking, .needsInput:
                 begun = true // ends when this turn does
             case .idle, .doneUnreviewed, .done:
                 guard sessions.queuedTurns(sid) > 0 else { return sid }

@@ -537,7 +537,7 @@ extension WorkflowRunner {
     /// means the prompt never reached the session.
     func canAdopt(_ sid: UUID, baseline: String? = nil) -> Bool {
         switch sessions.status(sid) {
-        case .starting?, .working?, .needsApproval?, .needsInput?: return true
+        case .starting?, .working?, .needsApproval?, .asking?, .needsInput?: return true
         case .idle?, .doneUnreviewed?, .done?:
             guard !sessions.wasInterrupted(sid), let last = sessions.agentReplies(sid).last else { return false }
             return last != baseline
@@ -635,7 +635,7 @@ extension WorkflowRunner {
                 r.executions[w.ref.key]?.needs = nil
                 Self.endSessionWait(&r)
             }
-        case .needsApproval, .needsInput:
+        case .needsApproval, .asking, .needsInput:
             waiters[sid]?.begun = true
             guard state != .needsUser else { return }
             update(id, event: ("\(w.nodeID) is waiting for you", "warn")) { r in

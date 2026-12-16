@@ -32,7 +32,7 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
     static func shouldNotify(_ status: SessionStatus, appActive: Bool, showingSession: Bool, enabled: Bool) -> Bool {
         guard enabled else { return false }
         switch status {
-        case .needsApproval, .needsInput, .doneUnreviewed, .failed: return !appActive || !showingSession
+        case .needsApproval, .asking, .needsInput, .doneUnreviewed, .failed: return !appActive || !showingSession
         default: return false
         }
     }
@@ -43,6 +43,7 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         case .needsApproval:
             if let t = permissionTitle.flatMap({ SessionFormat.permissionTitle($0) }) { return "Wants to run: " + t }
             return "Waiting for your approval — open Moka to review it"
+        case .asking: return "Has a question for you"
         case .needsInput: return "Waiting for your input"
         case .doneUnreviewed: return "Finished — ready for review"
         default: return "Failed"
@@ -948,6 +949,7 @@ extension ProjectWindowController {
                     case .tool(let i): out += "  tool[\(i.kind.rawValue)/\(i.status.rawValue)]: \(i.title)\n"
                     case .plan(_, let e): out += "  plan: \(e.count) entries\n"
                     case .permission(_, let q, let a): out += "  permission: \(q.toolCall.title) options=\(q.options.map { $0.kind }) answer=\(a ?? "-")\n"
+                    case .question(_, let f, let o): out += "  question: \(f.questions.map(\.text)) outcome=\(o.map { "\($0)" } ?? "-")\n"
                     case .error(_, let t): out += "  error: \(t)\n"
                     case .instructions(_, _, let f): out += "  instructions: \(f.joined(separator: ", "))\n"
                     }

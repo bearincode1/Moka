@@ -7,6 +7,8 @@ public enum TranscriptItem: Identifiable {
     case tool(ToolCallInfo)
     case plan(id: UUID, entries: [(content: String, status: String)])
     case permission(id: UUID, request: PermissionRequest, answer: String?)
+    /// Questions the agent asked; `outcome` is nil while they wait for the user.
+    case question(id: UUID, form: QuestionForm, outcome: QuestionOutcome?)
     case error(id: UUID, text: String)
     /// The project-instructions block Moka put before the session's first prompt, and the files inlined in it.
     case instructions(id: UUID, text: String, files: [String])
@@ -15,7 +17,7 @@ public enum TranscriptItem: Identifiable {
     public var id: String {
         switch self {
         case .user(let id, _, _), .agent(let id, _), .thought(let id, _), .plan(let id, _),
-             .permission(let id, _, _), .error(let id, _), .instructions(let id, _, _):
+             .permission(let id, _, _), .question(let id, _, _), .error(let id, _), .instructions(let id, _, _):
             return id.uuidString
         case .tool(let info): return info.id
         }
@@ -110,6 +112,16 @@ public struct Transcript {
         items[i] = .permission(id: id, request: r, answer: optionId ?? "cancelled")
     }
 
+    public mutating func addQuestion(_ form: QuestionForm, id: UUID) {
+        items.append(.question(id: id, form: form, outcome: nil))
+    }
+
+    public mutating func closeQuestion(_ id: UUID, _ outcome: QuestionOutcome) {
+        for (i, item) in items.enumerated() {
+            if case .question(id, let form, _) = item { items[i] = .question(id: id, form: form, outcome: outcome); return }
+        }
+    }
+
     public mutating func addInstructions(_ text: String, files: [String]) {
         items.append(.instructions(id: UUID(), text: text, files: files))
     }
@@ -130,6 +142,8 @@ public enum TranscriptEvent {
     case user(text: String, attachments: [String])
     case permission(id: UUID, params: [String: Any])
     case answer(id: UUID, option: String?)
+    case question(id: UUID, params: [String: Any])
+    case questionAnswer(id: UUID, QuestionOutcome)
     case error(text: String)
     case instructions(text: String, files: [String])
 
@@ -141,6 +155,14 @@ public enum TranscriptEvent {
         case .user(let text, let atts): d = ["t": "user", "text": text, "attachments": atts]
         case .permission(let id, let params): d = ["t": "permission", "id": id.uuidString, "params": params]
         case .answer(let id, let opt): d = ["t": "answer", "id": id.uuidString, "option": opt ?? NSNull()]
+        case .question(let id, let params): d = ["t": "question", "id": id.uuidString, "params": params]
+        case .questionAnswer(let id, let outcome):
+            d = ["t": "questionAnswer", "id": id.uuidString]
+            switch outcome {
+            case .answered(let answers): d["answers"] = answers
+            case .skipped: d["skipped"] = true
+            case .cancelled: break
+            }
         case .error(let text): d = ["t": "error", "text": text]
         case .instructions(let text, let files): d = ["t": "instructions", "text": text, "files": files]
         }
@@ -164,6 +186,14 @@ public enum TranscriptEvent {
         case "answer":
             guard let s = d["id"] as? String, let id = UUID(uuidString: s) else { return nil }
             self = .answer(id: id, option: d["option"] as? String)
+        case "question":
+            guard let s = d["id"] as? String, let id = UUID(uuidString: s),
+                  let p = d["params"] as? [String: Any] else { return nil }
+            self = .question(id: id, params: p)
+        case "questionAnswer":
+            guard let s = d["id"] as? String, let id = UUID(uuidString: s) else { return nil }
+            let outcome = (d["answers"] as? [String]).map(QuestionOutcome.answered)
+            self = .questionAnswer(id: id, outcome ?? (d["skipped"] as? Bool == true ? .skipped : .cancelled))
         case "error":
             guard let text = d["text"] as? String else { return nil }
             self = .error(text: text)
@@ -182,6 +212,8 @@ extension Transcript {
         case .user(let text, let atts): addUser(text, attachments: atts)
         case .permission(let id, let params): addPermission(PermissionRequest.parse(params), id: id)
         case .answer(let id, let opt): answerPermission(id, optionId: opt)
+        case .question(let id, let params): if let form = QuestionForm(params: params) { addQuestion(form, id: id) }
+        case .questionAnswer(let id, let outcome): closeQuestion(id, outcome)
         case .error(let text): addError(text)
         case .instructions(let text, let files): addInstructions(text, files: files)
         }
@@ -247,7 +279,7 @@ private func asksQuestion(_ paragraph: String, atEnd: Bool = false) -> Bool {
 // MARK: - Status machine
 
 public enum StatusEvent {
-    case promptSent, permissionAsked, permissionAnswered
+    case promptSent, permissionAsked, permissionAnswered, questionAsked
     case turnEnded(StopReason)
     case processExited, reviewed, markedDone
     /// A review-only rescan: Ready for review iff `hasChanges`, no other state is touched.
@@ -259,13 +291,14 @@ public func nextStatus(_ s: SessionStatus, _ e: StatusEvent, hasChanges: Bool) -
     case .promptSent: return .working
     case .permissionAsked: return .needsApproval
     case .permissionAnswered: return .working
+    case .questionAsked: return .asking
     case .turnEnded(let r):
         switch r {
         case .refusal: return .idle
         case .end_turn, .max_tokens, .max_turn_requests, .cancelled: return hasChanges ? .doneUnreviewed : .idle
         }
     case .processExited:
-        return (s == .working || s == .needsApproval || s == .starting) ? .failed : s
+        return s.isActive ? .failed : s
     case .reviewed: return s == .doneUnreviewed ? .idle : s
     case .markedDone: return .done
     case .reviewChanged: return (s == .idle || s == .doneUnreviewed) ? (hasChanges ? .doneUnreviewed : .idle) : s

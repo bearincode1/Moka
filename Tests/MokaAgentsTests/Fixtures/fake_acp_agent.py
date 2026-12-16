@@ -9,6 +9,7 @@ import time
 scenario = sys.argv[1] if len(sys.argv) > 1 else "basic"
 cwd = os.getcwd()
 next_id = 1000
+client_capabilities = {}
 
 
 def send(obj):
@@ -113,6 +114,67 @@ def prompt_permission(rid):
         respond(rid, {"stopReason": "cancelled"})
 
 
+CLAUDE_QUESTION = {
+    "mode": "form", "sessionId": "s1", "toolCallId": "q1", "message": "Which database?",
+    "requestedSchema": {"type": "object", "properties": {
+        "question_0": {"type": "string", "title": "Database", "oneOf": [
+            {"const": "MySQL", "title": "MySQL", "description": "What you use today"},
+            {"const": "Postgres", "title": "Postgres"}]},
+        "question_0_custom": {"type": "string", "title": "Other"}}}}
+
+
+def prompt_question(rid):
+    """Asks one question the way the Claude adapter does, if the client takes forms, and repeats the reply it got."""
+    if not ((client_capabilities.get("elicitation") or {}).get("form") is not None):
+        chunk("no forms")
+        respond(rid, {"stopReason": "end_turn"})
+        return
+    resp = call_client("elicitation/create", CLAUDE_QUESTION)
+    chunk("got " + json.dumps(resp.get("result") or resp.get("error"), sort_keys=True))
+    respond(rid, {"stopReason": "end_turn"})
+
+
+late_reply = None
+
+
+def prompt_question_late(rid, msg):
+    """Codex's background question: the turn ends without waiting for it. The next prompt repeats the reply it got."""
+    global late_reply
+    if late_reply is not None:
+        chunk(late_reply + " | " + msg["params"]["prompt"][0]["text"])
+        respond(rid, {"stopReason": "end_turn"})
+        return
+    global next_id
+    next_id += 1
+    ask = next_id
+    send({"jsonrpc": "2.0", "id": ask, "method": "elicitation/create",
+          "params": dict(CLAUDE_QUESTION, _meta={"codex": {"delivery": "async"}})})
+    time.sleep(0.3)
+    chunk("I asked.")
+    respond(rid, {"stopReason": "end_turn"})
+    while True:
+        reply = read_msg()
+        if reply.get("id") == ask:
+            break
+    late_reply = "error" if "error" in reply else json.dumps(reply.get("result"))
+
+
+def prompt_question_withdrawn(rid):
+    """Asks, then withdraws the question before it is answered."""
+    global next_id
+    next_id += 1
+    ask = next_id
+    send({"jsonrpc": "2.0", "id": ask, "method": "elicitation/create", "params": CLAUDE_QUESTION})
+    time.sleep(0.5)
+    send({"jsonrpc": "2.0", "method": "$/cancel_request", "params": {"requestId": ask}})
+    while read_msg().get("id") != ask:
+        pass
+    chunk("withdrawn")
+    while not os.path.exists(os.path.join(cwd, ".release")):
+        time.sleep(0.05)
+    respond(rid, {"stopReason": "end_turn"})
+
+
 def prompt_escape(rid):
     resp = call_client("fs/write_text_file", {"sessionId": "s1", "path": os.path.join(cwd, "..", "outside.txt"),
                                              "content": "x"})
@@ -208,7 +270,7 @@ def prompt_flood(rid):
 
 
 def main():
-    global cwd
+    global cwd, client_capabilities
     established = False
     if scenario == "silent":
         while sys.stdin.readline():
@@ -218,6 +280,7 @@ def main():
         msg = read_msg()
         method, rid = msg.get("method"), msg.get("id")
         if method == "initialize":
+            client_capabilities = (msg.get("params") or {}).get("clientCapabilities") or {}
             respond(rid, {"protocolVersion": 1,
                           "agentCapabilities": {"loadSession": scenario in ("load", "usage")},
                           "authMethods": []})
@@ -266,7 +329,7 @@ def main():
             chunk(first)
             respond(rid, {"stopReason": "end_turn"})
         elif method == "session/prompt":
-            {"permission": prompt_permission, "escape": prompt_escape, "fixer": lambda r: prompt_fixer(r, msg), "flood": prompt_flood, "usage": prompt_usage,
+            {"permission": prompt_permission, "question": prompt_question, "question-withdrawn": prompt_question_withdrawn, "question-late": lambda r: prompt_question_late(r, msg), "escape": prompt_escape, "fixer": lambda r: prompt_fixer(r, msg), "flood": prompt_flood, "usage": prompt_usage,
              "readonly-write": prompt_readonly_write, "readonly-permission": prompt_readonly_permission,
              "readonly-mcp": prompt_readonly_mcp}.get(
                 scenario, prompt_basic)(rid)

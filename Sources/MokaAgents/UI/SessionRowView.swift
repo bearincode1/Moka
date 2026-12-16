@@ -7,7 +7,7 @@ public enum SessionFormat {
         case .starting: return "Starting…"
         case .working: return "Working"
         case .needsApproval: return "Needs approval"
-        case .needsInput: return "Needs input"
+        case .asking, .needsInput: return "Needs input"
         case .idle: return "Idle"
         case .doneUnreviewed: return "Ready for review"
         case .done: return "Done"

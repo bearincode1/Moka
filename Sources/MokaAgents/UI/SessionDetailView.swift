@@ -511,6 +511,11 @@ import MokaTasks
                                   },
                                   // With the worktree gone there is nothing to review: reveal the kept Changes list instead.
                                   onReview: { [weak self] in if removed { self?.showDetails() } else { self?.review() } })
+        if let id = sessionID {
+            c.onAnswerQuestion = { [weak self] q, answers in self?.manager.answerQuestion(id, question: q, answers) }
+            c.questionDraft = { [weak self] q in self?.manager.questionDraft(id, question: q) }
+            c.onQuestionDraft = { [weak self] q, answers in self?.manager.setQuestionDraft(id, question: q, answers) }
+        }
         c.worktreeRemoved = removed
         if removed, let rec, manager.hasHistory(rec.id), onOpenHistoryFile != nil {
             let id = rec.id
@@ -638,7 +643,8 @@ import MokaTasks
         if rec.worktreeRemoved {
             composer.placeholder = "The worktree was removed; start a new session to continue."
         } else {
-            composer.placeholder = lock ?? Self.composerPlaceholder
+            composer.placeholder = lock ?? (rec.status == .asking ? "Answer the question above; messages wait until then."
+                                            : Self.composerPlaceholder)
         }
         attachButton.isEnabled = composer.isEditable
         refreshChips()

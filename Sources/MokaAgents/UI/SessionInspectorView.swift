@@ -414,7 +414,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         super.init(frame: .zero)
         let color: NSColor = switch status {
         case .working, .starting: TX.accent
-        case .needsApproval, .needsInput: UI.Status.warning
+        case .needsApproval, .asking, .needsInput: UI.Status.warning
         case .doneUnreviewed, .done: UI.Status.success
         case .failed: UI.Status.danger
         case .idle: TX.dim

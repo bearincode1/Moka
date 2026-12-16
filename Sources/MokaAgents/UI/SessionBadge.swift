@@ -43,7 +43,7 @@ struct StatusDot: Equatable {
         switch status {
         case .working: return StatusDot(stripe: .tangerine, glow: true)
         case .starting: return StatusDot(stripe: .tangerine, glow: false)
-        case .needsApproval, .needsInput: return StatusDot(stripe: .marigold, glow: true)
+        case .needsApproval, .asking, .needsInput: return StatusDot(stripe: .marigold, glow: true)
         case .doneUnreviewed: return StatusDot(stripe: .meadow, glow: false)
         case .failed: return StatusDot(stripe: .poppy, glow: false)
         default: return nil

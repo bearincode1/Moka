@@ -35,7 +35,7 @@ struct TaskActivity: Equatable, Identifiable {
             case .starting: state = "Starting"
             case .working: state = "Working"
             case .needsApproval: state = "Needs approval"
-            case .needsInput: state = "Needs input"
+            case .asking, .needsInput: state = "Needs input"
             case .idle, .doneUnreviewed, .done, .failed: return nil
             }
             return Self(id: session.id, kind: .session, title: session.title, state: state,

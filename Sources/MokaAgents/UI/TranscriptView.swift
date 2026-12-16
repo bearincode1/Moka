@@ -34,6 +34,11 @@ import MokaCore
     var queuedUserIDs: Set<String>
     var onOpenFile: (String, Int) -> Void
     var onAnswer: (UUID, String?) -> Void
+    /// Sends the answers to a question form (nil skips it).
+    var onAnswerQuestion: (UUID, [FormAnswer]?) -> Void = { _, _ in }
+    /// Answers chosen but not sent yet.
+    var questionDraft: (UUID) -> [FormAnswer]? = { _ in nil }
+    var onQuestionDraft: (UUID, [FormAnswer]) -> Void = { _, _ in }
     /// "All Changes" on a turn card.
     var onReview: () -> Void = {}
     /// The session's worktree is gone: its files open from the kept history instead (when there is one).
@@ -940,6 +945,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         case .tool: return "tool"
         case .plan: return "plan"
         case .permission: return "permission"
+        case .question: return "question"
         case .error: return "error"
         case .instructions: return "instructions"
         }
@@ -953,6 +959,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         case .tool: return ToolItemView()
         case .plan: return PlanItemView()
         case .permission: return PermissionItemView()
+        case .question: return QuestionItemView()
         case .error: return ErrorItemView()
         case .instructions: return InstructionsItemView()
         }
@@ -969,6 +976,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
             for l in t.locations { h.combine(l.path); h.combine(l.line) }
         case .plan(_, let e): for x in e { h.combine(x.content); h.combine(x.status) }
         case .permission(_, let r, let a): h.combine(r.toolCall.title); h.combine(r.options.map(\.id)); h.combine(a)
+        case .question(_, let f, let o): h.combine(f.questions.count); h.combine(o.map { "\($0)" })
         case .instructions(_, let t, let f): h.combine(t.count); h.combine(f)
         }
         return h.finalize()

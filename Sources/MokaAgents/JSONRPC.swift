@@ -19,6 +19,8 @@ public final class JSONRPCConnection: @unchecked Sendable {
     private let lock = NSLock()
     private var nextId = 1
     private var pending: [Int: CheckedContinuation<Any, Error>] = [:]
+    /// The peer's requests being handled, by id, so `$/cancel_request` can cancel one.
+    private var serving: [String: Task<Void, Never>] = [:]
     private var exited = false
     private var exitStatus: Int32 = 0
     private let reaped = DispatchGroup()
@@ -208,6 +210,10 @@ public final class JSONRPCConnection: @unchecked Sendable {
             let params = obj["params"] as? [String: Any] ?? [:]
             if let id {
                 handleServerRequest(id: id, method: method, params: params)
+            } else if method == "$/cancel_request" {
+                guard let id = params["requestId"] else { return }
+                lock.lock(); let task = serving["\(id)"]; lock.unlock()
+                task?.cancel()
             } else {
                 onNotification?(method, params)
             }
@@ -226,7 +232,9 @@ public final class JSONRPCConnection: @unchecked Sendable {
 
     private func handleServerRequest(id: Any, method: String, params: [String: Any]) {
         let handler = onRequest
-        Task { [weak self] in
+        lock.lock(); defer { lock.unlock() }   // held until the task is stored: it removes itself when done
+        serving["\(id)"] = Task { [weak self] in
+            defer { self?.served(id) }
             let result: Result<Any, JSONRPCError> = await handler?(method, params)
                 ?? .failure(JSONRPCError(code: -32601, message: "Method not found: \(method)"))
             switch result {
@@ -240,6 +248,8 @@ public final class JSONRPCConnection: @unchecked Sendable {
             }
         }
     }
+
+    private func served(_ id: Any) { lock.lock(); serving["\(id)"] = nil; lock.unlock() }
 
     private func finish() {
         _ = reaped.wait(timeout: .now() + 5)
