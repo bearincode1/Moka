@@ -69,6 +69,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     private var structureTask: Task<Void, Never>?
     private weak var structureDocument: Document?
     var terminalPanel: TerminalPanel!
+    // Opening the file links of agents (AgentFileLinks.swift).
+    /// What the last file link had to say (the file was not found, or is another version); nil when it just opened.
+    var linkNotice: String?
+    /// Lets the user pick between the files a shortened path can mean; nil shows a menu at the mouse.
+    var chooseLinkedFile: (([String], @escaping (String) -> Void) -> Void)?
+    /// Shows a folder, an app or another item Moka does not open.
+    var revealLinkedItem: (String) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: $0)]) }
     let findPanel = ResultsPanel()
     let problemsPanel = ResultsPanel()
     var gitPanel: GitToolWindow?

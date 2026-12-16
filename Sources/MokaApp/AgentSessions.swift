@@ -569,16 +569,6 @@ extension ProjectWindowController {
         sheet.sheetParent?.endSheet(sheet)
     }
 
-    /// Opens a file (1-based line) from an agent, switching to the worktree that contains it.
-    func openAgentFile(_ rawPath: String, line: Int) {
-        let path = canonicalPath(rawPath)
-        let roots = (worktrees.map(\.path) + (agentManager?.sessions.map(\.worktreePath) ?? [])).map(canonicalPath)
-        if let wt = roots.filter({ path.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }), wt != canonicalPath(current.path) {
-            switchToWorktree(path: wt)
-        }
-        openFile(path, line: max(0, line - 1))
-    }
-
     /// An editor save: rescan the review of the session whose worktree contains the file.
     func agentFileSaved(_ rawPath: String) {
         guard let m = agentManager else { return }

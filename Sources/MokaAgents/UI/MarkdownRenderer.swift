@@ -402,7 +402,7 @@ public enum MarkdownRenderer {
                    let paren = find([")"], from: close + 2) {
                     let label = String(chars[i + 1..<close]), target = String(chars[close + 2..<paren]).trimmingCharacters(in: .whitespaces)
                     var st = base
-                    if let u = URL(string: target), u.scheme != nil { st.link = u } else if !target.isEmpty { st.link = linkURL(forPath: target) }
+                    if !target.isEmpty { st.link = linkURL(target) }
                     if st.link != nil { st.color = TX.accent }
                     flush()
                     out.append(inline(label, base: st))
@@ -424,9 +424,16 @@ public enum MarkdownRenderer {
             return NSAttributedString(string: code, attributes: a)
         }
 
-        func linkURL(forPath p: String) -> URL? {
-            if let (path, line) = FilePath.detect(p, strict: false) { return MarkdownRenderer.fileURL(path: path, line: line) }
-            return MarkdownRenderer.fileURL(path: p, line: nil)
+        /// Where a Markdown link goes: a file unless the target is a URL. `Service.php:302` reads as a URL whose scheme
+        /// is "Service.php", so files are tried first.
+        func linkURL(_ raw: String) -> URL? {
+            let target = raw.hasPrefix("<") && raw.hasSuffix(">") ? String(raw.dropFirst().dropLast()) : raw
+            if let (path, line) = FilePath.detect(target, strict: false) { return MarkdownRenderer.fileURL(path: path, line: line) }
+            let url = URL(string: target)
+            if let url, url.scheme != nil, !url.isFileURL { return url }
+            var (path, line) = FilePath.splitLine(target)
+            if url?.isFileURL == true { path = String(path.dropFirst("file://".count)) }
+            return MarkdownRenderer.fileURL(path: path.removingPercentEncoding ?? path, line: line)
         }
 
         /// Plain text with http(s) URLs and file paths turned into accent-coloured links.
@@ -445,38 +452,53 @@ public enum MarkdownRenderer {
                 if out.attribute(.link, at: m.range.location, effectiveRange: nil) != nil { continue }
                 let raw = ns.substring(with: m.range(at: 1))
                 guard FilePath.looksLikeFile(raw) else { continue }
-                let line = m.range(at: 2).location != NSNotFound ? Int(ns.substring(with: m.range(at: 2))) : nil
-                let full = m.range(at: 2).location != NSNotFound ? NSRange(location: m.range.location, length: NSMaxRange(m.range(at: 2)) - m.range.location) : m.range(at: 1)
-                out.addAttributes([.link: MarkdownRenderer.fileURL(path: raw, line: line) as Any, .foregroundColor: TX.accent], range: full)
+                out.addAttributes([.link: MarkdownRenderer.fileURL(path: raw, line: FilePath.line(m, in: ns)) as Any, .foregroundColor: TX.accent],
+                                  range: m.range)
             }
             return out
         }
     }
 
-    /// File path / `path:line` detection shared by prose and code spans.
+    /// File path / `path:line` (also `path:12-34`, `path:12:5`, `path#L12-L34`) detection shared by prose and code spans.
     enum FilePath {
         static let known: Set<String> = ["swift", "php", "js", "jsx", "ts", "tsx", "mjs", "py", "md", "json", "yml", "yaml", "html", "css", "scss",
                                          "java", "kt", "go", "rs", "c", "h", "m", "mm", "cpp", "hpp", "sh", "sql", "xml", "gradle", "txt", "toml",
                                          "rb", "vue", "twig", "lock", "env", "plist", "properties", "cs", "dart", "ini", "cfg", "conf", "log", "csv"]
-        static let regex = try! NSRegularExpression(pattern: #"(?<![\w/.@:-])((?:~?/)?(?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(\d+))?(?![\w/-])"#)
+        static let regex = try! NSRegularExpression(pattern: #"(?<![\w/.@:-])((?:~?/)?(?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(\d+)(?:[-–:]\d+)?|#L(\d+)(?:-L?\d+)?)?(?![\w/-])"#)
+        private static let lineSuffix = try! NSRegularExpression(pattern: #"(?::(\d+)(?:[-–:]\d+)?|#L(\d+)(?:-L?\d+)?)$"#)
+        /// Names that look like a JavaScript file but are a product.
+        static let products: Set<String> = ["node.js", "next.js", "vue.js", "nuxt.js", "react.js", "express.js", "nest.js", "three.js", "d3.js",
+                                            "chart.js", "ember.js", "backbone.js", "alpine.js", "discord.js", "socket.io"]
         static let urlRegex = try! NSRegularExpression(pattern: #"https?://[^\s<>"')\]]+"#)
 
         static func looksLikeFile(_ s: String) -> Bool {
             guard !s.hasPrefix("http") else { return false }
             let ext = (s as NSString).pathExtension.lowercased()
             if s.contains("/") { return !ext.isEmpty }
-            return known.contains(ext)
+            return known.contains(ext) && !products.contains(s.lowercased())
+        }
+
+        /// The (first) line a match of `regex` names.
+        static func line(_ m: NSTextCheckingResult, in ns: NSString) -> Int? {
+            [2, 3].map { m.range(at: $0) }.first { $0.location != NSNotFound }.flatMap { Int(ns.substring(with: $0)) }
+        }
+
+        /// A path of any shape (spaces, no extension) and the line its end names.
+        static func splitLine(_ s: String) -> (String, Int?) {
+            let ns = s as NSString
+            guard let m = lineSuffix.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return (s, nil) }
+            let r = [1, 2].map { m.range(at: $0) }.first { $0.location != NSNotFound }
+            return (ns.substring(to: m.range.location), r.flatMap { Int(ns.substring(with: $0)) })
         }
 
         /// (path, line) when the whole string is a file path with an optional `:line`.
         static func detect(_ s: String, strict: Bool) -> (String, Int?)? {
             let ns = s as NSString
             guard let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
-            let end = m.range(at: 2).location != NSNotFound ? NSMaxRange(m.range(at: 2)) : NSMaxRange(m.range(at: 1))
-            guard m.range.location == 0, end == ns.length else { return nil }
+            guard m.range.location == 0, m.range.length == ns.length else { return nil }
             let p = ns.substring(with: m.range(at: 1))
             guard looksLikeFile(p) else { return nil }
-            return (p, m.range(at: 2).location != NSNotFound ? Int(ns.substring(with: m.range(at: 2))) : nil)
+            return (p, line(m, in: ns))
         }
     }
 }
