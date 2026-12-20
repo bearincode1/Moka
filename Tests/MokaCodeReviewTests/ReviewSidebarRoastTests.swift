@@ -51,17 +51,21 @@ final class ReviewSidebarRoastTests: XCTestCase {
         }
     }
 
-    func testListSharesWindowBackdropBesideRoundedDetail() {
+    func testListAndDetailAreIslands() {
         for dark in [false, true] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let p = panel()
                 XCTAssertEqual(p.detailSurface.cornerRadius, UI.Radius.large)
+                // Folio II: the list is its own island on the navigation colour, like the Agents and Recipes lists.
                 let sidebar = p.listPaneForTesting as? ThemedView
-                XCTAssertEqual(sidebar?.usesWindowBackdrop, true)
-                XCTAssertEqual(sidebar?.cornerRadius, 0)
-                XCTAssertFalse(p.listPaneForTesting.isOpaque)
+                XCTAssertEqual(sidebar?.usesWindowBackdrop, false)
+                XCTAssertEqual(sidebar?.cornerRadius, UI.Radius.large)
                 XCTAssertEqual(p.splitForTesting.dividerThickness, UI.Space.s, "a gap, not a hairline, between list and detail")
-                XCTAssertEqual(p.splitForTesting.frame.minX, UI.Space.s, "inset from the window like the Flows tool")
+                XCTAssertEqual(p.splitForTesting.frame.minX, 0, "the window places the panel; the islands sit on its edges")
+                p.applyIslands(radius: 17, gap: 9)
+                XCTAssertEqual(sidebar?.cornerRadius, 17)
+                XCTAssertEqual(p.detailSurface.cornerRadius, 17)
+                XCTAssertEqual(p.splitForTesting.dividerThickness, 9)
                 // The panel sits straight on the window backdrop in the app; give the snapshot one.
                 let backdrop = ThemedView(frame: p.frame)
                 p.removeFromSuperview()

@@ -446,12 +446,14 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         // The conversation and the session review stand in for the editor and are created on demand like the details
         // sidebar, so they take the island radius here too.
         // Folio II: they live inside the main surface, which carries the rounding, so they stay square.
-        _ = radius
         (agentsPanel?.detailPane as? ThemedView)?.cornerRadius = 0
         agentReview?.cornerRadius = 0
         sessionInspector?.cornerRadius = 0
-        taskManagerController?.panel.cornerRadius = 0
-        workflowsPanel?.detailCornerRadius = 0
+        // The workspace tools (Tasks, Recipes, Reviews) take the centre over the backdrop: islands of their own.
+        let gap: CGFloat? = style.islands ? CGFloat(style.gap) : nil
+        taskManagerController?.panel.cornerRadius = radius
+        workflowsPanel?.applyIslands(radius: radius, gap: gap)
+        reviewPanel?.applyIslands(radius: radius, gap: gap)
         reviewBanner.cornerRadius = 0
         reviewBanner.bottomBorder = !style.islands
         updateReviewBannerGap()
@@ -1305,6 +1307,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 window?.makeFirstResponder(panel)
             }
             updateStripes()
+            applyIslands()   // a tool made just now takes the island radius and gap
             if tool == .taskManager { Task { await taskManagerController?.refresh() } }
             return
         }

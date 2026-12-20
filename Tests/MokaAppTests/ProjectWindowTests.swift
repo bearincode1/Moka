@@ -200,7 +200,7 @@ final class ProjectWindowTests: XCTestCase {
         // The task board takes the place of the whole split and is styled as it is created.
         try XCTSkipUnless(controller.taskManagerEnabled, "the task manager plugin is switched off in Settings")
         controller.showTool(.taskManager)
-        XCTAssertEqual(try XCTUnwrap(controller.taskManagerController?.panel).cornerRadius, 0, "inside the main surface")
+        XCTAssertEqual(try XCTUnwrap(controller.taskManagerController?.panel).cornerRadius, radius, "an island of its own over the backdrop")
 
         // The Agents list sits in the left dock; the conversation stands in for the editor and takes the radius too.
         try XCTSkipUnless(controller.agentsEnabled, "the agents plugin is switched off in Settings")

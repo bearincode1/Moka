@@ -327,6 +327,25 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertFalse(s.manager.sessions.contains { $0.id == s.anchor }, "left open: the anchor is deleted")
     }
 
+    /// Recipes in the centre is two islands (list, detail) with the window's radius and gap.
+    func testRecipesTakeTheIslandRadius() async throws {
+        let c = controller()
+        let r = try runner([run("Active")])
+        await install(r, in: c)
+        c.showTool(.workflows)
+        let panel = try XCTUnwrap(c.workflowsPanel)
+        let dark = c.window?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let style = ThemeRegistry.shared.resolvedStyle(dark: dark, settings: c.environment.settings)
+        let radius: CGFloat = style.islands ? CGFloat(style.cornerRadius) : 0
+        XCTAssertEqual(panel.sidebar.cornerRadius, radius)
+        XCTAssertEqual(panel.detailCornerRadius, radius)
+        if ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] != nil, let window = c.window {
+            window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 716), display: true)
+            for _ in 0..<6 { window.contentView?.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+            ViewSnapshot.writeWindow(window, dark: dark, name: "workspace-recipes")
+        }
+    }
+
     func testDisablingPluginSuspendsRuns() async throws {
         let c = controller()
         let active = run("Active")

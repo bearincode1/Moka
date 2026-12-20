@@ -251,7 +251,14 @@ import MokaReview
 
     /// Lists `list` as if the backend had returned it (tests and snapshots).
     func showRequestsForTesting(_ list: [PullRequestSummary]) { requests = list; reloadListUI() }
-    var listPaneForTesting: NSView { listPane }
+    public var listPaneForTesting: NSView { listPane }
+
+    /// Folio islands: the list and the detail are rounded surfaces, `gap` apart (nil: one divider, square corners).
+    public func applyIslands(radius: CGFloat, gap: CGFloat?) {
+        (listPane as? ThemedView)?.cornerRadius = radius
+        detailSurface?.cornerRadius = radius
+        split.islandGap = gap
+    }
     var splitForTesting: NSSplitView { split }
     var listRowViewsForTesting: [NSView] { listRows.rowViewsForTesting }
     var roastCountsForTesting: String { roastHeader.counts }
@@ -468,9 +475,8 @@ import MokaReview
             st.setHuggingPriority(.defaultLow, for: .vertical); st.setClippingResistancePriority(.defaultLow, for: .vertical)
         }
 
+        // Folio II: the list is its own island on the navigation colour, like the Agents and Recipes lists.
         let leftSurface = Self.surface(left, fill: { $0.panel })
-        leftSurface.cornerRadius = 0
-        leftSurface.usesWindowBackdrop = true
         let rightSurface = Self.surface(right, fill: { $0.editor })
         detailSurface = rightSurface
         split.isVertical = true
@@ -486,10 +492,10 @@ import MokaReview
         listWidthPref = leftSurface.widthAnchor.constraint(equalToConstant: 320).withPriority(.init(400))
         listHeightPref = leftSurface.heightAnchor.constraint(equalToConstant: 220).withPriority(.init(400))
         NSLayoutConstraint.activate([
-            split.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UI.Space.s),
-            split.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -UI.Space.s),
-            split.topAnchor.constraint(equalTo: topAnchor, constant: UI.Space.s),
-            split.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -UI.Space.s),
+            split.leadingAnchor.constraint(equalTo: leadingAnchor),
+            split.trailingAnchor.constraint(equalTo: trailingAnchor),
+            split.topAnchor.constraint(equalTo: topAnchor),
+            split.bottomAnchor.constraint(equalTo: bottomAnchor),
             listWidthPref,
         ])
         updateButtons()

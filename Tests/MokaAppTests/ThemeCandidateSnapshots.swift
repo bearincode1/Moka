@@ -126,4 +126,36 @@ final class ThemeCandidateSnapshots: XCTestCase {
             }
         }
     }
+    /// The workspace tools that take the centre (Reviews, Tasks, Recipes), light and dark Roast.
+    func testWorkspaceTools() async throws {
+        let registry = ThemeRegistry.shared
+        let saved = registry.selection, savedAppearance = NSApplication.shared.appearance
+        defer {
+            var s = AppSettings(); s.lightThemeID = saved.light; s.darkThemeID = saved.dark
+            registry.apply(settings: s)
+            NSApp.appearance = savedAppearance
+        }
+        RoastTestTheme.registerRepoFonts()
+        for theme in [BuiltInThemes.lightRoast, BuiltInThemes.darkRoast] {
+            for tool in [StatusBar.Tool.review, .taskManager, .workflows] {
+                var s = AppSettings()
+                if theme.isDark { s.darkThemeID = theme.id } else { s.lightThemeID = theme.id }
+                registry.apply(settings: s)
+                NSApp.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+                let c = ProjectWindowController(project: record)
+                controllers.append(c)
+                await c.bootstrapTask?.value
+                c.showTool(tool)
+                ThemeApplier.reapplyAll()
+                guard let window = c.window else { continue }
+                window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 716), display: true)
+                for _ in 0..<6 { window.contentView?.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+                ViewSnapshot.writeWindow(window, dark: theme.isDark, name: "workspace-\(tool.rawValue)-\(theme.id)")
+                let radius = CGFloat(registry.resolvedStyle(dark: theme.isDark, settings: c.environment.settings).cornerRadius)
+                if tool == .taskManager { XCTAssertEqual(c.taskManagerController?.panel.cornerRadius, radius) }
+                if tool == .review, let review = c.reviewPanel { XCTAssertEqual((review.listPaneForTesting as? ThemedView)?.cornerRadius, radius) }
+                c.close()
+            }
+        }
+    }
 }

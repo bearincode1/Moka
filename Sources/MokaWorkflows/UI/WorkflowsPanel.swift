@@ -99,6 +99,13 @@ import MokaCore
         set { right.cornerRadius = newValue }
     }
 
+    /// Folio islands: the runs list and the detail are rounded surfaces of their own, `gap` apart (nil: one divider).
+    public func applyIslands(radius: CGFloat, gap: CGFloat?) {
+        sidebar.cornerRadius = radius
+        right.cornerRadius = radius
+        split.islandGap = gap
+    }
+
     public var isSidebarHidden: Bool {
         get { sidebar.isHidden }
         set {
