@@ -124,7 +124,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         table.rowHeight = 24
         table.intercellSpacing = NSSize(width: 6, height: 1)
         table.selectionHighlightStyle = .regular
-        table.headerView = FlatHeaderView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
+        table.headerView = nil   // shown with the first result (rebuildColumns)
         table.target = self
         table.doubleAction = #selector(doubleClicked(_:))
         table.onCopy = { [weak self] in self?.copySelection() }
@@ -248,8 +248,13 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         updateBar()
     }
 
+    /// The column header, taken off the grid while there is no result so an empty grid shows no header band.
+    private let gridHeader = FlatHeaderView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
+    var headerShownForTesting: Bool { table.headerView != nil }
+
     private func rebuildColumns() {
         let r = result
+        table.headerView = r.columns.isEmpty ? nil : gridHeader
         while let c = table.tableColumns.last { table.removeTableColumn(c) }
         let numbered = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("#"))
         numbered.title = presentation.transposed ? "Field" : "#"

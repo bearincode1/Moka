@@ -172,3 +172,16 @@ final class DatabaseRoastTests: XCTestCase {
         }
     }
 }
+
+/// An empty results grid shows no header band; the header comes back with the first result.
+@MainActor
+final class ResultsGridHeaderTests: XCTestCase {
+    func testHeaderOnlyWithColumns() {
+        let grid = ResultsGridView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        XCTAssertFalse(grid.headerShownForTesting)
+        grid.show(QueryResult(columns: ["id"], rows: [["1"]]))
+        XCTAssertTrue(grid.headerShownForTesting)
+        grid.show(QueryResult(columns: [], rows: []))
+        XCTAssertFalse(grid.headerShownForTesting)
+    }
+}
