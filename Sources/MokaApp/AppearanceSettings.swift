@@ -135,6 +135,10 @@ final class AppearanceModel: ObservableObject {
         let s = readSettings()
         return s.materialOverride != nil || s.chromeOpacityOverride != nil || s.editorOpacityOverride != nil
     }
+    /// True while any layout or transparency override moves the window away from Folio II.
+    var folioOverridden: Bool { readSettings().hasAppearanceOverrides }
+    /// Clears every layout and transparency override, so the theme's Folio values apply again.
+    func restoreFolioDefaults() { changeSettings { $0.resetAppearanceOverrides() } }
     func useThemeVibrancy() {
         changeSettings { $0.materialOverride = nil; $0.chromeOpacityOverride = nil; $0.editorOpacityOverride = nil }
     }
@@ -324,6 +328,12 @@ struct AppearanceSettingsView: View {
                 }
                 if model.vibrancyOverridden {
                     KitButton("Use the theme's transparency") { model.useThemeVibrancy() }
+                }
+            }
+            if model.folioOverridden {
+                SettingsSection("Folio II") {
+                    SettingsNote("Your layout or transparency differs from the Folio II design.")
+                    KitButton("Restore Folio defaults") { model.restoreFolioDefaults() }
                 }
             }
         }

@@ -149,7 +149,7 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
 
     /// Background of the matched text in a result line.
-    static func matchHighlight(_ t: ChromeTheme) -> NSColor { t.accent.withAlphaComponent(0.35) }
+    static func matchHighlight(_ t: ChromeTheme) -> NSColor { t.wash.withAlphaComponent(0.55) }
 
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let tf = NSTextField(labelWithString: "")
@@ -168,7 +168,7 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
             let lead = (r.text as NSString).length - (trimmed as NSString).length
             let s = NSMutableAttributedString(string: "\(r.line + 1)  ", attributes: [
                 .font: UI.Font.monoUI(11), .foregroundColor: UI.dynamic { $0.secondaryText }])
-            let body = NSMutableAttributedString(string: String(trimmed.prefix(300)), attributes: [.font: NSFont(name: "JetBrainsMono-Regular", size: 12) ?? UI.Font.monoUI(UI.Font.body)])
+            let body = NSMutableAttributedString(string: String(trimmed.prefix(300)), attributes: [.font: UI.Font.monoUI(12)])
             let hl = NSRange(location: r.column - lead, length: r.length)
             if hl.location >= 0, NSMaxRange(hl) <= body.length {
                 body.addAttributes([.backgroundColor: Self.matchHighlight(ChromeTheme.current(for: o))], range: hl)
