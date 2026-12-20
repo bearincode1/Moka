@@ -7,20 +7,18 @@ final class PaletteBackdropView: NSVisualEffectView {
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); onAppearanceChange?() }
 }
 
-/// Under a Roast theme the selected row sits on the theme's `fill` with a 1-px `rim`; nothing else about the row changes.
+/// Folio II: the selected row sits on the accent wash, radius 7.
 final class PaletteRoastRowView: NSTableRowView {
     override var isEmphasized: Bool { get { false } set {} }
     override func drawSelection(in dirtyRect: NSRect) {
         let c = ChromeTheme.current(for: self)
-        let r = bounds.insetBy(dx: 6, dy: 2)
-        let path = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
-        c.fill.setFill(); path.fill()
-        c.rim.setStroke(); path.lineWidth = 1; path.stroke()
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 0), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
+        c.selectionWash.setFill(); path.fill()
     }
 }
 
 extension PaletteController {
-    static let roastRadius: CGFloat = 16
+    static let roastRadius: CGFloat = 17   // the Folio island radius
 
     /// Draws the panel on a 16-radius `panel` backdrop with Roast selected rows under a Roast theme, and today's
     /// translucent popover otherwise. Search, keys and the result list are the same either way.
@@ -28,6 +26,14 @@ extension PaletteController {
         let isRoast = IconCatalog.isRoast(for: effect)
         roastBackdrop.isHidden = !isRoast
         roastBackdrop.fill = { $0.panel }
+        let chrome = ChromeTheme.current(for: effect)
+        roastBackdrop.wantsLayer = true
+        roastBackdrop.layer?.borderWidth = 1
+        roastBackdrop.layer?.borderColor = chrome.hairline.cgColor
+        hint.textColor = chrome.accent
+        field.textColor = chrome.text
+        field.placeholderAttributedString = NSAttributedString(string: field.placeholderString ?? "Search",
+            attributes: [.font: UI.Font.ui(17), .foregroundColor: chrome.mutedText])
         roastBackdrop.cornerRadius = isRoast ? Self.roastRadius : 0
         effect.wantsLayer = true
         effect.layer?.cornerRadius = isRoast ? Self.roastRadius : 0

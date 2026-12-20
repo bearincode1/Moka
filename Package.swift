@@ -15,7 +15,7 @@ let package = Package(
         .package(path: "Vendor/mysql-nio"),
     ],
     targets: [
-        .target(name: "MokaCore"),
+        .target(name: "MokaCore", resources: [.copy("Resources")]),
         .target(name: "MokaSyntax", dependencies: ["MokaCore"]),
         .target(name: "MokaEditor", dependencies: ["MokaSyntax", "MokaCore"]),
         .target(name: "MokaLSP", dependencies: ["MokaCore"]),
