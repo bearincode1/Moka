@@ -239,6 +239,7 @@ final class CodeReviewIntegrationTests: XCTestCase {
     }
 
     func testInlineCardButtonsSendTheirStatus() {
+        _ = NSApplication.shared   // performClick sends through NSApp, which is nil when this test runs alone
         let finding = ReviewFinding(id: "f1", file: "src/a.php", line: 3, title: "T", comment: "C", rationale: "",
                                     nextAction: "", severity: .high, category: .security, anchored: true)
         var received: FindingStatus?
