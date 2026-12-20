@@ -103,6 +103,9 @@ final class StripeButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
 
+    /// SF Symbol fallbacks carry alignment insets that would grow the frame past the 35 pt square.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
     /// The tool's Folio line icon, a template tinted in `draw`.
     func refreshImage() {
         image = IconCatalog.image(tool.icon, size: 20)
@@ -227,6 +230,7 @@ final class StripeActionButton: NSButton {
         heightAnchor.constraint(equalToConstant: StripeButton.side).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
     override func updateTrackingAreas() {
         if let tracking { removeTrackingArea(tracking) }
         tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)

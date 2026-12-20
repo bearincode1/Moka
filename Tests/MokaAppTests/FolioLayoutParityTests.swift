@@ -99,4 +99,21 @@ final class FolioLayoutParityTests: XCTestCase {
         let bar = try XCTUnwrap(first.frames["topBar"]).height
         XCTAssertTrue((44...56).contains(bar), "the top bar is one titlebar tall, \(bar)")
     }
+
+    /// The top bar sits under the transparent titlebar: a click on its buttons reaches them, not the window frame.
+    func testTopBarButtonsReceiveClicks() async throws {
+        let c = ProjectWindowController(project: record)
+        controllers.append(c)
+        c.window?.setContentSize(NSSize(width: 1280, height: 716))
+        await c.bootstrapTask?.value
+        c.window?.layoutIfNeeded()
+        let frameView = try XCTUnwrap(c.window?.contentView?.superview)
+        let button = c.leftPanelButton
+        let centre = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: frameView.superview ?? frameView)
+        let hit = frameView.superview?.hitTest(centre) ?? frameView.hitTest(centre)
+        XCTAssertTrue(hit === button || hit?.isDescendant(of: button) == true, "hit \(String(describing: hit))")
+        let wasHidden = c.leftDock.isHidden
+        button.performClick(nil)
+        XCTAssertNotEqual(c.leftDock.isHidden, wasHidden, "the toggle works")
+    }
 }
