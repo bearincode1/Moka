@@ -247,10 +247,15 @@ final class ToolDock: ThemedView {
     private let content = NSView()
     private(set) var tool: StatusBar.Tool?
     private let header = ThemedView()
+    /// Folio II navigation panel: the project header above the tool title and the branch footer below the content.
+    /// Empty (zero height) on the right and bottom docks.
+    private let accessoryTop = NSView(), accessoryBottom = NSView()
     private var themeToken: NSObjectProtocol?
     var titleFontForTesting: NSFont { titleLabel.font ?? UI.Font.ui(UI.Font.base) }
+    private let anchor: ToolAnchor
 
     init(anchor: ToolAnchor) {
+        self.anchor = anchor
         super.init(frame: .zero)
         switch anchor {
         case .left: usesWindowBackdrop = false   // Folio II: the navigation panel is its own island
@@ -261,7 +266,7 @@ final class ToolDock: ThemedView {
         themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshRoastHeader() }
         }
-        for v in [header, content] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [accessoryTop, header, content, accessoryBottom] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(titleLabel)
         if anchor != .left {
@@ -279,17 +284,28 @@ final class ToolDock: ThemedView {
             ])
         }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor),
+            accessoryTop.topAnchor.constraint(equalTo: topAnchor),
+            accessoryTop.leadingAnchor.constraint(equalTo: leadingAnchor),
+            accessoryTop.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.topAnchor.constraint(equalTo: accessoryTop.bottomAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: UI.Control.header),
-            titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 12),
+            header.heightAnchor.constraint(equalToConstant: anchor == .left ? 36 : UI.Control.header),
+            titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: anchor == .left ? 23 : 12),
             titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             content.topAnchor.constraint(equalTo: header.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.bottomAnchor.constraint(equalTo: accessoryBottom.topAnchor),
+            accessoryBottom.leadingAnchor.constraint(equalTo: leadingAnchor),
+            accessoryBottom.trailingAnchor.constraint(equalTo: trailingAnchor),
+            accessoryBottom.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        for v in [accessoryTop, accessoryBottom] {
+            let empty = v.heightAnchor.constraint(equalToConstant: 0)
+            empty.priority = .defaultLow
+            empty.isActive = true
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
@@ -298,9 +314,25 @@ final class ToolDock: ThemedView {
 
     /// The tool window's title: the heading face under a Roast theme (like the Project tree's), semibold UI font otherwise.
     private func refreshRoastHeader() {
-        let roast = IconCatalog.isRoast(for: self)
-        titleLabel.font = roast ? UI.Font.heading(17) : UI.Font.ui(UI.Font.base, .semibold)
-        titleLabel.textColor = roast ? ChromeTheme.current(for: self).text : .labelColor
+        titleLabel.font = UI.Font.heading(anchor == .left ? 19 : 17)
+        titleLabel.textColor = ChromeTheme.current(for: self).text
+    }
+
+    /// Installs the project header above the title and the footer below the content (Folio II navigation panel).
+    func setAccessories(top: NSView?, bottom: NSView?) {
+        for (holder, view, insets) in [(accessoryTop, top, NSEdgeInsets(top: 12, left: 12, bottom: 6, right: 12)),
+                                       (accessoryBottom, bottom, NSEdgeInsets(top: 6, left: 12, bottom: 10, right: 12))] {
+            holder.subviews.forEach { $0.removeFromSuperview() }
+            guard let view else { continue }
+            view.translatesAutoresizingMaskIntoConstraints = false
+            holder.addSubview(view)
+            NSLayoutConstraint.activate([
+                view.topAnchor.constraint(equalTo: holder.topAnchor, constant: insets.top),
+                view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: insets.left),
+                view.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -insets.right),
+                view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -insets.bottom),
+            ])
+        }
     }
 
     @objc private func hideTapped() { onHide?() }

@@ -84,6 +84,11 @@ final class ThemeCandidateSnapshots: XCTestCase {
             ThemeApplier.reapplyAll()
             for _ in 0..<10 { content.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
             ViewSnapshot.write(content, size: size, dark: theme.isDark, name: "theme-\(theme.id)")
+            if let window = c.window {
+                window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 716), display: true)
+                for _ in 0..<5 { window.contentView?.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+                ViewSnapshot.writeWindow(window, dark: theme.isDark, name: "window-\(theme.id)")
+            }
         }
     }
 }

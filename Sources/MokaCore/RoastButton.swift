@@ -1,6 +1,6 @@
 import AppKit
 
-/// The three button kinds of the Roast themes.
+/// The three Folio II button kinds (every theme).
 public enum ButtonKind {
     /// 34x34 icon button: no fill at rest, `fill` on hover. The enamel icon under a Roast, else the tinted SF Symbol.
     case icon(ToolIcon, fallbackSymbol: String)
@@ -55,11 +55,8 @@ public enum ButtonKind {
         return IconCatalog.image(icon, for: theme)
     }
 
-    /// Drawn by this class (Roast text/primary, or an icon with an enamel image) rather than by AppKit's cell.
-    private var drawsItself: Bool {
-        if case .icon = kind { return enamelImage != nil }
-        return isRoastStyle
-    }
+    /// Folio II: always drawn by this class.
+    private var drawsItself: Bool { true }
 
     private func refreshStyle() {
         switch kind {
@@ -69,7 +66,7 @@ public enum ButtonKind {
             title = ""
             if let enamelImage {
                 image = enamelImage
-                contentTintColor = nil
+                contentTintColor = chrome.secondaryText
             } else {
                 image = IconCatalog.image(iconValue, fallbackSymbol: symbol, for: self, pointSize: 14)
                 contentTintColor = chrome.secondaryText
@@ -96,17 +93,13 @@ public enum ButtonKind {
 
     // MARK: Colours (internal for tests)
 
-    static let primaryDarkFill = NSColor(srgbRed: 0xED / 255.0, green: 0xE5 / 255.0, blue: 0xD8 / 255.0, alpha: 1)
-    static let primaryDarkText = NSColor(srgbRed: 0x1E / 255.0, green: 0x1A / 255.0, blue: 0x16 / 255.0, alpha: 1)
-    static let primaryLightFill = NSColor(srgbRed: 0x2A / 255.0, green: 0x23 / 255.0, blue: 0x1D / 255.0, alpha: 1)
-    static let primaryLightText = NSColor(srgbRed: 0xFB / 255.0, green: 0xF8 / 255.0, blue: 0xF2 / 255.0, alpha: 1)
-
-    /// The resting background of a Roast button (before hover or press): the solid primary colour, the quiet text
-    /// button's `fill`, or clear.
+    /// The resting background (before hover or press): the theme's action colour for the primary button, the raised
+    /// document colour for a quiet (secondary) text button, clear otherwise.
     func fillColor(for dark: Bool) -> NSColor {
+        let c = ThemeRegistry.shared.resolvedChrome(dark: dark)
         switch kind {
-        case .primary: return dark ? Self.primaryDarkFill : Self.primaryLightFill
-        case .text(let quiet): return quiet ? ThemeRegistry.shared.resolvedChrome(dark: dark).fill : .clear
+        case .primary: return c.action
+        case .text(let quiet): return quiet ? c.document : .clear
         case .icon: return .clear
         }
     }
@@ -115,10 +108,16 @@ public enum ButtonKind {
         let c = ThemeRegistry.shared.resolvedChrome(dark: dark)
         if let titleColorOverride, !isIcon { return titleColorOverride }
         switch kind {
-        case .primary: return dark ? Self.primaryDarkText : Self.primaryLightText
+        case .primary: return c.actionText
         case .text(let quiet): return quiet ? c.text : c.secondaryText
         case .icon: return c.secondaryText
         }
+    }
+
+    /// The 1 pt rim of the secondary button.
+    func rimColor(for dark: Bool) -> NSColor? {
+        if case .text(true) = kind { return ThemeRegistry.shared.resolvedChrome(dark: dark).hairline }
+        return nil
     }
 
     /// Alpha the whole button is drawn at.
@@ -126,11 +125,13 @@ public enum ButtonKind {
 
     private func currentFill(dark: Bool) -> NSColor {
         var c = fillColor(for: dark)
-        let hoverFill = ThemeRegistry.shared.resolvedChrome(dark: dark).fill
+        let chrome = ThemeRegistry.shared.resolvedChrome(dark: dark)
         if case .primary = kind {
-            if hovering && isEnabled && !isHighlighted { /* solid stays solid on hover */ }
+            if hovering && isEnabled && !isHighlighted { c = c.blended(withFraction: 0.08, of: dark ? .white : .black) ?? c }
+        } else if case .text(true) = kind {
+            if (hovering && isEnabled) || isHighlighted { c = c.blended(withFraction: 0.04, of: chrome.text) ?? c }
         } else if (hovering && isEnabled) || isHighlighted {
-            c = hoverFill
+            c = chrome.hoverWash
         }
         if isHighlighted, let darker = c.blended(withFraction: 0.06, of: .black) { c = darker }
         return c
@@ -138,10 +139,13 @@ public enum ButtonKind {
 
     // MARK: Sizing
 
+    /// Folio II actions: Instrument Sans 14, semibold on the primary button.
     private var titleFont: NSFont {
-        if case .primary = kind { return UI.Font.ui(13, .semibold) }
-        return UI.Font.ui(13, .medium)
+        if case .primary = kind { return UI.Font.ui(14, .semibold) }
+        return UI.Font.ui(14, .medium)
     }
+    /// Folio II action height.
+    public static let height: CGFloat = 34
     private var shortcutFont: NSFont { UI.Font.monoUI(11) }
     private var shortcutText: String? { if case .primary(let s?) = kind, !s.isEmpty { return s }; return nil }
 
@@ -152,7 +156,7 @@ public enum ButtonKind {
             guard drawsItself else { return super.intrinsicContentSize }
             var w = (title as NSString).size(withAttributes: [.font: titleFont]).width
             if let s = shortcutText { w += 8 + (s as NSString).size(withAttributes: [.font: shortcutFont]).width }
-            return NSSize(width: ceil(w + leadingWidth) + 28, height: 30)
+            return NSSize(width: ceil(w + leadingWidth) + 30, height: Self.height)
         }
     }
 
@@ -194,18 +198,17 @@ public enum ButtonKind {
         if faded { ctx?.setAlpha(drawAlpha); ctx?.beginTransparencyLayer(auxiliaryInfo: nil) }
         defer { if faded { ctx?.endTransparencyLayer() } }
 
-        let radius: CGFloat
-        if case .icon = kind { radius = 12 } else { radius = 10 }
+        let radius = UI.Radius.medium
         let fill = currentFill(dark: dark)
-        if fill.alphaComponent > 0 {
-            fill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        }
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+        if fill.alphaComponent > 0 { fill.setFill(); shape.fill() }
+        if let rim = rimColor(for: dark) { rim.setStroke(); shape.lineWidth = 1; shape.stroke() }
 
         if case .icon = kind {
             guard let img = enamelImage else { return }
-            let s = img.size
-            img.draw(in: NSRect(x: bounds.midX - s.width / 2, y: bounds.midY - s.height / 2, width: s.width, height: s.height))
+            let tint = (hovering && isEnabled) ? chrome.text : chrome.secondaryText
+            Self.drawTinted(img, in: NSRect(x: bounds.midX - img.size.width / 2, y: bounds.midY - img.size.height / 2,
+                                            width: img.size.width, height: img.size.height), color: tint)
             return
         }
 
@@ -224,7 +227,8 @@ public enum ButtonKind {
         var x = (bounds.width - total) / 2
         if let img = leadingImage {
             let d = Self.leadingImageSize
-            img.draw(in: NSRect(x: x, y: (bounds.height - d) / 2, width: d, height: d))
+            let r = NSRect(x: x, y: (bounds.height - d) / 2, width: d, height: d)
+            if img.isTemplate { Self.drawTinted(img, in: r, color: color) } else { img.draw(in: r) }
             x += leadingWidth
         }
         (title as NSString).draw(at: NSPoint(x: x, y: (bounds.height - ts.height) / 2), withAttributes: titleAttr)
@@ -232,5 +236,16 @@ public enum ButtonKind {
             x += ts.width + 8
             (s as NSString).draw(at: NSPoint(x: x, y: (bounds.height - ss.height) / 2), withAttributes: sAttr)
         }
+    }
+
+    /// Draws a template image in `color`.
+    static func drawTinted(_ image: NSImage, in rect: NSRect, color: NSColor) {
+        let tinted = NSImage(size: rect.size, flipped: false) { r in
+            image.draw(in: r)
+            color.set()
+            r.fill(using: .sourceAtop)
+            return true
+        }
+        tinted.draw(in: rect)
     }
 }
