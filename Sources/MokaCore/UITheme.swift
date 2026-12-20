@@ -31,8 +31,9 @@ public enum UI {
         static func headingFont(family: String?, size: CGFloat) -> NSFont {
             guard let family else { return .systemFont(ofSize: scaled(size), weight: .semibold) }
             // A display face (Fraunces) carries a heading at a book weight; a text face needs its semibold or bold.
-            let font = make(family: family, size: size, weight: family == UITokens.headingFamily ? .regular : .semibold)
-            return family == UITokens.headingFamily && font.familyName == family ? folioCut(font) : font
+            let editorial = family == UITokens.editorialFamily
+            let font = make(family: family, size: size, weight: editorial ? .regular : .semibold)
+            return editorial && font.familyName == family ? folioCut(font) : font
         }
 
         /// Folio II heading cut of Fraunces: weight 520 on the variable `wght` axis, the default SOFT and WONK, and the
@@ -45,10 +46,9 @@ public enum UI {
             return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
         }
 
-        /// The Folio II numeral and display face (Fraunces) at `size` and an explicit `weight` on its variable axis.
+        /// Numerals and display titles in the heading face: semibold, bold from a `weight` of 600 up.
         public static func display(_ size: CGFloat, weight: CGFloat = 520) -> NSFont {
-            let font = make(family: UITokens.headingFamily, size: size, weight: .regular)
-            return font.familyName == UITokens.headingFamily ? folioCut(font, weight: weight) : headingFont(family: nil, size: size)
+            make(family: UITokens.current.headingFamily, size: size, weight: weight >= 600 ? .bold : .semibold)
         }
 
         /// `size` times the interface scale from Settings (1 until the app applies it).
@@ -99,12 +99,13 @@ public enum UI {
     public static func dynamic(_ pick: @escaping (ChromeTheme) -> NSColor) -> NSColor {
         NSColor(name: nil) { ap in pick(ThemeRegistry.shared.resolvedChrome(dark: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)) }
     }
-    /// Semantic status colours (success / danger / warning / info / neutral), tuned for both appearances.
+    /// Semantic status colours (success / danger / warning / info / neutral): the theme's own inks, so a passed test,
+    /// a failed check or a warning reads in the same Folio colours as the rest of the window.
     public enum Status {
-        public static let success = dynamic { $0.isDark ? ChromeTheme.hex(0x5FB865) : ChromeTheme.hex(0x067D17) }
-        public static let danger = dynamic { $0.isDark ? ChromeTheme.hex(0xF75464) : ChromeTheme.hex(0xC7222D) }
-        public static let warning = dynamic { $0.isDark ? ChromeTheme.hex(0xE5A04C) : ChromeTheme.hex(0xB5651D) }
-        public static let info = dynamic { $0.isDark ? ChromeTheme.hex(0x548AF7) : ChromeTheme.hex(0x2B5FD9) }
+        public static let success = dynamic { $0.meadow }
+        public static let danger = dynamic { $0.poppy }
+        public static let warning = dynamic { $0.tangerine }
+        public static let info = dynamic { $0.lagoon }
         public static let neutral = dynamic { $0.secondaryText }
     }
 }

@@ -172,7 +172,7 @@ final class FolioCrumb: NSView {
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); render() }
 }
 
-/// Folio II project badge: the first letter in Fraunces on the action colour, a 26 pt rounded square.
+/// Folio II project badge: the first letter in Inter semibold on the action colour, a 26 pt rounded square.
 enum FolioBadge {
     static func image(_ name: String, side: CGFloat = 26, theme: ChromeTheme) -> NSImage {
         let letter = name.first(where: { $0.isLetter || $0.isNumber }).map { String($0).uppercased() } ?? "M"
@@ -188,7 +188,7 @@ enum FolioBadge {
     }
 }
 
-/// The navigation panel's project header: badge, project name in Fraunces 19 and a chevron. Opens the project menu.
+/// The navigation panel's project header: badge, project name in Inter semibold 19 and a chevron. Opens the project menu.
 final class FolioProjectHeader: NSButton {
     private let name: String
     private var hovering = false { didSet { needsDisplay = true } }

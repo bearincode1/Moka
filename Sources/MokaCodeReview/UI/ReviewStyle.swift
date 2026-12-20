@@ -3,7 +3,7 @@ import MokaCore
 import MokaEditor
 import MokaSyntax
 
-// The review surfaces share the Folio II look: Fraunces section titles, Instrument Sans labels, IBM Plex Mono for code,
+// The review surfaces share the Folio II look: Inter semibold section titles, Inter labels, JetBrains Mono for code,
 // paths and counts, raised document cards (radius 12, hairline rim) on the editor paper, and diffs tinted in the
 // theme's meadow and poppy.
 
@@ -43,7 +43,7 @@ public enum RV {
     /// Always true: the Folio look is the only one. Kept for MokaWorkflows' `WF.roast`, which reads it; remove both
     /// once that module drops its branches.
     @MainActor public static var isRoast: Bool { true }
-    /// Labels, counts and captions in Instrument Sans (one point above the old mono size). Code and file paths keep
+    /// Labels, counts and captions in Inter (one point above the old mono size). Code and file paths keep
     /// `mono`.
     @MainActor public static func label(_ size: CGFloat = UI.Font.body, bold: Bool = false) -> NSFont {
         UI.Font.ui(size + 1, bold ? .semibold : .regular)
@@ -88,7 +88,7 @@ public enum RV {
         }
     }
 
-    /// IBM Plex Mono: code, paths, hashes, counts.
+    /// JetBrains Mono: code, paths, hashes, counts.
     public static func mono(_ size: CGFloat = UI.Font.body, bold: Bool = false) -> NSFont {
         UI.Font.monoUI(size, bold ? .semibold : .regular)
     }
@@ -207,7 +207,7 @@ public final class TagView: NSView {
     public var filled: Bool
     private let font: NSFont
 
-    /// A Folio tag: Instrument Sans 11 semibold on a soft wash of its colour, radius 4 (`font` overrides the face).
+    /// A Folio tag: Inter 11 semibold on a soft wash of its colour, radius 4 (`font` overrides the face).
     public init(_ text: String, color: NSColor, filled: Bool = true, font: NSFont? = nil) {
         self.text = text; self.color = color; self.filled = filled
         self.font = font ?? UI.Font.ui(11, .semibold)
@@ -471,7 +471,7 @@ func effortDots(_ level: Int, color: NSColor) -> NSAttributedString {
 
     private var collapsedBottom: NSLayoutConstraint?
     private func refresh() {
-        // A Fraunces 17 section title in sentence case, the count beside it in the group's colour.
+        // A Inter semibold 17 section title in sentence case, the count beside it in the group's colour.
         let s = NSMutableAttributedString()
         s.append(RV.attributed(isExpanded ? "▾  " : "▸  ", UI.Font.ui(11), RV.dim))
         s.append(RV.attributed(title, UI.Font.heading(17), RV.text))

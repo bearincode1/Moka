@@ -57,8 +57,8 @@ public struct RoastBackdrop: Equatable, Sendable {
         arcBands: bands, arcOpacity: 0.38)
 }
 
-/// The Folio II type families: Fraunces for editorial headings, Instrument Sans for the interface, IBM Plex Mono for
-/// code and technical names. All three are bundled in Resources/Fonts.
+/// The Folio II type families: Inter for headings and the interface, JetBrains Mono for code and technical names.
+/// Both are bundled in Resources/Fonts.
 public struct RoastFonts: Equatable, Sendable {
     public var heading = UITokens.headingFamily
     public var ui = UITokens.interfaceDefaultFamily

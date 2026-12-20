@@ -21,7 +21,7 @@ import AppKit
             XCTAssertEqual(d.dialogButtons.confirm.visible.keyEquivalent, "\r")
             XCTAssertEqual(d.dialogButtons.confirm.visible.keyEquivalentModifierMask, [.command])
             XCTAssertEqual(d.dialogButtons.cancel?.visible.keyEquivalent, "", "the composer owns Escape")
-            XCTAssertEqual(d.heading.font?.familyName, "Fraunces")
+            XCTAssertEqual(d.heading.font?.familyName, "Inter Variable")
         }
     }
 
@@ -29,7 +29,7 @@ import AppKit
         RoastTestTheme.with(dark: true, roast: false) {
             let d = draft()
             XCTAssertTrue(d.dialogButtons.visibleButtons.allSatisfy { $0 is RoastButton }, "Folio buttons in every theme")
-            XCTAssertEqual(d.heading.font?.familyName, "Fraunces")
+            XCTAssertEqual(d.heading.font?.familyName, "Inter Variable")
         }
     }
 

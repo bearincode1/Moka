@@ -10,12 +10,12 @@ public enum FolioTool {
     /// terminal header.
     public static var tabHeaderHeight: CGFloat { max(37, UI.Font.scaled(37).rounded()) }
 
-    /// Fraunces titles: 19 for a panel's own title, 17 for a section inside it.
+    /// Inter semibold titles: 19 for a panel's own title, 17 for a section inside it.
     @MainActor public static func panelTitleFont() -> NSFont { UI.Font.heading(19) }
     @MainActor public static func sectionTitleFont() -> NSFont { UI.Font.heading(17) }
-    /// Instrument Sans label at 13–15 pt.
+    /// Inter label at 13–15 pt.
     @MainActor public static func labelFont(_ size: CGFloat = 13, _ weight: NSFont.Weight = .regular) -> NSFont { UI.Font.ui(size, weight) }
-    /// IBM Plex Mono for hashes, paths, SQL and branch names.
+    /// JetBrains Mono for hashes, paths, SQL and branch names.
     @MainActor public static func monoFont(_ size: CGFloat = 12, _ weight: NSFont.Weight = .regular) -> NSFont { UI.Font.monoUI(size, weight) }
 
     // MARK: Diff colours
@@ -38,7 +38,7 @@ public enum FolioTool {
 
 // MARK: - Tab strip
 
-/// Text tabs on a 37 pt header (Terminal / Tests / Problems, Commit / Log / Branches): Instrument Sans 13, the
+/// Text tabs on a 37 pt header (Terminal / Tests / Problems, Commit / Log / Branches): Inter 13, the
 /// active tab in ink semibold, the others quiet. A hairline closes the header. Trailing accessories (+, ×) sit on the
 /// right. API-compatible with `FlatTabBar`.
 public final class FolioTabStrip: ThemedView {
@@ -225,7 +225,7 @@ public final class FolioIconButton: NSButton {
 
 // MARK: - Labels
 
-/// A Folio section title ("Changes", "Connections"): Fraunces 17 in ink.
+/// A Folio section title ("Changes", "Connections"): Inter semibold 17 in ink.
 @MainActor public func folioSectionLabel(_ text: String, size: CGFloat = 17) -> NSTextField {
     let l = NSTextField(labelWithString: text)
     l.font = UI.Font.heading(size)

@@ -384,7 +384,7 @@ public final class TerminalPanel: ThemedView {
     }
 }
 
-/// A terminal session's tab in the header: IBM Plex Mono 12, quiet; the active one in ink on the selection wash. A
+/// A terminal session's tab in the header: JetBrains Mono 12, quiet; the active one in ink on the selection wash. A
 /// production shell's title is drawn in poppy.
 final class SessionTabButton: NSButton {
     var isActive = false { didSet { needsDisplay = true; setAccessibilityValue(isActive) } }

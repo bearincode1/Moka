@@ -11,8 +11,8 @@ import MokaReview
     text.textStorage?.setAttributedString(FolioDocument.render(source))
 }
 
-/// A Markdown artifact as a Folio II document: Fraunces 28 for the title, Instrument Sans 16.5 semibold for sections,
-/// body in Instrument Sans 15.5 at 1.56 line height, accent bullets, inline code in Plex Mono on a tinted chip.
+/// A Markdown artifact as a Folio II document: Inter semibold 28 for the title, Inter 16.5 semibold for sections,
+/// body in Inter 15.5 at 1.56 line height, accent bullets, inline code in JetBrains Mono on a tinted chip.
 @MainActor enum FolioDocument {
     static let bodySize: CGFloat = 15.5
     static let pill = NSAttributedString.Key("moka.pill")

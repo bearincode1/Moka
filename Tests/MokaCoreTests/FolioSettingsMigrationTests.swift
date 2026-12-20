@@ -25,10 +25,11 @@ final class FolioSettingsMigrationTests: XCTestCase {
         XCTAssertTrue(s.hasAppearanceOverrides)
     }
 
-    func testOldInterfaceDefaultMovesToInstrumentSansAndCustomFontsStay() throws {
+    /// Fonts are the user's: the migration leaves the interface and editor faces and sizes as they were.
+    func testMigrationKeepsEveryFont() throws {
         let old = try decode(#"{"interfaceFontFamily": "Inter Variable", "interfaceFontSize": 11, "fontName": "JetBrainsMono-Regular"}"#)
-        XCTAssertEqual(old.interfaceFontFamily, UITokens.interfaceDefaultFamily)
-        XCTAssertEqual(old.interfaceFontSize, 13)
+        XCTAssertEqual(old.interfaceFontFamily, "Inter Variable")
+        XCTAssertEqual(old.interfaceFontSize, 11)
         XCTAssertEqual(old.fontName, "JetBrainsMono-Regular", "the code editor font is the user's")
         let custom = try decode(#"{"interfaceFontFamily": "Avenir Next", "interfaceFontSize": 12}"#)
         XCTAssertEqual(custom.interfaceFontFamily, "Avenir Next")
@@ -50,8 +51,8 @@ final class FolioSettingsMigrationTests: XCTestCase {
 
     func testFreshSettingsAreFolio() {
         let s = AppSettings()
-        XCTAssertEqual(s.interfaceFontFamily, "Instrument Sans")
-        XCTAssertEqual(s.fontName, "IBMPlexMono-Regular")
+        XCTAssertEqual(s.interfaceFontFamily, "Inter Variable")
+        XCTAssertEqual(s.fontName, "JetBrainsMono-Regular")
         XCTAssertFalse(s.hasAppearanceOverrides)
     }
 }

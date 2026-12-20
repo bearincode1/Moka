@@ -9,7 +9,7 @@ final class RoastStyleTests: XCTestCase {
         XCTAssertEqual(RoastStyle.for(BuiltInThemes.glassDark)?.isDark, true)
         var shadow = BuiltInThemes.darkRoast; shadow.source = nil          // as a user file would decode
         XCTAssertNotNil(RoastStyle.for(shadow))
-        XCTAssertEqual(RoastStyle.for(shadow)?.fonts.heading, "Fraunces")
+        XCTAssertEqual(RoastStyle.for(shadow)?.fonts.heading, "Inter Variable")
     }
 
     func testBackdropRecipe() {

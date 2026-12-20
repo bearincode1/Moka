@@ -1,7 +1,7 @@
 import AppKit
 import MokaCore
 
-/// The Folio look of the Details inspector: a Fraunces title, sentence-case section labels, the status dot and its
+/// The Folio look of the Details inspector: a Inter semibold title, sentence-case section labels, the status dot and its
 /// coffee label, 3-pt progress bars, a +N/−M split bar and mono paths, models and numbers.
 extension SessionInspectorView {
     // MARK: Pure helpers
@@ -21,7 +21,7 @@ extension SessionInspectorView {
 
     // MARK: Styling
 
-    /// The "Details" title in Fraunces 17.
+    /// The "Details" title in Inter semibold 17.
     func applyTitle(_ style: TranscriptStyle) {
         titleLabel.font = UI.Font.heading(17); titleLabel.textColor = style.chrome.text
     }

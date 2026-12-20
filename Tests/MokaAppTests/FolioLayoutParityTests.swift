@@ -93,9 +93,9 @@ final class FolioLayoutParityTests: XCTestCase {
             }
         }
         // Folio II values, the same for all: Fraunces headings, Instrument Sans interface, IBM Plex Mono code.
-        XCTAssertTrue(first.fonts["heading"]?.hasPrefix("Fraunces") ?? false, first.fonts["heading"] ?? "")
-        XCTAssertTrue(first.fonts["ui"]?.hasPrefix("Instrument Sans") ?? false, first.fonts["ui"] ?? "")
-        XCTAssertTrue(first.fonts["mono"]?.hasPrefix("IBM Plex Mono") ?? false, first.fonts["mono"] ?? "")
+        XCTAssertTrue(first.fonts["heading"]?.hasPrefix("Inter Variable") ?? false, first.fonts["heading"] ?? "")
+        XCTAssertTrue(first.fonts["ui"]?.hasPrefix("Inter Variable") ?? false, first.fonts["ui"] ?? "")
+        XCTAssertTrue(first.fonts["mono"]?.hasPrefix("JetBrains Mono") ?? false, first.fonts["mono"] ?? "")
         let bar = try XCTUnwrap(first.frames["topBar"]).height
         XCTAssertTrue((44...56).contains(bar), "the top bar is one titlebar tall, \(bar)")
     }

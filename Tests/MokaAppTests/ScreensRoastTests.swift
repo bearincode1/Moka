@@ -24,7 +24,7 @@ final class ScreensRoastTests: XCTestCase {
         for roast in [true, false] {
             RoastTestTheme.with(dark: true, roast: roast) {
                 tree.refreshRoastHeader()
-                XCTAssertEqual(tree.headerFontForTesting.familyName, "Instrument Sans")
+                XCTAssertEqual(tree.headerFontForTesting.familyName, "Inter Variable")
                 XCTAssertEqual(tree.headerFontForTesting.pointSize, 12)
             }
         }

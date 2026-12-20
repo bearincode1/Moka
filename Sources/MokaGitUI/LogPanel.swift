@@ -71,7 +71,7 @@ final class FileRowCell: NSTableCellView {
     private let filesTable = NSTableView()
     private let filter = ChromeSearchField()
     private let branchPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
-    private let subjectLabel = ThemedLabel("", size: 13, weight: .semibold, role: .primary)   // Fraunces 17, set in build()
+    private let subjectLabel = ThemedLabel("", size: 13, weight: .semibold, role: .primary)   // heading face 17, set in build()
     private let metaLabel = ThemedLabel("", size: 13, role: .secondary)
     private let bodyLabel = ThemedLabel("", size: 13, role: .primary)
     private let hashLabel = ThemedLabel("", size: 11, role: .secondary)

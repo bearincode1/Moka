@@ -162,7 +162,7 @@ extension NSImage {
     }
 }
 
-/// Results grid header: the navigation panel colour, hairlines, column names in IBM Plex Mono (they are SQL names).
+/// Results grid header: the navigation panel colour, hairlines, column names in JetBrains Mono (they are SQL names).
 final class FlatHeaderCell: NSTableHeaderCell {
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
         let t = ChromeTheme.current(for: controlView)
@@ -188,7 +188,7 @@ final class FlatHeaderView: NSTableHeaderView {
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
 
-/// Console tab strip with a close button per tab, like the editor's tabs: Instrument Sans 13, the selected tab a
+/// Console tab strip with a close button per tab, like the editor's tabs: Inter 13, the selected tab a
 /// selection-wash pill (radius 7) with ink text, the others quiet.
 final class ConsoleTabBar: ThemedView {
     struct Tab { var id: UUID; var title: String }

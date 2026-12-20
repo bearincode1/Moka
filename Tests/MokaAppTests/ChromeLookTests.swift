@@ -15,7 +15,7 @@ import SwiftUI
         RoastTestTheme.registerRepoFonts()
         for roast in [true, false] {
             RoastTestTheme.with(dark: true, roast: roast) {
-                XCTAssertEqual(ToolDock(anchor: .bottom).titleFontForTesting.familyName, "Fraunces")
+                XCTAssertEqual(ToolDock(anchor: .bottom).titleFontForTesting.familyName, "Inter Variable")
             }
         }
     }

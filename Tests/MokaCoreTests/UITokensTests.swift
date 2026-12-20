@@ -7,9 +7,9 @@ final class UITokensTests: XCTestCase {
     func testEveryThemeUsesFolioType() {
         for theme in BuiltInThemes.all {
             let t = UITokens.tokens(for: theme)
-            XCTAssertEqual(t.uiFamily, "Instrument Sans", theme.name)
-            XCTAssertEqual(t.headingFamily, "Fraunces", theme.name)
-            XCTAssertEqual(t.monoFamily, "IBM Plex Mono", theme.name)
+            XCTAssertEqual(t.uiFamily, "Inter Variable", theme.name)
+            XCTAssertEqual(t.headingFamily, "Inter Variable", theme.name)
+            XCTAssertEqual(t.monoFamily, "JetBrains Mono", theme.name)
         }
     }
 
@@ -66,10 +66,10 @@ final class UITokensTests: XCTestCase {
         for (dark, roast) in [(true, true), (false, true), (true, false), (false, false)] {
             RoastTestTheme.with(dark: dark, roast: roast) {
                 for f in [UI.Font.ui(14, .medium), UI.Font.base(), UI.Font.caption(), UI.Font.title()] {
-                    XCTAssertEqual(f.familyName, "Instrument Sans", "dark \(dark) roast \(roast)")
+                    XCTAssertEqual(f.familyName, "Inter Variable", "dark \(dark) roast \(roast)")
                 }
-                XCTAssertEqual(UI.Font.monoUI(11).familyName, "IBM Plex Mono")
-                XCTAssertEqual(UI.Font.heading(18).familyName, "Fraunces")
+                XCTAssertEqual(UI.Font.monoUI(11).familyName, "JetBrains Mono")
+                XCTAssertEqual(UI.Font.heading(18).familyName, "Inter Variable")
                 XCTAssertEqual(UI.Font.ui(14, .medium).pointSize, 14)
             }
         }

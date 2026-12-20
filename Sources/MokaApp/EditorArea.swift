@@ -162,7 +162,7 @@ final class EditorArea: ThemedView {
     /// The folder paths are shown relative to (the worktree); nil shows them from the home folder.
     var pathRoot: String? { didSet { if pathRoot != oldValue { setPath(shownPath) } } }
     private var shownPath: String?
-    /// Folio II path bar under the tabs: the active file's folders and name, Instrument Sans 13.
+    /// Folio II path bar under the tabs: the active file's folders and name, Inter 13.
     let pathBar = NSTextField(labelWithString: "")
     private var pathHeight: NSLayoutConstraint!
     static let pathBarHeight: CGFloat = 37
@@ -207,7 +207,7 @@ final class EditorArea: ThemedView {
         emptyState.alignment = .centerX
         emptyState.spacing = 9
         emptyState.translatesAutoresizingMaskIntoConstraints = false
-        // Folio II empty state: the cup, a Fraunces line and the shortcuts as quiet label / mono key pairs.
+        // Folio II empty state: the cup, a Inter semibold line and the shortcuts as quiet label / mono key pairs.
         let cup = NSImageView(image: FolioIcons.image("cup", size: 34) ?? NSImage())
         cup.contentTintColor = ChromeTheme.current().mutedText
         emptyState.addArrangedSubview(cup)

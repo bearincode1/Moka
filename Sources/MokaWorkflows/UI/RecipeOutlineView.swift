@@ -665,7 +665,7 @@ private final class KeyedOutlineView: NSOutlineView {
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 }
 
-/// A step of a run (Folio II): its Fraunces numeral (accent once reached), the title over its role — "Waiting for you"
+/// A step of a run (Folio II): its Inter semibold numeral (accent once reached), the title over its role — "Waiting for you"
 /// in accent while it waits — then the badges, the pass popup and the fold chevron of a container, and on the right its
 /// time, a mark for a step at work (the coffee cup), failed (✗) or waiting (›). The numeral and the marks are read out
 /// with the state (`OutlineRowContent.accessibilityText`).

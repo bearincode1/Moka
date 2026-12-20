@@ -139,7 +139,7 @@ public enum ButtonKind {
 
     // MARK: Sizing
 
-    /// Folio II actions: Instrument Sans 14, semibold on the primary button.
+    /// Folio II actions: Inter 14, semibold on the primary button.
     private var titleFont: NSFont {
         if case .primary = kind { return UI.Font.ui(14, .semibold) }
         return UI.Font.ui(14, .medium)

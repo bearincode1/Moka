@@ -5,10 +5,10 @@ import MokaCore
 
 /// The pop-ups of Settings › Editor › Typography list real fonts instead of asking for a PostScript name.
 final class FontChoicesTests: XCTestCase {
-    func testInterfaceFontsStartWithInstrumentSansAndTheSystemFont() {
-        let options = FontChoices.interface(current: "Inter Variable", families: ["Zapfino", "Instrument Sans", "Inter Variable", "Avenir", ".Hidden"])
-        XCTAssertEqual(options.map(\.value), ["Instrument Sans", "System", "Avenir", "Inter Variable", "Zapfino"])
-        XCTAssertEqual(options.first?.title, "Instrument Sans (default)")
+    func testInterfaceFontsStartWithInterAndTheSystemFont() {
+        let options = FontChoices.interface(current: "Inter Variable", families: ["Zapfino", "Inter Variable", "Avenir", ".Hidden"])
+        XCTAssertEqual(options.map(\.value), ["Inter Variable", "System", "Avenir", "Zapfino"])
+        XCTAssertEqual(options.first?.title, "Inter (default)")
     }
 
     func testAnInterfaceFontThatIsNotInstalledStaysSelectable() {

@@ -145,7 +145,7 @@ final class BranchCell: NSTableCellView {
             cell.secondary.stringValue = n.children.isEmpty ? "" : "\(n.children.count)"
             return cell
         }
-        // Branch names are technical names: IBM Plex Mono. The current branch is marked by its accent check and weight.
+        // Branch names are technical names: JetBrains Mono. The current branch is marked by its accent check and weight.
         cell.icon.image = b.isCurrent ? cfg("check", t.accent) : cfg("branch", t.secondaryText)
         cell.name.attributedStringValue = NSAttributedString(string: b.name, attributes: [
             .font: UI.Font.monoUI(12.5, b.isCurrent ? .semibold : .regular), .foregroundColor: b.isCurrent ? t.accent : t.text])

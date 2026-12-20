@@ -37,7 +37,7 @@ enum TX {
 }
 
 /// What a transcript line looks like (Folio II, every theme): activity lines in the interface face with a status
-/// icon, `└` results in mono, prose at 15 pt, the user's prompt as a Fraunces quote.
+/// icon, `└` results in mono, prose at 15 pt, the user's prompt as a Inter semibold quote.
 @MainActor struct TranscriptStyle {
     let chrome: ChromeTheme
 
@@ -67,7 +67,7 @@ enum TX {
     /// Changes whenever a rendered transcript has to be rebuilt: the theme's colours or type changed.
     var renderKey: String { "\(chrome.isDark ? "dark" : "light")|\(chrome.text)|\(chrome.accent)|\(UI.Font.ui(13).fontName)" }
 
-    /// The user's prompt: Fraunces 17 beside a 3-pt accent bar.
+    /// The user's prompt: Inter semibold 17 beside a 3-pt accent bar.
     var quoteFont: NSFont { UI.Font.heading(17) }
     static let quoteBarWidth: CGFloat = 3
     /// The agent's name at the head of its turn.

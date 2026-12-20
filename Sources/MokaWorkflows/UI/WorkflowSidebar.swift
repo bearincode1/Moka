@@ -617,7 +617,7 @@ final class RecipeItem {
         ])
     }
 
-    /// The section's header (a Fraunces title and its + button), its outline, and the `footer` under the outline when
+    /// The section's header (a Inter semibold title and its + button), its outline, and the `footer` under the outline when
     /// given; `separator` draws a hairline above the header.
     private func layoutSection(_ section: NSView, title: String, accessory: NSView, outline: NSOutlineView,
                                footer: NSView? = nil, above: [NSView] = [], separator: Bool = false) {

@@ -118,12 +118,12 @@ public struct LanguageServerCommand: Codable, Hashable, Sendable {
 /// Global, per-user settings. Stored in ~/Library/Application Support/Moka/settings.json.
 public struct AppSettings: Codable, Equatable, Sendable {
     /// The code editor's font (PostScript name) and size; also the terminal, diffs and result grids.
-    public var fontName: String = "IBMPlexMono-Regular"
-    public var fontSize: Double = 14
+    public var fontName: String = "JetBrainsMono-Regular"
+    public var fontSize: Double = 13
     /// The interface typeface (a family name, or `UITokens.systemFamily` for SF Pro) and its base size in points.
     /// Read at launch: a change applies when Moka restarts.
     public var interfaceFontFamily: String = UITokens.interfaceDefaultFamily
-    public var interfaceFontSize: Double = 13
+    public var interfaceFontSize: Double = 11
     public var tabWidth: Int = 4
     public var insertSpaces: Bool = true
     public var theme: String = "system"   // system | light | dark
@@ -288,19 +288,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
     static let preFolioStyleDefaults: (Bool?, Double?, Double?, String?, Double?, Double?) = (true, 16, 5, "none", 0.5, 0.5)
 
     /// Moves a pre-Folio settings file onto the Folio II look, once, without touching anything the user chose:
-    /// the style overrides go back to the theme's values only when they are exactly the old factory set, and the
-    /// interface font moves to Instrument Sans 13 only while it is still the old Inter default. The code editor
-    /// font is the user's and is left alone.
+    /// the style overrides go back to the theme's values only when they are exactly the old factory set. Fonts are
+    /// the user's and are left alone.
     mutating func migrateToFolio() {
         let old = Self.preFolioStyleDefaults
         if islandsOverride == old.0, cornerRadiusOverride == old.1, gapOverride == old.2, materialOverride == old.3,
            chromeOpacityOverride == old.4, editorOpacityOverride == old.5 {
             islandsOverride = nil; cornerRadiusOverride = nil; gapOverride = nil
             materialOverride = nil; chromeOpacityOverride = nil; editorOpacityOverride = nil
-        }
-        if interfaceFontFamily == UITokens.legacyInterfaceDefaultFamily {
-            interfaceFontFamily = UITokens.interfaceDefaultFamily
-            if interfaceFontSize == 11 { interfaceFontSize = 13 }
         }
         folioAppearanceMigrated = true
     }

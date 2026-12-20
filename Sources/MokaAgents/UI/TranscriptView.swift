@@ -129,7 +129,7 @@ func stripCodeFences(_ text: String) -> String {
     return lines.joined(separator: "\n")
 }
 
-/// The user's prompt: a Fraunces 17 quote beside a 3-pt accent bar, its attachments and "Queued" under it.
+/// The user's prompt: a Inter semibold 17 quote beside a 3-pt accent bar, its attachments and "Queued" under it.
 @MainActor final class UserItemView: NSView, TranscriptItemView {
     private let text = wrappingLabel()
     private let meta = oneLineLabel(size: 12)
@@ -165,7 +165,7 @@ func stripCodeFences(_ text: String) -> String {
     }
 }
 
-/// The head of an agent's turn: its name in Fraunces 19 and, on the latest turn, how long ago it last acted.
+/// The head of an agent's turn: its name in Inter semibold 19 and, on the latest turn, how long ago it last acted.
 @MainActor final class AgentTurnHeadView: NSView {
     let name = oneLineLabel(size: 19)
     let time = oneLineLabel(size: 12)

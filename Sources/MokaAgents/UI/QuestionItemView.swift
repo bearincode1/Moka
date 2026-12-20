@@ -268,7 +268,7 @@ import MokaCore
     override func accessibilityPerformPress() -> Bool { onChoose(); return true }
 }
 
-/// The Folio status stamp: IBM Plex Mono 12, upper case, accent ink in a 1-pt accent frame (radius 4).
+/// The Folio status stamp: JetBrains Mono 12, upper case, accent ink in a 1-pt accent frame (radius 4).
 /// Its text stays readable by VoiceOver.
 @MainActor final class StatusStamp: NSView {
     let label = NSTextField(labelWithString: "")

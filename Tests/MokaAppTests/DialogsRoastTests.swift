@@ -137,10 +137,10 @@ final class DialogsRoastTests: XCTestCase {
         }
     }
 
-    func testHeadingFontHelperIsFrauncesInEveryTheme() {
+    func testHeadingFontHelperIsInterInEveryTheme() {
         for roast in [true, false] {
             RoastTestTheme.with(dark: true, roast: roast) {
-                XCTAssertEqual(DialogRoast.headingNSFont(dark: true, size: 17)?.familyName, "Fraunces")
+                XCTAssertEqual(DialogRoast.headingNSFont(dark: true, size: 17)?.familyName, "Inter Variable")
                 XCTAssertEqual(DialogRoast.headingNSFont(dark: true, size: 21)?.pointSize, 21)
             }
         }

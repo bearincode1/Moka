@@ -35,9 +35,9 @@ final class FolioThemeTests: XCTestCase {
         UITokens.interface = nil
         for raw in BuiltInThemes.all {
             let tokens = UITokens.tokens(for: raw)
-            XCTAssertEqual(tokens.headingFamily, "Fraunces", raw.id)
-            XCTAssertEqual(tokens.uiFamily, "Instrument Sans", raw.id)
-            XCTAssertEqual(tokens.monoFamily, "IBM Plex Mono", raw.id)
+            XCTAssertEqual(tokens.headingFamily, "Inter Variable", raw.id)
+            XCTAssertEqual(tokens.uiFamily, "Inter Variable", raw.id)
+            XCTAssertEqual(tokens.monoFamily, "JetBrains Mono", raw.id)
             XCTAssertEqual(tokens.radiusIsland, 17, raw.id)
         }
     }

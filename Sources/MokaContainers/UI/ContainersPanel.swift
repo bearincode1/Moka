@@ -350,7 +350,7 @@ public final class ContainersPanel: NSView {
 
     private func header(_ text: String?, loader: MokaLoadingView, action: Selector, title: NSTextField? = nil) -> NSView {
         let label = title ?? NSTextField(labelWithString: text ?? "")
-        label.font = FolioTool.sectionTitleFont()   // Fraunces 17, like every Folio section
+        label.font = FolioTool.sectionTitleFont()   // heading face 17, like every Folio section
         label.textColor = UI.dynamic { $0.text }
         label.lineBreakMode = .byTruncatingMiddle
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -552,7 +552,7 @@ private final class RowView: NSTableCellView {
     init(dot: NSColor?, title: String, detail: String, theme: ChromeTheme, bold: Bool) {
         super.init(frame: .zero)
         let name = NSTextField(labelWithString: title)
-        // Pod and container names are identifiers: IBM Plex Mono; status and age in muted mono.
+        // Pod and container names are identifiers: JetBrains Mono; status and age in muted mono.
         name.font = UI.Font.monoUI(12, bold ? .semibold : .regular)
         name.textColor = theme.text
         name.lineBreakMode = .byTruncatingMiddle

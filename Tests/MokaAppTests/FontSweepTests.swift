@@ -32,8 +32,8 @@ final class FontSweepTests: XCTestCase {
         RoastTestTheme.registerRepoFonts()
         for roast in [true, false] {
             RoastTestTheme.with(dark: true, roast: roast) {
-                XCTAssertEqual(UI.Font.ui(13, .medium).familyName, "Instrument Sans")
-                XCTAssertEqual(UI.Font.monoUI(11).familyName, "IBM Plex Mono")
+                XCTAssertEqual(UI.Font.ui(13, .medium).familyName, "Inter Variable")
+                XCTAssertEqual(UI.Font.monoUI(11).familyName, "JetBrains Mono")
             }
         }
     }

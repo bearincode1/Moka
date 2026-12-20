@@ -361,7 +361,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         let attr = NSMutableAttributedString()
         if let dot { attr.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: dot, .font: UI.Font.ui(13)])) }
         let isInfo: Bool = { if case .info = n.kind { return true }; return false }()
-        // Connection and console names in Instrument Sans; schema, table and column names (SQL names) in IBM Plex Mono.
+        // Connection and console names in Inter; schema, table and column names (SQL names) in JetBrains Mono.
         let titleFont = mono ? UI.Font.monoUI(12.5) : UI.Font.ui(13, dot != nil ? .medium : .regular)
         attr.append(NSAttributedString(string: title, attributes: [.foregroundColor: isInfo ? DBChrome.secondary : DBChrome.text, .font: titleFont]))
         if let sub { attr.append(NSAttributedString(string: "  \(sub)", attributes: [.foregroundColor: DBChrome.dynamic { $0.mutedText }, .font: UI.Font.monoUI(11)])) }

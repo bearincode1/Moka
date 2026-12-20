@@ -2,7 +2,7 @@ import AppKit
 import MokaCore
 
 /// The Folio II status bar inside the main surface: branch and sync state, then the file's path, on the left; editor
-/// info on the right. Instrument Sans 12 in the quiet ink, line icons.
+/// info on the right. Inter 12 in the quiet ink, line icons.
 @MainActor
 final class StatusBar: ThemedView {
     convenience init() { self.init(frame: .zero) }

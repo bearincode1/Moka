@@ -2,8 +2,8 @@ import AppKit
 import MokaCodeReview
 import MokaCore
 
-// The Workflows look, Folio II: one radius scale (controls 7, documents 12), Fraunces headings, Instrument Sans
-// labels, Plex Mono for keys and times, the selection wash with accent ink, documents on a raised card with a
+// The Workflows look, Folio II: one radius scale (controls 7, documents 12), Inter semibold headings, Inter
+// labels, JetBrains Mono for keys and times, the selection wash with accent ink, documents on a raised card with a
 // hairline. Every theme shares it; only the colours change.
 
 /// Sizes, fonts and colours shared by the Workflows views. Fonts are read when a view is built, like the rest of the IDE.
@@ -23,7 +23,7 @@ import MokaCore
 
     // MARK: Fonts
 
-    /// Titles: Fraunces.
+    /// Titles: Inter semibold.
     static func heading(_ size: CGFloat = 22) -> NSFont { UI.Font.heading(size) }
     /// Interface text; the family runs a little small, so it gets half a point more.
     static func text(_ size: CGFloat = 13, _ weight: NSFont.Weight = .regular) -> NSFont { UI.Font.ui(size + 0.5, weight) }
@@ -734,7 +734,7 @@ final class PaddedComboCell: NSComboBoxCell {
 
 // MARK: - Status stamp
 
-/// A run's state as a rubber stamp (Folio II): IBM Plex Mono 12 in capitals, its colour's ink and a 1 pt rim of it,
+/// A run's state as a rubber stamp (Folio II): JetBrains Mono 12 in capitals, its colour's ink and a 1 pt rim of it,
 /// radius 4, tilted −3°, with the state's icon first. Read out as plain text.
 @MainActor final class StatusStamp: NSView {
     var text = "" { didSet { if text != oldValue { changed() } } }
