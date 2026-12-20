@@ -5,8 +5,10 @@ import MokaCore
 /// agent takes one, a field for an answer of the user's own. Once answered it shrinks to the questions and answers.
 @MainActor final class QuestionItemView: CardView, TranscriptItemView, NSTextFieldDelegate {
     private let stack = NSStackView()
-    private let sendButton = FlatButton(title: "Send answer", style: .primary, target: nil, action: nil)
-    private let skipButton = FlatButton(title: "Skip", style: .secondary, target: nil, action: nil)
+    private let sendButton = FolioButton(.primary, title: "Send answer", compact: true)
+    private let skipButton = FolioButton(.quiet, title: "Skip", compact: true)
+    /// "NEEDS YOU" while the questions wait for the user.
+    private let stamp = StatusStamp(text: "Needs you")
     private var questionID: UUID?
     private var form: QuestionForm?
     private var answers: [FormAnswer] = []
@@ -18,15 +20,14 @@ import MokaCore
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        fillColor = { $0.panel }
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = TX.s3
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TX.s4),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TX.s4),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: TX.s4),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -TX.s4),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
         ])
         sendButton.target = self; sendButton.action = #selector(send)
         skipButton.target = self; skipButton.action = #selector(skip)
@@ -37,7 +38,7 @@ import MokaCore
     override func refresh() {
         super.refresh()
         let t = ChromeTheme.current(for: self)
-        layer?.borderColor = (open ? t.accent : t.hover).cgColor
+        layer?.borderColor = (open ? t.accent : t.hairline).cgColor
     }
 
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
@@ -69,12 +70,13 @@ import MokaCore
     }
 
     private func showQuestions(_ form: QuestionForm) {
-        if let message = form.message { add(label(message, UI.Font.ui(UI.Font.body), TX.secondary)) }
+        stack.addArrangedSubview(stamp)
+        if let message = form.message { add(label(message, UI.Font.ui(13), TX.secondary), gap: 10) }
         for (i, q) in form.questions.enumerated() {
-            let gap: CGFloat? = i > 0 ? TX.s5 : nil
-            if !q.header.isEmpty { add(label(q.header, UI.Font.ui(UI.Font.caption, .semibold), TX.secondary), gap: gap) }
-            add(label(q.text, UI.Font.ui(UI.Font.base, .semibold), TX.text), gap: q.header.isEmpty ? gap : TX.s2)
-            if !q.detail.isEmpty { add(label(q.detail, UI.Font.ui(UI.Font.body), TX.secondary), gap: TX.s2) }
+            let gap: CGFloat? = i > 0 ? TX.s5 : 10
+            if !q.header.isEmpty { add(label(q.header, UI.Font.monoUI(12), TX.secondary), gap: gap) }
+            add(label(q.text, UI.Font.heading(17), TX.text), gap: q.header.isEmpty ? gap : TX.s2)
+            if !q.detail.isEmpty { add(label(q.detail, UI.Font.ui(13), TX.secondary), gap: TX.s2) }
             var group: [QuestionOptionRow] = []
             for (o, option) in q.options.enumerated() {
                 let row = QuestionOptionRow(title: option.label, detail: option.detail, multiple: q.kind == .multiple) { [weak self] in
@@ -94,7 +96,7 @@ import MokaCore
             var field: NSTextField?
             if q.isTyped || q.allowsOwnAnswer {
                 let f: NSTextField = q.secret ? NSSecureTextField() : NSTextField()
-                f.font = UI.Font.ui(UI.Font.base)
+                f.font = UI.Font.ui(14)
                 f.bezelStyle = .roundedBezel
                 f.placeholderString = q.isTyped ? (q.kind == .text ? "Your answer" : "A number") : "Or write your own answer"
                 f.setAccessibilityLabel(q.text)
@@ -107,7 +109,7 @@ import MokaCore
             fields.append(field)
         }
         sendButton.title = form.questions.count == 1 ? "Send answer" : "Send answers"
-        sendButton.invalidateIntrinsicContentSize()
+
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let bar = NSStackView(views: [spacer, skipButton, sendButton])
@@ -118,14 +120,14 @@ import MokaCore
 
     private func showOutcome(_ form: QuestionForm, _ outcome: QuestionOutcome) {
         for (i, q) in form.questions.enumerated() {
-            add(label(q.text, UI.Font.ui(UI.Font.body, .semibold), TX.text), gap: i > 0 ? TX.s4 : nil)
+            add(label(q.text, UI.Font.ui(13, .semibold), TX.text), gap: i > 0 ? TX.s4 : nil)
             let shown: String
             switch outcome {
             case .answered(let a): shown = a.indices.contains(i) && !a[i].isEmpty ? a[i] : "No answer"
             case .skipped: shown = "Skipped"
             case .cancelled: shown = "Cancelled"
             }
-            add(label(shown, UI.Font.ui(UI.Font.body), TX.secondary), gap: TX.s1)
+            add(label(shown, UI.Font.ui(13), TX.secondary), gap: TX.s1)
         }
     }
 
@@ -217,8 +219,8 @@ import MokaCore
             l.setContentCompressionResistancePriority(.init(250), for: .horizontal)
             return l
         }
-        var lines = [text(title, UI.Font.ui(UI.Font.base), TX.text)]
-        if !detail.isEmpty { lines.append(text(detail, UI.Font.ui(UI.Font.body), TX.secondary)) }
+        var lines = [text(title, UI.Font.ui(14, .medium), TX.text)]
+        if !detail.isEmpty { lines.append(text(detail, UI.Font.ui(13), TX.secondary)) }
         let column = NSStackView(views: lines)
         column.orientation = .vertical; column.alignment = .leading; column.spacing = TX.s1
         for v in [mark, column] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
@@ -241,8 +243,8 @@ import MokaCore
 
     private func refresh() {
         let t = ChromeTheme.current(for: self)
-        layer?.backgroundColor = (hovering || isChosen ? t.hover : .clear).cgColor
-        layer?.borderColor = (isChosen ? t.accent : t.inputRim).cgColor
+        layer?.backgroundColor = (isChosen ? t.selectionWash : hovering ? t.hoverWash : t.document).cgColor
+        layer?.borderColor = (isChosen ? t.accent : t.hairline).cgColor
         let symbol = multiple ? (isChosen ? "checkmark.square.fill" : "square") : (isChosen ? "largecircle.fill.circle" : "circle")
         mark.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         mark.contentTintColor = isChosen ? t.accent : t.secondaryText
@@ -264,4 +266,36 @@ import MokaCore
         if [36, 49, 76].contains(event.keyCode) { onChoose() } else { super.keyDown(with: event) }
     }
     override func accessibilityPerformPress() -> Bool { onChoose(); return true }
+}
+
+/// The Folio status stamp: IBM Plex Mono 12, upper case, accent ink in a 1-pt accent frame (radius 4).
+/// Its text stays readable by VoiceOver.
+@MainActor final class StatusStamp: NSView {
+    let label = NSTextField(labelWithString: "")
+    init(text: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        label.stringValue = text.uppercased()
+        label.isSelectable = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7), label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 3), label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+        ])
+        setAccessibilityElement(false)
+        refresh()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
+    func refresh() {
+        let t = ChromeTheme.current(for: self)
+        label.font = UI.Font.monoUI(12)
+        label.textColor = t.accent
+        layer?.borderWidth = 1
+        layer?.borderColor = t.accent.cgColor
+        layer?.cornerRadius = UI.Radius.small
+    }
 }

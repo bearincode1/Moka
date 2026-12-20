@@ -277,7 +277,7 @@ final class AgentQuestionTests: XCTestCase {
             XCTAssertTrue(row.isChosen)
         }
         XCTAssertFalse(rows[1].isChosen)
-        try XCTUnwrap(all(FlatButton.self, v).first { $0.title == "Send answer" }).performClick(nil)
+        try XCTUnwrap(all(FolioButton.self, v).first { $0.title == "Send answer" }).performClick(nil)
         XCTAssertEqual(sent, [FormAnswer(picks: ["MySQL"])])
     }
 

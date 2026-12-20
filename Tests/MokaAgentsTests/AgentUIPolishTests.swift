@@ -236,16 +236,14 @@ final class AgentUIPolishTests: XCTestCase {
         t.update(editItems(6), forceBottom: true, running: false); settle(t)
         let card = try XCTUnwrap(allViews(t).compactMap { $0 as? TurnSummaryView }.first)
         XCTAssertTrue(card.titleText.hasPrefix("6 files changed"), card.titleText)
-        XCTAssertTrue(card.titleText.contains("Since last turn"))
         XCTAssertEqual(card.rowCount, 4, "collapsed after four")
-        XCTAssertEqual(card.showMoreTitle, "Show more ⌄")
+        XCTAssertEqual(card.showMoreTitle, "Show 2 more")
         card.toggleForTesting(); settle(t)
         XCTAssertEqual(card.rowCount, 6)
-        XCTAssertEqual(card.showMoreTitle, "Show less ⌃")
+        XCTAssertEqual(card.showMoreTitle, "Show less")
         let labels = allViews(card).compactMap { ($0 as? NSTextField)?.stringValue }
         XCTAssertTrue(labels.contains("f0.swift") && labels.contains("+2"), "\(labels)")
-        let all = try XCTUnwrap(allViews(card).compactMap { $0 as? NSButton }.first { $0.title == "All Changes" })
-        all.performClick(nil)
+        card.reviewButtonForTesting.performClick(nil)
         XCTAssertEqual(reviewed, 1)
         // A single file shows no "Show more".
         t.update(editItems(1), forceBottom: true); settle(t)
@@ -360,9 +358,9 @@ final class AgentUIPolishTests: XCTestCase {
         settle(panel.listPane); settle(rightHost)
         XCTAssertEqual(panel.selectedSessionID, b)
         XCTAssertTrue(panel.fileRowNames.isEmpty, "files stay collapsed; the details sidebar lists them")
-        // Row columns: age and (no) diff are separate right-aligned labels.
+        // The row's age is its own right-aligned mono label.
         let row = try XCTUnwrap(allViews(panel.listPane).compactMap { $0 as? SessionRowView }.first)
-        XCTAssertTrue(row.ageText.hasSuffix("now") || row.ageText.hasSuffix("ago"), row.ageText)
+        XCTAssertTrue(row.timeText == "now" || row.timeText.hasSuffix("m"), row.timeText)
 
         panel.select(a)
         XCTAssertEqual(panel.selectedSessionID, a)

@@ -1,9 +1,8 @@
 import AppKit
 import MokaCore
 
-/// The Roast look of the Details inspector: a heading title, sentence-case section labels, the status dot with its
-/// glow, 3-pt progress bars in Tangerine on `fill`, a +N/−M split bar and mono paths, models and numbers. Every other
-/// theme keeps today's views, which `SessionInspectorView.update` still builds.
+/// The Folio look of the Details inspector: a Fraunces title, sentence-case section labels, the status dot and its
+/// coffee label, 3-pt progress bars, a +N/−M split bar and mono paths, models and numbers.
 extension SessionInspectorView {
     // MARK: Pure helpers
 
@@ -22,46 +21,41 @@ extension SessionInspectorView {
 
     // MARK: Styling
 
-    /// The title follows the theme: Fraunces "Details" at 17 under a Roast, today's semibold label otherwise.
-    func applyRoastTitle(_ style: TranscriptStyle) {
-        if style.roast != nil {
-            titleLabel.font = UI.Font.heading(17); titleLabel.textColor = style.chrome.text
-        } else {
-            titleLabel.font = UI.Font.ui(UI.Font.base, .semibold); titleLabel.textColor = .labelColor
-        }
+    /// The "Details" title in Fraunces 17.
+    func applyTitle(_ style: TranscriptStyle) {
+        titleLabel.font = UI.Font.heading(17); titleLabel.textColor = style.chrome.text
     }
 
-    func roastCostLine(_ cost: Double, _ style: TranscriptStyle) -> NSTextField {
-        let s = NSMutableAttributedString(string: "Cost ", attributes: [.font: UI.Font.ui(12), .foregroundColor: style.chrome.secondaryText])
+    func costLine(_ cost: Double, _ style: TranscriptStyle) -> NSTextField {
+        let s = NSMutableAttributedString(string: "Cost ", attributes: [.font: UI.Font.ui(12.5), .foregroundColor: style.chrome.secondaryText])
         s.append(NSAttributedString(string: SessionFormat.cost(cost), attributes: [.font: UI.Font.monoUI(12), .foregroundColor: style.chrome.text]))
         let l = NSTextField(wrappingLabelWithString: "")
         l.attributedStringValue = s
         return l
     }
 
-    /// "+128 −34" in Meadow and Poppy, mono.
-    static func roastDiffString(_ d: DiffStat, _ style: TranscriptStyle) -> NSAttributedString {
-        let f = UI.Font.monoUI(11)
-        let s = NSMutableAttributedString(string: "+" + SessionFormat.grouped(d.added), attributes: [.font: f, .foregroundColor: style.chrome.enamel(.meadow)])
+    /// "+128 −34" in meadow and poppy, mono.
+    static func diffString(_ d: DiffStat, _ style: TranscriptStyle) -> NSAttributedString {
+        let f = UI.Font.monoUI(12)
+        let s = NSMutableAttributedString(string: "+" + SessionFormat.grouped(d.added), attributes: [.font: f, .foregroundColor: style.chrome.meadow])
         s.append(NSAttributedString(string: " ", attributes: [.font: f]))
-        s.append(NSAttributedString(string: "−" + SessionFormat.grouped(d.removed), attributes: [.font: f, .foregroundColor: style.chrome.enamel(.poppy)]))
+        s.append(NSAttributedString(string: "−" + SessionFormat.grouped(d.removed), attributes: [.font: f, .foregroundColor: style.chrome.poppy]))
         return s
     }
 
     // MARK: Test hooks
 
-    var isRoastLook: Bool { TranscriptStyle.resolve(for: self).roast != nil }
     var titleText: String { titleLabel.stringValue }
     var titleFont: NSFont { titleLabel.font ?? UI.Font.ui(13) }
     private var headings: [SectionHeading] { stack.arrangedSubviews.compactMap { $0 as? SectionHeading } }
     var sectionHeaderStrings: [String] { headings.map { $0.label.stringValue } }
     var sectionHeaderFont: NSFont? { headings.first?.label.font }
     var sectionHeaderColour: NSColor? { headings.first?.label.textColor }
-    private var statusRow: NSView? { stack.arrangedSubviews.first { $0 is StatusLine || $0 is RoastStatusLine } }
+    private var statusRow: NSView? { stack.arrangedSubviews.first { $0 is StatusMarkLine } }
     var statusLabel: String? {
         (statusRow?.subviews.compactMap { $0 as? NSTextField }.first)?.stringValue
     }
-    var statusDotSpec: StatusDot? { (statusRow as? RoastStatusLine)?.dotSpec }
+    var statusDotSpec: StatusDot? { (statusRow as? StatusMarkLine)?.dotSpec }
     var progressBars: [(fraction: CGFloat, height: CGFloat)] {
         stack.arrangedSubviews.compactMap { ($0 as? ProgressBar).map { ($0.fraction, $0.barHeight) } }
     }
@@ -78,17 +72,17 @@ extension SessionInspectorView {
 }
 
 /// The status dot (with glow when its status has one) and the coffee label: "● Brewing…".
-@MainActor final class RoastStatusLine: NSStackView {
+@MainActor final class StatusMarkLine: NSStackView {
     let dotSpec: StatusDot?
 
     init(status: SessionStatus, style: TranscriptStyle) {
         dotSpec = StatusDot.dot(for: status)
         super.init(frame: .zero)
-        let dot = RoastDotView(spec: dotSpec)
+        let dot = StatusDotView(spec: dotSpec)
         let l = oneLineLabel(size: 13)
         l.font = UI.Font.ui(13, .medium)
         l.textColor = style.chrome.text
-        l.stringValue = RoastWording.label(for: status, roast: true, today: SessionFormat.statusText(status))
+        l.stringValue = RoastWording.label(for: status, today: SessionFormat.statusText(status))
         addArrangedSubview(dot); addArrangedSubview(l)
         spacing = 6; alignment = .centerY
     }
@@ -96,7 +90,7 @@ extension SessionInspectorView {
 }
 
 /// A 16-pt slot holding the status dot; empty for statuses without one so labels line up.
-@MainActor private final class RoastDotView: NSView {
+@MainActor private final class StatusDotView: NSView {
     let spec: StatusDot?
     init(spec: StatusDot?) {
         self.spec = spec
@@ -128,8 +122,8 @@ extension SessionInspectorView {
         NSGraphicsContext.saveGraphicsState()
         track.addClip()
         let addedWidth = (bounds.width * split.added).rounded()
-        t.enamel(.meadow).setFill(); NSRect(x: 0, y: 0, width: addedWidth, height: bounds.height).fill()
-        t.enamel(.poppy).setFill(); NSRect(x: addedWidth, y: 0, width: bounds.width * split.removed, height: bounds.height).fill()
+        t.meadow.setFill(); NSRect(x: 0, y: 0, width: addedWidth, height: bounds.height).fill()
+        t.poppy.setFill(); NSRect(x: addedWidth, y: 0, width: bounds.width * split.removed, height: bounds.height).fill()
         NSGraphicsContext.restoreGraphicsState()
     }
 }

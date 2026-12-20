@@ -81,13 +81,13 @@ import MokaGit
         case file(UUID, PendingReviewFile)
         case session(AgentSessionRecord, PendingPermission?)
         case external(ExternalSession)
-        func height(roast: Bool) -> CGFloat {
+        var height: CGFloat {
             switch self {
             case .header: return 26
             case .draft: return 32
             case .external: return 32
             case .file: return 24
-            case .session(_, let p): return SessionRowView.height(roast: roast, approval: p != nil)
+            case .session(_, let p): return SessionRowView.height(approval: p != nil)
             }
         }
     }
@@ -835,7 +835,7 @@ import MokaGit
     // MARK: Table
 
     public func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rows[row].height(roast: IconCatalog.isRoast(for: table)) }
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rows[row].height }
     public func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { if case .header = rows[row] { return true }; return false }
     public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         switch rows[row] {
@@ -1170,13 +1170,14 @@ extension SessionOrigin {
     }
 }
 
-/// Sidebar selection: a soft rounded pill (like a source list), with a faint hover.
+/// Sidebar selection, Folio style: the selected row is the selection wash (radius 7) with a 3-pt accent bar on its
+/// leading edge; a hovered one the hover wash.
 @MainActor final class PillRowView: NSTableRowView {
     private var hovering = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
-    private var roast: Bool { IconCatalog.isRoast(for: self) }
-    private var pill: NSRect { roast ? bounds.insetBy(dx: 8, dy: 4) : bounds.insetBy(dx: 8, dy: 1.5) }
+    private var pill: NSRect { bounds.insetBy(dx: 8, dy: 4) }
     private let card = CALayer()
+    private let bar = CALayer()
     override var isSelected: Bool {
         didSet {
             (subviews.compactMap { $0 as? SessionRowView }).forEach { $0.selected = isSelected }
@@ -1185,44 +1186,35 @@ extension SessionOrigin {
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateCard() }
     override func layout() { super.layout(); updateCard() }
-    /// Roast: the selected card is a continuous-corner layer with the fill and a 1-px rim (the plain pill is not drawn).
     private func updateCard() {
         let style = SessionRowView.cardStyle(selected: isSelected && selectionHighlightStyle != .none)
-        guard roast, style.fillsBackground else { card.removeFromSuperlayer(); return }
+        guard style.fillsBackground else { card.removeFromSuperlayer(); return }
         wantsLayer = true
-        if card.superlayer == nil { layer?.insertSublayer(card, at: 0); card.cornerCurve = .continuous }
+        if card.superlayer == nil {
+            layer?.insertSublayer(card, at: 0); card.cornerCurve = .continuous; card.masksToBounds = true
+            card.addSublayer(bar)
+        }
         let t = ChromeTheme.current(for: self)
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            card.backgroundColor = t.fill.cgColor
-            card.borderColor = t.rim.cgColor
+            card.backgroundColor = t.selectionWash.cgColor
+            bar.backgroundColor = t.accent.cgColor
         }
-        card.borderWidth = style.rimWidth
         card.cornerRadius = style.radius
         card.frame = pill
+        bar.frame = NSRect(x: 0, y: 0, width: style.barWidth, height: pill.height)
     }
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none, !roast else { return }
-        let t = ChromeTheme.current(for: self)
-        let focused = window?.isKeyWindow ?? true
-        (focused ? t.selected : t.hover).setFill()
-        NSBezierPath(roundedRect: pill, xRadius: UI.Radius.large, yRadius: UI.Radius.large).fill()
-    }
-    /// The hover fill. Roast: the theme's quiet fill as it is (already faint); other themes: 60% of the hover colour.
-    /// The alpha is scaled, never replaced: replacing it turned the roast's 5% brown into a 60% brown slab.
-    static func hoverFill(_ t: ChromeTheme, roast: Bool) -> NSColor {
-        roast ? t.hover : t.hover.withAlphaComponent(t.hover.alphaComponent * 0.6)
-    }
+    var selectionFillForTesting: NSColor? { card.superlayer == nil ? nil : card.backgroundColor.flatMap { NSColor(cgColor: $0) } }
+    var selectionBarWidthForTesting: CGFloat { card.superlayer == nil ? 0 : bar.frame.width }
+    override func drawSelection(in dirtyRect: NSRect) {}
+    /// The hover fill: the theme's hover wash.
+    static func hoverFill(_ t: ChromeTheme) -> NSColor { t.hoverWash }
     override func drawBackground(in dirtyRect: NSRect) {
         guard hovering, !isSelected else { return }
-        Self.hoverFill(ChromeTheme.current(for: self), roast: roast).setFill()
-        if roast {  // the same continuous-corner card shape as the selected card, without the rim
-            let radius = SessionRowView.cardStyle(selected: false).radius
-            let path = CGPath(roundedRect: pill, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            NSGraphicsContext.current?.cgContext.addPath(path)
-            NSGraphicsContext.current?.cgContext.fillPath()
-        } else {
-            NSBezierPath(roundedRect: pill, xRadius: UI.Radius.large, yRadius: UI.Radius.large).fill()
-        }
+        Self.hoverFill(ChromeTheme.current(for: self)).setFill()
+        let radius = SessionRowView.cardStyle(selected: false).radius
+        let path = CGPath(roundedRect: pill, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        NSGraphicsContext.current?.cgContext.addPath(path)
+        NSGraphicsContext.current?.cgContext.fillPath()
     }
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
     override func updateTrackingAreas() {

@@ -44,16 +44,17 @@ import MokaTasks
     override func didChangeText() { super.didChangeText(); needsDisplay = true }
 }
 
-/// The composer's single rounded box; the border turns accent-coloured while the text has focus.
+/// The composer's card: the document fill, a hairline rim (the accent while the text has focus), radius 12.
 @MainActor final class ComposerFrame: NSView {
     var focused = false { didSet { refresh() } }
-    /// Draws as a form field (raised fill, field radius, input rim) instead of the chat composer's own surface.
+    /// Draws as a form field (raised fill, field radius, input rim) instead of the chat composer's card.
     var isField = false { didSet { refresh() } }
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = UI.Radius.large
+        layer?.cornerCurve = .continuous
         translatesAutoresizingMaskIntoConstraints = false
+        refresh()
     }
     required init?(coder: NSCoder) { fatalError() }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
@@ -62,51 +63,21 @@ import MokaTasks
         let t = ChromeTheme.current(for: self)
         if isField {
             layer?.cornerRadius = FieldStyle.radius
-            layer?.cornerCurve = .continuous
             layer?.backgroundColor = t.inputFill.cgColor
             layer?.borderWidth = focused ? 1.5 : 1
             layer?.borderColor = (focused ? t.accent : t.inputRim).cgColor
             return
         }
-        if IconCatalog.isRoast(for: self) {
-            // Roast: radius 16 on the composer colour, a hairline rim that turns plum (the accent) with focus.
-            layer?.cornerRadius = 16
-            layer?.cornerCurve = .continuous
-            layer?.backgroundColor = t.composer.cgColor
-            layer?.borderWidth = 1
-            layer?.borderColor = (focused ? t.accent : t.rim).cgColor
-            return
-        }
-        layer?.cornerRadius = UI.Radius.large
-        layer?.backgroundColor = t.editor.cgColor
-        layer?.borderWidth = focused ? 1.5 : 1
-        layer?.borderColor = (focused ? t.accent : t.selected).cgColor
+        layer?.cornerRadius = FolioAgent.cardRadius
+        layer?.backgroundColor = t.document.cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = (focused ? t.accent : t.hairline).cgColor
     }
 }
 
-/// Round accent send button.
-@MainActor final class SendButton: NSButton {
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        isBordered = false
-        imagePosition = .imageOnly
-        image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: "Send")?.withSymbolConfiguration(.init(pointSize: 12, weight: .bold))
-        translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: 28).isActive = true
-        heightAnchor.constraint(equalToConstant: UI.Control.regular).isActive = true
-        toolTip = "Send (Enter)"
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        let t = ChromeTheme.current(for: self)
-        (isEnabled ? t.accent : t.selected).setFill()
-        NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
-        contentTintColor = .white
-        super.draw(dirtyRect)
-    }
-}
-
-/// Header + transcript + composer for one session. Used in the panel and in detached windows.
+/// Header, transcript and composer for one session. Used in the panel (in the centre or beside the editor) and in
+/// detached windows. Folio II: a "My brews" header with the session's title and actions, the conversation, and the
+/// composer card ("Ask a follow-up…", the attach button, the agent's picker and the send button).
 @MainActor public final class SessionDetailView: NSView, NSTextViewDelegate {
     public private(set) var sessionID: UUID?
     var onOpenFile: ((String, Int) -> Void)?
@@ -128,106 +99,97 @@ import MokaTasks
     /// The user sent a message to the session.
     var onSend: ((UUID) -> Void)?
     private(set) var externalSession: ExternalSession?
-    private let resumeButton = FlatButton(title: "Resume in Terminal", style: .secondary, size: .small, target: nil, action: nil)
-    private let continueButton = FlatButton(title: "Continue in Moka", style: .primary, size: .small, target: nil, action: nil)
+    private let resumeButton = FolioButton(.secondary, title: "Resume in Terminal", compact: true)
+    private let continueButton = FolioButton(.primary, title: "Continue in Moka", compact: true)
 
     private let manager: SessionManager
     private let settings: AppSettings
-    let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold)
+    /// "My brews": the conversation column's heading, with the cup.
+    let brewsLabel = oneLineLabel(size: 15)
+    private let cupIcon = NSImageView()
+    /// The session's title, after the heading.
+    let titleLabel = oneLineLabel(size: 13)
     static let titleCompression = NSLayoutConstraint.Priority(300)
-    let subtitleLabel = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
-    let headerBadge = ProviderBadge(size: 26)
+    /// Agent · model · where · cost · files, after the title while the header is wide.
+    let subtitleLabel = oneLineLabel(size: 12)
     private let headerSpinner = MokaLoadingView()
-    let headerPill = SessionPill()
-    // Roast look (see SessionDetailView+Roast.swift): the controls below replace today's under a Roast theme.
-    let pillContent = NSStackView()
-    var pillHeight: NSLayoutConstraint!
-    var roastBadge: SessionBadgeView?
-    var roastBadgeSpec: (provider: String, status: SessionStatus, symbol: String)?
-    var isRoastLayout = false
-    var appliedRoastKey: String?
-    /// Gap under the chips; a Roast leaves more so the glow under the composer is not cut off.
-    lazy var chipsBottom = chips.bottomAnchor.constraint(equalTo: composerBox.bottomAnchor, constant: -10)
-    var roastObserver: NSObjectProtocol?
-    let roastChangesButton = RoastButton(kind: .text(quiet: false), title: "Changes", target: nil, action: nil)
-    /// Finish has no key binding, so it shows no shortcut either.
-    let roastFinishButton = RoastButton(kind: .primary(shortcut: nil), title: "Finish…", target: nil, action: nil)
-    /// Send answers to ⌘↵ (a bare Return sends too, from the text view), so ⌘↵ is the shortcut it shows.
-    let roastSendButton = RoastButton(kind: .primary(shortcut: "⌘↵"), title: "Send", target: nil, action: nil)
-    let glow = ComposerGlowView()
-    let moreButton: ToolbarIconButton
-    private let inspectorButton: ToolbarIconButton
+    var themeObserver: NSObjectProtocol?
+    private var appliedLookKey: String?
+    let moreButton = FolioIconButton(icon: "more", tip: "More")
+    private let inspectorButton = FolioIconButton(icon: "info.circle", tip: "Show / Hide Session Details (⌥⌘I)")
+    /// Beside the editor ⇄ in the centre (the host moves this view); nil (detached windows) hides it.
+    let besideButton = FolioIconButton(icon: "right", tip: "Show Beside Editor")
+    /// The heading's +: a new session (the host's draft); nil hides it.
+    private let newButton = FolioIconButton(icon: "plus", tip: "New Session")
+    public var onToggleBeside: (() -> Void)? { didSet { syncHeaderButtons() } }
+    public var onNewSession: (() -> Void)? { didSet { syncHeaderButtons() } }
+    /// Whether the host shows this view beside the editor now: the button says where it goes next.
+    public var besideShown = false {
+        didSet {
+            besideButton.active = besideShown
+            besideButton.toolTip = besideShown ? "Show in Centre" : "Show Beside Editor"
+            besideButton.setAccessibilityLabel(besideButton.toolTip)
+            syncHeaderButtons()
+        }
+    }
     /// Shows or hides the details sidebar beside the conversation (the host owns it); nil (detached windows) hides
     /// the button.
-    public var onToggleInspector: (() -> Void)? { didSet { inspectorButton.isHidden = onToggleInspector == nil || externalSession != nil } }
+    public var onToggleInspector: (() -> Void)? { didSet { syncHeaderButtons() } }
     /// Whether the host shows the details sidebar now: the button is tinted while it does.
-    public var inspectorShown = false { didSet { inspectorButton.contentTintColor = inspectorShown ? TX.accent : nil; inspectorButton.needsDisplay = true } }
+    public var inspectorShown = false { didSet { inspectorButton.active = inspectorShown } }
     /// Opens a terminal in the session's worktree (the ⋯ menu); nil leaves the item out.
     public var onOpenTerminal: ((UUID) -> Void)?
     /// Rename / delete from the ⋯ menu (the panel owns the dialogs).
     var onRename: ((UUID) -> Void)?
     var onDelete: ((UUID) -> Void)?
-    let reviewButton = FlatButton(title: "All Changes", style: .secondary, size: .small, target: nil, action: nil)
-    let finishButton = FlatButton(title: "Finish…", style: .primary, size: .small, target: nil, action: nil)
-    /// Switch to Worktree: a titled button (one per look) where there is room, the icon alone in a narrower header.
-    let worktreeButton: ToolbarIconButton
-    let worktreeTextButton = FlatButton(title: "Switch to Worktree", style: .secondary, size: .small, target: nil, action: nil)
-    let roastWorktreeButton = RoastButton(kind: .text(quiet: false), title: "Switch to Worktree", target: nil, action: nil)
+    /// "Changes +n −m": opens the review.
+    let reviewButton = FolioButton(.secondary, title: "Changes", compact: true)
+    /// Finish has no key binding, so it shows no shortcut either.
+    let finishButton = FolioButton(.primary, title: "Finish…", compact: true)
+    /// Switch to Worktree: a titled button where there is room, the icon alone in a narrower header.
+    let worktreeButton = FolioIconButton(icon: "folder", tip: "Switch to Worktree")
+    let worktreeTextButton = FolioButton(.quiet, title: "Switch to Worktree", compact: true)
     /// The worktree Moka is on (the host keeps it up to date).
     public var currentWorktree: String? { didSet { if currentWorktree != oldValue { syncWorktreeButton() } } }
-    private let stopButton: ToolbarIconButton
-    private let windowButton: ToolbarIconButton
-    var divider: ThemedView!
-    private let placeholder = oneLineLabel(size: 13, color: .secondaryLabelColor)
+    private let placeholder = oneLineLabel(size: 13)
     private let headerBox = ThemedView()
+    private let headerRule = HairlineView()
     private let content: ThemedView = { let v = ThemedView(); v.fill = { $0.editor }; return v }()
     let composerBox = ThemedView()
     let composerFrame = ComposerFrame()
     private let composerScroll = NSScrollView()
     let composer = ComposerTextView()
     private var composerHeight: NSLayoutConstraint!
-    private let attachButton = ToolbarIconButton(symbol: "plus", tip: "Attach files", target: nil, action: nil)
+    private let attachButton = FolioIconButton(icon: "plus", tip: "Attach files")
     private let attachmentChips = ContextChipsView()
     private var attachments: [(name: String, block: ContentBlock)] = []
     /// The editor's selection and open file, offered as dashed chips; one goes with the message once clicked.
     public var suggestions: [Attachment] = [] { didSet { if suggestions != oldValue { refreshChips() } } }
     private var shownSuggestions: [Attachment] = []
-    private let chips = NSStackView()
-    private let modelChip = FlatChipButton()
-    private let modeButton = FlatChipButton(title: "Mode")
-    private let modelButton = FlatChipButton()
-    private let effortButton = FlatChipButton()
-    private var modeNames: [String] = []
-    private var modeIndex = 0
+    /// "Codex ⌄": the session's agent, and a menu of its model, effort and mode when it reports them.
+    let agentChip = AgentChipButton()
     let sendButton = SendButton()
-    private let cancelButton = ToolbarIconButton(symbol: "stop.circle", tip: "Cancel the running turn (⎋)", target: nil, action: nil)
+    private let cancelButton = FolioIconButton(icon: "pause", tip: "Cancel the running turn (⎋)")
     private var transcriptView: TranscriptView!
     /// Shown in the middle of the conversation while the session starts and its transcript is still empty.
     let startingPot = MokaLoadingView()
-    private let startingLabel = oneLineLabel(size: 13, color: .secondaryLabelColor)
+    private let startingLabel = oneLineLabel(size: 13)
     static let startingPotSide: CGFloat = 40
     /// The text under the starting pot, or nil when it is not shown (tests).
     var startingNote: String? { startingLabel.isHidden ? nil : startingLabel.stringValue }
-    private var modeIDs: [String] = []
-    private var shownModes: [String] = []
     private var configMenuChoices: [(id: String, value: String)] = []
 
     public init(manager: SessionManager, settings: AppSettings) {
         self.manager = manager
         self.settings = settings
-        worktreeButton = ToolbarIconButton(symbol: "folder", tip: "Switch to Worktree", target: nil, action: nil)
-        stopButton = ToolbarIconButton(symbol: "stop.fill", tip: "Stop", target: nil, action: nil)
-        windowButton = ToolbarIconButton(symbol: "macwindow.badge.plus", tip: "Open in Window", target: nil, action: nil)
-        moreButton = ToolbarIconButton(symbol: "ellipsis", tip: "More", target: nil, action: nil)
-        inspectorButton = ToolbarIconButton(symbol: "sidebar.right", tip: "Show / Hide Session Details (⌥⌘I)", target: nil, action: nil)
         super.init(frame: .zero)
         build()
-        roastObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.themeChanged() }
         }
     }
     required init?(coder: NSCoder) { fatalError() }
-    deinit { if let o = roastObserver { NotificationCenter.default.removeObserver(o) } }
+    deinit { if let o = themeObserver { NotificationCenter.default.removeObserver(o) } }
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); themeChanged() }
 
     private var editorFont: NSFont {
@@ -236,74 +198,61 @@ import MokaTasks
 
     private func build() {
         headerBox.fill = { $0.editor }
-        headerBox.bottomBorder = false
         composerBox.fill = { $0.editor }
-        for v in [headerBox, content, composerBox, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [headerBox, headerRule, content, composerBox, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         placeholder.stringValue = "Select a session"
+        placeholder.textColor = TX.secondary
         placeholder.alignment = .center
 
         reviewButton.target = self; reviewButton.action = #selector(review)
         reviewButton.toolTip = "Review changes"
         finishButton.target = self; finishButton.action = #selector(finish)
-        for b in [worktreeButton, stopButton, windowButton] { b.target = self }
-        for b in [worktreeTextButton, roastWorktreeButton] as [NSButton] { b.target = self; b.action = #selector(openWorktree) }
-        worktreeButton.action = #selector(openWorktree); stopButton.action = #selector(stop); windowButton.action = #selector(openWindow)
-        // Header: [tile | title / agent · branch | spinner] pill on the left, actions on the right.
+        for b in [worktreeButton, worktreeTextButton] as [NSButton] { b.target = self; b.action = #selector(openWorktree) }
+        // Header: [cup] My brews  title  subtitle  [spinner] … actions.
+        cupIcon.image = FolioAgent.icon("cup", size: 17)
+        cupIcon.contentTintColor = TX.accent
+        cupIcon.translatesAutoresizingMaskIntoConstraints = false
+        cupIcon.setAccessibilityElement(false)
+        brewsLabel.stringValue = "My brews"
+        brewsLabel.setContentHuggingPriority(.required, for: .horizontal)
+        brewsLabel.setContentCompressionResistancePriority(.init(950), for: .horizontal)
         headerSpinner.isDisplayedWhenStopped = false
         headerSpinner.translatesAutoresizingMaskIntoConstraints = false
-        let titles = NSStackView(views: [titleLabel, subtitleLabel])
-        titles.orientation = .vertical; titles.alignment = .leading; titles.spacing = 0
-        titles.translatesAutoresizingMaskIntoConstraints = false
-        titles.setContentHuggingPriority(.init(100), for: .horizontal)
+        titleLabel.setContentHuggingPriority(.init(100), for: .horizontal)
         // Above the stack's own hugging (250), so free space goes to the spacer and not into cutting the title;
         // below the controls (900), so a narrow header still cuts the title first.
-        titles.setContentCompressionResistancePriority(Self.titleCompression, for: .horizontal)
-        for v in [headerBadge, titles, headerSpinner] as [NSView] { pillContent.addArrangedSubview(v) }
-        pillContent.orientation = .horizontal; pillContent.spacing = UI.Space.s; pillContent.alignment = .centerY
-        pillContent.translatesAutoresizingMaskIntoConstraints = false
-        headerPill.addSubview(pillContent)
-        NSLayoutConstraint.activate([
-            pillContent.leadingAnchor.constraint(equalTo: headerPill.leadingAnchor, constant: 6), pillContent.trailingAnchor.constraint(equalTo: headerPill.trailingAnchor, constant: -14),
-            pillContent.centerYAnchor.constraint(equalTo: headerPill.centerYAnchor),
-            headerSpinner.widthAnchor.constraint(equalToConstant: 14), headerSpinner.heightAnchor.constraint(equalToConstant: 14),
-        ])
-        pillHeight = headerPill.heightAnchor.constraint(equalToConstant: 38); pillHeight.isActive = true
-        headerPill.setContentCompressionResistancePriority(Self.titleCompression, for: .horizontal)
-        let pillMin = headerPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 200)
-        self.pillMin = pillMin
-        pillMin.priority = .init(800); pillMin.isActive = true
-        let divider = ThemedView(); self.divider = divider; divider.fill = { $0.selected }; divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        divider.heightAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
+        titleLabel.setContentCompressionResistancePriority(Self.titleCompression, for: .horizontal)
+        subtitleLabel.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         resumeButton.target = self; resumeButton.action = #selector(resumeTapped); resumeButton.isHidden = true
         continueButton.target = self; continueButton.action = #selector(continueTapped); continueButton.isHidden = true
         moreButton.target = self; moreButton.action = #selector(showMoreMenu)
         inspectorButton.target = self; inspectorButton.action = #selector(toggleInspector)
-        inspectorButton.isHidden = true
-        // Stop / window live in the "…" menu; the buttons stay as state for the menu items.
-        for b in [worktreeButton, worktreeTextButton, roastWorktreeButton, stopButton, windowButton] as [NSButton] { b.isHidden = true }
-        let controls = NSStackView(views: [continueButton, resumeButton, worktreeButton, worktreeTextButton, roastWorktreeButton, reviewButton, roastChangesButton, finishButton, roastFinishButton, divider, moreButton, inspectorButton])
+        besideButton.target = self; besideButton.action = #selector(toggleBeside)
+        newButton.target = self; newButton.action = #selector(newSessionTapped)
+        for b in [worktreeButton, worktreeTextButton, inspectorButton, besideButton, newButton] as [NSView] { b.isHidden = true }
+        let controls = NSStackView(views: [continueButton, resumeButton, worktreeButton, worktreeTextButton, reviewButton, finishButton,
+                                           newButton, besideButton, moreButton, inspectorButton])
         headerControls = controls
-        controls.orientation = .horizontal; controls.spacing = UI.Space.xs; controls.alignment = .centerY
-        controls.setCustomSpacing(UI.Space.s, after: finishButton); controls.setCustomSpacing(UI.Space.s, after: roastFinishButton)
-        controls.setCustomSpacing(UI.Space.s, after: divider)
-        for b in [roastChangesButton, roastFinishButton, roastSendButton] { b.isHidden = true }
-        roastChangesButton.target = self; roastChangesButton.action = #selector(review)
-        roastFinishButton.target = self; roastFinishButton.action = #selector(finish)
-        roastSendButton.target = self; roastSendButton.action = #selector(sendTapped)
+        controls.orientation = .horizontal; controls.spacing = 2; controls.alignment = .centerY
+        for v in [worktreeTextButton, reviewButton, finishButton] as [NSView] { controls.setCustomSpacing(UI.Space.s, after: v) }
         controls.translatesAutoresizingMaskIntoConstraints = false
         controls.setContentHuggingPriority(.required, for: .horizontal)
         controls.setContentCompressionResistancePriority(.init(900), for: .horizontal)
         let spacer = NSView(); spacer.translatesAutoresizingMaskIntoConstraints = false
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let strip = NSStackView(views: [headerPill, spacer, controls])
-        strip.orientation = .horizontal; strip.spacing = UI.Space.m; strip.alignment = .centerY
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let strip = NSStackView(views: [cupIcon, brewsLabel, titleLabel, subtitleLabel, headerSpinner, spacer, controls])
+        strip.orientation = .horizontal; strip.spacing = UI.Space.s; strip.alignment = .centerY
+        strip.setCustomSpacing(6, after: cupIcon)
+        strip.setCustomSpacing(10, after: brewsLabel)
         strip.translatesAutoresizingMaskIntoConstraints = false
         headerBox.addSubview(strip)
-        titleLabel.setContentCompressionResistancePriority(Self.titleCompression, for: .horizontal)
         NSLayoutConstraint.activate([
-            strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: UI.Space.s), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -UI.Space.s),
-            strip.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: UI.Space.s), strip.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -UI.Space.xs),
+            cupIcon.widthAnchor.constraint(equalToConstant: 17), cupIcon.heightAnchor.constraint(equalToConstant: 17),
+            headerSpinner.widthAnchor.constraint(equalToConstant: 14), headerSpinner.heightAnchor.constraint(equalToConstant: 14),
+            headerBox.heightAnchor.constraint(equalToConstant: FolioAgent.headerHeight),
+            strip.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 20), strip.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -12),
+            strip.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor),
         ])
 
         transcriptView = TranscriptView(context: { [weak self] in self?.makeContext() ?? TranscriptContext(font: UI.Font.ui(UI.Font.base), codeFont: UI.Font.monoUI(UI.Font.body), worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in }) })
@@ -311,6 +260,7 @@ import MokaTasks
         content.addSubview(transcriptView)
         for v in [startingPot, startingLabel] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
         startingLabel.alignment = .center
+        startingLabel.textColor = TX.secondary
         startingLabel.isHidden = true
         NSLayoutConstraint.activate([
             startingPot.widthAnchor.constraint(equalToConstant: Self.startingPotSide),
@@ -324,7 +274,6 @@ import MokaTasks
 
         composer.delegate = self
         composer.isRichText = false
-        composer.font = UI.Font.base()
         composer.textColor = TX.text
         composer.drawsBackground = false
         composer.isAutomaticQuoteSubstitutionEnabled = false
@@ -334,8 +283,10 @@ import MokaTasks
         composer.isHorizontallyResizable = false
         composer.autoresizingMask = [.width]
         composer.textContainer?.widthTracksTextView = true
-        composer.textContainerInset = NSSize(width: 4, height: 4)
+        composer.textContainerInset = NSSize(width: 0, height: 2)
         composer.placeholder = Self.composerPlaceholder
+        composer.toolTip = Self.composerKeys
+        composer.setAccessibilityLabel("Message")
         composer.onDropFiles = { [weak self] urls in self?.attach(urls) }
         composer.onSend = { [weak self] in self?.send() }
         composer.onEscape = { [weak self] in self?.cancelTurn() }
@@ -346,20 +297,12 @@ import MokaTasks
         composerScroll.drawsBackground = false
         composerScroll.translatesAutoresizingMaskIntoConstraints = false
         sendButton.target = self; sendButton.action = #selector(sendTapped)
+        // Return sends from the text view; ⌘↵ sends from anywhere in the window (repeated IME guard in sendTapped).
+        sendButton.keyEquivalent = "\r"
+        sendButton.keyEquivalentModifierMask = .command
         cancelButton.target = self; cancelButton.action = #selector(cancelTapped)
         attachButton.target = self; attachButton.action = #selector(attachTapped)
-        modeButton.target = self; modeButton.action = #selector(showModeMenu)
-        modeButton.toolTip = "Agent mode"
-        modelButton.target = self; modelButton.action = #selector(showModelMenu)
-        modelButton.toolTip = "Model used by this agent session"
-        effortButton.target = self; effortButton.action = #selector(showEffortMenu)
-        effortButton.toolTip = "Thinking effort used by this agent session"
-        for b in [modelChip, modeButton] {
-            b.isBordered = false
-            b.translatesAutoresizingMaskIntoConstraints = false
-        }
-        modelChip.isEnabled = false
-        modelChip.toolTip = "Model reported by the agent"
+        agentChip.target = self; agentChip.action = #selector(showAgentMenu)
         attachmentChips.isHidden = true
         attachmentChips.onRemove = { [weak self] i in self?.removeAttachment(at: i) }
         attachmentChips.onAddSuggestion = { [weak self] i in
@@ -368,58 +311,56 @@ import MokaTasks
         }
         let barSpacer = NSView(); barSpacer.translatesAutoresizingMaskIntoConstraints = false
         barSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bar = NSStackView(views: [attachButton, attachmentChips, barSpacer, cancelButton, sendButton, roastSendButton])
-        bar.orientation = .horizontal; bar.spacing = 6; bar.alignment = .centerY
+        barSpacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let bar = NSStackView(views: [attachButton, agentChip, attachmentChips, barSpacer, cancelButton, sendButton])
+        bar.orientation = .horizontal; bar.spacing = 4; bar.alignment = .centerY
+        bar.setCustomSpacing(8, after: agentChip)
         bar.translatesAutoresizingMaskIntoConstraints = false
-        chips.orientation = .horizontal; chips.spacing = 14; chips.alignment = .centerY
-        chips.translatesAutoresizingMaskIntoConstraints = false
-        for button in [modelChip, modelButton, effortButton, modeButton] { chips.addArrangedSubview(button) }
         composerFrame.addSubview(composerScroll); composerFrame.addSubview(bar)
-        composerBox.addSubview(glow); composerBox.addSubview(composerFrame); composerBox.addSubview(chips)
-        glow.anchor = composerFrame
-        glow.isHidden = true
-        NSLayoutConstraint.activate([
-            glow.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor), glow.trailingAnchor.constraint(equalTo: composerBox.trailingAnchor),
-            glow.topAnchor.constraint(equalTo: composerBox.topAnchor), glow.bottomAnchor.constraint(equalTo: composerBox.bottomAnchor),
-        ])
+        composerBox.addSubview(composerFrame)
         composerHeight = composerScroll.heightAnchor.constraint(equalToConstant: Self.composerMinHeight)
 
         NSLayoutConstraint.activate([
             headerBox.leadingAnchor.constraint(equalTo: leadingAnchor), headerBox.trailingAnchor.constraint(equalTo: trailingAnchor),
             headerBox.topAnchor.constraint(equalTo: topAnchor),
+            headerRule.leadingAnchor.constraint(equalTo: leadingAnchor), headerRule.trailingAnchor.constraint(equalTo: trailingAnchor),
+            headerRule.topAnchor.constraint(equalTo: headerBox.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(equalTo: trailingAnchor),
-            content.topAnchor.constraint(equalTo: headerBox.bottomAnchor), content.bottomAnchor.constraint(equalTo: composerBox.topAnchor),
+            content.topAnchor.constraint(equalTo: headerRule.bottomAnchor), content.bottomAnchor.constraint(equalTo: composerBox.topAnchor),
             transcriptView.leadingAnchor.constraint(equalTo: content.leadingAnchor), transcriptView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             transcriptView.topAnchor.constraint(equalTo: content.topAnchor), transcriptView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             composerBox.leadingAnchor.constraint(equalTo: leadingAnchor), composerBox.trailingAnchor.constraint(equalTo: trailingAnchor),
             composerFrame.centerXAnchor.constraint(equalTo: composerBox.centerXAnchor),
             composerFrame.widthAnchor.constraint(lessThanOrEqualToConstant: TX.column),
-            composerFrame.leadingAnchor.constraint(greaterThanOrEqualTo: composerBox.leadingAnchor, constant: 28),
+            composerFrame.leadingAnchor.constraint(greaterThanOrEqualTo: composerBox.leadingAnchor, constant: Self.composerInset),
             composerFrame.topAnchor.constraint(equalTo: composerBox.topAnchor, constant: 8),
+            composerFrame.bottomAnchor.constraint(equalTo: composerBox.bottomAnchor, constant: -Self.composerInset),
             composerScroll.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 14), composerScroll.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -14),
-            composerScroll.topAnchor.constraint(equalTo: composerFrame.topAnchor, constant: 12), composerHeight,
-            bar.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 10), bar.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -10),
-            bar.topAnchor.constraint(equalTo: composerScroll.bottomAnchor, constant: 6), bar.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -10),
-            chips.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 8),
-            chips.topAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: 8), chipsBottom,
+            composerScroll.topAnchor.constraint(equalTo: composerFrame.topAnchor, constant: 14), composerHeight,
+            bar.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 8), bar.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -14),
+            bar.topAnchor.constraint(equalTo: composerScroll.bottomAnchor, constant: 8), bar.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -12),
             placeholder.centerXAnchor.constraint(equalTo: centerXAnchor), placeholder.centerYAnchor.constraint(equalTo: centerYAnchor),
             placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
         ])
-        let wide = composerFrame.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor, constant: 28)
+        let wide = composerFrame.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor, constant: Self.composerInset)
         wide.priority = .init(740); wide.isActive = true
-        let fill = composerFrame.trailingAnchor.constraint(equalTo: composerBox.trailingAnchor, constant: -28)
+        let fill = composerFrame.trailingAnchor.constraint(equalTo: composerBox.trailingAnchor, constant: -Self.composerInset)
         fill.priority = .init(740); fill.isActive = true
         // The split hands the pane a zero-height frame before its first layout; let the edge pin give way then.
         let bottomPin = composerBox.bottomAnchor.constraint(equalTo: bottomAnchor)
         bottomPin.priority = .init(750)
         bottomPin.isActive = true
-        applyRoast()
+        applyLook()
         show(nil)
     }
 
-    static let composerPlaceholder = "Message the agent…   ⏎ send  ·  ⇧⏎ new line  ·  ⎋ interrupt"
-    static let composerMinHeight: CGFloat = 52
+    /// The conversation's width when it sits beside the editor (the editor takes every other change).
+    public static let besideWidth: CGFloat = FolioAgent.besideWidth
+    static let composerPlaceholder = "Ask a follow-up…"
+    static let composerKeys = "⏎ send  ·  ⇧⏎ new line  ·  ⎋ interrupt"
+    static let composerMinHeight: CGFloat = 40
     static let composerMaxHeight: CGFloat = 200
+    static let composerInset: CGFloat = 18
 
     public func textDidChange(_ notification: Notification) {
         guard notification.object as? NSTextView === composer, let lm = composer.layoutManager, let tc = composer.textContainer else { return }
@@ -517,6 +458,8 @@ import MokaTasks
             c.onQuestionDraft = { [weak self] q, answers in self?.manager.setQuestionDraft(id, question: q, answers) }
         }
         c.worktreeRemoved = removed
+        c.agentName = rec.map(agentName)
+        c.lastActivity = rec?.lastActivity
         if removed, let rec, manager.hasHistory(rec.id), onOpenHistoryFile != nil {
             let id = rec.id
             c.onOpenHistoryFile = { [weak self] rel in
@@ -538,15 +481,13 @@ import MokaTasks
         if externalSession != nil {
             externalSession = nil
             resumeButton.isHidden = true; continueButton.isHidden = true
-            for v in [reviewButton, finishButton, divider, moreButton] as [NSView] { v.isHidden = false }
-            inspectorButton.isHidden = onToggleInspector == nil
         }
         let has = record != nil
-        for v in [headerBox, content, composerBox] as [NSView] { v.isHidden = !has }
+        for v in [headerBox, headerRule, content, composerBox] as [NSView] { v.isHidden = !has }
         placeholder.isHidden = has
         if changed { transcriptView.reset(); restoreDraft() }
         refresh(forceBottom: changed)
-        syncRoastControls()
+        syncHeaderButtons()
     }
 
     /// Shows a Claude Code CLI session read-only, with a Resume in Terminal button instead of the composer.
@@ -554,22 +495,18 @@ import MokaTasks
         saveDraft()
         sessionID = nil
         externalSession = session
-        for v in [headerBox, content] as [NSView] { v.isHidden = false }
+        for v in [headerBox, headerRule, content] as [NSView] { v.isHidden = false }
         composerBox.isHidden = true
         placeholder.isHidden = true
-        for v in [reviewButton, finishButton, divider, moreButton, inspectorButton] as [NSView] { v.isHidden = true }
         resumeButton.isHidden = false; continueButton.isHidden = false
         titleLabel.stringValue = session.title
         titleLabel.toolTip = session.title
         subtitleLabel.stringValue = "Ran in Claude Code CLI · read-only" + (session.branch.map { " · \($0)" } ?? "")
-        headerBadge.profileID = "claude"; headerBadge.symbol = "terminal"; headerBadge.muted = false
-        roastBadgeSpec = ("claude", .idle, "terminal")
-        applyRoast()
         headerSpinner.stopAnimation(nil)
         showStarting(false)
         transcriptView.reset()
         transcriptView.update(items, forceBottom: true)
-        syncRoastControls()
+        syncHeaderButtons()
     }
 
     var headerNote: String { subtitleLabel.stringValue }
@@ -587,17 +524,13 @@ import MokaTasks
         }
         titleLabel.stringValue = rec.title
         titleLabel.toolTip = rec.title
-        let profile = manager.profile(rec.profileID) ?? AgentProfile.builtIns.first { $0.id == rec.profileID }
-        let agent = profile?.name ?? rec.profileID
+        let agent = agentName(rec)
         let task = rec.taskOrigin.map { " · \($0.source == .jira ? "Jira" : "Task") \($0.key)" } ?? ""
-        roastBadgeSpec = (rec.profileID, rec.status, profile?.icon ?? "sparkles")
-        applyRoast()
         let changed = manager.pendingFiles(rec.id).filter(\.isLastTurn).count
         subtitleLabel.stringValue = Self.headerSubtitle(rec, agent: agent, inPlace: manager.isInPlace(rec), model: modelName(rec.id),
                                                         cost: rec.costUSD, changedFiles: changed) + task
-        headerBadge.profileID = rec.profileID; headerBadge.symbol = profile?.icon ?? "sparkles"; headerBadge.muted = rec.status == .done
+        subtitleLabel.toolTip = subtitleLabel.stringValue
         if rec.status == .working || rec.status == .starting { headerSpinner.startAnimation(nil) } else { headerSpinner.stopAnimation(nil) }
-        headerPill.toolTip = "\(rec.title)\n\(rec.worktreePath)"
         if let d = rec.diffStat, d.added + d.removed > 0 {
             reviewButton.title = "Changes  " + SessionFormat.diffText(d)
             reviewButton.toolTip = "Review changes (\(SessionFormat.diffText(d)))"
@@ -605,30 +538,28 @@ import MokaTasks
             reviewButton.title = "Changes"
             reviewButton.toolTip = "Review changes"
         }
-        reviewButton.invalidateIntrinsicContentSize()
-        reviewButton.needsDisplay = true
         reviewButton.isEnabled = true  // Files and Info remain available without pending changes.
         syncWorktreeButton()
-        stopButton.isEnabled = rec.status.isActive
-        modeButton.isEnabled = !rec.worktreeRemoved
         applyComposerState(rec)
         finishButton.isEnabled = !rec.worktreeRemoved && (rec.finish == .none || rec.status != .done)
         let active = rec.status.isActive
         cancelButton.isHidden = !active
-        sendButton.toolTip = active ? "Queue message (Enter)" : "Send (Enter)"
-        sendButton.needsDisplay = true
-        refreshModes()
-        refreshConfigControls()
-        if !modelButton.isHidden { modelChip.isHidden = true }
-        chips.isHidden = [modelChip, modelButton, effortButton, modeButton].allSatisfy(\.isHidden)
+        sendButton.toolTip = active ? "Queue message (Enter or ⌘↵)" : "Send (Enter or ⌘↵)"
+        sendButton.setAccessibilityLabel(active ? "Queue message" : "Send")
+        refreshAgentChip(rec)
         let items = manager.transcript(rec.id).items
         transcriptView.update(items, forceBottom: forceBottom, running: active)
         showStarting(rec.status == .starting && items.isEmpty)
-        syncRoastControls()
+        syncHeaderButtons()
+    }
+
+    /// The agent's display name (its profile's, else its id).
+    func agentName(_ rec: AgentSessionRecord) -> String {
+        (manager.profile(rec.profileID) ?? AgentProfile.builtIns.first { $0.id == rec.profileID })?.name ?? rec.profileID
     }
 
     private func showStarting(_ on: Bool) {
-        startingLabel.stringValue = RoastWording.startingNote(roast: IconCatalog.isRoast(for: self))
+        startingLabel.stringValue = RoastWording.startingNote
         startingLabel.isHidden = !on
         if on { startingPot.startAnimation(nil) } else { startingPot.stopAnimation(nil) }
     }
@@ -656,7 +587,7 @@ import MokaTasks
     func refreshComposerLock() {
         guard let rec = record else { return }
         applyComposerState(rec)
-        syncRoastControls()
+        syncHeaderButtons()
     }
 
     /// Finish and Delete belong to whoever owns the worktree: a workflow's run, not its sessions. A workflow session no
@@ -666,62 +597,20 @@ import MokaTasks
         (rec.origin != .workflow || !workflowSessionOwned(rec.id)) && canFinish(rec.id)
     }
 
-    private func refreshModes() {
-        guard let id = sessionID else { return }
-        let modes = manager.modes(id)
-        let ids = modes.map(\.id)
-        modeButton.isHidden = modes.isEmpty
-        let model = manager.currentModel(id) ?? chipsOverride?.model
-        modelChip.isHidden = model == nil
-        if let model { styleChip(modelChip, model, symbol: "cpu") }
-        if modes.isEmpty, let m = chipsOverride?.mode { modeButton.isHidden = false; styleChip(modeButton, m, symbol: "shield.lefthalf.filled", chevron: true) }
-        if let cur = manager.currentMode(id), let i = ids.firstIndex(of: cur) { modeIndex = i }
-        chips.isHidden = modeButton.isHidden && model == nil
-        guard ids != shownModes else { updateModeTitle(); return }
-        shownModes = ids
-        modeIDs = ids
-        modeNames = modes.map(\.name)
-        modeIndex = min(modeIndex, max(0, ids.count - 1))
-        updateModeTitle()
+    /// "Codex ⌄" (with the model when the agent reports one); its menu lists model, effort and mode choices.
+    private func refreshAgentChip(_ rec: AgentSessionRecord) {
+        let model = modelName(rec.id) ?? manager.currentModel(rec.id) ?? chipsOverride?.model
+        let mode = currentModeName(rec.id) ?? chipsOverride?.mode
+        agentChip.title = agentName(rec) + (model.map { " · \($0)" } ?? "")
+        agentChip.hasMenu = !manager.configOptions(rec.id).isEmpty || !manager.modes(rec.id).isEmpty
+        agentChip.isEnabled = agentChip.hasMenu && !rec.worktreeRemoved
+        agentChip.toolTip = (["Agent: \(agentName(rec))"] + [model.map { "Model: \($0)" }, mode.map { "Mode: \($0)" }].compactMap { $0 })
+            .joined(separator: "\n")
     }
 
-    private func updateModeTitle() {
-        styleChip(modeButton, modeNames.indices.contains(modeIndex) ? modeNames[modeIndex] : "Mode", symbol: "shield.lefthalf.filled", chevron: true)
-    }
-
-    /// A small "icon label" chip under the composer.
-    private func styleChip(_ b: NSButton, _ text: String, symbol: String, chevron: Bool = false) {
-        let s = NSMutableAttributedString()
-        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .regular)) {
-            let att = NSTextAttachment(); att.image = img.tinted(TX.secondary)
-            s.append(NSAttributedString(attachment: att)); s.append(NSAttributedString(string: " "))
-        }
-        s.append(NSAttributedString(string: text + (chevron ? " ⌄" : ""), attributes: [.font: UI.Font.ui(UI.Font.body), .foregroundColor: TX.secondary]))
-        b.attributedTitle = s
-        b.invalidateIntrinsicContentSize()
-        b.needsDisplay = true
-    }
-
-    private func refreshConfigControls() {
-        guard let id = sessionID else {
-            modelButton.isHidden = true
-            effortButton.isHidden = true
-            return
-        }
-        let options = manager.configOptions(id)
-        updateConfigButton(modelButton, option: options.first { $0.category.lowercased() == "model" })
-        updateConfigButton(effortButton, option: options.first {
-            ["effort", "thought_level"].contains($0.category.lowercased())
-        })
-    }
-
-    private func updateConfigButton(_ button: NSButton, option: AgentConfigOption?) {
-        guard let option else { button.isHidden = true; return }
-        button.isHidden = option.options.isEmpty
-        let title = option.options.first { $0.value == option.currentValue }?.name ?? option.currentValue
-        button.title = title + "  ▾"
-        button.invalidateIntrinsicContentSize()
-        button.needsDisplay = true
+    private func currentModeName(_ id: UUID) -> String? {
+        guard let cur = manager.currentMode(id) else { return nil }
+        return manager.modes(id).first { $0.id == cur }?.name ?? cur
     }
 
     // MARK: Actions
@@ -732,6 +621,8 @@ import MokaTasks
     @objc private func stop() { if let id = sessionID { manager.stop(id) } }
     @objc private func openWindow() { if let id = sessionID { onOpenInWindow?(id) } }
     @objc private func toggleInspector() { onToggleInspector?() }
+    @objc private func toggleBeside() { onToggleBeside?() }
+    @objc private func newSessionTapped() { onNewSession?() }
 
     /// "Claude · Opus · Current checkout · $0.42 · 3 files": agent, model, where it works (the branch for a worktree),
     /// cost and files changed in the last turn; parts without a value are left out.
@@ -766,6 +657,9 @@ import MokaTasks
         }
         menu.autoenablesItems = false
         add("Stop Agent", "stop.fill", #selector(stop), enabled: rec.status.isActive)
+        if narrowHeader, rec.conversationOnly != true {
+            add(reviewButton.title.replacingOccurrences(of: "  ", with: " "), "plus.forwardslash.minus", #selector(review))
+        }
         menu.addItem(.separator())
         let worktree = worktreeSwitch(rec)
         add(worktree.title, worktree.symbol, #selector(openWorktree), enabled: worktree.isEnabled && onOpenWorktree != nil)
@@ -798,39 +692,38 @@ import MokaTasks
     }
     var subtitleText: String { subtitleLabel.stringValue }
 
-    /// Below this width (a narrow window or detached panel) the header keeps Changes, ⋯ and the details toggle; Finish
-    /// moves into the ⋯ menu. It must stay above the full header's own minimum width (about 540 in the app's
-    /// monospaced face), or the view could never get narrow enough to switch.
+    /// Below this width (a narrow window, a detached panel, beside the editor) Finish moves into the ⋯ menu and the
+    /// subtitle goes; below `narrowHeaderWidth` Changes joins it (the turn's "Review changes" stays in the transcript).
     static let compactHeaderWidth: CGFloat = 600
+    static let narrowHeaderWidth: CGFloat = 440
     private(set) var compactHeader = false
+    private(set) var narrowHeader = false
     /// From this width the Switch to Worktree button has its title; below it, its icon alone. The default
     /// window with the details open leaves the conversation 760, which must show the title.
     static let worktreeTitleWidth: CGFloat = 740
     private(set) var worktreeTitleShown = false
-    private weak var pillMin: NSLayoutConstraint?
 
     public override func layout() {
         let compact = bounds.width > 0 && bounds.width < Self.compactHeaderWidth
-        if compact != compactHeader {
-            compactHeader = compact
-            pillMin?.constant = compact ? 120 : 200
-            syncRoastControls()
-        }
+        let narrow = bounds.width > 0 && bounds.width < Self.narrowHeaderWidth
         let titled = bounds.width >= Self.worktreeTitleWidth
-        if titled != worktreeTitleShown {
-            worktreeTitleShown = titled
-            syncWorktreeButton()
+        if compact != compactHeader || narrow != narrowHeader || titled != worktreeTitleShown {
+            compactHeader = compact; narrowHeader = narrow; worktreeTitleShown = titled
+            syncHeaderButtons()
         }
         super.layout()
     }
     private weak var headerControls: NSStackView?
-    /// The header's visible controls and the title pill, in header coordinates.
+    /// The header's visible controls and the title, in header coordinates.
     var headerFramesForTesting: [(String, NSRect)] {
-        let views: [NSView] = [headerPill] + (headerControls?.arrangedSubviews.filter { !$0.isHidden } ?? [])
-        return views.map { v in ((v as? NSButton)?.title ?? String(describing: type(of: v)), v.convert(v.bounds, to: headerBox)) }
+        let views: [NSView] = [titleLabel] + (headerControls?.arrangedSubviews.filter { !$0.isHidden } ?? [])
+        return views.map { v in ((v as? NSButton)?.title ?? (v as? NSTextField)?.stringValue ?? String(describing: type(of: v)),
+                                 v.convert(v.bounds, to: headerBox)) }
     }
     var headerBoundsForTesting: NSRect { headerBox.bounds }
     var detailsButtonForTesting: NSButton { inspectorButton }
+    var besideButtonForTesting: NSButton { besideButton }
+    var newButtonForTesting: NSButton { newButton }
     @objc private func revealWorktree() { if let r = record { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.worktreePath)]) } }
     @objc private func copyBranch() {
         guard let r = record else { return }
@@ -839,40 +732,63 @@ import MokaTasks
     /// The key equivalent (⌘↵ under a roast) reaches the window before the composer's `keyDown`, so repeat its IME guard here.
     @objc private func sendTapped() { guard !composer.hasMarkedText() else { return }; send() }
     @objc private func cancelTapped() { cancelTurn() }
-    @objc private func showModeMenu() {
-        let menu = NSMenu()
-        for (i, n) in modeNames.enumerated() {
-            let item = NSMenuItem(title: n, action: #selector(modePicked(_:)), keyEquivalent: "")
-            item.target = self; item.tag = i; item.state = i == modeIndex ? .on : .off
-            if let id = sessionID, modeIDs.indices.contains(i), !manager.isModeAllowed(id, modeID: modeIDs[i], name: n) {
-                item.action = nil
-                item.isEnabled = false
-                item.toolTip = "Not available in a read-only session"
-            }
-            menu.addItem(item)
-        }
-        menu.autoenablesItems = false
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: modeButton.bounds.height + 2), in: modeButton)
+    /// The agent chip's menu: Model, Effort and Mode sections, each with what the agent offers and the current one ticked.
+    @objc private func showAgentMenu() {
+        guard let menu = agentMenu() else { return }
+        lastAgentMenu = menu
+        guard !suppressMenuPopUp else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: agentChip.bounds.height + 2), in: agentChip)
+    }
+    private var lastAgentMenu: NSMenu?
+    /// The agent menu's item titles, section headings included (built without popping it up).
+    var agentMenuTitlesForTesting: [String] {
+        suppressMenuPopUp = true
+        defer { suppressMenuPopUp = false }
+        showAgentMenu()
+        return lastAgentMenu?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
     }
 
-    @objc private func showModelMenu() { showConfigMenu(category: "model", from: modelButton) }
-    @objc private func showEffortMenu() { showConfigMenu(category: "effort", from: effortButton) }
-
-    private func showConfigMenu(category: String, from button: NSButton) {
-        guard let id = sessionID else { return }
-        let aliases = category == "model" ? ["model"] : ["effort", "thought_level"]
-        let options = manager.configOptions(id).filter { aliases.contains($0.category.lowercased()) }
-        let choices = options.flatMap { option in option.options.map { (id: option.id, value: $0.value, name: $0.name) } }
-        guard !choices.isEmpty else { return }
-        configMenuChoices = choices.map { (id: $0.id, value: $0.value) }
+    private func agentMenu() -> NSMenu? {
+        guard let id = sessionID else { return nil }
         let menu = NSMenu()
-        for (index, choice) in choices.enumerated() {
-            let item = NSMenuItem(title: choice.name, action: #selector(configOptionPicked(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-            menu.addItem(item)
+        menu.autoenablesItems = false
+        configMenuChoices = []
+        func section(_ title: String) {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            let h = NSMenuItem(title: title, action: nil, keyEquivalent: ""); h.isEnabled = false
+            menu.addItem(h)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
+        let options = manager.configOptions(id)
+        for (title, aliases) in [("Model", ["model"]), ("Effort", ["effort", "thought_level"])] {
+            guard let option = options.first(where: { aliases.contains($0.category.lowercased()) }), !option.options.isEmpty else { continue }
+            section(title)
+            for choice in option.options {
+                let item = NSMenuItem(title: choice.name, action: #selector(configOptionPicked(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = configMenuChoices.count
+                item.state = choice.value == option.currentValue ? .on : .off
+                item.indentationLevel = 1
+                configMenuChoices.append((id: option.id, value: choice.value))
+                menu.addItem(item)
+            }
+        }
+        let modes = manager.modes(id)
+        if !modes.isEmpty {
+            section("Mode")
+            let current = manager.currentMode(id)
+            for (i, m) in modes.enumerated() {
+                let item = NSMenuItem(title: m.name, action: #selector(modePicked(_:)), keyEquivalent: "")
+                item.target = self; item.tag = i; item.indentationLevel = 1
+                item.state = m.id == current ? .on : .off
+                if !manager.isModeAllowed(id, modeID: m.id, name: m.name) {
+                    item.action = nil
+                    item.isEnabled = false
+                    item.toolTip = "Not available in a read-only session"
+                }
+                menu.addItem(item)
+            }
+        }
+        return menu.items.isEmpty ? nil : menu
     }
 
     @objc private func configOptionPicked(_ item: NSMenuItem) {
@@ -891,15 +807,15 @@ import MokaTasks
     private func selectConfigOption(configID: String, value: String) async {
         guard let id = sessionID else { return }
         await manager.setConfigOption(id, configID: configID, value: value)
-        refreshConfigControls()
+        if let rec = record { refreshAgentChip(rec) }
     }
 
     @objc private func modePicked(_ item: NSMenuItem) {
-        guard let id = sessionID, modeIDs.indices.contains(item.tag) else { return }
-        modeIndex = item.tag
-        updateModeTitle()
-        let m = modeIDs[item.tag]
-        Task { await manager.setMode(id, m) }
+        guard let id = sessionID else { return }
+        let modes = manager.modes(id)
+        guard modes.indices.contains(item.tag) else { return }
+        let m = modes[item.tag].id
+        Task { await manager.setMode(id, m); if let rec = self.record { self.refreshAgentChip(rec) } }
     }
 
     /// Test hook: called with the text of every message sent.
@@ -934,29 +850,4 @@ import MokaTasks
     var composerText: String { get { composer.string } set { composer.string = newValue } }
     var composerEnabledForTesting: Bool { composer.isEditable && sendButton.isEnabled }
     var composerPlaceholderForTesting: String { composer.placeholder }
-}
-
-/// The rounded capsule behind the session title in the conversation header.
-@MainActor final class SessionPill: NSView {
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        translatesAutoresizingMaskIntoConstraints = false
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {
-        let t = ChromeTheme.current(for: self)
-        layer?.cornerRadius = 19
-        layer?.cornerCurve = .continuous
-        if IconCatalog.isRoast(for: self) {  // Roast: no capsule, the header sits straight on the surface
-            layer?.backgroundColor = NSColor.clear.cgColor
-            layer?.borderWidth = 0
-            return
-        }
-        layer?.backgroundColor = (t.isDark ? t.hover.withAlphaComponent(0.55) : t.hover.withAlphaComponent(0.7)).cgColor
-        layer?.borderWidth = 1
-        layer?.borderColor = t.selected.withAlphaComponent(0.6).cgColor
-    }
 }

@@ -310,8 +310,9 @@ final class AgentsUITests: XCTestCase {
         windows.append(win)
         detail.show(id)
         settle(detail)
-        XCTAssertNotNil(button(detail, titled: "Model B  ▾"))
-        XCTAssertNotNil(button(detail, titled: "High  ▾"))
+        // Model and effort live in the agent chip's menu, which names the current model.
+        XCTAssertTrue(detail.agentChipTitle.hasSuffix("Model B"), detail.agentChipTitle)
+        XCTAssertTrue(detail.agentMenuTitlesForTesting.contains("High"), "\(detail.agentMenuTitlesForTesting)")
 
         await detail.selectConfigOption(category: "model", value: "model-a")
         try await waitFor("model change") { m.configOptions(id).first { $0.id == "model" }?.currentValue == "model-a" }
@@ -402,8 +403,8 @@ final class AgentsUITests: XCTestCase {
         let row = try XCTUnwrap(allViews(panel.listPane).compactMap { $0 as? SessionRowView }.first)
         XCTAssertEqual(row.titleText, "Fix login redirect", "the branch is not on the title line")
         XCTAssertEqual(row.branchText, "wt", "where it works; the branch is in the tooltip")
-        XCTAssertEqual(row.branchToolTipForTesting, "agent/fix-login-redirect")
-        XCTAssertTrue(row.branchIsUnderTitle)
+        XCTAssertTrue(row.toolTip?.contains("agent/fix-login-redirect") ?? false, "the branch is in the tooltip")
+        XCTAssertEqual(row.lineTexts.dropFirst().first?.hasSuffix(" · wt"), true, "the agent line, under the title")
         XCTAssertTrue(row.contentFitsHeight)
     }
 

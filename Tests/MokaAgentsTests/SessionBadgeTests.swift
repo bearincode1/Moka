@@ -20,10 +20,18 @@ final class SessionBadgeTests: XCTestCase {
     }
 
     func testColourMixes() {
-        let tangerine = ChromeTheme.hex(0xD9874E)
-        assertColour(BadgeColours.disc(tangerine), 0xE6B994)
-        // 50 % toward #2A1E16: (D9+2A)/2, (87+1E)/2, (4E+16)/2
-        assertColour(BadgeColours.symbol(tangerine), 0x825232)
+        // Halfway between the two colours, channel by channel.
+        assertColour(BadgeColours.mix(ChromeTheme.hex(0xD9874E), toward: ChromeTheme.hex(0x2A1E16)), 0x825232)
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let chrome = ThemeRegistry.shared.resolvedChrome(dark: dark)
+                let t = chrome.enamel(.tangerine)
+                let disc = BadgeColours.disc(t, chrome), paper = BadgeColours.mix(t, toward: chrome.document)
+                XCTAssertEqual(rgb(disc).0, rgb(paper).0, accuracy: 1, "the disc washes toward the theme's paper")
+                let ink = BadgeColours.mix(t, toward: chrome.text)
+                XCTAssertEqual(rgb(BadgeColours.symbol(t, chrome)).2, rgb(ink).2, accuracy: 1, "the glyph toward its ink")
+            }
+        }
     }
 
     func testProviderToStripe() {
@@ -65,11 +73,10 @@ final class SessionBadgeTests: XCTestCase {
                                               .done: "Served", .idle: "Resting"]
         for s in allStatuses {
             let today = SessionFormat.statusText(s)
-            XCTAssertEqual(RoastWording.label(for: s, roast: false, today: today), today, "\(s) non-roast")
-            XCTAssertEqual(RoastWording.label(for: s, roast: true, today: today), roast[s] ?? today, "\(s) roast")
+            XCTAssertEqual(RoastWording.label(for: s, today: today), roast[s] ?? today, "\(s) roast")
         }
-        XCTAssertEqual(RoastWording.label(for: .failed, roast: true, today: "Failed"), "Failed")
-        XCTAssertEqual(RoastWording.label(for: .needsApproval, roast: true, today: "Needs approval"), "Needs approval")
+        XCTAssertEqual(RoastWording.label(for: .failed, today: "Failed"), "Failed")
+        XCTAssertEqual(RoastWording.label(for: .needsApproval, today: "Needs approval"), "Needs approval")
         XCTAssertEqual(RoastWording.emptyAgents, "Nothing brewing")
     }
 
@@ -91,7 +98,7 @@ final class SessionBadgeTests: XCTestCase {
                 let v = SessionBadgeView(provider: "claude", status: .working, diameter: 56)
                 let rep = bitmap(v, dark: dark)
                 let px = pixel(rep, x: pad + 14, y: pad + 14)
-                let want = BadgeColours.disc(chrome.enamel(.tangerine))
+                let want = BadgeColours.disc(chrome.enamel(.tangerine), chrome)
                 XCTAssertEqual(rgb(px).0, rgb(want).0, accuracy: 6)
                 XCTAssertEqual(rgb(px).1, rgb(want).1, accuracy: 6)
                 let dot = pixel(rep, x: pad + 56 - 6, y: pad + 6)
