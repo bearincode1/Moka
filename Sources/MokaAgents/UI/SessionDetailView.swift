@@ -343,9 +343,9 @@ import MokaTasks
             placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
         ])
         let wide = composerFrame.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor, constant: Self.composerInset)
-        wide.priority = .init(740); wide.isActive = true
+        wide.priority = .init(490); wide.isActive = true   // below the window's stay-put 500: the composer never resizes its window
         let fill = composerFrame.trailingAnchor.constraint(equalTo: composerBox.trailingAnchor, constant: -Self.composerInset)
-        fill.priority = .init(740); fill.isActive = true
+        fill.priority = .init(490); fill.isActive = true
         // The split hands the pane a zero-height frame before its first layout; let the edge pin give way then.
         let bottomPin = composerBox.bottomAnchor.constraint(equalTo: bottomAnchor)
         bottomPin.priority = .init(750)

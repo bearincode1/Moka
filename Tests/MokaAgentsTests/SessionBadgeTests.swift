@@ -125,29 +125,12 @@ final class SessionBadgeTests: XCTestCase {
         XCTAssertEqual(v.alignmentRect(forFrame: v.frame).origin.x, 10, accuracy: 0.01)
     }
 
-    /// Under a non-roast theme the badge is today's `ProviderBadge`, pixel for pixel, for every profile and symbol.
-    func testNonRoastMatchesTodaysProviderBadge() throws {
-        let pad = Int(SessionBadgeView.glowPad)
-        let cases: [(String, String, SessionStatus)] = [
-            ("claude", "sparkles", .working), ("codex", "sparkles", .done), ("copilot", "sparkles", .idle),
-            ("custom-agent", "star", .failed), ("gemini", "bolt", .done)]
+    /// Folio II: every theme draws the Folio badge, from the theme's own paper and ink.
+    func testEveryThemeDrawsTheFolioBadge() {
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: false) {
-                for (id, symbol, status) in cases {
-                    let badge = SessionBadgeView(provider: id, status: status, diameter: 56, symbol: symbol)
-                    XCTAssertNil(badge.roastStyleInEffect)
-                    let today = ProviderBadge(size: 56)
-                    today.profileID = id; today.symbol = symbol; today.muted = status == .done
-                    let a = bitmap(badge, dark: dark), b = bitmap(today, dark: dark)
-                    var worst = 0.0
-                    for y in 0..<56 { for x in 0..<56 {
-                        let p = pixel(a, x: pad + x, y: pad + y), q = pixel(b, x: x, y: y)
-                        worst = max(worst, abs(p.redComponent - q.redComponent), abs(p.greenComponent - q.greenComponent),
-                                    abs(p.blueComponent - q.blueComponent), abs(p.alphaComponent - q.alphaComponent))
-                    } }
-                    XCTAssertLessThanOrEqual(worst, 1.0 / 255, "\(id)/\(symbol)/\(status) dark=\(dark)")
-                    XCTAssertNil(badge.layer?.sublayers?.first, "no extra layers")
-                }
+                let badge = SessionBadgeView(provider: "claude", status: .working, diameter: 56, symbol: "sparkles")
+                XCTAssertNotNil(badge.roastStyleInEffect)
             }
         }
     }

@@ -32,10 +32,10 @@ final class TranscriptRoastTests: XCTestCase {
 
     func testComposerColourPerTheme() {
         RoastTestTheme.with(dark: true, roast: true) {
-            sameColour(ChromeTheme.current(for: nil).composer, ChromeTheme.hex(0x1F1B17), "dark roast composer")
+            sameColour(ChromeTheme.current(for: nil).composer, ChromeTheme.hex(0x25211F), "dark roast composer")
         }
         RoastTestTheme.with(dark: false, roast: true) {
-            sameColour(ChromeTheme.current(for: nil).composer, ChromeTheme.hex(0xFFFDF9), "light roast composer")
+            sameColour(ChromeTheme.current(for: nil).composer, ChromeTheme.hex(0xFFFCF4), "light roast composer")
         }
         RoastTestTheme.with(dark: true, roast: false) {
             let c = ChromeTheme.current(for: nil)

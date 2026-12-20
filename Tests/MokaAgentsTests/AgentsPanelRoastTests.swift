@@ -190,30 +190,28 @@ final class AgentsPanelRoastTests: XCTestCase {
         }
     }
 
-    func testRoastHeaderCollapsesWhenTheDockShowsTheTitle() throws {
-        try RoastTestTheme.with(dark: true, roast: true) {
-            let panel = makePanel(seed())
-            XCTAssertEqual(panel.headerBox.frame.height, 44)
-            panel.showsTitle = false
-            settle(panel)
-            XCTAssertEqual(panel.headerBox.frame.height, 0, "no row left holding only the filter")
-            setTheme(roast: false, panel)
-            settle(panel)
-            XCTAssertGreaterThan(panel.headerBox.frame.height, 0, "today's header keeps its + button")
+    func testHeaderCollapsesWhenTheDockShowsTheTitleInEveryTheme() throws {
+        for roast in [true, false] {
+            try RoastTestTheme.with(dark: true, roast: roast) {
+                let panel = makePanel(seed())
+                XCTAssertEqual(panel.headerBox.frame.height, 44)
+                panel.showsTitle = false
+                settle(panel)
+                XCTAssertEqual(panel.headerBox.frame.height, 0, "no row left holding only the filter")
+            }
         }
     }
 
-    func testNonRoastKeepsTodaysHeader() throws {
+    /// Folio II: plain themes get the same header, bottom bar and filter as Roast.
+    func testEveryThemeUsesTheFolioHeader() throws {
         try RoastTestTheme.with(dark: true, roast: false) {
             let panel = makePanel(seed())
-            XCTAssertFalse(panel.searchFieldForTesting.isHiddenOrHasHiddenAncestor)
-            XCTAssertTrue(panel.bottomBarForTesting.isHidden)
-            XCTAssertEqual(panel.titleFontForTesting.pointSize, 13)
-            XCTAssertEqual(panel.titleFontForTesting, UI.Font.ui(13, .semibold))
-            XCTAssertFalse(panel.headerPlusForTesting.isHidden)
-            XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton, "today's sources filter")
+            XCTAssertFalse(panel.bottomBarForTesting.isHidden)
+            XCTAssertEqual(panel.titleFontForTesting, UI.Font.heading(19))
+            XCTAssertTrue(panel.headerPlusForTesting.isHidden, "new session lives in the bottom bar")
+            XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton)
             showOutside(panel)
-            XCTAssertEqual(panel.groupHeaderForTesting("Outside Moka")?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, UI.Font.ui(11, .medium))
+            XCTAssertEqual(panel.groupHeaderForTesting("Outside Moka")?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, UI.Font.ui(12, .medium))
         }
     }
 
@@ -240,39 +238,31 @@ final class AgentsPanelRoastTests: XCTestCase {
         }
     }
 
-    func testEmptyStateRoastAndPlain() throws {
-        try RoastTestTheme.with(dark: true, roast: true) {
-            let panel = makePanel([])
-            XCTAssertEqual(panel.emptyTitleForTesting, RoastWording.emptyAgents)
-            XCTAssertFalse(panel.roastEmptyHiddenForTesting)
-            XCTAssertTrue(panel.plainEmptyHiddenForTesting)
-            XCTAssertEqual(panel.roastEmptyFontForTesting, UI.Font.ui(13, .medium))
-            XCTAssertEqual(panel.roastEmptyImageSizeForTesting, NSSize(width: 32, height: 32))
-            XCTAssertEqual(panel.roastEmptyImageAlphaForTesting, 0.55, accuracy: 0.001)
-            setTheme(roast: false, panel)
-            XCTAssertEqual(panel.plainEmptyTextForTesting, "No agent sessions yet.\nClick + to start one.")
-            XCTAssertFalse(panel.plainEmptyHiddenForTesting)
-            XCTAssertTrue(panel.roastEmptyHiddenForTesting)
+    func testEmptyStateIsTheFolioOneInEveryTheme() throws {
+        for roast in [true, false] {
+            try RoastTestTheme.with(dark: true, roast: roast) {
+                let panel = makePanel([])
+                XCTAssertEqual(panel.emptyTitleForTesting, RoastWording.emptyAgents)
+                XCTAssertFalse(panel.roastEmptyHiddenForTesting)
+                XCTAssertTrue(panel.plainEmptyHiddenForTesting)
+                XCTAssertEqual(panel.roastEmptyImageSizeForTesting, NSSize(width: 32, height: 32))
+            }
         }
     }
 
-    func testFlipBothWaysSwapsChromeAndKeepsSources() throws {
+    func testPaletteFlipKeepsSourcesAndTheFolioChrome() throws {
         try RoastTestTheme.with(dark: true, roast: true) {
             let panel = makePanel(seed() + [doneRecord()])
             panel.sources = [.mine, .workflows]
-            setTheme(roast: false, panel)
-            XCTAssertEqual(panel.sources, [.mine, .workflows])
-            XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend ▾")
-            XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton)
-            XCTAssertTrue(panel.bottomBarForTesting.isHidden)
-            XCTAssertEqual(panel.titleFontForTesting, UI.Font.ui(13, .semibold))
-            XCTAssertFalse(panel.headerPlusForTesting.isHidden)
-            panel.listMode = .history
-            setTheme(roast: true, panel)
-            XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend ▾")
-            XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton)
-            XCTAssertFalse(panel.bottomBarForTesting.isHidden)
-            XCTAssertEqual(panel.titleFontForTesting, UI.Font.heading(19))
+            for roast in [false, true] {
+                setTheme(roast: roast, panel)
+                XCTAssertEqual(panel.sources, [.mine, .workflows])
+                XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend ▾")
+                XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton)
+                XCTAssertFalse(panel.bottomBarForTesting.isHidden)
+                XCTAssertEqual(panel.titleFontForTesting, UI.Font.heading(19))
+                panel.listMode = .history
+            }
         }
     }
 

@@ -754,7 +754,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         scroll.documentView = doc
         addSubview(scroll)
         let clip = scroll.contentView
-        let readingWidth = stack.widthAnchor.constraint(equalTo: doc.widthAnchor); readingWidth.priority = .defaultHigh; readingWidth.isActive = true
+        let readingWidth = stack.widthAnchor.constraint(equalTo: doc.widthAnchor); readingWidth.priority = .init(490); readingWidth.isActive = true   // under the window's stay-put 500
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
