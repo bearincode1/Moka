@@ -89,7 +89,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         outline.headerView = nil
         outline.style = .plain
         outline.backgroundColor = .clear
-        outline.rowHeight = 24
+        outline.rowHeight = 30   // Folio II file rows
         outline.intercellSpacing = NSSize(width: 0, height: 0)
         outline.dataSource = self
         outline.delegate = self
@@ -97,7 +97,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         outline.doubleAction = #selector(doubleClicked)
         outline.action = #selector(clicked)
         outline.autosaveExpandedItems = false
-        outline.indentationPerLevel = 12
+        outline.indentationPerLevel = 14
         outline.registerForDraggedTypes([.fileURL])
         let menu = NSMenu()
         menu.delegate = self
@@ -117,8 +117,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
 
-        let separator = NSBox()
-        separator.boxType = .separator
+        let separator = ThemedView()
+        separator.fill = { $0.hairline }
         structureButton.isBordered = false
         structureButton.alignment = .left
         structureButton.imagePosition = .imageLeading
@@ -159,11 +159,13 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refreshRoastHeader() }
 
-    /// The panel title: Fraunces 17 under a Roast theme, today's semibold UI font otherwise.
+    /// The tree's root line: the project folder in the quiet ink (the panel title above already says "Project").
     func refreshRoastHeader() {
-        let roast = IconCatalog.isRoast(for: self)
-        header.font = roast ? UI.Font.heading(17) : UI.Font.ui(UI.Font.base, .semibold)
-        header.textColor = roast ? ChromeTheme.current(for: self).text : .labelColor
+        header.font = UI.Font.ui(13, .medium)
+        header.textColor = ChromeTheme.current(for: self).secondaryText
+        structureButton.font = UI.Font.heading(17)
+        structureButton.contentTintColor = ChromeTheme.current(for: self).text
+        iconCache = [:]
     }
     var headerFontForTesting: NSFont { header.font ?? UI.Font.ui(UI.Font.base) }
     var outlineForTesting: NSOutlineView { outline }
@@ -315,7 +317,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             let iv = NSImageView()
             let tf = NSTextField(labelWithString: "")
             tf.lineBreakMode = .byClipping
-            tf.font = UI.Font.ui(UI.Font.base)
+            tf.font = UI.Font.ui(14)
             iv.translatesAutoresizingMaskIntoConstraints = false
             tf.translatesAutoresizingMaskIntoConstraints = false
             c.addSubview(iv); c.addSubview(tf)
@@ -323,8 +325,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             NSLayoutConstraint.activate([
                 iv.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 2),
                 iv.centerYAnchor.constraint(equalTo: c.centerYAnchor),
-                iv.widthAnchor.constraint(equalToConstant: 16), iv.heightAnchor.constraint(equalToConstant: 16),
-                tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 5),
+                iv.widthAnchor.constraint(equalToConstant: 22), iv.heightAnchor.constraint(equalToConstant: 16),
+                tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 4),
                 tf.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -2),
                 tf.centerYAnchor.constraint(equalTo: c.centerYAnchor),
             ])
@@ -332,41 +334,46 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         }()
         cell.textField?.stringValue = node.name
         cell.imageView?.image = icon(for: node)
+        cell.imageView?.contentTintColor = UI.dynamic { $0.secondaryText }
+        let selected = outlineView.selectedRowIndexes.contains(outlineView.row(forItem: node))
         switch gitStatuses[node.path] {
-        case "M": cell.textField?.textColor = UI.Status.info
-        case "A", "?": cell.textField?.textColor = UI.Status.success
-        case "D": cell.textField?.textColor = UI.Status.danger
-        case "C": cell.textField?.textColor = UI.Status.warning
-        default: cell.textField?.textColor = node.name.hasPrefix(".") ? .secondaryLabelColor : .labelColor
+        case "M": cell.textField?.textColor = UI.dynamic { $0.lagoon }
+        case "A", "?": cell.textField?.textColor = UI.dynamic { $0.meadow }
+        case "D": cell.textField?.textColor = UI.dynamic { $0.poppy }
+        case "C": cell.textField?.textColor = UI.dynamic { $0.tangerine }
+        default: cell.textField?.textColor = selected ? UI.dynamic { $0.accent }
+            : node.name.hasPrefix(".") ? UI.dynamic { $0.secondaryText } : UI.dynamic { $0.text }
         }
+        cell.textField?.font = UI.Font.ui(14, selected ? .medium : .regular)
         return cell
     }
 
+    /// Folio II: folders draw the line folder glyph; files with a language draw its short italic mono tag ("php")
+    /// in the dim ink; the rest the line document glyph. Glyphs are templates tinted by the cell.
     private func icon(for node: FileNode) -> NSImage {
-        let key = node.isDirectory ? "/dir" : (node.name as NSString).pathExtension.lowercased()
+        let tag = node.isDirectory ? nil : TabItemView.shortTag(for: node.path)
+        let key = node.isDirectory ? "/dir" : (tag ?? "/doc")
         if let i = iconCache[key] { return i }
-        let symbol: String
-        var tint: NSColor = .secondaryLabelColor
-        if node.isDirectory { symbol = "folder.fill"; tint = UI.Status.info.withAlphaComponent(0.75) } else {
-            switch Language.detect(path: node.path) {
-            case .php: symbol = "p.square.fill"; tint = .systemIndigo
-            case .blade, .twig, .html: symbol = "chevron.left.forwardslash.chevron.right"; tint = UI.Status.warning
-            case .javascript: symbol = "j.square.fill"; tint = .systemYellow
-            case .typescript: symbol = "t.square.fill"; tint = UI.Status.info
-            case .python: symbol = "p.circle.fill"; tint = .systemTeal
-            case .swift: symbol = "swift"; tint = UI.Status.warning
-            case .css: symbol = "number.square.fill"; tint = .systemPurple
-            case .json, .yaml, .xml: symbol = "curlybraces.square"; tint = UI.Status.neutral
-            case .markdown: symbol = "text.alignleft"
-            case .shell: symbol = "terminal"
-            case .sql: symbol = "cylinder"
-            case .plain: symbol = "doc"
+        let img: NSImage
+        if let tag {
+            let font = NSFontManager.shared.convert(UI.Font.monoUI(10), toHaveTrait: .italicFontMask)
+            img = NSImage(size: NSSize(width: 22, height: 16), flipped: false) { r in
+                let s = NSAttributedString(string: tag, attributes: [.font: font, .foregroundColor: UI.dynamic { $0.mutedText }])
+                let size = s.size()
+                s.draw(at: NSPoint(x: max(0, r.width - size.width), y: (r.height - size.height) / 2))
+                return true
             }
+        } else {
+            img = FolioIcons.image(node.isDirectory ? "folder" : "doc", size: 16) ?? NSImage()
         }
-        let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular).applying(.init(paletteColors: [tint]))
-        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(cfg) ?? NSImage()
         iconCache[key] = img
         return img
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        // The selected file's name takes the accent ink and a medium weight.
+        let rows = IndexSet(integersIn: 0..<outline.numberOfRows)
+        outline.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
     }
 
     // MARK: Context menu

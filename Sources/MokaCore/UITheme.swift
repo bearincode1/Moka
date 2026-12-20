@@ -391,8 +391,8 @@ public final class FlatRowView: NSTableRowView {
         let t = ChromeTheme.current(for: self)
         // Every list in an active window uses the same selection colour; grey only when the window is inactive.
         let focused = window?.isKeyWindow ?? true
-        (focused ? t.treeSelection : t.selected).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
+        (focused ? t.treeSelection : t.hoverWash.blended(withFraction: 0.5, of: t.selected) ?? t.selected).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
     }
     public override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 }

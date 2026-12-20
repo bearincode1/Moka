@@ -59,8 +59,15 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// center: editors over the bottom dock
     let rightSplit = ThemedSplitView()
     let leftDock = ToolDock(anchor: .left)
-    private lazy var leftPanelButton = ToolbarIconButton(symbol: "sidebar.left", tip: "Show Left Panel",
-                                                        target: self, action: #selector(toggleLeftPanel(_:)))
+    private lazy var leftPanelButton: FolioIconButton = {
+        let b = FolioIconButton(folio: "panel", tip: "Show Left Panel")
+        b.target = self; b.action = #selector(toggleLeftPanel(_:))
+        return b
+    }()
+    /// Folio II top bar: "<surface> › <context>".
+    let toolbarCrumb = FolioCrumb()
+    /// Folio II 49 pt top bar, drawn in the content under the transparent title bar.
+    let topBar = FolioTopBar()
     let rightDock = ToolDock(anchor: .right)
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
@@ -242,14 +249,19 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         // One identifier per window: AppKit keeps toolbars that share an identifier in sync across windows, but these
         // show per-project items (New Session ▾ only in a git repository with Agents on). Shared, inserting an item
         // here also inserted it into another window that already had it, raising NSInternalInconsistencyException.
+        // Folio II draws its own 49 pt top bar in the content (`topBar`): macOS 26 would wrap toolbar items in glass
+        // capsules. An empty unified toolbar keeps the tall title bar so the traffic lights sit centred beside it.
         let toolbar = NSToolbar(identifier: "MokaMainToolbar-" + UUID().uuidString)
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
+        toolbar.showsBaselineSeparator = false
         window.toolbar = toolbar
         window.toolbarStyle = .unified
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.styleMask.insert(.fullSizeContentView)
+        window.titlebarSeparatorStyle = .none
         window.backgroundColor = ChromeTheme.current().panel
 
         terminalPanel = TerminalPanel(shell: settings.terminalShell, font: environment.terminalFont)
@@ -334,7 +346,14 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         leftStripe.addSettingsButton(target: NSApp.delegate, action: #selector(AppDelegate.showSettings(_:)))
         rightStripe.isHidden = true
 
-        for v in [leftStripe, mainSplit] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        for v in [topBar, leftStripe, mainSplit] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: content.topAnchor),
+            topBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            topBar.bottomAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
+        ])
+        rebuildTopBar()
         // Folio II frame: 10 pt outer margins, the tool column flush with the left margin, 9 pt between surfaces.
         let splitTop = mainSplit.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor)
         let splitLeading = mainSplit.leadingAnchor.constraint(equalTo: leftStripe.trailingAnchor)
@@ -383,6 +402,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         wireEditorArea(editorArea, pane: 0)
         wireEditorArea(editorArea2, pane: 1)
 
+        installNavigationAccessories()
         statusBar.onBranchClick = { [weak self] in self?.showWorktreeSwitcher(nil) }
         statusBar.onServerClick = { [weak self] in self?.showServerStatus() }
 
@@ -475,28 +495,135 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     static let newTaskItemID = NSToolbarItem.Identifier("newTask")
     static let newSessionItemID = NSToolbarItem.Identifier("newSession")
 
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        var items: [NSToolbarItem.Identifier] = [.init("leftPanel"), .init("project"), .init("vcs"), .flexibleSpace, .init("runConfig"), .init("run"),
-                                                 .init("debug"), .init("stop"), .space, .init("search")]
+    /// The window's real toolbar stays empty (see `buildLayout`); the items live in `topBar`.
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
+
+    /// The items the top bar shows, in order.
+    var topBarItemIdentifiers: [NSToolbarItem.Identifier] {
+        // Folio II: traffic lights · ‹ › · crumb … search · run · new session / task · terminal · right panel.
+        // The project widget and the branch moved into the navigation panel; Settings closes the tool column.
+        var items: [NSToolbarItem.Identifier] = [.init("history"), .init("crumb"), .flexibleSpace, .init("search"),
+                                                 .init("runConfig"), .init("run"), .init("debug"), .init("stop")]
         if agentsEnabled && repository != nil { items.append(Self.newSessionItemID) }
         if taskManagerEnabled { items.append(Self.newTaskItemID) }
-        return items + [.init("settings")]
+        return items + [.init("panels")]
     }
 
-    private func toolbarButton(_ icon: ToolIcon, _ symbol: String, _ tip: String, _ action: Selector, tint: NSColor? = nil) -> NSButton {
-        let b = EnamelToolbarButton(icon: icon, symbol: symbol, tip: tip, tint: tint)
+    private func toolbarButton(_ icon: ToolIcon, _ symbol: String, _ tip: String, _ action: Selector,
+                               tint: ((ChromeTheme) -> NSColor)? = nil) -> NSButton {
+        let b = FolioIconButton(icon: icon, tip: tip, iconSize: 18, tint: tint)
         b.target = self
         b.action = action
-        b.isBordered = false
-        b.toolTip = tip
-        b.widthAnchor.constraint(equalToConstant: 28).isActive = true
         return b
     }
 
+    private func toolbarGroup(_ views: [NSView], spacing: CGFloat = 4) -> NSView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .horizontal
+        stack.spacing = spacing
+        stack.alignment = .centerY
+        return stack
+    }
+
+    /// A 1 pt vertical rule between top-bar groups.
+    private func toolbarRule() -> NSView {
+        let rule = ThemedView()
+        rule.fill = { $0.hairline }
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([rule.widthAnchor.constraint(equalToConstant: 1), rule.heightAnchor.constraint(equalToConstant: 18)])
+        return rule
+    }
+
+    /// The navigation panel's header (project badge, name, menu) and footer (branch and refresh).
+    func installNavigationAccessories() {
+        let header = FolioProjectHeader(name: project.name, target: self, action: #selector(showProjectMenu(_:)))
+        worktreeButton.isBordered = false
+        worktreeButton.font = UI.Font.ui(14, .medium)
+        worktreeButton.image = FolioIcons.image("branch", size: 17)
+        worktreeButton.imagePosition = .imageLeading
+        worktreeButton.imageHugsTitle = true
+        worktreeButton.alignment = .left
+        worktreeButton.contentTintColor = ChromeTheme.current(for: leftDock).secondaryText
+        worktreeButton.target = self
+        worktreeButton.action = #selector(showWorktreeSwitcher(_:))
+        worktreeButton.toolTip = "Branches & worktrees (⌃⌘T)"
+        worktreeButton.lineBreakMode = .byTruncatingTail
+        worktreeButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let refresh = FolioIconButton(folio: "refresh", tip: "Refresh Git status", side: 24, iconSize: 15)
+        refresh.target = self; refresh.action = #selector(refreshGitStatusFromPanel(_:))
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let footer = NSStackView(views: [worktreeButton, spacer, refresh])
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 6)
+        footer.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        leftDock.setAccessories(top: header, bottom: footer)
+    }
+
+    @objc func refreshGitStatusFromPanel(_ sender: Any?) { refreshGitStatus() }
+
+    @objc func toggleTerminalFromToolbar(_ sender: Any?) { toggleBottomTool(.terminal) }
+
+    /// Shows or hides the right dock, bringing back the tool it last showed (Database when none).
+    @objc func toggleRightPanelFromToolbar(_ sender: Any?) {
+        if let tool = rightTool, !rightDock.isHidden { hideDock(tool.anchor); return }
+        let saved = UserDefaults.standard.string(forKey: rightToolKey).flatMap(StatusBar.Tool.init(savedTitle:))
+        toggleTool(saved.flatMap { $0.anchor == .right ? $0 : nil } ?? .database)
+    }
+
+    /// Updates the top bar's crumb: the surface in front, then the file or run it shows.
+    func updateToolbarCrumb() {
+        let surface = workspaceTool?.rawValue ?? (current?.activeDocument != nil ? "Project" : (leftTool?.rawValue ?? "Project"))
+        var parts = [surface]
+        if let doc = current?.activeDocument, workspaceTool == nil {
+            let rel = relativePath(doc.path).split(separator: "/").map(String.init)
+            if rel.count > 1 { parts.append(rel[rel.count - 2]) }
+            parts.append(rel.last ?? doc.path)
+        } else if workspaceTool == nil {
+            parts.append(project.name)
+        }
+        toolbarCrumb.set(parts)
+    }
+
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        topBarItem(id)
+    }
+
+    /// Rebuilds the top bar from `topBarItemIdentifiers` (plugins and the repository add or remove items).
+    func rebuildTopBar() {
+        topBar.setItems(topBarItemIdentifiers.compactMap { id in
+            if id == .flexibleSpace { return (id, nil) }
+            return topBarItem(id).flatMap { item in item.view.map { (id, $0) } }
+        })
+    }
+
+    func topBarItem(_ id: NSToolbarItem.Identifier) -> NSToolbarItem? {
         let item = NSToolbarItem(itemIdentifier: id)
         switch id.rawValue {
+        case "history":
+            item.label = "Navigation"
+            item.autovalidates = false
+            updateLeftPanelButton()
+            let back = FolioIconButton(folio: "back", tip: "Back (⌘[)")
+            back.target = self; back.action = #selector(navigateBack(_:))
+            let forward = FolioIconButton(folio: "next", tip: "Forward (⌘])")
+            forward.target = self; forward.action = #selector(navigateForward(_:))
+            item.view = toolbarGroup([toolbarRule(), back, forward, leftPanelButton], spacing: 6)
+        case "crumb":
+            item.label = "Location"
+            updateToolbarCrumb()
+            item.view = toolbarCrumb
+        case "panels":
+            item.label = "Panels"
+            let terminal = toolbarButton(.terminal, "apple.terminal", "Terminal (⌥F12)", #selector(toggleTerminalFromToolbar(_:)))
+            let right = FolioIconButton(symbol: "sidebar.right", tip: "Toggle Right Panel", pointSize: 15)
+            right.target = self; right.action = #selector(toggleRightPanelFromToolbar(_:))
+            let settingsButton = toolbarButton(.settings, "gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
+            settingsButton.target = NSApp.delegate
+            settingsButton.isHidden = true   // reachable from the tool column; kept for the menu and tests
+            item.view = toolbarGroup([toolbarRule(), terminal, right, settingsButton], spacing: 6)
         case "leftPanel":
             item.label = "Toggle Left Panel"
             item.autovalidates = false
@@ -535,13 +662,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             runConfigPopup.removeAllItems()
             runConfigPopup.addItems(withTitles: ["Current File", "Test at Cursor", "Tests in File", "All Tests"])
             runConfigPopup.isBordered = false
-            runConfigPopup.font = UI.Font.ui(UI.Font.base)
+            runConfigPopup.font = UI.Font.ui(13)
             runConfigPopup.toolTip = "Run configuration"
             item.view = runConfigPopup
-        case "run": item.view = toolbarButton(.run, "play.fill", "Run (⌃R)", #selector(runSelectedConfiguration(_:)), tint: ChromeTheme.hex(0x5FB865))
-        case "debug": item.view = toolbarButton(.debug, "ladybug.fill", "Debug (⌃D)", #selector(debugCurrentFile(_:)), tint: ChromeTheme.hex(0x5FB865))
-        case "stop": item.view = toolbarButton(.stop, "stop.fill", "Stop", #selector(stopRunning(_:)), tint: ChromeTheme.hex(0xE55765))
-        case "search": item.view = toolbarButton(.search, "magnifyingglass", "Search Everywhere (⇧⇧)", #selector(searchEverywhere(_:)))
+        case "run": item.view = toolbarButton(.run, "play.fill", "Run (⌃R)", #selector(runSelectedConfiguration(_:)))
+        case "debug": item.view = toolbarButton(.debug, "ladybug.fill", "Debug (⌃D)", #selector(debugCurrentFile(_:)))
+        case "stop": item.view = toolbarButton(.stop, "stop.fill", "Stop", #selector(stopRunning(_:)))
+        case "search": item.view = FolioSearchPill(shortcut: "⇧⇧", target: self, action: #selector(searchEverywhere(_:)))
         case "newSession": item.view = newSessionToolbarControl()
         case "newTask":
             let button = toolbarButton(.compose, "square.and.pencil", "New Task", #selector(newTask(_:)))
@@ -557,21 +684,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         return item
     }
 
-    /// Rounded-square project initials, like PhpStorm's project widget icon.
+    /// The Folio II project badge (first letter on the action colour), 20 pt for menus.
     static func projectBadge(_ name: String) -> NSImage {
-        let letters = String(name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(2).compactMap(\.first)).uppercased()
-        let palette: [UInt32] = [0x3574F0, 0x9B73E0, 0xE5A04C, 0x5FB865, 0xE5534B, 0x2AACB8]
-        let h = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
-        let color = ChromeTheme.hex(palette[h % palette.count])
-        return NSImage(size: NSSize(width: 20, height: 20), flipped: false) { r in
-            color.setFill()
-            NSBezierPath(roundedRect: r, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
-            let s = NSAttributedString(string: letters.isEmpty ? "P" : letters, attributes: [
-                .font: UI.Font.ui(UI.Font.caption, .bold), .foregroundColor: NSColor.white])
-            let sz = s.size()
-            s.draw(at: NSPoint(x: (r.width - sz.width) / 2, y: (r.height - sz.height) / 2))
-            return true
-        }
+        FolioBadge.image(name, side: 20, theme: ChromeTheme.current())
     }
 
     @objc func showProjectMenu(_ sender: Any?) {
@@ -588,7 +703,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         menu.addItem(ClosureMenuItem("Open…") { delegate?.openDocument(nil) })
         menu.addItem(ClosureMenuItem("Welcome Screen") { delegate?.showWelcome(nil) })
         menu.addItem(ClosureMenuItem("Close Project") { [weak self] in self?.window?.performClose(nil) })
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: projectButton.bounds.height + 4), in: projectButton)
+        let anchor = (sender as? NSView).flatMap { $0.window != nil ? $0 : nil } ?? projectButton
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor)
     }
 
     @objc func runSelectedConfiguration(_ sender: Any?) {
@@ -608,7 +724,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     /// Adds or removes the toolbar's New Task button, which is shown only while the Task Manager plugin is on.
     func syncNewTaskToolbarItem() {
-        // Before the toolbar has built its items the default identifiers decide; there is nothing to add or remove yet.
+        if topBar.identifiers != topBarItemIdentifiers { rebuildTopBar() }
         guard let toolbar = window?.toolbar, !toolbar.items.isEmpty else { return }
         let index = toolbar.items.firstIndex { $0.itemIdentifier == Self.newTaskItemID }
         if taskManagerEnabled {
@@ -622,6 +738,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     /// Adds or removes the toolbar's New Session ▾, shown while Agents is on in a git repository.
     func syncNewSessionToolbarItem() {
+        if topBar.identifiers != topBarItemIdentifiers { rebuildTopBar() }
         guard let toolbar = window?.toolbar, !toolbar.items.isEmpty else { return }
         let index = toolbar.items.firstIndex { $0.itemIdentifier == Self.newSessionItemID }
         if agentsEnabled && repository != nil {
@@ -1597,6 +1714,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     // MARK: Status bar
 
     func updateStatusBar() {
+        updateToolbarCrumb()
         guard let current else { return }
         if repository != nil {
             let st = current.gitStatus
