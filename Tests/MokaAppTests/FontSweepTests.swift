@@ -28,11 +28,12 @@ final class FontSweepTests: XCTestCase {
         XCTAssertTrue(offenders.isEmpty, "\(offenders.count) chrome system-font call(s):\n" + offenders.joined(separator: "\n"))
     }
 
-    func testHelpersUseJetBrainsMonoUnderEveryTheme() {
+    func testHelpersUseFolioTypeUnderEveryTheme() {
+        RoastTestTheme.registerRepoFonts()
         for roast in [true, false] {
             RoastTestTheme.with(dark: true, roast: roast) {
-                XCTAssertEqual(UI.Font.ui(13, .medium).familyName, "JetBrains Mono")
-                XCTAssertEqual(UI.Font.monoUI(11).familyName, "JetBrains Mono")
+                XCTAssertEqual(UI.Font.ui(13, .medium).familyName, "Instrument Sans")
+                XCTAssertEqual(UI.Font.monoUI(11).familyName, "IBM Plex Mono")
             }
         }
     }

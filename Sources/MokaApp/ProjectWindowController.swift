@@ -59,7 +59,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// center: editors over the bottom dock
     let rightSplit = ThemedSplitView()
     let leftDock = ToolDock(anchor: .left)
-    private lazy var leftPanelButton: FolioIconButton = {
+    lazy var leftPanelButton: FolioIconButton = {
         let b = FolioIconButton(folio: "panel", tip: "Show Left Panel")
         b.target = self; b.action = #selector(toggleLeftPanel(_:))
         return b

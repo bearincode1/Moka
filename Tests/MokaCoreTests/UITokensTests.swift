@@ -3,27 +3,23 @@ import AppKit
 @testable import MokaCore
 
 final class UITokensTests: XCTestCase {
-    /// One typeface for the whole app: every built-in theme draws headings, interface text and monospaced chrome in
-    /// JetBrains Mono. Only the radii still differ between the Roast themes and the rest.
-    func testEveryThemeUsesJetBrainsMono() {
+    /// Folio II type for every built-in theme: Fraunces headings, Instrument Sans interface, IBM Plex Mono technical text.
+    func testEveryThemeUsesFolioType() {
         for theme in BuiltInThemes.all {
             let t = UITokens.tokens(for: theme)
-            XCTAssertEqual(t.uiFamily, "JetBrains Mono", theme.name)
-            XCTAssertEqual(t.headingFamily, "JetBrains Mono", theme.name)
-            XCTAssertEqual(t.monoFamily, "JetBrains Mono", theme.name)
+            XCTAssertEqual(t.uiFamily, "Instrument Sans", theme.name)
+            XCTAssertEqual(t.headingFamily, "Fraunces", theme.name)
+            XCTAssertEqual(t.monoFamily, "IBM Plex Mono", theme.name)
         }
     }
 
-    func testRoastTokens() {
-        let t = UITokens.tokens(for: BuiltInThemes.darkRoast)
-        XCTAssertEqual(t.radiusSmall, 6); XCTAssertEqual(t.radiusMedium, 10)
-        XCTAssertEqual(t.radiusIsland, 22); XCTAssertEqual(t.radiusLarge, 16)
-    }
-
-    func testOtherThemesKeepTheirRadii() {
-        let t = UITokens.tokens(for: BuiltInThemes.glassDark)
-        XCTAssertEqual(t.radiusSmall, 4); XCTAssertEqual(t.radiusMedium, 6); XCTAssertEqual(t.radiusLarge, 10)
-        XCTAssertEqual(t.radiusIsland, CGFloat(BuiltInThemes.glassDark.style.cornerRadius))
+    /// Folio II radii (4 / 7 / 12, islands 17) are the same in every theme.
+    func testEveryThemeSharesTheFolioRadii() {
+        for theme in BuiltInThemes.all {
+            let t = UITokens.tokens(for: theme)
+            XCTAssertEqual(t.radiusSmall, 4, theme.name); XCTAssertEqual(t.radiusMedium, 7, theme.name)
+            XCTAssertEqual(t.radiusLarge, 12, theme.name); XCTAssertEqual(t.radiusIsland, 17, theme.name)
+        }
     }
 
     /// The bundled family has a Regular and a Bold face: lighter weights draw in Regular, semibold and up in Bold,
@@ -65,12 +61,15 @@ final class UITokensTests: XCTestCase {
         XCTAssertEqual(UI.Radius.large, UITokens.current.radiusLarge)
     }
 
-    @MainActor func testPublicFontsAreJetBrainsMonoInEveryTheme() {
+    @MainActor func testPublicFontsAreFolioInEveryTheme() {
+        RoastTestTheme.registerRepoFonts()
         for (dark, roast) in [(true, true), (false, true), (true, false), (false, false)] {
             RoastTestTheme.with(dark: dark, roast: roast) {
-                for f in [UI.Font.ui(14, .medium), UI.Font.monoUI(11), UI.Font.heading(18), UI.Font.base(), UI.Font.caption(), UI.Font.title()] {
-                    XCTAssertEqual(f.familyName, "JetBrains Mono", "dark \(dark) roast \(roast)")
+                for f in [UI.Font.ui(14, .medium), UI.Font.base(), UI.Font.caption(), UI.Font.title()] {
+                    XCTAssertEqual(f.familyName, "Instrument Sans", "dark \(dark) roast \(roast)")
                 }
+                XCTAssertEqual(UI.Font.monoUI(11).familyName, "IBM Plex Mono")
+                XCTAssertEqual(UI.Font.heading(18).familyName, "Fraunces")
                 XCTAssertEqual(UI.Font.ui(14, .medium).pointSize, 14)
             }
         }

@@ -103,11 +103,12 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         menu.delegate = self
         outline.menu = menu
         outline.setDraggingSourceOperationMask(.copy, forLocal: false)
-        // Long names run past the panel edge and scroll sideways (cell: 2 + icon 16 + 5 + name + 2).
-        let nameFont = UI.Font.ui(UI.Font.base)
+        // Long names run past the panel edge and scroll sideways (cell: 2 + icon 22 + 4 + name + 2), measured in
+        // the medium face so a selected (medium) name fits too.
+        let nameFont = UI.Font.ui(14, .medium)
         outline.rowContentWidth = { [unowned outline] row in
             guard let node = outline.item(atRow: row) as? FileNode else { return 0 }
-            return 25 + OverflowOutlineView.labelWidth(NSAttributedString(string: node.name, attributes: [.font: nameFont]))
+            return 30 + OverflowOutlineView.labelWidth(NSAttributedString(string: node.name, attributes: [.font: nameFont]))
         }
 
         scroll.documentView = outline

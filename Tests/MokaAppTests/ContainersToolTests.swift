@@ -66,15 +66,16 @@ final class ContainersToolTests: XCTestCase {
         XCTAssertEqual(PluginID.containers.cost, "Low (runs kubectl / docker on demand)")
     }
 
-    func testRightStripeHasContainersAfterDatabase() {
+    /// Folio II: one tool column; Containers sits right after Database in its lower group.
+    func testToolColumnHasContainersAfterDatabase() {
         let c = controller(enabled: true)
-        XCTAssertEqual(c.rightStripe.topTools, [.database, .containers])
-        XCTAssertFalse(c.rightStripe.isToolHidden(.containers))
+        XCTAssertEqual(Array(c.leftStripe.bottomTools.prefix(2)), [.database, .containers])
+        XCTAssertFalse(c.leftStripe.isToolHidden(.containers))
     }
 
     func testDisabledPluginHidesStripeAndRefusesTool() {
         let c = controller(enabled: false)
-        XCTAssertTrue(c.rightStripe.isToolHidden(.containers))
+        XCTAssertTrue(c.leftStripe.isToolHidden(.containers))
         c.showTool(.containers)
         XCTAssertNotEqual(c.visibleTool(at: .right), .containers)
         XCTAssertNil(c.containersPanel)
@@ -85,7 +86,7 @@ final class ContainersToolTests: XCTestCase {
         let c = controller(enabled: true)
         c.projectSettings.disabledPlugins.insert(.containers)
         c.containersSettingsChanged()
-        XCTAssertTrue(c.rightStripe.isToolHidden(.containers))
+        XCTAssertTrue(c.leftStripe.isToolHidden(.containers))
         c.showTool(.containers)
         XCTAssertNotEqual(c.visibleTool(at: .right), .containers)
     }

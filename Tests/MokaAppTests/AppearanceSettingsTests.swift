@@ -137,7 +137,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testIslandsOverridesWriteSettings() {
         let (model, _) = make()
-        XCTAssertEqual(model.islandsMode, .on, "a new install starts with islands on")
+        XCTAssertEqual(model.islandsMode, .themeDefault, "a new install follows the theme's Folio style")
         model.islandsMode = .on
         XCTAssertEqual(settings.islandsOverride, true)
         model.islandsMode = .off

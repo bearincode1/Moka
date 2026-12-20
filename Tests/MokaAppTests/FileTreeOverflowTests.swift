@@ -31,7 +31,7 @@ final class FileTreeOverflowTests: XCTestCase {
             let cell = try XCTUnwrap(outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)
             cell.layoutSubtreeIfNeeded()
             let label = try XCTUnwrap(cell.textField)
-            XCTAssertEqual(outline.rect(ofRow: row).height, 24, accuracy: 0.5)
+            XCTAssertEqual(outline.rect(ofRow: row).height, 30, accuracy: 0.5, "Folio rows are 30 pt")
             XCTAssertGreaterThanOrEqual(label.frame.width + 0.5, label.intrinsicContentSize.width, "name shown in full at \(width)")
             if width == 180 {
                 XCTAssertGreaterThan(outline.frame.width, clip.bounds.width, "long name scrolls sideways")

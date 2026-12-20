@@ -58,8 +58,9 @@ final class AgentsLeftDockTests: XCTestCase {
         XCTAssertEqual(StatusBar.Tool.agents.anchor, .left)
         XCTAssertEqual(StatusBar.Tool.agents.shortcutHint, "⌘9")
         let c = try controller()
-        XCTAssertEqual(c.leftStripe.topTools.first, .agents)
-        XCTAssertEqual(c.rightStripe.topTools, [.database, .containers])
+        // Folio II column: Recipes (hidden until its plugin is on), then Agents, at the top.
+        XCTAssertEqual(Array(c.leftStripe.topTools.prefix(2)), [.workflows, .agents])
+        XCTAssertEqual(Array(c.leftStripe.bottomTools.prefix(2)), [.database, .containers])
     }
 
     func testSavedToolsMigrate() throws {
@@ -99,10 +100,9 @@ final class AgentsLeftDockTests: XCTestCase {
         let busy = session("Busy")
         let c = try controller([busy])
         c.focusAgentSession(busy.id)
-        let toolbar = try XCTUnwrap(c.window?.toolbar)
-        let item = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier.rawValue == "leftPanel" })
-        // The toggle sits in a holder that keeps it apart from the project widget.
-        let button = try XCTUnwrap(item.view as? NSButton ?? item.view?.subviews.compactMap { $0 as? NSButton }.first)
+        // The toggle sits in the Folio top bar, after back and forward.
+        let button: NSButton = c.leftPanelButton
+        XCTAssertNotNil(button.window, "the toggle is on screen in the top bar")
         XCTAssertEqual(button.toolTip, "Hide Left Panel")
 
         button.performClick(nil)
@@ -361,8 +361,8 @@ final class AgentsLeftDockTests: XCTestCase {
         c.syncNewSessionToolbarItem()
         c.window?.makeKeyAndOrderFront(nil)
         try await Task.sleep(nanoseconds: 50_000_000)
-        let item = try XCTUnwrap(c.window?.toolbar?.items.first { $0.itemIdentifier == ProjectWindowController.newSessionItemID })
-        return (c, try XCTUnwrap((item.view as? NSStackView)?.arrangedSubviews.first as? NSButton))
+        let view = try XCTUnwrap(c.topBar.view(for: ProjectWindowController.newSessionItemID))
+        return (c, try XCTUnwrap((view as? NSStackView)?.arrangedSubviews.first as? NSButton))
     }
 
     /// A popover closes with an animation and reports `isShown` until it ends: wait for it (2 s at most).

@@ -11,7 +11,11 @@ final class IconCatalogTests: XCTestCase {
             for i in ToolIcon.allCases {
                 let img = IconCatalog.image(i, for: t)
                 XCTAssertNotNil(img, "\(t.id) \(i)")
-                XCTAssertEqual(img?.size, NSSize(width: 20, height: 20), "\(t.id) \(i)")
+                if IconCatalog.folioSource(i).folio != nil {
+                    XCTAssertEqual(img?.size, NSSize(width: 20, height: 20), "\(t.id) \(i)")
+                } else {   // the few tools the kit has no line icon for use a regular-weight symbol of the same scale
+                    XCTAssertLessThanOrEqual(max(img?.size.width ?? 99, img?.size.height ?? 99), 24, "\(t.id) \(i)")
+                }
                 XCTAssertEqual(img?.isTemplate, true, "\(t.id) \(i)")
             }
         }

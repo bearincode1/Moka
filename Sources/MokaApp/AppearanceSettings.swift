@@ -100,9 +100,8 @@ final class AppearanceModel: ObservableObject {
     }
     /// Whether the chrome/editor opacities have any visible effect: over a window material, or over a Roast theme's
     /// painted backdrop (built-in Roast with islands on, which applies them with material none).
-    static func opacityApplies(style: ThemeStyle, theme: Theme) -> Bool {
-        style.material != "none" || ProjectWindowController.roastForWindow(theme: theme, style: style) != nil
-    }
+    /// Folio II paints a matte frame (no backdrop shows through), so opacity only matters over a material.
+    static func opacityApplies(style: ThemeStyle, theme: Theme) -> Bool { style.material != "none" }
     var opacityApplies: Bool { Self.opacityApplies(style: currentStyle, theme: currentTheme) }
     var cornerRadius: Double {
         get { currentStyle.cornerRadius }

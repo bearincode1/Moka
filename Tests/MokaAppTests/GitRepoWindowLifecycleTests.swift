@@ -43,7 +43,7 @@ final class GitRepoWindowLifecycleTests: XCTestCase {
     }
 
     private func hasNewSession(_ c: ProjectWindowController) -> Bool {
-        c.window?.toolbar?.items.contains { $0.itemIdentifier == ProjectWindowController.newSessionItemID } ?? false
+        c.topBar.identifiers.contains(ProjectWindowController.newSessionItemID)
     }
 
     /// Each window's toolbar shows its own project's items: New Session ▾ only where Agents can run (a git repository).
