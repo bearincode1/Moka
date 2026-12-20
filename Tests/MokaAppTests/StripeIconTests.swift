@@ -82,4 +82,19 @@ final class StripeIconTests: XCTestCase {
         rail(false, true, "rail-left-light-roast")
         rail(true, false, "rail-left-moka-dark")
     }
+
+    /// A short window closes the gaps instead of overlapping the two groups, and the column asks for the height it needs.
+    func testShortColumnNeverOverlaps() {
+        RoastTestTheme.with(dark: false, roast: true) {
+            let top: [StatusBar.Tool] = [.workflows, .agents, .taskManager, .project, .git, .review]
+            let bottom: [StatusBar.Tool] = [.database, .containers, .terminal, .tests, .debug, .problems, .find]
+            let stripe = ToolStripe(top: top, bottom: bottom, edge: .minX)
+            stripe.frame = NSRect(x: 0, y: 0, width: ToolStripe.width, height: stripe.minimumHeight)
+            stripe.layoutSubtreeIfNeeded()
+            let buttons = stripe.subviews.flatMap { ($0 as? NSStackView)?.arrangedSubviews ?? [] }
+            let frames = buttons.map { stripe.convert($0.frame, from: $0.superview) }
+            for i in frames.indices { for j in frames.indices where j > i { XCTAssertFalse(frames[i].intersects(frames[j])) } }
+            XCTAssertLessThan(stripe.minimumHeight, 13 * 35 + 12 * 9, "the tight column is shorter than the roomy one")
+        }
+    }
 }

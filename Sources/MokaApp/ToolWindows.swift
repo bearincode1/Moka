@@ -190,10 +190,29 @@ final class ToolStripe: ThemedView {
             bottomStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
             bottomStack.centerXAnchor.constraint(equalTo: centerXAnchor),
         ])
+        needsUpdateConstraints = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func tapped(_ sender: StripeButton) { onToggle?(sender.tool) }
+
+    /// The groups' gap: 9 pt when there is room, closing to 2 pt so the two groups never overlap in a short window.
+    override func layout() {
+        let stacks = subviews.compactMap { $0 as? NSStackView }
+        let count = stacks.reduce(0) { $0 + $1.arrangedSubviews.filter { !$0.isHidden }.count }
+        let gaps = CGFloat(max(count - stacks.count, 1))
+        let spare = bounds.height - 6 - 9 - CGFloat(count) * StripeButton.side
+        let spacing = min(9, max(2, (spare / gaps).rounded(.down)))
+        for stack in stacks where stack.spacing != spacing { stack.spacing = spacing }
+        super.layout()
+    }
+
+    /// The least height that shows every visible button with the tightest gap.
+    var minimumHeight: CGFloat {
+        let stacks = subviews.compactMap { $0 as? NSStackView }
+        let count = stacks.reduce(0) { $0 + $1.arrangedSubviews.filter { !$0.isHidden }.count }
+        return CGFloat(count) * StripeButton.side + CGFloat(max(count - stacks.count, 0)) * 2 + 6 + 9
+    }
 
     private var bottomStack: NSStackView? { subviews.compactMap { $0 as? NSStackView }.last }
 
@@ -203,13 +222,28 @@ final class ToolStripe: ThemedView {
         b.target = target
         b.action = action
         bottomStack?.addArrangedSubview(b)
+        needsUpdateConstraints = true
     }
 
     func setActive(_ active: Set<StatusBar.Tool>) {
         for (t, b) in buttons { b.isActiveTool = active.contains(t) }
     }
 
-    func setHidden(_ tool: StatusBar.Tool, _ hidden: Bool) { buttons[tool]?.isHidden = hidden }
+    func setHidden(_ tool: StatusBar.Tool, _ hidden: Bool) {
+        buttons[tool]?.isHidden = hidden
+        needsUpdateConstraints = true
+    }
+
+    /// Keeps the window tall enough for every visible button: the window's minimum height follows the column.
+    private lazy var minimumHeightConstraint: NSLayoutConstraint = {
+        let c = heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        c.isActive = true
+        return c
+    }()
+    override func updateConstraints() {
+        minimumHeightConstraint.constant = minimumHeight
+        super.updateConstraints()
+    }
     func isToolHidden(_ tool: StatusBar.Tool) -> Bool { buttons[tool]?.isHidden ?? true }
     func setBadge(_ tool: StatusBar.Tool, _ n: Int) { buttons[tool]?.badge = n }
     func badge(_ tool: StatusBar.Tool) -> Int { buttons[tool]?.badge ?? 0 }
