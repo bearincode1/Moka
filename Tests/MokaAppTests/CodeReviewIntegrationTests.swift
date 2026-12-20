@@ -247,7 +247,7 @@ final class CodeReviewIntegrationTests: XCTestCase {
         func buttons(_ view: NSView) -> [NSButton] {
             (view as? NSButton).map { [$0] } ?? [] + view.subviews.flatMap { buttons($0) }
         }
-        let all = buttons(card).filter { !($0 is ToolbarIconButton) }
+        let all = buttons(card).filter { !($0 is ToolbarIconButton || $0 is MokaCore.FolioIconButton) }
         XCTAssertEqual(all.map(\.title), ["Accept", "Edit…", "Dismiss"])
         XCTAssertTrue(all.allSatisfy(\.isEnabled), "a stale review must not disable the decisions")
         all[0].performClick(nil)
