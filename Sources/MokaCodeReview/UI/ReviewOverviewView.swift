@@ -183,17 +183,17 @@ import MokaCore
         text.spacing = 5
         text.setHuggingPriority(.init(1), for: .horizontal)
 
-        let run = FlatButton(title: review == nil ? "Run AI Review" : "Re-run", style: review == nil ? .primary : .secondary,
-                             size: .small, target: self, action: #selector(runTapped))
+        let run = FolioButton(title: review == nil ? "Run AI Review" : "Re-run", style: review == nil ? .primary : .secondary,
+                             compact: true, target: self, action: #selector(runTapped))
         run.isEnabled = !busy
         var buttons: [NSView] = []
         if busy {
-            let cancel = FlatButton(title: "Cancel", style: .secondary, size: .small, target: self, action: #selector(cancelTapped))
+            let cancel = FolioButton(title: "Cancel", style: .secondary, compact: true, target: self, action: #selector(cancelTapped))
             buttons.append(cancel)
         } else { buttons.append(run) }
         if review != nil {
-            let post = FlatButton(title: posting ? "Posting…" : "Post \(postable)", style: postable > 0 ? .primary : .secondary,
-                                  size: .small, target: self, action: #selector(postTapped))
+            let post = FolioButton(title: posting ? "Posting…" : "Post \(postable)", style: postable > 0 ? .primary : .secondary,
+                                  compact: true, target: self, action: #selector(postTapped))
             post.isEnabled = !busy && !stale && !posting && postable > 0
             post.toolTip = stale ? "Run the review again before posting: the request has new commits."
                 : "Post the accepted and edited findings as comments on their lines"

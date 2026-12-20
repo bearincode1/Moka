@@ -117,8 +117,8 @@ import MokaGit
     /// Reusable flat row view for outline/table delegates.
     static func rowView(_ tv: NSTableView) -> NSTableRowView {
         let id = NSUserInterfaceItemIdentifier("flatRow")
-        if let r = tv.makeView(withIdentifier: id, owner: nil) as? FlatRowView { return r }
-        let r = FlatRowView(); r.identifier = id; return r
+        if let r = tv.makeView(withIdentifier: id, owner: nil) as? FolioRowView { return r }
+        let r = FolioRowView(); r.identifier = id; return r
     }
 
     static func themeTable(_ t: NSTableView) {

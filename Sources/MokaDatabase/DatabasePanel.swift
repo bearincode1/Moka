@@ -32,13 +32,13 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     private var chooserWindow: NSWindow?
     private var observerToken: UUID?
 
-    private lazy var plusButton = ToolbarIconButton(symbol: "plus", tip: "New", target: self, action: #selector(showAddMenu(_:)))
-    private lazy var refreshButton = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshTree))
-    private lazy var disconnectButton = ToolbarIconButton(symbol: "bolt.slash", tip: "Disconnect", target: self, action: #selector(disconnectSelected))
-    private lazy var ddlButton = ToolbarIconButton(symbol: "doc.plaintext", tip: "Show DDL of the Selected Table", target: self, action: #selector(showDDLAction))
-    private lazy var consoleButton = ToolbarIconButton(symbol: "terminal", tip: "New Query Console", target: self, action: #selector(newConsoleAction))
-    private lazy var windowButton = ToolbarIconButton(symbol: "macwindow", tip: "Open in New Window", target: self, action: #selector(openInNewWindowAction))
-    private lazy var collapseButton = ToolbarIconButton(symbol: "rectangle.compress.vertical", tip: "Collapse All", target: self, action: #selector(collapseAll))
+    private lazy var plusButton = FolioIconButton(symbol: "plus", tip: "New", target: self, action: #selector(showAddMenu(_:)))
+    private lazy var refreshButton = FolioIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshTree))
+    private lazy var disconnectButton = FolioIconButton(symbol: "bolt.slash", tip: "Disconnect", target: self, action: #selector(disconnectSelected))
+    private lazy var ddlButton = FolioIconButton(symbol: "doc.plaintext", tip: "Show DDL of the Selected Table", target: self, action: #selector(showDDLAction))
+    private lazy var consoleButton = FolioIconButton(symbol: "terminal", tip: "New Query Console", target: self, action: #selector(newConsoleAction))
+    private lazy var windowButton = FolioIconButton(symbol: "macwindow", tip: "Open in New Window", target: self, action: #selector(openInNewWindowAction))
+    private lazy var collapseButton = FolioIconButton(symbol: "rectangle.compress.vertical", tip: "Collapse All", target: self, action: #selector(collapseAll))
 
     /// Shown as the "Open in New Window" toolbar button; hidden while nil.
     public var onOpenInNewWindow: (() -> Void)? { didSet { windowButton.isHidden = onOpenInNewWindow == nil } }
@@ -131,7 +131,7 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         treeSearch.target = self
         treeSearch.action = #selector(treeSearchChanged)
         treeSearch.translatesAutoresizingMaskIntoConstraints = false
-        let schemasButton = ToolbarIconButton(symbol: "line.3.horizontal.decrease.circle", tip: "Choose schemas to show…", target: self, action: #selector(chooseSchemasTapped))
+        let schemasButton = FolioIconButton(symbol: "line.3.horizontal.decrease.circle", tip: "Choose schemas to show…", target: self, action: #selector(chooseSchemasTapped))
         toolbar.insertArrangedSubview(schemasButton, at: 5)
         viewSwitch.target = self
         viewSwitch.action = #selector(viewSwitchChanged)

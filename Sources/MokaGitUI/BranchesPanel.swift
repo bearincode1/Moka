@@ -61,7 +61,7 @@ final class BranchCell: NSTableCellView {
         let menu = NSMenu(); menu.delegate = self
         outline.menu = menu
 
-        func b(_ sym: String, _ tip: String, _ sel: Selector) -> ToolbarIconButton { ToolbarIconButton(symbol: sym, tip: tip, target: self, action: sel) }
+        func b(_ sym: String, _ tip: String, _ sel: Selector) -> FolioIconButton { FolioIconButton(symbol: sym, tip: tip, target: self, action: sel) }
         let bar = ToolbarRow(left: [
             b("plus", "New Branch…", #selector(newBranchClicked)),
             b("checkmark.circle", "Checkout", #selector(checkoutClicked)),
@@ -133,19 +133,22 @@ final class BranchCell: NSTableCellView {
         guard let n = item as? BranchNode else { return nil }
         let cell = (o.makeView(withIdentifier: NSUserInterfaceItemIdentifier("bcell"), owner: self) as? BranchCell) ?? BranchCell()
         let t = ChromeTheme.current(for: o)
-        func cfg(_ sym: String, _ c: NSColor) -> NSImage? {
-            NSImage(systemSymbolName: sym, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .regular).applying(.init(paletteColors: [c])))
+        /// A Folio line icon tinted for the row.
+        func cfg(_ name: String, _ c: NSColor) -> NSImage? {
+            FolioIcons.image(name, size: 15).map { img in
+                NSImage(size: img.size, flipped: false) { r in img.draw(in: r); c.setFill(); r.fill(using: .sourceIn); return true }
+            }
         }
         guard let b = n.branch else {
             cell.icon.image = cfg("folder", t.secondaryText)
-            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(UI.Font.base, .medium), .foregroundColor: t.text])
+            cell.name.attributedStringValue = NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(13, .semibold), .foregroundColor: t.text])
             cell.secondary.stringValue = n.children.isEmpty ? "" : "\(n.children.count)"
             return cell
         }
-        cell.icon.image = b.isCurrent ? cfg("star.fill", t.accent) : cfg("arrow.triangle.branch", t.secondaryText)
+        // Branch names are technical names: IBM Plex Mono. The current branch is marked by its accent check and weight.
+        cell.icon.image = b.isCurrent ? cfg("check", t.accent) : cfg("branch", t.secondaryText)
         cell.name.attributedStringValue = NSAttributedString(string: b.name, attributes: [
-            .font: UI.Font.ui(UI.Font.base, b.isCurrent ? .bold : .regular), .foregroundColor: t.text])
+            .font: UI.Font.monoUI(12.5, b.isCurrent ? .semibold : .regular), .foregroundColor: b.isCurrent ? t.accent : t.text])
         var sec = ""
         if n.ahead > 0 { sec += "↑\(n.ahead) " }
         if n.behind > 0 { sec += "↓\(n.behind) " }

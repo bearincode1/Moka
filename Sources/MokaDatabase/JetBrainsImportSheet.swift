@@ -165,7 +165,7 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
         copyBox.state = .on
         copyBox.target = self
         copyBox.action = #selector(copyToggled)
-        let choose = FlatButton(title: "Choose Folder…", style: .secondary, target: self, action: #selector(chooseFolder))
+        let choose = FolioButton(title: "Choose Folder…", style: .secondary, compact: true, target: self, action: #selector(chooseFolder))
         emptyLabel.font = UI.Font.ui(UI.Font.body)
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.stringValue = "No DataGrip or PhpStorm connections found. Use Choose Folder… to pick a project."
@@ -250,7 +250,7 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
     // MARK: Table
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FlatRowView() }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FolioRowView() }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch items[row] {

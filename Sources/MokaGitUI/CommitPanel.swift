@@ -103,14 +103,10 @@ final class ChangeCell: NSTableCellView {
     private let signoff = FlatToggleButton(title: "Sign-off", target: nil, action: nil)
     private let branchLabel = ThemedLabel("", size: 11, role: .secondary)
     private let emptyView = NSView()
-    private var commitButton: FlatButton!
-    private var commitPushButton: FlatButton!
-    /// The Roast versions of the two commit buttons; they share the stack with the flat ones and the theme decides which shows.
-    private var roastCommitButton: RoastButton!
-    private var roastCommitPushButton: RoastButton!
-    private var themeToken: NSObjectProtocol?
-    private var groupButton: ToolbarIconButton!
-    private var monoButton: ToolbarIconButton!
+    private var commitButton: FolioButton!
+    private var commitPushButton: FolioButton!
+    private var groupButton: FolioIconButton!
+    private var monoButton: FolioIconButton!
     private let split = ThemedSplitView()
     private var didPositionSplit = false
     private var entries: [StatusEntry] = []
@@ -130,29 +126,14 @@ final class ChangeCell: NSTableCellView {
         build()
         applySettings()
         updateCommitEnabled()
-        applyRoastButtons()
-        themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyRoastButtons() }
-        }
     }
     required init?(coder: NSCoder) { fatalError() }
-    deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
 
-    /// Under a Roast theme Commit is the primary button and Commit and Push… the quiet text button; otherwise today's flat buttons.
-    func applyRoastButtons() {
-        guard roastCommitButton != nil else { return }
-        let roast = IconCatalog.isRoast(for: self)
-        for b in [commitButton, commitPushButton] as [NSButton] { b.isHidden = roast }
-        for b in [roastCommitButton, roastCommitPushButton] as [NSButton] { b.isHidden = !roast }
-        // Only the visible Commit button owns the shortcut.
-        commitButton.keyEquivalent = roast ? "" : "\r"
-        roastCommitButton.keyEquivalent = roast ? "\r" : ""
-        updateCommitEnabled()
-    }
-    var commitButtonsForTesting: [NSButton] { [commitPushButton, commitButton, roastCommitPushButton, roastCommitButton] }
+    /// Commit (primary, ⌘↩) and Commit and Push… (secondary).
+    var commitButtonsForTesting: [FolioButton] { [commitPushButton, commitButton] }
 
-    private func iconButton(_ symbol: String, _ tip: String, _ sel: Selector) -> ToolbarIconButton {
-        ToolbarIconButton(symbol: symbol, tip: tip, target: self, action: sel)
+    private func iconButton(_ symbol: String, _ tip: String, _ sel: Selector) -> FolioIconButton {
+        FolioIconButton(symbol: symbol, tip: tip, target: self, action: sel)
     }
 
     private func build() {
@@ -242,22 +223,16 @@ final class ChangeCell: NSTableCellView {
         amend.target = self; amend.action = #selector(amendToggled)
         amend.controlSize = .regular; signoff.controlSize = .regular
         monoButton = iconButton("textformat", "Monospaced Commit Message", #selector(toggleMono))
-        commitButton = FlatButton(title: "Commit", style: .primary, target: self, action: #selector(commitClicked))
+        // Commit is bound to Command-Return; the tooltip names it.
+        commitButton = FolioButton(title: "Commit", style: .primary, target: self, action: #selector(commitClicked))
         commitButton.keyEquivalent = "\r"
         commitButton.keyEquivalentModifierMask = [.command]
-        commitPushButton = FlatButton(title: "Commit and Push…", style: .secondary, target: self, action: #selector(commitPushClicked))
-        // Today's Commit binding is Command-Return.
-        roastCommitButton = RoastButton(kind: .primary(shortcut: "\u{2318}\u{21A9}"), title: "Commit", target: self, action: #selector(commitClicked))
-        roastCommitButton.keyEquivalentModifierMask = [.command]
-        roastCommitPushButton = RoastButton(kind: .text(quiet: true), title: "Commit and Push…", target: self, action: #selector(commitPushClicked))
-        for b in [roastCommitButton, roastCommitPushButton] as [RoastButton] {
-            b.translatesAutoresizingMaskIntoConstraints = false
-            b.heightAnchor.constraint(equalToConstant: 30).isActive = true
-            b.isHidden = true
-        }
+        commitButton.toolTip = "Commit (\u{2318}\u{21A9})"
+        commitButton.leadingImage = FolioIcons.image("check", size: 15)
+        commitPushButton = FolioButton(title: "Commit and Push…", style: .secondary, target: self, action: #selector(commitPushClicked))
         let leftRow = NSStackView(views: [amend, signoff, monoButton])
         leftRow.spacing = 10; leftRow.alignment = .centerY
-        let rightRow = NSStackView(views: [commitPushButton, roastCommitPushButton, roastCommitButton, commitButton])
+        let rightRow = NSStackView(views: [commitPushButton, commitButton])
         rightRow.spacing = 8; rightRow.alignment = .centerY
         let commitArea = ThemedView()
         for v in [box, leftRow, rightRow] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; commitArea.addSubview(v) }
@@ -306,7 +281,6 @@ final class ChangeCell: NSTableCellView {
         super.viewDidChangeEffectiveAppearance()
         applySettings()
         applyToggleStates()
-        applyRoastButtons()
         if outline.numberOfRows > 0 { outline.reloadData(forRowIndexes: IndexSet(0..<outline.numberOfRows), columnIndexes: IndexSet(integer: 0)) }
     }
 
@@ -315,10 +289,11 @@ final class ChangeCell: NSTableCellView {
         for (b, on) in [(groupButton!, groupByDirectory), (monoButton!, monospaced)] {
             b.wantsLayer = true
             b.layer?.cornerRadius = UI.Radius.small
-            b.layer?.backgroundColor = on ? t.selected.cgColor : nil
+            b.layer?.backgroundColor = on ? t.selectionWash.cgColor : nil
         }
-        groupButton.image = NSImage(systemSymbolName: groupByDirectory ? "folder.fill" : "folder", accessibilityDescription: "Group by Directory")?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        // On reads from the wash behind the glyph and the button's state (VoiceOver), not from colour alone.
+        groupButton.state = groupByDirectory ? .on : .off
+        monoButton.state = monospaced ? .on : .off
     }
 
     func applySettings() {
@@ -425,8 +400,6 @@ final class ChangeCell: NSTableCellView {
         let ok = amend.state == .on || (hasChecked && msgOK)
         commitButton?.isEnabled = ok
         commitPushButton?.isEnabled = ok
-        roastCommitButton?.isEnabled = ok
-        roastCommitPushButton?.isEnabled = ok
     }
 
     func textDidChange(_ notification: Notification) { updateCommitEnabled(); message.needsDisplay = true }
@@ -477,17 +450,18 @@ final class ChangeCell: NSTableCellView {
         switch n.nodeKind {
         case .file:
             let e = n.entry!
-            return (FileIcon.image(for: e.path, dark: GitStyle.isDark(o)),
+            return (FileIcon.image(for: e.path, in: o),
                     GitStyle.fileString(path: e.path, code: n.code, in: o, showDir: false),
                     groupByDirectory ? "" : (e.path as NSString).deletingLastPathComponent)
         case .dir:
-            let folder = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .regular).applying(.init(paletteColors: [t.secondaryText])))
+            let folder = FolioIcons.image("folder", size: 15).map { img in
+                NSImage(size: img.size, flipped: false) { r in img.draw(in: r); t.secondaryText.setFill(); r.fill(using: .sourceIn); return true }
+            }
             return (folder ?? NSImage(),
-                    NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(UI.Font.base), .foregroundColor: t.text]),
+                    NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(13), .foregroundColor: t.text]),
                     Self.count(n))
         case .group:
-            return (nil, NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(UI.Font.base, .medium), .foregroundColor: t.text]),
+            return (nil, NSAttributedString(string: n.title, attributes: [.font: UI.Font.ui(13, .semibold), .foregroundColor: t.text]),
                     Self.count(n))
         }
     }

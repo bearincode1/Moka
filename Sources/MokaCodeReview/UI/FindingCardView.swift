@@ -164,8 +164,8 @@ import MokaCore
 
     private func actions() -> NSView {
         let posted = finding.status == .posted
-        func button(_ title: String, _ style: FlatButton.Style, _ action: Selector, enabled: Bool) -> FlatButton {
-            let b = FlatButton(title: title, style: style, size: .small, target: self, action: action)
+        func button(_ title: String, _ style: FolioButton.Style, _ action: Selector, enabled: Bool) -> FolioButton {
+            let b = FolioButton(title: title, style: style, compact: true, target: self, action: action)
             b.isEnabled = enabled && !posted
             return b
         }
@@ -177,10 +177,10 @@ import MokaCore
         let reject = button("Dismiss", .secondary, #selector(rejectTapped), enabled: finding.status != .rejected)
         var right: [NSView] = []
         if canOpen {
-            let open = ToolbarIconButton(symbol: "arrow.up.forward.square", tip: "Open in the Editor", target: self, action: #selector(openTapped))
+            let open = FolioIconButton(symbol: "arrow.up.forward.square", tip: "Open in the Editor", target: self, action: #selector(openTapped))
             right.append(open)
         }
-        let copy = ToolbarIconButton(symbol: "doc.on.clipboard", tip: "Copy a Fix Prompt for an Agent", target: self, action: #selector(copyPrompt))
+        let copy = FolioIconButton(symbol: "doc.on.clipboard", tip: "Copy a Fix Prompt for an Agent", target: self, action: #selector(copyPrompt))
         right.append(copy)
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let decisions: [NSView] = showsDecisions ? [accept, edit, reject] : []

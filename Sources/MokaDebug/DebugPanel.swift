@@ -46,7 +46,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     private let outButton = NSButton()
     private let stopButton = NSButton()
     private let firstLineCheck = FlatToggleButton(title: "Break at first line", target: nil, action: nil)
-    private let mappingsButton = FlatButton(title: "Path Mappings…", style: .secondary, size: .small, target: nil, action: nil)
+    private let mappingsButton = FolioButton(title: "Path Mappings…", style: .secondary, compact: true, target: nil, action: nil)
     private let helpButton = NSButton()
     // Roast twins (resume, stop, path mappings, context tabs); `applyRoastToolbar()` shows one set and hides the other.
     private lazy var roastResumeButton = RoastButton(kind: .icon(.run, fallbackSymbol: "play.fill"), title: "", target: self, action: #selector(doResume))
@@ -168,7 +168,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         for f in [evalField, watchField] { f.font = UI.Font.body() }
         evalField.target = self; evalField.action = #selector(runEval)
         watchField.target = self; watchField.action = #selector(addWatch)
-        let removeWatch = ToolbarIconButton(symbol: "minus", tip: "Remove watch", target: self, action: #selector(removeSelectedWatch))
+        let removeWatch = FolioIconButton(symbol: "minus", tip: "Remove watch", target: self, action: #selector(removeSelectedWatch))
         let watchRow = NSStackView(views: [watchBox_, removeWatch]); watchRow.spacing = 4
         watchTable.addTableColumn(column("expr", "Watch", width: 110))
         watchTable.addTableColumn(column("result", "Value", width: 140))

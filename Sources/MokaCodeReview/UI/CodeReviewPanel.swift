@@ -79,7 +79,7 @@ import MokaReview
     // Roast sidebar: the heading with counts, the quiet filter tabs and a rounded search box. Today's filter row and
     // search field stay in the stack and swap with them when the theme changes.
     private let roastSpinner = MokaLoadingView()
-    private lazy var roastRefresh = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
+    private lazy var roastRefresh = FolioIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
     private lazy var roastHeader = SidebarHeader(title: "Reviews", accessories: [roastSpinner, roastRefresh])
     private let roastTabs = QuietSegmentedControl(titles: ReviewListFilter.allCases.map(CodeReviewPanel.shortTitle))
     private let roastSearch = FieldTextBox(placeholder: "Search or #number", height: 34, leadingSymbol: "magnifyingglass")
@@ -137,7 +137,7 @@ import MokaReview
     private let metaRow = FlowRow()
     /// Plain text of the meta line, for the harness and tests.
     private(set) var metaText = ""
-    private let tabs = FlatTabBar(titles: ["Overview", "Changes", "Discussion"])
+    private let tabs = FolioTabStrip(titles: ["Overview", "Changes", "Discussion"])
     private let discussion = ThemedSplitView()
     private let overview = ReviewOverviewView(frame: .zero)
     private let changes = ReviewChangesListView(frame: .zero)
@@ -378,7 +378,7 @@ import MokaReview
         listRows.onSelect = { [weak self] row in self?.selectRow(row) }
 
         let filterSpacer = NSView(); filterSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        refreshBtn = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
+        refreshBtn = FolioIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
         let filterRow = NSStackView(views: [filterControl, spinner, filterSpacer, refreshBtn])
         filterRow.orientation = .horizontal
         buildRoastSidebar()
@@ -407,11 +407,11 @@ import MokaReview
         numberLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         numberLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        browserBtn = ToolbarIconButton(symbol: "safari", tip: "Open in Browser", target: self, action: #selector(openInBrowser))
-        checkoutBtn = ToolbarIconButton(symbol: "arrow.triangle.branch", tip: "Check Out in Worktree", target: self, action: #selector(checkoutInWorktree))
-        commentBtn = ToolbarIconButton(symbol: "text.bubble", tip: "Comment…", target: self, action: #selector(addComment))
-        approveBtn = ToolbarIconButton(symbol: "checkmark.seal", tip: "Approve", target: self, action: #selector(approve))
-        mergeBtn = ToolbarIconButton(symbol: "arrow.triangle.merge", tip: "Merge…", target: self, action: #selector(merge))
+        browserBtn = FolioIconButton(symbol: "safari", tip: "Open in Browser", target: self, action: #selector(openInBrowser))
+        checkoutBtn = FolioIconButton(symbol: "arrow.triangle.branch", tip: "Check Out in Worktree", target: self, action: #selector(checkoutInWorktree))
+        commentBtn = FolioIconButton(symbol: "text.bubble", tip: "Comment…", target: self, action: #selector(addComment))
+        approveBtn = FolioIconButton(symbol: "checkmark.seal", tip: "Approve", target: self, action: #selector(approve))
+        mergeBtn = FolioIconButton(symbol: "arrow.triangle.merge", tip: "Merge…", target: self, action: #selector(merge))
         let buttonRow = NSStackView(views: [browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn])
         buttonRow.orientation = .horizontal
         buttonRow.spacing = 2

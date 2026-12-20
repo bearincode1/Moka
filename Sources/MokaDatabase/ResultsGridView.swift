@@ -46,9 +46,9 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private let countLabel = NSTextField(labelWithString: "")
     private lazy var transposeButton = NSButton(checkboxWithTitle: "Transpose", target: self, action: #selector(changeOrientation))
     private let copyFormatButton = FlatMenuButton(tip: "Format for copying rows (⌘C)")
-    private lazy var exportButton = ToolbarIconButton(symbol: "square.and.arrow.down", tip: "Export matching query records…", target: self, action: #selector(chooseExport(_:)))
-    private lazy var previous = ToolbarIconButton(symbol: "chevron.left", tip: "Previous records", target: self, action: #selector(previousPage))
-    private lazy var next = ToolbarIconButton(symbol: "chevron.right", tip: "Next records", target: self, action: #selector(nextPage))
+    private lazy var exportButton = FolioIconButton(symbol: "square.and.arrow.down", tip: "Export matching query records…", target: self, action: #selector(chooseExport(_:)))
+    private lazy var previous = FolioIconButton(symbol: "chevron.left", tip: "Previous records", target: self, action: #selector(previousPage))
+    private lazy var next = FolioIconButton(symbol: "chevron.right", tip: "Next records", target: self, action: #selector(nextPage))
     private let scroll = NSScrollView()
     private let table = GridTableView()
     private(set) var result = QueryResult()
@@ -71,11 +71,11 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private let bar = NSStackView()
     private let noteLabel = NSTextField(labelWithString: "")
     private let barBox = ThemedView()
-    private lazy var addButton = ToolbarIconButton(symbol: "plus", tip: "Add row (⌘N)", target: self, action: #selector(addRowAction))
-    private lazy var deleteButton = ToolbarIconButton(symbol: "minus", tip: "Mark selected rows for deletion (⌘⌫)", target: self, action: #selector(deleteRowsAction))
-    private lazy var submitButton = FlatButton(title: "Submit (⌘↩)", style: .primary, target: self, action: #selector(submitAction))
-    private lazy var revertButton = FlatButton(title: "Revert", style: .secondary, target: self, action: #selector(revertAction))
-    private lazy var previewButton = FlatButton(title: "Preview SQL…", style: .secondary, target: self, action: #selector(previewAction))
+    private lazy var addButton = FolioIconButton(symbol: "plus", tip: "Add row (⌘N)", target: self, action: #selector(addRowAction))
+    private lazy var deleteButton = FolioIconButton(symbol: "minus", tip: "Mark selected rows for deletion (⌘⌫)", target: self, action: #selector(deleteRowsAction))
+    private lazy var submitButton = FolioButton(title: "Submit (⌘↩)", style: .primary, compact: true, target: self, action: #selector(submitAction))
+    private lazy var revertButton = FolioButton(title: "Revert", style: .secondary, compact: true, target: self, action: #selector(revertAction))
+    private lazy var previewButton = FolioButton(title: "Preview SQL…", style: .secondary, compact: true, target: self, action: #selector(previewAction))
     private var barHeight: NSLayoutConstraint!
 
     var isEditable: Bool { model != nil }
@@ -520,7 +520,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         sv.autoresizingMask = [.width, .height]
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 260))
         container.addSubview(sv)
-        let apply = FlatButton(title: "Apply", style: .primary, size: .small, target: nil, action: nil)
+        let apply = FolioButton(title: "Apply", style: .primary, compact: true, target: nil, action: nil)
         apply.translatesAutoresizingMaskIntoConstraints = true
         apply.frame = NSRect(x: 380, y: 2, width: 76, height: UI.Control.small)
         apply.autoresizingMask = [.minXMargin]

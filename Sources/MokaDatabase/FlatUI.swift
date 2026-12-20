@@ -17,7 +17,7 @@ enum DBChrome {
     static let green = dynamic { _ in ChromeTheme.hex(0x4CAF50) }
     static let gold = dynamic { _ in ChromeTheme.hex(0xE5B94E) }
 
-    /// Palette-coloured (non-template) symbol, so the tint is not overridden by ToolbarIconButton.
+    /// Palette-coloured (non-template) symbol, so the tint is not overridden by FolioIconButton.
     static func coloredSymbol(_ name: String, _ color: NSColor, tip: String, pointSize: CGFloat = 13) -> NSImage? {
         let cfg = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular).applying(.init(paletteColors: [color]))
         return NSImage(systemSymbolName: name, accessibilityDescription: tip)?.withSymbolConfiguration(cfg)

@@ -150,7 +150,7 @@ public final class FolioTabStrip: ThemedView {
         guard hairlineEdge != .none else { return }
         ChromeTheme.current(for: self).hairline.setFill()
         let atTop = (hairlineEdge == .top) != isFlipped
-        NSRect(x: 0, y: atTop ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill()
+        NSRect(x: 0, y: atTop ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill(using: .sourceOver)
     }
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); select(selectedIndex, notify: false) }
 }
@@ -347,6 +347,6 @@ public final class FolioHairline: NSView {
         (vertical ? widthAnchor : heightAnchor).constraint(equalToConstant: 1).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
-    public override func draw(_ dirtyRect: NSRect) { ChromeTheme.current(for: self).hairline.setFill(); bounds.fill() }
+    public override func draw(_ dirtyRect: NSRect) { ChromeTheme.current(for: self).hairline.setFill(); bounds.fill(using: .sourceOver) }
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
