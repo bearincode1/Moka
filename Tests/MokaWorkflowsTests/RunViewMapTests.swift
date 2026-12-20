@@ -58,9 +58,10 @@ final class RunViewMapTests: XCTestCase {
         XCTAssertEqual(view.map.selectedNodeID, "a")
         XCTAssertEqual(view.shownExecutionKey, "a")
         XCTAssertNotNil(view.detailView)
-        // The map lies above the detail, however wide the panel.
+        // The map lies above the detail, however wide the panel (inside the body's Folio margins).
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.map.frame.width, view.bounds.width, accuracy: 1)
+        let margins = RunView.bodyInsets.left + RunView.bodyInsets.right
+        XCTAssertEqual(view.map.frame.width, view.bounds.width - margins, accuracy: 1)
         XCTAssertLessThanOrEqual(view.map.frame.height, view.bounds.height / 2)
         view.selectTab(0)
         XCTAssertTrue(view.map.isHidden)

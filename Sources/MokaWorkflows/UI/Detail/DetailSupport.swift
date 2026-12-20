@@ -11,7 +11,7 @@ import MokaCore
     bar.orientation = .horizontal
     bar.alignment = .centerY
     bar.spacing = 8
-    bar.edgeInsets = NSEdgeInsets(top: 12, left: 18, bottom: 8, right: 12)
+    bar.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 8, right: 14)
     bar.translatesAutoresizingMaskIntoConstraints = false
     return bar
 }

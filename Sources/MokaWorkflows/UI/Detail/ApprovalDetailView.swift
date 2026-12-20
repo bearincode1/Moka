@@ -6,10 +6,60 @@ import MokaReview
 
 // MARK: - Approval
 
-/// Renders Markdown into a read-only text view, keeping its scroll when the source has not changed.
-@MainActor private func showMarkdown(_ source: String, in text: NSTextView) {
-    text.textStorage?.setAttributedString(MarkdownRenderer.render(source, font: RV.sans(UI.Font.base),
-                                                                  codeFont: RV.mono(UI.Font.body)))
+/// Renders Markdown into a read-only text view as a Folio document.
+@MainActor func showMarkdown(_ source: String, in text: NSTextView) {
+    text.textStorage?.setAttributedString(FolioDocument.render(source))
+}
+
+/// A Markdown artifact as a Folio II document: Fraunces 28 for the title, Instrument Sans 16.5 semibold for sections,
+/// body in Instrument Sans 15.5 at 1.56 line height, accent bullets, inline code in Plex Mono on a tinted chip.
+@MainActor enum FolioDocument {
+    static let bodySize: CGFloat = 15.5
+    static let pill = NSAttributedString.Key("moka.pill")
+
+    static func render(_ source: String) -> NSAttributedString {
+        let body = UI.Font.ui(bodySize)
+        let out = NSMutableAttributedString(attributedString: MarkdownRenderer.render(source, font: body, codeFont: UI.Font.monoUI(13.5)))
+        let ns = out.string as NSString
+        var location = 0
+        while location < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
+            defer { location = NSMaxRange(para) }
+            let font = out.attribute(.font, at: para.location, effectiveRange: nil) as? NSFont
+            let style = ((out.attribute(.paragraphStyle, at: para.location, effectiveRange: nil) as? NSParagraphStyle)?
+                .mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+            let size = font?.pointSize ?? bodySize
+            let heading = size > bodySize + 0.5 && style.textBlocks.isEmpty
+            if heading {
+                let level1 = size >= bodySize + 5
+                let f = level1 ? UI.Font.heading(28) : UI.Font.ui(16.5, .semibold)
+                out.addAttributes([.font: f, .foregroundColor: RV.text], range: para)
+                style.paragraphSpacingBefore = level1 ? (para.location == 0 ? 0 : 18) : 14
+                style.paragraphSpacing = level1 ? 6 : 2
+                style.lineHeightMultiple = 1.0
+            } else if style.textBlocks.isEmpty {
+                style.lineHeightMultiple = 1.18
+                out.enumerateAttribute(.foregroundColor, in: para) { value, r, _ in
+                    if out.attribute(pill, at: r.location, effectiveRange: nil) == nil,
+                       (value as? NSColor) == nil || out.attribute(.link, at: r.location, effectiveRange: nil) == nil {
+                        out.addAttribute(.foregroundColor, value: RV.text, range: r)
+                    }
+                }
+                // A list item's marker ("•\t") in the accent.
+                let text = ns.substring(with: para)
+                if let first = text.first, "•◦▪".contains(first), text.dropFirst().first == "\t" {
+                    out.addAttribute(.foregroundColor, value: RV.accent, range: NSRange(location: para.location, length: 1))
+                }
+            }
+            out.addAttribute(.paragraphStyle, value: style, range: para)
+        }
+        out.enumerateAttribute(pill, in: NSRange(location: 0, length: out.length)) { value, r, _ in
+            guard value != nil else { return }
+            out.addAttributes([.foregroundColor: RV.accent,
+                               .backgroundColor: UI.dynamic { $0.accent.withAlphaComponent($0.isDark ? 0.14 : 0.08) }], range: r)
+        }
+        return out
+    }
 }
 
 /// An approval gate: one tab per artifact, rendered as Markdown, with its stored revisions (`approvals/<artifact>-r<N>.md`)
@@ -24,15 +74,24 @@ import MokaReview
     private let runner: WorkflowRunner
     private let node: ApprovalNode
     private let tabBar: PillTabBar
-    private let captionLabel = detailTitle()
+    private let captionLabel = lineLabel(font: UI.Font.ui(13), color: RV.secondary)
+    /// The document's file name in the bar ("change.md").
+    private let fileLabel = lineLabel(font: UI.Font.monoUI(13), color: RV.text)
+    private let fileIcon = NSImageView()
     private let revisionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let openButton = WorkflowButton(title: "Open in editor", style: .secondary, size: .small, target: nil, action: nil)
+    private let openButton = WFIconButton(symbol: "open", label: "Open in editor", target: nil, action: nil)
+    private let moreButton = WFIconButton(symbol: "more", label: "More", target: nil, action: nil)
     private let text = StepDetailView.textView()
     private lazy var scroll = StepDetailView.scroll(text)
-    private let stateLabel = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
+    private let stateLabel = lineLabel(font: UI.Font.ui(13), color: RV.secondary)
+    private let stateIcon = NSImageView()
     private let comment = NSTextView()
-    private let approveButton = WorkflowButton(title: "Approve", style: .primary, size: .small, target: nil, action: nil)
-    private let changesButton = WorkflowButton(title: "Request changes", style: .secondary, size: .small, target: nil, action: nil)
+    private let commentPlaceholder = lineLabel("Note for the changes…", font: UI.Font.ui(13.5), color: RV.dim)
+    private lazy var commentScroll = FlatScrollView()
+    /// The note field and its placeholder.
+    private let commentField = NSView()
+    private let approveButton = RoastButton(kind: .primary(shortcut: nil), title: "Approve", target: nil, action: nil)
+    private let changesButton = RoastButton(kind: .text(quiet: true), title: "Request changes", target: nil, action: nil)
     private let commentButton = WorkflowButton(title: "Comment", style: .secondary, size: .small, target: nil, action: nil)
     private let commentList = GateCommentList()
     /// "In review in draft PR #<n>" with Open PR, while the gate waits on its draft request.
@@ -67,7 +126,7 @@ import MokaReview
         let answerable = canAnswer
         switch execution?.state {
         case .needsUser? where answerable:
-            stateLabel.stringValue = node.message ?? "Review the artifacts, then approve them or request changes."
+            stateLabel.stringValue = node.message ?? "Approval required"
         case .needsUser? where execution?.needs == .approval:
             stateLabel.stringValue = waitingForBranchesNote
         case .running? where execution?.pendingFeedback != nil:
@@ -78,6 +137,10 @@ import MokaReview
         case let state?: stateLabel.stringValue = "\(WorkflowStyle.glyph(for: state)) \(state.rawValue)"
         }
         approveButton.isEnabled = answerable
+        stateLabel.toolTip = answerable ? "Review the artifacts, then approve them or request changes." : stateLabel.stringValue
+        stateIcon.image = WF.symbol(answerable ? "cup" : execution?.state == .done ? "done" : "cup", size: 13, weight: .regular,
+                                    color: execution?.state == .failed ? RV.red : RV.secondary, for: self)
+        commentField.isHidden = !answerable
         let waiting = execution?.state == .needsUser && execution?.needs == .approval
         let inPR = waiting ? execution?.specPR.flatMap { PullRequestRef.number(fromURL: $0) } : nil
         let publishError = waiting && execution?.specPR == nil ? execution?.specPublishError : nil
@@ -97,6 +160,7 @@ import MokaReview
         reloadRevisions()
         render()
         refreshComments()
+        refreshFileName()
     }
 
     /// Shows the artifact's tab.
@@ -178,6 +242,7 @@ import MokaReview
     private func updateChangesButton() {
         changesButton.isEnabled = canAnswer
             && (!comments.isEmpty || !comment.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        commentPlaceholder.isHidden = !comment.string.isEmpty
     }
 
     // MARK: Passage comments
@@ -305,6 +370,43 @@ import MokaReview
 
     func textDidChange(_ notification: Notification) { updateChangesButton() }
 
+    /// The bar's file name: the artifact's file, else its name; the gate's title (and pass) in the tooltip.
+    private func refreshFileName() {
+        guard let name = selectedArtifact else { return }
+        let file = run.flatMap { WorkflowRunner.artifactURL($0, name) }?.lastPathComponent ?? name
+        fileLabel.stringValue = file
+        fileLabel.toolTip = captionLabel.stringValue
+        fileLabel.setAccessibilityLabel("\(captionLabel.stringValue): \(file)")
+        revisionPopup.isHidden = revisionPopup.numberOfItems <= 1
+    }
+
+    @objc private func moreTapped() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let open = NSMenuItem(title: "Open in Editor", action: #selector(openTapped), keyEquivalent: "")
+        open.target = self
+        menu.addItem(open)
+        let comment = NSMenuItem(title: "Comment on Selection…", action: #selector(commentTapped), keyEquivalent: "")
+        comment.target = self
+        comment.isEnabled = canComment
+        menu.addItem(comment)
+        if revisionPopup.numberOfItems > 1 {
+            menu.addItem(.separator())
+            for title in revisionPopup.itemTitles {
+                let item = NSMenuItem(title: title, action: #selector(revisionPicked(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = title == revisionPopup.titleOfSelectedItem ? .on : .off
+                menu.addItem(item)
+            }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 4), in: moreButton)
+    }
+
+    @objc private func revisionPicked(_ sender: NSMenuItem) {
+        revisionPopup.selectItem(withTitle: sender.title)
+        revisionChanged()
+    }
+
     @objc private func revisionChanged() {
         render()
         refreshComments()
@@ -357,6 +459,11 @@ import MokaReview
     }
     private var retrying = false
 
+    /// The document bar's and footer's heights, and the text's margins (Folio II).
+    static let barHeight: CGFloat = 47
+    static let footerHeight: CGFloat = 69
+    static let margins = NSSize(width: 27, height: 25)
+
     private func build() {
         openPRButton.target = self
         openPRButton.action = #selector(openPRTapped)
@@ -367,8 +474,12 @@ import MokaReview
             self.reloadRevisions()
             self.render()
             self.refreshComments()
+            self.refreshFileName()
         }
+        tabBar.isHidden = node.artifacts.count < 2
         text.delegate = self
+        text.textContainerInset = Self.margins
+        text.textContainer?.lineFragmentPadding = 0
         commentButton.target = self
         commentButton.action = #selector(commentTapped)
         commentButton.isHidden = true
@@ -376,67 +487,135 @@ import MokaReview
         commentList.onEdit = { [weak self] i in self?.editTapped(i) }
         commentList.onDelete = { [weak self] i in self?.deleteComment(at: i) }
         revisionPopup.controlSize = .small
-        revisionPopup.font = RV.sans(UI.Font.body)
+        revisionPopup.font = UI.Font.ui(12.5)
         revisionPopup.target = self
         revisionPopup.action = #selector(revisionChanged)
         revisionPopup.toolTip = "Revisions kept when the gate asked"
         openButton.target = self
         openButton.action = #selector(openTapped)
+        moreButton.target = self
+        moreButton.action = #selector(moreTapped)
         approveButton.target = self
         approveButton.action = #selector(approveTapped)
+        approveButton.leadingImage = FolioIcons.image("check", size: 16)
         changesButton.target = self
         changesButton.action = #selector(changesTapped)
+        for b in [approveButton, changesButton] {
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.heightAnchor.constraint(equalToConstant: WF.actionHeight).isActive = true
+            b.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
 
         comment.isRichText = false
-        comment.font = RV.sans(UI.Font.base)
+        comment.font = UI.Font.ui(13.5)
         comment.textColor = RV.text
         comment.drawsBackground = false
-        comment.textContainerInset = NSSize(width: 6, height: 6)
+        comment.textContainerInset = NSSize(width: 6, height: 9.5)
         comment.isVerticallyResizable = true
         comment.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         comment.autoresizingMask = [.width]
         comment.textContainer?.widthTracksTextView = true
         comment.delegate = self
-        let commentScroll = FlatScrollView()
+        comment.setAccessibilityLabel("Requested changes")
         commentScroll.documentView = comment
         commentScroll.hasVerticalScroller = true
         commentScroll.autohidesScrollers = true
+        commentScroll.drawsBackground = false
         commentScroll.translatesAutoresizingMaskIntoConstraints = false
-        commentScroll.heightAnchor.constraint(equalToConstant: 64).isActive = true
-        comment.setAccessibilityLabel("Requested changes")
+        commentField.wantsLayer = true
+        commentField.layer?.cornerRadius = WF.controlRadius
+        commentField.layer?.borderWidth = 1
+        commentScroll.toolTip = "What should change: needed to request changes when no passage is commented"
+        commentField.translatesAutoresizingMaskIntoConstraints = false
+        commentPlaceholder.translatesAutoresizingMaskIntoConstraints = false
+        commentPlaceholder.setAccessibilityElement(false)
+        commentField.addSubview(commentScroll)
+        commentField.addSubview(commentPlaceholder)
+        NSLayoutConstraint.activate([
+            commentField.heightAnchor.constraint(equalToConstant: WF.actionHeight),
+            commentField.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            commentScroll.topAnchor.constraint(equalTo: commentField.topAnchor),
+            commentScroll.bottomAnchor.constraint(equalTo: commentField.bottomAnchor),
+            commentScroll.leadingAnchor.constraint(equalTo: commentField.leadingAnchor),
+            commentScroll.trailingAnchor.constraint(equalTo: commentField.trailingAnchor),
+            commentPlaceholder.leadingAnchor.constraint(equalTo: commentField.leadingAnchor, constant: 11),
+            commentPlaceholder.centerYAnchor.constraint(equalTo: commentField.centerYAnchor),
+        ])
 
-        let bar = detailBar([captionLabel], [commentButton, revisionPopup, openButton])
-        let top = NSStackView(views: [tabBar, bar])
-        top.orientation = .vertical
-        top.spacing = 0
-        let actions = detailBar([stateLabel], [changesButton, approveButton])
-        actions.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
-        // The document keeps close to half the view; past that the comment list scrolls (it outranks the list's fit).
-        let keepDocument = scroll.heightAnchor.constraint(greaterThanOrEqualTo: heightAnchor, multiplier: 0.45)
-        keepDocument.priority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultHigh.rawValue + 1)
-        prRow.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
-        let island = ReviewIsland([prRow, commentList, commentScroll, actions], insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12),
-                                  spacing: 8)
-        for v in [top, scroll, island] as [NSView] {
+        // The bar: the file's icon and name, the gate's title when it has passes, the artifact tabs when there are
+        // several; Comment, revisions, Open in editor and More on the right.
+        fileIcon.image = FolioIcons.image("doc", size: 15)
+        fileIcon.contentTintColor = RV.accent
+        fileIcon.translatesAutoresizingMaskIntoConstraints = false
+        fileIcon.setAccessibilityElement(false)
+        captionLabel.isHidden = !key.contains("[")
+        fileLabel.lineBreakMode = .byTruncatingMiddle
+        fileLabel.setContentCompressionResistancePriority(.init(240), for: .horizontal)
+        let bar = detailBar([fileIcon, fileLabel, captionLabel, tabBar], [commentButton, revisionPopup, openButton, moreButton])
+        bar.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 14)
+        bar.spacing = 9
+        let barLine = ThemedView()
+        barLine.fill = { $0.hairline }
+
+        // The footer: the state with the cup, the note, Request changes and Approve; the PR line and the passage
+        // comments above it when there are some. Only the document scrolls.
+        stateIcon.translatesAutoresizingMaskIntoConstraints = false
+        stateIcon.setAccessibilityElement(false)
+        stateLabel.lineBreakMode = .byTruncatingTail
+        stateLabel.setContentCompressionResistancePriority(.init(220), for: .horizontal)
+        let actions = NSStackView(views: [stateIcon, stateLabel, commentField, changesButton, approveButton])
+        actions.orientation = .horizontal
+        actions.alignment = .centerY
+        actions.spacing = 10
+        actions.setCustomSpacing(8, after: stateIcon)
+        actions.setCustomSpacing(16, after: stateLabel)
+        actions.heightAnchor.constraint(equalToConstant: Self.footerHeight).isActive = true
+        actions.edgeInsets = NSEdgeInsets(top: 0, left: 21, bottom: 0, right: 21)
+        prRow.edgeInsets = NSEdgeInsets(top: 10, left: 21, bottom: 0, right: 21)
+        let commentsBox = NSStackView(views: [commentList])
+        commentsBox.edgeInsets = NSEdgeInsets(top: 10, left: 21, bottom: 0, right: 21)
+        let footer = NSStackView(views: [prRow, commentsBox, actions])
+        footer.orientation = .vertical
+        footer.alignment = .leading
+        footer.spacing = 0
+        for v in [prRow, commentsBox, actions] { v.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true }
+        let footerLine = ThemedView()
+        footerLine.fill = { $0.hairline }
+
+        for v in [bar, barLine, scroll, footerLine, footer] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
+        // The document keeps close to half the view; past that the comment list scrolls (it outranks the list's fit).
+        let keepDocument = scroll.heightAnchor.constraint(greaterThanOrEqualTo: heightAnchor, multiplier: 0.45)
+        keepDocument.priority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultHigh.rawValue + 1)
         NSLayoutConstraint.activate([
-            top.topAnchor.constraint(equalTo: topAnchor), top.leadingAnchor.constraint(equalTo: leadingAnchor),
-            top.trailingAnchor.constraint(equalTo: trailingAnchor),
-            tabBar.widthAnchor.constraint(equalTo: top.widthAnchor), bar.widthAnchor.constraint(equalTo: top.widthAnchor),
-            scroll.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 4),
+            fileIcon.widthAnchor.constraint(equalToConstant: 15), fileIcon.heightAnchor.constraint(equalToConstant: 15),
+            stateIcon.widthAnchor.constraint(equalToConstant: 16), stateIcon.heightAnchor.constraint(equalToConstant: 16),
+            bar.topAnchor.constraint(equalTo: topAnchor), bar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor), bar.heightAnchor.constraint(equalToConstant: Self.barHeight),
+            barLine.topAnchor.constraint(equalTo: bar.bottomAnchor), barLine.heightAnchor.constraint(equalToConstant: 1),
+            barLine.leadingAnchor.constraint(equalTo: leadingAnchor), barLine.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: barLine.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            island.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8),
-            island.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            island.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            island.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-            commentScroll.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
-            commentList.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
-            actions.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
-            prRow.widthAnchor.constraint(equalTo: island.widthAnchor, constant: -24),
+            footerLine.topAnchor.constraint(equalTo: scroll.bottomAnchor), footerLine.heightAnchor.constraint(equalToConstant: 1),
+            footerLine.leadingAnchor.constraint(equalTo: leadingAnchor), footerLine.trailingAnchor.constraint(equalTo: trailingAnchor),
+            footer.topAnchor.constraint(equalTo: footerLine.bottomAnchor),
+            footer.leadingAnchor.constraint(equalTo: leadingAnchor), footer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: bottomAnchor),
             keepDocument,
         ])
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        commentField.layer?.borderColor = WF.resolve(WF.rim, for: self).cgColor
+        commentField.layer?.backgroundColor = WF.resolve(UI.dynamic { $0.inputFill }, for: self).cgColor
     }
 }
 

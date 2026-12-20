@@ -67,7 +67,7 @@ final class WorkflowsPanelTests: XCTestCase {
         panel.layoutSubtreeIfNeeded()
         let runView = try XCTUnwrap(panel.runView)
         let originalWidth = runView.frame.width
-        XCTAssertTrue(panel.sidebar.usesWindowBackdrop)
+        XCTAssertFalse(panel.sidebar.usesWindowBackdrop, "Folio II: the sidebar is its own island")
 
         panel.isSidebarHidden = true
         panel.layoutSubtreeIfNeeded()
