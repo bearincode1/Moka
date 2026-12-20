@@ -48,11 +48,32 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
     }
 
     public func applyColors() {
-        // Same background as the editor, text from the theme (follows theme + appearance).
-        let t = ChromeTheme.current()
+        // Same background as the editor, text from the theme (follows theme + appearance), the caret in the accent
+        // and the ANSI palette from the theme's roles, so a prompt's colours match the rest of the window.
+        let t = ChromeTheme.current(for: view)
         view.nativeBackgroundColor = t.editor
         view.nativeForegroundColor = t.text
+        view.caretColor = t.accent
+        view.caretTextColor = t.editor
+        view.progressBarColor = t.accent
+        view.selectedTextBackgroundColor = t.accent.withAlphaComponent(t.isDark ? 0.30 : 0.22)
+        view.installColors(Self.ansiPalette(t))
         view.needsDisplay = true
+    }
+
+    /// The 16 ANSI colours from the theme: red poppy, green meadow, yellow marigold, blue lagoon, magenta plum,
+    /// cyan lagoon toward meadow; black and white are the ink and the quiet text so both stay legible on the paper.
+    static func ansiPalette(_ t: ChromeTheme) -> [SwiftTerm.Color] {
+        func c(_ color: NSColor) -> SwiftTerm.Color {
+            let rgb = color.usingColorSpace(.sRGB) ?? color
+            return SwiftTerm.Color(red: UInt16(rgb.redComponent * 65535), green: UInt16(rgb.greenComponent * 65535),
+                                   blue: UInt16(rgb.blueComponent * 65535))
+        }
+        let cyan = t.lagoon.blended(withFraction: 0.35, of: t.meadow) ?? t.lagoon
+        let black = t.isDark ? t.document : t.text, white = t.isDark ? t.text : t.mutedText
+        let normal = [black, t.poppy, t.meadow, t.marigold, t.lagoon, t.plum, cyan, white]
+        let bright = [t.mutedText, t.poppy, t.meadow, t.tangerine, t.accent, t.plum, cyan, t.text]
+        return (normal + bright).map(c)
     }
 
     // MARK: LocalProcessTerminalViewDelegate
@@ -78,7 +99,12 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
 
 /// Bottom panel with terminal tabs. Sessions are grouped per worktree path; switching worktrees
 /// swaps the visible group while the other groups keep running in the background.
-public final class TerminalPanel: NSView {
+///
+/// Folio II: a 37 pt header on the editor paper with the bottom tools as text tabs ("Terminal / Tests / Problems",
+/// Terminal active), the terminal sessions as small mono tabs when there is more than one (or a named one), and
+/// + (new terminal) and × (close terminal) on the right. The grid below uses the editor font and the theme's ANSI
+/// colours, with the caret in the accent.
+public final class TerminalPanel: ThemedView {
     public var shell: String
     public var font: NSFont
     /// Called when the panel wants to be hidden (e.g. last tab closed).
@@ -89,13 +115,19 @@ public final class TerminalPanel: NSView {
     private var currentPath: String?
     private var sessionCounter = 0
 
+    /// The bottom tools reachable from the header. Terminal is this panel; the others are shown through the
+    /// responder chain (the window controller's `showTestsTool:` / `showProblemsTool:`).
+    static let toolTabs: [(title: String, action: String?)] = [("Terminal", nil), ("Tests", "showTestsTool:"), ("Problems", "showProblemsTool:")]
+
+    private let header = ThemedView()
+    private let toolStrip = FolioTabStrip(titles: TerminalPanel.toolTabs.map(\.title))
     private let tabBar = NSStackView()
+    private let sessionDivider = FolioHairline(vertical: true)
     private let container = NSView()
-    private let header = NSView()
-    private let addButton = NSButton()
-    private let roastAddButton = RoastButton(kind: .icon(.terminal, fallbackSymbol: "plus"), title: "", target: nil, action: nil)
+    private let addButton = FolioIconButton(symbol: "plus", tip: "New terminal tab", target: nil, action: nil)
+    private let closeButton = FolioIconButton(symbol: "xmark", tip: "Close terminal tab", target: nil, action: nil)
     private var headerHeight: NSLayoutConstraint!
-    private var roastObserver: RoastAppearanceObserver?
+    private var themeObserver: RoastAppearanceObserver?
 
     public init(shell: String, font: NSFont) {
         self.shell = shell
@@ -106,90 +138,74 @@ public final class TerminalPanel: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func setup() {
-        header.translatesAutoresizingMaskIntoConstraints = false
-        container.translatesAutoresizingMaskIntoConstraints = false
-        tabBar.translatesAutoresizingMaskIntoConstraints = false
+        fill = { $0.editor }
+        header.fill = { $0.editor }
+        for v in [header, container] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+
+        toolStrip.translatesAutoresizingMaskIntoConstraints = false
+        toolStrip.fill = { $0.editor }
+        toolStrip.hairlineEdge = .top
+        toolStrip.onSelect = { [weak self] i in self?.toolTabTapped(i) }
+        header.addSubview(toolStrip)
+
         tabBar.orientation = .horizontal
-        tabBar.spacing = 14
-        addSubview(header)
-        addSubview(container)
+        tabBar.spacing = 4
+        tabBar.alignment = .centerY
+        tabBar.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(tabBar)
+        header.addSubview(sessionDivider)
 
-        let title = NSTextField(labelWithString: "Terminal")
-        title.font = UI.Font.ui(11, .semibold)
-        title.textColor = .secondaryLabelColor
-        title.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(title)
+        addButton.target = self; addButton.action = #selector(addTapped)
+        closeButton.target = self; closeButton.action = #selector(closeTapped)
+        toolStrip.setTrailing([addButton, closeButton])
 
-        let add = addButton
-        add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New terminal")!
-        add.target = self; add.action = #selector(addTapped)
-        add.isBordered = false
-        add.toolTip = "New terminal tab"
-        add.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(add)
-        roastAddButton.target = self; roastAddButton.action = #selector(addTapped)
-        roastAddButton.toolTip = "New terminal tab"
-        roastAddButton.translatesAutoresizingMaskIntoConstraints = false
-        roastAddButton.isHidden = true
-        header.addSubview(roastAddButton)
-        let hide = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Hide")!, target: self, action: #selector(hideTapped))
-        hide.isBordered = false
-        hide.toolTip = "Hide terminal (⌥F12)"
-        hide.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(hide)
-
-        // The IDE's tool window header shows the title and the hide button.
-        title.isHidden = true
-        hide.isHidden = true
-        let sep = NSBox(); sep.boxType = .separator; sep.translatesAutoresizingMaskIntoConstraints = false
-        sep.isHidden = true
-        addSubview(sep)
-
-        headerHeight = header.heightAnchor.constraint(equalToConstant: 26)
+        headerHeight = header.heightAnchor.constraint(equalToConstant: FolioTool.tabHeaderHeight)
         NSLayoutConstraint.activate([
-            headerHeight,
-            roastAddButton.leadingAnchor.constraint(equalTo: tabBar.trailingAnchor, constant: 6),
-            roastAddButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            sep.topAnchor.constraint(equalTo: topAnchor),
-            sep.leadingAnchor.constraint(equalTo: leadingAnchor),
-            sep.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            header.topAnchor.constraint(equalTo: topAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            title.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
-            title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            tabBar.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
+            headerHeight,
+            toolStrip.topAnchor.constraint(equalTo: header.topAnchor),
+            toolStrip.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            toolStrip.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            toolStrip.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+            sessionDivider.leadingAnchor.constraint(equalTo: toolStrip.buttons.last!.trailingAnchor, constant: 14),
+            sessionDivider.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            sessionDivider.heightAnchor.constraint(equalToConstant: 16),
+            tabBar.leadingAnchor.constraint(equalTo: sessionDivider.trailingAnchor, constant: 10),
             tabBar.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            add.leadingAnchor.constraint(equalTo: tabBar.trailingAnchor, constant: 6),
-            add.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            hide.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
-            hide.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            container.topAnchor.constraint(equalTo: header.bottomAnchor),
-            container.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            tabBar.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -84),
+            container.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
+            container.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             container.trailingAnchor.constraint(equalTo: trailingAnchor),
             container.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        roastObserver = RoastAppearanceObserver { [weak self] in self?.applyRoastHeader() }
+        themeObserver = RoastAppearanceObserver { [weak self] in self?.applyRoastHeader() }
     }
 
-    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); themeObserver?.appearanceChanged() }
 
-    /// Swaps the header between today's flat text tabs and the Roast look (quiet / plain RoastButtons, enamel add button,
-    /// a taller header). Only the header is rebuilt: the terminal grid keeps its view and focus.
+    /// Re-applies the header's colours and the terminals' palette after a theme or appearance change. Only the header
+    /// is rebuilt: the terminal grid keeps its view and focus.
     func applyRoastHeader() {
-        let isRoast = IconCatalog.isRoast(for: self)
-        addButton.isHidden = isRoast
-        roastAddButton.isHidden = !isRoast
-        headerHeight.constant = isRoast ? 40 : 26
-        tabBar.spacing = isRoast ? 4 : 14
+        toolStrip.select(0, notify: false)
         rebuildTabs()
+        applyAppearance()
     }
 
     var tabButtonsForTesting: [NSButton] { tabBar.arrangedSubviews.compactMap { $0 as? NSButton } }
-    var visibleAddButtonForTesting: NSButton { roastAddButton.isHidden ? addButton : roastAddButton }
+    var toolTabsForTesting: [NSButton] { toolStrip.buttons }
+    var visibleAddButtonForTesting: NSButton { addButton }
+    var closeButtonForTesting: NSButton { closeButton }
     var headerHeightForTesting: CGFloat { headerHeight.constant }
 
+    private func toolTabTapped(_ i: Int) {
+        toolStrip.select(0, notify: false)   // this panel is the terminal: the others open their own tool
+        guard let name = Self.toolTabs[i].action else { focusActive(); return }
+        NSApp.sendAction(NSSelectorFromString(name), to: nil, from: self)
+    }
+
+    @objc private func closeTapped() { closeActiveSession() }
     @objc private func addTapped() { newSession() }
     @objc private func hideTapped() { onRequestHide?() }
 
@@ -312,45 +328,26 @@ public final class TerminalPanel: NSView {
         }
     }
 
-    /// Rebuilds only the tab buttons (the terminal grid is left alone).
+    /// Rebuilds only the session tabs (the terminal grid is left alone). One unnamed shell needs no tab of its own:
+    /// the header's "Terminal" already names it.
     private func rebuildTabs() {
         tabBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        guard let path = currentPath, let list = groups[path] else { return }
+        guard let path = currentPath, let list = groups[path] else { sessionDivider.isHidden = true; return }
         let active = min(activeIndex[path] ?? 0, max(0, list.count - 1))
-        let isRoast = IconCatalog.isRoast(for: self)
+        let showsTabs = list.count > 1 || list.contains { $0.fixedTitle != nil }
+        sessionDivider.isHidden = !showsTabs
+        guard showsTabs else { return }
         for (i, s) in list.enumerated() {
-            let label = s.title + (s.isRunning ? "" : " (exited)")
-            if isRoast {
-                let rb = RoastButton(kind: .text(quiet: i == active), title: label, target: self, action: #selector(tabTapped(_:)))
-                rb.tag = i
-                rb.titleColorOverride = s.isProduction ? UI.Status.danger : nil
-                rb.translatesAutoresizingMaskIntoConstraints = false
-                rb.heightAnchor.constraint(equalToConstant: 30).isActive = true
-                rb.menu = tabMenu(i)
-                tabBar.addArrangedSubview(rb)
-                continue
-            }
-            let b = NSButton(title: label, target: self, action: #selector(tabTapped(_:)))
+            let b = SessionTabButton(title: Self.label(s), target: self, action: #selector(tabTapped(_:)))
             b.tag = i
-            // New UI flat tabs: text only, active one bold with an accent underline.
-            b.isBordered = false
-            let theme = ChromeTheme.current(for: self)
-            b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-                .font: UI.Font.ui(12, i == active ? .semibold : .regular),
-                .foregroundColor: s.isProduction ? UI.Status.danger : (i == active ? theme.text : theme.secondaryText)])
-            if i == active {
-                let line = NSView()
-                line.wantsLayer = true
-                line.layer?.backgroundColor = theme.accent.cgColor
-                line.translatesAutoresizingMaskIntoConstraints = false
-                b.addSubview(line)
-                NSLayoutConstraint.activate([line.leadingAnchor.constraint(equalTo: b.leadingAnchor), line.trailingAnchor.constraint(equalTo: b.trailingAnchor),
-                                             line.bottomAnchor.constraint(equalTo: b.bottomAnchor, constant: 5), line.heightAnchor.constraint(equalToConstant: 2)])
-            }
+            b.isActive = i == active
+            b.isProduction = s.isProduction
             b.menu = tabMenu(i)
             tabBar.addArrangedSubview(b)
         }
     }
+
+    static func label(_ s: TerminalSession) -> String { s.title + (s.isRunning ? "" : " (exited)") }
 
     private func tabMenu(_ i: Int) -> NSMenu {
         let menu = NSMenu()
@@ -364,22 +361,12 @@ public final class TerminalPanel: NSView {
     /// those notifications don't detach and reattach the terminal view (which drops keyboard focus).
     private func refreshTabLabels() {
         guard let path = currentPath, let list = groups[path], !list.isEmpty else { return }
-        let active = min(activeIndex[path] ?? 0, list.count - 1)
-        let theme = ChromeTheme.current(for: self)
-        for case let button as NSButton in tabBar.arrangedSubviews {
-            let i = button.tag
-            guard list.indices.contains(i) else { continue }
-            let session = list[i]
-            let title = session.title + (session.isRunning ? "" : " (exited)")
-            button.title = title
-            if let rb = button as? RoastButton {   // a RoastButton draws its own title
-                rb.titleColorOverride = session.isProduction ? UI.Status.danger : nil
-                continue
-            }
-            button.attributedTitle = NSAttributedString(string: title, attributes: [
-                .font: UI.Font.ui(12, i == active ? .semibold : .regular),
-                .foregroundColor: session.isProduction ? UI.Status.danger : (i == active ? theme.text : theme.secondaryText),
-            ])
+        let buttons = tabButtonsForTesting.compactMap { $0 as? SessionTabButton }
+        let wantsTabs = list.count > 1 || list.contains { $0.fixedTitle != nil }
+        guard buttons.count == list.count, wantsTabs else { rebuildTabs(); return }
+        for button in buttons where list.indices.contains(button.tag) {
+            button.title = Self.label(list[button.tag])
+            button.isProduction = list[button.tag].isProduction
         }
     }
 
@@ -395,4 +382,45 @@ public final class TerminalPanel: NSView {
         activeIndex[path] = sender.tag
         closeActiveSession()
     }
+}
+
+/// A terminal session's tab in the header: IBM Plex Mono 12, quiet; the active one in ink on the selection wash. A
+/// production shell's title is drawn in poppy.
+final class SessionTabButton: NSButton {
+    var isActive = false { didSet { needsDisplay = true; setAccessibilityValue(isActive) } }
+    var isProduction = false { didSet { needsDisplay = true } }
+
+    init(title: String, target: AnyObject?, action: Selector?) {
+        super.init(frame: .zero)
+        self.title = title
+        self.target = target
+        self.action = action
+        isBordered = false
+        setButtonType(.momentaryChange)
+        setAccessibilityRole(.radioButton)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 24).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    var titleFont: NSFont { UI.Font.monoUI(12) }
+    var titleColor: NSColor {
+        let t = ChromeTheme.current(for: self)
+        return isProduction ? t.poppy : (isActive ? t.text : t.secondaryText)
+    }
+    override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: ceil((title as NSString).size(withAttributes: [.font: titleFont]).width) + 16, height: 24)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        if isActive {
+            t.selectionWash.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
+        }
+        let attrs: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: titleColor]
+        let size = (title as NSString).size(withAttributes: attrs)
+        (title as NSString).draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
