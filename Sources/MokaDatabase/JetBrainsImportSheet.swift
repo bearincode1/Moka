@@ -165,7 +165,7 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
         copyBox.state = .on
         copyBox.target = self
         copyBox.action = #selector(copyToggled)
-        let choose = FlatButton(title: "Choose Folder…", style: .secondary, target: self, action: #selector(chooseFolder))
+        let choose = RoastButton.folio("Choose Folder…", .secondary, compact: true, target: self, action: #selector(chooseFolder))
         emptyLabel.font = UI.Font.ui(UI.Font.body)
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.stringValue = "No DataGrip or PhpStorm connections found. Use Choose Folder… to pick a project."

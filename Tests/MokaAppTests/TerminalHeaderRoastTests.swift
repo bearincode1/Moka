@@ -4,7 +4,8 @@ import AppKit
 @testable import MokaTerminal
 @testable import MokaApp
 
-/// The terminal panel's header (tabs and "new terminal" button) under the Roast themes and today's. The terminal grid is untouched.
+/// The terminal panel's Folio II header: "Terminal / Tests / Problems" tabs on a 37 pt header, session tabs when
+/// there is more than one shell, + and × on the right. The terminal grid is untouched by theme changes.
 @MainActor
 final class TerminalHeaderRoastTests: XCTestCase {
     private func panel() -> TerminalPanel {
@@ -30,71 +31,71 @@ final class TerminalHeaderRoastTests: XCTestCase {
     }
 
     /// Seen in the app under Light Roast: the "PROD ·" tab was drawn in the normal text colour.
-    func testProductionTabIsRedUnderRoast() {
-        RoastTestTheme.with(dark: false, roast: true) {
-            let p = panel()
-            p.runInDedicatedTab(named: "api-x2kzq", command: "true", reuse: false, production: true)
-            p.applyRoastHeader()
-            let tabs = p.tabButtonsForTesting.compactMap { $0 as? RoastButton }
-            XCTAssertEqual(tabs.count, 3)
-            XCTAssertEqual(tabs[2].titleColorOverride, UI.Status.danger)
-            XCTAssertEqual(tabs[2].titleColor(for: false), UI.Status.danger)
-            XCTAssertNil(tabs[1].titleColorOverride)
+    func testProductionTabIsPoppy() {
+        for dark in [false, true] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let p = panel()
+                p.runInDedicatedTab(named: "api-x2kzq", command: "true", reuse: false, production: true)
+                p.applyRoastHeader()
+                let tabs = p.tabButtonsForTesting.compactMap { $0 as? SessionTabButton }
+                XCTAssertEqual(tabs.count, 3)
+                XCTAssertTrue(tabs[2].isProduction)
+                XCTAssertEqual(tabs[2].titleColor, ChromeTheme.current(for: tabs[2]).poppy)
+                XCTAssertFalse(tabs[1].isProduction)
+            }
         }
     }
 
-    func testProductionTabIsRedWithoutRoast() {
-        RoastTestTheme.with(dark: false, roast: false) {
-            let p = panel()
-            p.runInDedicatedTab(named: "api-x2kzq", command: "true", reuse: false, production: true)
-            p.applyRoastHeader()
-            let tab = p.tabButtonsForTesting[2]
-            XCTAssertEqual(tab.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, UI.Status.danger)
+    func testFolioHeader() {
+        for dark in [false, true] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let p = panel()
+                p.applyRoastHeader()
+                XCTAssertEqual(p.headerHeightForTesting, 37)
+                XCTAssertEqual(p.toolTabsForTesting.map(\.title), ["Terminal", "Tests", "Problems"])
+                let active = p.toolTabsForTesting[0].attributedTitle
+                XCTAssertEqual(active.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, UI.Font.ui(13, .semibold))
+                let quiet = p.toolTabsForTesting[1].attributedTitle
+                XCTAssertEqual(quiet.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, UI.Font.ui(13))
+                XCTAssertEqual(p.visibleAddButtonForTesting.toolTip, "New terminal tab")
+                XCTAssertEqual(p.closeButtonForTesting.toolTip, "Close terminal tab")
+                // Two plain shells: one mono session tab each, the active one marked.
+                let tabs = p.tabButtonsForTesting.compactMap { $0 as? SessionTabButton }
+                XCTAssertEqual(tabs.count, 2)
+                XCTAssertEqual(tabs.map(\.isActive), [false, true])
+                XCTAssertEqual(tabs[0].titleFont, UI.Font.monoUI(12))
+                XCTAssertTrue(p.tabButtonsForTesting.allSatisfy { $0.keyEquivalent.isEmpty })
+            }
         }
     }
 
-    func testRoastHeaderUsesRoastButtons() {
+    func testSingleShellHasNoSessionTabs() {
+        let p = TerminalPanel(shell: "/bin/cat", font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular))
+        addTeardownBlock { @MainActor in p.terminateAll() }
+        p.show(worktreePath: NSTemporaryDirectory())
+        XCTAssertEqual(p.sessionCount(for: NSTemporaryDirectory()), 1)
+        XCTAssertTrue(p.tabButtonsForTesting.isEmpty)
+    }
+
+    func testCaretAndPaletteFollowTheTheme() {
         RoastTestTheme.with(dark: true, roast: true) {
             let p = panel()
             p.applyRoastHeader()
-            XCTAssertEqual(p.tabButtonsForTesting.count, 2)
-            XCTAssertTrue(p.tabButtonsForTesting.allSatisfy { $0 is RoastButton })
-            let kinds = p.tabButtonsForTesting.compactMap { ($0 as? RoastButton)?.kind }
-            if case .text(let q) = kinds[0] { XCTAssertFalse(q, "inactive tab is plain") } else { XCTFail("text kind") }
-            if case .text(let q) = kinds[1] { XCTAssertTrue(q, "active tab is quiet") } else { XCTFail("text kind") }
-            XCTAssertTrue(p.visibleAddButtonForTesting is RoastButton)
-            XCTAssertEqual(p.headerHeightForTesting, 40)
-            XCTAssertTrue(p.tabButtonsForTesting.allSatisfy { $0.keyEquivalent.isEmpty })
-        }
-    }
-
-    func testNonRoastKeepsPlainButtonsAndFonts() {
-        RoastTestTheme.with(dark: false, roast: false) {
-            let p = panel()
-            p.applyRoastHeader()
-            XCTAssertTrue(p.tabButtonsForTesting.allSatisfy { !($0 is RoastButton) })
-            XCTAssertFalse(p.visibleAddButtonForTesting is RoastButton)
-            XCTAssertEqual(p.headerHeightForTesting, 26)
-            let active = p.tabButtonsForTesting[1]
-            let f = active.attributedTitle.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
-            XCTAssertEqual(f, UI.Font.ui(12, .semibold))
+            let t = ChromeTheme.current(for: p.activeSession!.view)
+            XCTAssertEqual(p.activeSession?.view.caretColor, t.accent)
+            XCTAssertEqual(TerminalSession.ansiPalette(t).count, 16)
         }
     }
 
     func testFlipBothWaysKeepsTerminalView() {
         var p: TerminalPanel!
-        RoastTestTheme.with(dark: true, roast: false) { p = panel(); p.applyRoastHeader() }
+        RoastTestTheme.with(dark: true, roast: true) { p = panel(); p.applyRoastHeader() }
         let view = p.activeSession?.view
-        RoastTestTheme.with(dark: true, roast: true) {
+        RoastTestTheme.with(dark: false, roast: true) {
             p.applyRoastHeader()
-            XCTAssertTrue(p.tabButtonsForTesting.allSatisfy { $0 is RoastButton })
             XCTAssertTrue(p.activeSession?.view === view, "flip must not rebuild the grid")
             XCTAssertTrue(view?.superview != nil)
-        }
-        RoastTestTheme.with(dark: false, roast: false) {
-            p.applyRoastHeader()
-            XCTAssertTrue(p.tabButtonsForTesting.allSatisfy { !($0 is RoastButton) })
-            XCTAssertEqual(p.headerHeightForTesting, 26)
+            XCTAssertEqual(p.headerHeightForTesting, 37)
         }
     }
 
@@ -103,11 +104,14 @@ final class TerminalHeaderRoastTests: XCTestCase {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let p = panel()
                 p.applyRoastHeader()
-                // The panel draws no background of its own (the host window does), so give it the panel colour.
-                let host = ThemedView(frame: NSRect(x: 0, y: 0, width: 700, height: 240))
-                p.frame = host.bounds; p.autoresizingMask = [.width, .height]
-                host.addSubview(p)
-                ViewSnapshot.write(host, size: NSSize(width: 700, height: 240), dark: dark, name: "screen-terminal-header-\(dark ? "dark" : "light")-roast")
+                let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
+                w.isReleasedWhenClosed = false
+                w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                w.contentView = p
+                p.activeSession?.view.feed(text: "\u{1b}[2J\u{1b}[H\u{1b}[31m❯\u{1b}[0m php artisan test --filter=InvoiceTest\r\n\u{1b}[32m✓ 12 passed\u{1b}[0m · 28 assertions · 0.43s\r\n")
+                for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.05)); p.layoutSubtreeIfNeeded() }
+                ViewSnapshot.write(p, size: NSSize(width: 700, height: 240), dark: dark, name: "screen-terminal-header-\(dark ? "dark" : "light")-roast")
+                w.contentView = nil; w.close()
             }
         }
     }

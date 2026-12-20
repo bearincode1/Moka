@@ -26,8 +26,8 @@ public struct GitDiffRequest: Equatable, Sendable {
     var diffForTesting: FileDiffView { diff }
 
     public init(settings: AppSettings) {
-        let open = ToolbarIconButton(symbol: "arrow.up.forward.square", tip: "Open in the Editor", target: nil, action: nil)
-        let close = ToolbarIconButton(symbol: "xmark", tip: "Close Diff (Esc)", target: nil, action: nil)
+        let open = FolioIconButton(symbol: "arrow.up.forward.square", tip: "Open in the Editor", target: nil, action: nil)
+        let close = FolioIconButton(symbol: "xmark", tip: "Close Diff (Esc)", target: nil, action: nil)
         diff = FileDiffView(title: "", leftTitle: "", left: "", rightTitle: "", right: "", language: .plain,
                             settings: settings, trailingItems: [open, close])
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))

@@ -37,7 +37,7 @@ import MokaReview
     private let findingsBox = NSStackView()
     private let findingsScroll = NSScrollView()
     private var findingsHeight: NSLayoutConstraint!
-    private var prevBtn, nextBtn, modeBtn, openBtn, itemPrevBtn, itemNextBtn, commentBtn: ToolbarIconButton!
+    private var prevBtn, nextBtn, modeBtn, openBtn, itemPrevBtn, itemNextBtn, commentBtn: FolioIconButton!
     private let composerHost = NSStackView()
     private var composer: ReviewComposerView?
     private var composerTarget: (file: String, line: Int)?
@@ -106,13 +106,13 @@ import MokaReview
         ])
 
         // Right: a header, the diff and the file's findings.
-        prevBtn = ToolbarIconButton(symbol: "arrow.up", tip: "Previous Change", target: self, action: #selector(previousChange))
-        nextBtn = ToolbarIconButton(symbol: "arrow.down", tip: "Next Change", target: self, action: #selector(nextChange))
-        modeBtn = ToolbarIconButton(symbol: "rectangle.split.2x1", tip: "Side by Side / Unified", target: self, action: #selector(toggleMode))
-        openBtn = ToolbarIconButton(symbol: "arrow.up.forward.square", tip: "Open in the Editor", target: self, action: #selector(openSelected))
-        itemPrevBtn = ToolbarIconButton(symbol: "chevron.up.circle", tip: "Previous Finding or Comment", target: self, action: #selector(previousItem))
-        itemNextBtn = ToolbarIconButton(symbol: "chevron.down.circle", tip: "Next Finding or Comment", target: self, action: #selector(nextItem))
-        commentBtn = ToolbarIconButton(symbol: "plus.bubble", tip: "Comment on the Selected Line", target: self, action: #selector(addComment))
+        prevBtn = FolioIconButton(symbol: "arrow.up", tip: "Previous Change", target: self, action: #selector(previousChange))
+        nextBtn = FolioIconButton(symbol: "arrow.down", tip: "Next Change", target: self, action: #selector(nextChange))
+        modeBtn = FolioIconButton(symbol: "rectangle.split.2x1", tip: "Side by Side / Unified", target: self, action: #selector(toggleMode))
+        openBtn = FolioIconButton(symbol: "arrow.up.forward.square", tip: "Open in the Editor", target: self, action: #selector(openSelected))
+        itemPrevBtn = FolioIconButton(symbol: "chevron.up.circle", tip: "Previous Finding or Comment", target: self, action: #selector(previousItem))
+        itemNextBtn = FolioIconButton(symbol: "chevron.down.circle", tip: "Next Finding or Comment", target: self, action: #selector(nextItem))
+        commentBtn = FolioIconButton(symbol: "plus.bubble", tip: "Comment on the Selected Line", target: self, action: #selector(addComment))
         fileTitle.lineBreakMode = .byTruncatingHead
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let header = NSStackView(views: [fileTitle, fileStats, spacer, changeLabel, prevBtn, nextBtn, itemPrevBtn, itemNextBtn, commentBtn, modeBtn, openBtn])

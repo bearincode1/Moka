@@ -48,7 +48,7 @@ import MokaCore
     private var sideConstraints: [NSLayoutConstraint] = [], unifiedConstraints: [NSLayoutConstraint] = []
     private let countLabel = ThemedLabel("", size: 11, role: .secondary)
     private let fileTitle = ThemedLabel("", size: 12, weight: .medium, role: .secondary)
-    private var modeButton: ToolbarIconButton?
+    private var modeButton: FolioIconButton?
     private var model = DiffLayout()
     private var current = -1
     private var pendingGoTo: Int?
@@ -153,13 +153,13 @@ import MokaCore
 
         var top = topAnchor
         if showsToolbar {
-            let prev = ToolbarIconButton(symbol: "chevron.up", tip: "Previous Difference (⇧F7)", target: self, action: #selector(previousChange))
+            let prev = FolioIconButton(symbol: "chevron.up", tip: "Previous Difference (⇧F7)", target: self, action: #selector(previousChange))
             prev.keyEquivalent = String(UnicodeScalar(NSF7FunctionKey)!)
             prev.keyEquivalentModifierMask = [.shift]
-            let next = ToolbarIconButton(symbol: "chevron.down", tip: "Next Difference (F7)", target: self, action: #selector(nextChange))
+            let next = FolioIconButton(symbol: "chevron.down", tip: "Next Difference (F7)", target: self, action: #selector(nextChange))
             next.keyEquivalent = String(UnicodeScalar(NSF7FunctionKey)!)
             next.keyEquivalentModifierMask = []
-            let modeButton = ToolbarIconButton(symbol: "rectangle.split.2x1", tip: "Side-by-side / Unified Viewer", target: self, action: #selector(toggleMode))
+            let modeButton = FolioIconButton(symbol: "rectangle.split.2x1", tip: "Side-by-side / Unified Viewer", target: self, action: #selector(toggleMode))
             modeButton.image = Self.modeImage(mode)
             self.modeButton = modeButton
             fileTitle.lineBreakMode = .byTruncatingMiddle
@@ -243,23 +243,24 @@ import MokaCore
         syncing = false
     }
 
-    /// Line tints in the New UI diff palette (added green, changed blue, removed red), and a stronger one for the words
-    /// that differ inside a changed line.
-    static func color(_ k: DiffRowKind, dark: Bool, strong: Bool = false) -> NSColor? {
+    /// Folio line tints from the theme (added meadow, changed lagoon, removed poppy, all at low alpha over the paper),
+    /// and a stronger one for the words that differ inside a changed line.
+    static func color(_ k: DiffRowKind, in t: ChromeTheme, strong: Bool = false) -> NSColor? {
         switch (k, strong) {
         case (.same, _): return nil
-        case (.added, false): return ChromeTheme.hex(dark ? 0x294436 : 0xE9F5E6)
-        case (.added, true): return ChromeTheme.hex(dark ? 0x3B6B4C : 0xBEE6B8)
-        case (.modified, false): return ChromeTheme.hex(dark ? 0x2B3C55 : 0xE5EEFF)
-        case (.modified, true): return ChromeTheme.hex(dark ? 0x3F5A82 : 0xC4D8FF)
-        case (.removed, false): return ChromeTheme.hex(dark ? 0x45302F : 0xFBEAEA)
-        case (.removed, true): return ChromeTheme.hex(dark ? 0x6E3D3B : 0xF5C2C2)
-        case (.filler, _): return ChromeTheme.hex(dark ? 0x2B2D30 : 0xF3F4F6)
+        case (.added, false): return FolioTool.addedLine(t)
+        case (.added, true): return FolioTool.addedWord(t)
+        case (.modified, false): return FolioTool.modifiedLine(t)
+        case (.modified, true): return FolioTool.modifiedWord(t)
+        case (.removed, false): return FolioTool.removedLine(t)
+        case (.removed, true): return FolioTool.removedWord(t)
+        case (.filler, _): return FolioTool.fillerLine(t)
         }
     }
 
     private func fill() {
         let dark = isDark
+        let chrome = ChromeTheme.current(for: self)
         filledKey = [ThemeRegistry.shared.generation, dark ? 1 : 0]
         model = mode == .unified ? DiffAligner.unified(old: oldLines, new: newLines) : DiffAligner.sideBySide(old: oldLines, new: newLines)
         let theme = EditorTheme.current(for: effectiveAppearance)
@@ -284,9 +285,9 @@ import MokaCore
             }
             var tints: [NSColor?] = []
             for (i, l) in lines.enumerated() {
-                let tint = Self.color(l.kind, dark: dark)
+                let tint = Self.color(l.kind, in: chrome)
                 tints.append(tint)
-                if let inline = l.inline, let strong = Self.color(l.kind, dark: dark, strong: true) {
+                if let inline = l.inline, let strong = Self.color(l.kind, in: chrome, strong: true) {
                     attr.addAttribute(.backgroundColor, value: strong, range: NSRange(location: starts[i] + inline.lowerBound, length: inline.count))
                 }
             }
@@ -302,7 +303,7 @@ import MokaCore
             gutter.lineStarts = starts
             gutter.tints = tints
             gutter.font = UI.Font.monoUI(max(9, font.pointSize - 2))
-            gutter.textColor = theme.gutterText
+            gutter.textColor = FolioTool.gutterText(chrome)
             gutter.background = theme.gutterBackground
             gutter.update()
         }
@@ -414,7 +415,7 @@ final class DiffTextView: NSTextView {
             let line = DiffGutterView.line(containing: char, starts: self.lineStarts)
             guard line < self.lineTints.count, let tint = self.lineTints[line] else { return }
             tint.setFill()
-            NSRect(x: rect.minX, y: frag.minY + origin.y, width: rect.width, height: frag.height).fill()
+            NSRect(x: rect.minX, y: frag.minY + origin.y, width: rect.width, height: frag.height).fill(using: .sourceOver)
         }
     }
 }
@@ -478,7 +479,7 @@ final class DiffGutterView: NSView {
             let i = Self.line(containing: char, starts: self.lineStarts)
             guard i < self.lines.count else { return }
             let y = frag.minY + origin.y - clip.minY
-            if i < self.tints.count, let tint = self.tints[i] { tint.setFill(); NSRect(x: 0, y: y, width: self.bounds.width, height: frag.height).fill() }
+            if i < self.tints.count, let tint = self.tints[i] { tint.setFill(); NSRect(x: 0, y: y, width: self.bounds.width, height: frag.height).fill(using: .sourceOver) }
             for (c, column) in self.columns.enumerated() {
                 guard let n = column == .old ? self.lines[i].old : self.lines[i].new else { continue }
                 let s = String(n + 1) as NSString

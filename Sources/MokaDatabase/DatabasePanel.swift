@@ -32,13 +32,13 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     private var chooserWindow: NSWindow?
     private var observerToken: UUID?
 
-    private lazy var plusButton = ToolbarIconButton(symbol: "plus", tip: "New", target: self, action: #selector(showAddMenu(_:)))
-    private lazy var refreshButton = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshTree))
-    private lazy var disconnectButton = ToolbarIconButton(symbol: "bolt.slash", tip: "Disconnect", target: self, action: #selector(disconnectSelected))
-    private lazy var ddlButton = ToolbarIconButton(symbol: "doc.plaintext", tip: "Show DDL of the Selected Table", target: self, action: #selector(showDDLAction))
-    private lazy var consoleButton = ToolbarIconButton(symbol: "terminal", tip: "New Query Console", target: self, action: #selector(newConsoleAction))
-    private lazy var windowButton = ToolbarIconButton(symbol: "macwindow", tip: "Open in New Window", target: self, action: #selector(openInNewWindowAction))
-    private lazy var collapseButton = ToolbarIconButton(symbol: "rectangle.compress.vertical", tip: "Collapse All", target: self, action: #selector(collapseAll))
+    private lazy var plusButton = FolioIconButton(symbol: "plus", tip: "New", target: self, action: #selector(showAddMenu(_:)))
+    private lazy var refreshButton = FolioIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshTree))
+    private lazy var disconnectButton = FolioIconButton(symbol: "bolt.slash", tip: "Disconnect", target: self, action: #selector(disconnectSelected))
+    private lazy var ddlButton = FolioIconButton(symbol: "doc.plaintext", tip: "Show DDL of the Selected Table", target: self, action: #selector(showDDLAction))
+    private lazy var consoleButton = FolioIconButton(symbol: "terminal", tip: "New Query Console", target: self, action: #selector(newConsoleAction))
+    private lazy var windowButton = FolioIconButton(symbol: "macwindow", tip: "Open in New Window", target: self, action: #selector(openInNewWindowAction))
+    private lazy var collapseButton = FolioIconButton(symbol: "rectangle.compress.vertical", tip: "Collapse All", target: self, action: #selector(collapseAll))
 
     /// Shown as the "Open in New Window" toolbar button; hidden while nil.
     public var onOpenInNewWindow: (() -> Void)? { didSet { windowButton.isHidden = onOpenInNewWindow == nil } }
@@ -46,17 +46,18 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     public var sidebarWidth: CGFloat = 240 { didSet { leftWidthPref?.constant = sidebarWidth } }
     private weak var leftPane: NSView?
     private let treeSearch = ChromeSearchField()
-    private let viewSwitch = NSSegmentedControl(labels: ["Connections", "Consoles"], trackingMode: .selectOne, target: nil, action: nil)
+    /// Connections / Consoles: a Folio tab strip (quiet text tabs, the active one in ink).
+    private let viewSwitch = FolioTabStrip(titles: ["Connections", "Consoles"])
     private var consolesList: ConsolesListView!
 
     @objc private func treeSearchChanged() {
         if consolesList.isHidden { tree.filterText = treeSearch.stringValue } else { consolesList.filterText = treeSearch.stringValue }
     }
-    @objc private func viewSwitchChanged() { showConsolesList(viewSwitch.selectedSegment == 1) }
+    var viewSwitchForTesting: FolioTabStrip { viewSwitch }
 
     /// Swaps the connections tree for the list of saved consoles (and back).
     func showConsolesList(_ show: Bool) {
-        viewSwitch.selectedSegment = show ? 1 : 0
+        viewSwitch.select(show ? 1 : 0, notify: false)
         consolesList.isHidden = !show
         tree.isHidden = show
         treeSearch.placeholderString = show ? "Filter consoles by name or SQL" : "Filter schemas and tables"
@@ -131,13 +132,10 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         treeSearch.target = self
         treeSearch.action = #selector(treeSearchChanged)
         treeSearch.translatesAutoresizingMaskIntoConstraints = false
-        let schemasButton = ToolbarIconButton(symbol: "line.3.horizontal.decrease.circle", tip: "Choose schemas to show…", target: self, action: #selector(chooseSchemasTapped))
+        let schemasButton = FolioIconButton(symbol: "line.3.horizontal.decrease.circle", tip: "Choose schemas to show…", target: self, action: #selector(chooseSchemasTapped))
         toolbar.insertArrangedSubview(schemasButton, at: 5)
-        viewSwitch.target = self
-        viewSwitch.action = #selector(viewSwitchChanged)
-        viewSwitch.selectedSegment = 0
-        viewSwitch.controlSize = .small
-        viewSwitch.segmentStyle = .rounded
+        viewSwitch.onSelect = { [weak self] i in self?.showConsolesList(i == 1) }
+        viewSwitch.hairlineEdge = .none
         viewSwitch.translatesAutoresizingMaskIntoConstraints = false
         consolesList = ConsolesListView(files: consoleFiles, connections: { [weak self] in
             self?.store.connections.map { (id: $0.id, name: $0.name) } ?? []
@@ -153,9 +151,9 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
             toolbar.leadingAnchor.constraint(equalTo: toolbarBox.leadingAnchor), toolbar.trailingAnchor.constraint(equalTo: toolbarBox.trailingAnchor),
             toolbarBox.topAnchor.constraint(equalTo: left.topAnchor), toolbarBox.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             toolbarBox.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            viewSwitch.topAnchor.constraint(equalTo: toolbarBox.bottomAnchor, constant: 6),
-            viewSwitch.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
-            viewSwitch.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -8),
+            viewSwitch.topAnchor.constraint(equalTo: toolbarBox.bottomAnchor),
+            viewSwitch.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: -8),
+            viewSwitch.trailingAnchor.constraint(equalTo: left.trailingAnchor),
             consolesList.topAnchor.constraint(equalTo: treeSearch.bottomAnchor, constant: 4), consolesList.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             consolesList.trailingAnchor.constraint(equalTo: left.trailingAnchor), consolesList.bottomAnchor.constraint(equalTo: left.bottomAnchor),
             treeSearch.topAnchor.constraint(equalTo: viewSwitch.bottomAnchor, constant: 6),

@@ -54,20 +54,16 @@ final class ConsoleView: NSView, NSMenuDelegate {
     private let grid = ResultsGridView()
     let outputLog = OutputLog()
     private let outputView = OutputView()
-    private let resultTabs = FlatTabBar(titles: ["Results", "Output"])
+    private let resultTabs = FolioTabStrip(titles: ["Results", "Output"])
     private let resultsPane = ThemedView()
     private let connPopup = FlatMenuButton(tip: "Connection")
     private let dbPopup = FlatMenuButton(tip: "Database")
-    private lazy var runButton = ToolbarIconButton(symbol: "play.fill", tip: "Run statement (⌘↩)", target: self, action: #selector(runStatement))
-    private lazy var runAllButton = ToolbarIconButton(symbol: "forward.fill", tip: "Run script (⌥⌘↩)", target: self, action: #selector(runScript))
-    private lazy var cancelButton = ToolbarIconButton(symbol: "stop.fill", tip: "Cancel", target: self, action: #selector(cancel))
-    /// Roast twins of run / cancel (enamel `run` and `stop`); `applyRoastHeader()` shows one set and hides the other.
-    private lazy var roastRunButton = RoastButton(kind: .icon(.run, fallbackSymbol: "play.fill"), title: "", target: self, action: #selector(runStatement))
-    private lazy var roastCancelButton = RoastButton(kind: .icon(.stop, fallbackSymbol: "stop.fill"), title: "", target: self, action: #selector(cancel))
-    private lazy var headerHeight = headerBox.heightAnchor.constraint(equalToConstant: UI.Control.header)
+    private lazy var runButton = FolioIconButton(symbol: "play.fill", tip: "Run statement (⌘↩)", target: self, action: #selector(runStatement))
+    private lazy var runAllButton = FolioIconButton(symbol: "forward.fill", tip: "Run script (⌥⌘↩)", target: self, action: #selector(runScript))
+    private lazy var cancelButton = FolioIconButton(symbol: "stop.fill", tip: "Cancel", target: self, action: #selector(cancel))
+    private lazy var headerHeight = headerBox.heightAnchor.constraint(equalToConstant: FolioTool.tabHeaderHeight)
     private let headerBox = ThemedView()
-    private var roastObserver: RoastAppearanceObserver?
-    private lazy var historyButton = ToolbarIconButton(symbol: "clock.arrow.circlepath", tip: "History", target: self, action: #selector(showHistory(_:)))
+    private lazy var historyButton = FolioIconButton(symbol: "clock.arrow.circlepath", tip: "History", target: self, action: #selector(showHistory(_:)))
     private let limitBox = FlatTextBox(placeholder: "500")
     private var limitField: NSTextField { limitBox.field }
     private let statusLabel = NSTextField(labelWithString: "")
@@ -162,31 +158,13 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     private func updateRunButtons() {
         runButton.isEnabled = !running; runAllButton.isEnabled = !running; cancelButton.isEnabled = running
-        runButton.image = running ? DBChrome.coloredSymbol("play.fill", DBChrome.secondary, tip: "Run") : DBChrome.coloredSymbol("play.fill", DBChrome.green, tip: "Run")
-        runAllButton.image = running ? DBChrome.coloredSymbol("forward.fill", DBChrome.secondary, tip: "Run script")
-                                     : DBChrome.coloredSymbol("forward.fill", DBChrome.green, tip: "Run script")
-        cancelButton.image = running ? DBChrome.coloredSymbol("stop.fill", UI.Status.danger, tip: "Cancel") : DBChrome.coloredSymbol("stop.fill", DBChrome.secondary, tip: "Cancel")
-        roastRunButton.isEnabled = !running; roastCancelButton.isEnabled = running
+        // Template Folio glyphs tinted from the theme: run in meadow, cancel in poppy while a query runs.
+        runButton.tint = { $0.meadow }; runAllButton.tint = { $0.meadow }
+        cancelButton.tint = running ? { $0.poppy } : nil
     }
 
-    /// Shows the Roast run / cancel icon buttons under a Roast theme and today's toolbar buttons otherwise. Only the
-    /// visible run button owns ⌘↩, so the shortcut is never handled twice.
-    func applyRoastHeader() {
-        let isRoast = IconCatalog.isRoast(for: self)
-        runButton.isHidden = isRoast; cancelButton.isHidden = isRoast
-        roastRunButton.isHidden = !isRoast; roastCancelButton.isHidden = !isRoast
-        for b in [runButton, roastRunButton] as [NSButton] { b.keyEquivalent = ""; b.keyEquivalentModifierMask = [] }
-        let owner: NSButton = isRoast ? roastRunButton : runButton
-        owner.keyEquivalent = "\r"; owner.keyEquivalentModifierMask = [.command]
-        headerHeight.constant = isRoast ? 40 : UI.Control.header
-        roastRunButton.toolTip = runButton.toolTip; roastCancelButton.toolTip = cancelButton.toolTip
-        needsLayout = true
-    }
-
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
-
-    /// The run / cancel buttons that are showing.
-    var visibleRunButtonsForTesting: [NSButton] { [runButton, roastRunButton, cancelButton, roastCancelButton].filter { !$0.isHidden } }
+    /// The run / cancel buttons that are showing (one run, one cancel; run owns ⌘↩).
+    var visibleRunButtonsForTesting: [NSButton] { [runButton, cancelButton].filter { !$0.isHidden } }
     /// How many visible run buttons bind ⌘↩ (must be one).
     var keyEquivalentOwnersForTesting: Int { visibleRunButtonsForTesting.filter { $0.keyEquivalent == "\r" }.count }
 
@@ -254,24 +232,25 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     private func setup() {
         runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .option]
+        runButton.keyEquivalent = "\r"; runButton.keyEquivalentModifierMask = [.command]
         updateRunButtons()
-        roastObserver = RoastAppearanceObserver { [weak self] in self?.applyRoastHeader() }
         connPopup.onSelect = { [weak self] _ in self?.connectionChanged() }
         dbPopup.onSelect = { [weak self] _ in self?.databaseChanged() }
         limitField.alignment = .right
         limitField.stringValue = "500"
         limitBox.widthAnchor.constraint(equalToConstant: 64).isActive = true
         let limitLabel = NSTextField(labelWithString: "Limit")
-        limitLabel.font = UI.Font.ui(UI.Font.body)
+        limitLabel.font = UI.Font.ui(13)
         limitLabel.textColor = DBChrome.secondary
+        limitLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let header = NSStackView(views: [connPopup, dbPopup, runButton, roastRunButton, runAllButton, cancelButton, roastCancelButton, historyButton, spacer, limitLabel, limitBox])
+        let header = NSStackView(views: [connPopup, dbPopup, runButton, runAllButton, cancelButton, historyButton, spacer, limitLabel, limitBox])
         header.orientation = .horizontal
         header.spacing = 4
         header.setCustomSpacing(10, after: dbPopup)
-        header.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
+        header.edgeInsets = NSEdgeInsets(top: 3, left: 12, bottom: 3, right: 12)
         header.translatesAutoresizingMaskIntoConstraints = false
         headerBox.bottomBorder = true
         headerBox.translatesAutoresizingMaskIntoConstraints = false
@@ -283,7 +262,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         ])
 
         statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.font = UI.Font.ui(UI.Font.caption)
+        statusLabel.font = UI.Font.ui(12)
         statusLabel.textColor = DBChrome.secondary
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         let statusBox = ThemedView()
@@ -291,8 +270,8 @@ final class ConsoleView: NSView, NSMenuDelegate {
         statusBox.translatesAutoresizingMaskIntoConstraints = false
         statusBox.addSubview(statusLabel)
         copyLoginButton.isBordered = false
-        copyLoginButton.font = UI.Font.ui(UI.Font.caption)
-        copyLoginButton.contentTintColor = UI.Status.danger
+        copyLoginButton.font = UI.Font.ui(12)
+        copyLoginButton.contentTintColor = DBChrome.poppy
         copyLoginButton.target = self; copyLoginButton.action = #selector(copyVaultLogin)
         copyLoginButton.isHidden = true
         copyLoginButton.setContentHuggingPriority(.required, for: .horizontal)
@@ -352,7 +331,6 @@ final class ConsoleView: NSView, NSMenuDelegate {
             return try await TableEditExecutor.submit(statements, on: conn)
         }
         grid.onSubmitted = { [weak self] report in self?.submitted(report) }
-        applyRoastHeader()
         setStatus("Ready. ⌘↩ runs the statement under the cursor, ⌥⌘↩ runs the whole script.", error: false)
     }
 
@@ -683,7 +661,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         // The status line is one line; the Output tab holds the full text.
         statusLabel.stringValue = s.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
-        statusLabel.textColor = error ? UI.Status.danger : DBChrome.secondary
+        statusLabel.textColor = error ? DBChrome.poppy : DBChrome.secondary
         statusLabel.toolTip = s
         copyLoginButton.isHidden = !(error && s.contains("`vault login`"))
     }

@@ -66,7 +66,6 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private let scroll = NSScrollView()
     private var roots: [DBNode] = []
     weak var delegate: ConnectionTreeDelegate?
-    private var roastObserver: RoastAppearanceObserver?
     /// Persistent query consoles shown under each connection.
     var consoleFiles: ConsoleFileStore?
     /// Called after a console was renamed or deleted on disk (the Consoles list reloads).
@@ -117,19 +116,19 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         reload()
-        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
-
-    /// Redraws the rows after a theme flip so the schema rows swap between the enamel `database` icon and the SF Symbol.
-    func refreshRoast() {
+    /// Row text colours are resolved per appearance, so a theme flip only needs the rows redrawn.
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
         guard outline.numberOfRows > 0 else { return }
         outline.reloadData(forRowIndexes: IndexSet(0..<outline.numberOfRows), columnIndexes: IndexSet(integer: 0))
     }
-    /// True when schema rows draw the enamel icon.
-    var usesEnamelRowIconsForTesting: Bool { IconCatalog.isRoast(for: self) }
+    /// The row glyphs are template images (Folio line icons where one exists), tinted per row; for tests.
+    func rowImageForTesting(row: Int) -> NSImageView? {
+        (outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)?.imageView
+    }
 
     // MARK: Data
 
@@ -308,7 +307,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             let img = NSImageView(); img.translatesAutoresizingMaskIntoConstraints = false
             let tf = NSTextField(labelWithString: ""); tf.translatesAutoresizingMaskIntoConstraints = false
             tf.lineBreakMode = .byTruncatingTail
-            tf.font = UI.Font.ui(UI.Font.base)
+            tf.font = UI.Font.ui(13)
             cell.addSubview(img); cell.addSubview(tf)
             cell.imageView = img; cell.textField = tf
             NSLayoutConstraint.activate([
@@ -323,16 +322,19 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         var title = "", sub: String? = nil
         var image: NSImage?
         var dot: NSColor?
-        func symbol(_ name: String, _ tint: NSColor) -> NSImage? {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular).applying(.init(paletteColors: [tint]))
-            return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
+        var tint: NSColor? = DBChrome.secondary
+        /// A template glyph (Folio line icon where one exists); the image view tints it.
+        func symbol(_ name: String, _ color: NSColor) -> NSImage? {
+            tint = color
+            return FolioIconButton.glyph(name, size: 13)
         }
+        var mono = false
         switch n.kind {
         case .connection(let cid):
             let cfg = service.store.connection(id: cid)
             title = cfg?.name ?? "?"
             let tech = cfg.map { DataSourceTechnology.forKind($0.kind) } ?? .mysql
-            image = tech.icon(size: 16, connected: service.isConnected(cid))
+            image = tech.icon(size: 16, connected: service.isConnected(cid)); tint = nil
             dot = ConnectionTreeView.colorFor(cfg?.color)
             if cfg?.readOnly == true { sub = "read-only" }
             if let f = cfg?.schemaFilter, let total = n.totalSchemas {
@@ -340,15 +342,15 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             }
         case .database(_, let db):
             title = db
-            image = IconCatalog.isRoast(for: self) ? IconCatalog.image(.database, fallbackSymbol: "cylinder", for: self, pointSize: 14) : symbol("cylinder", DBChrome.secondary)
+            image = symbol("cylinder", DBChrome.secondary); mono = true
         case .table(_, _, let t):
             title = t.name
-            image = t.kind == .view ? symbol("eye", DBChrome.secondary) : symbol("tablecells", DBChrome.secondary)
+            image = t.kind == .view ? symbol("eye", DBChrome.secondary) : symbol("tablecells", DBChrome.secondary); mono = true
             if let r = t.rowsEstimate, t.kind == .table { sub = "~\(r)" }
         case .column(_, _, _, let c):
             title = c.name
-            image = c.key == "PRI" ? symbol("key.fill", DBChrome.gold) : symbol("list.bullet", DBChrome.secondary)
-            sub = c.type
+            image = c.key == "PRI" ? symbol("key", DBChrome.gold) : symbol("list.bullet", DBChrome.secondary)
+            sub = c.type; mono = true
         case .consoles: title = "Query Consoles"; image = symbol("folder", DBChrome.secondary); sub = "\(n.children.count)"
         case .consoleFile(let f):
             title = f.name
@@ -357,10 +359,12 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         case .info(let s): title = s; image = symbol("info.circle", DBChrome.secondary)
         }
         let attr = NSMutableAttributedString()
-        if let dot { attr.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: dot, .font: UI.Font.ui(UI.Font.base)])) }
+        if let dot { attr.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: dot, .font: UI.Font.ui(13)])) }
         let isInfo: Bool = { if case .info = n.kind { return true }; return false }()
-        attr.append(NSAttributedString(string: title, attributes: [.foregroundColor: isInfo ? DBChrome.secondary : DBChrome.text, .font: UI.Font.ui(UI.Font.base)]))
-        if let sub { attr.append(NSAttributedString(string: "  \(sub)", attributes: [.foregroundColor: DBChrome.secondary, .font: UI.Font.ui(UI.Font.body)])) }
+        // Connection and console names in Instrument Sans; schema, table and column names (SQL names) in IBM Plex Mono.
+        let titleFont = mono ? UI.Font.monoUI(12.5) : UI.Font.ui(13, dot != nil ? .medium : .regular)
+        attr.append(NSAttributedString(string: title, attributes: [.foregroundColor: isInfo ? DBChrome.secondary : DBChrome.text, .font: titleFont]))
+        if let sub { attr.append(NSAttributedString(string: "  \(sub)", attributes: [.foregroundColor: DBChrome.dynamic { $0.mutedText }, .font: UI.Font.monoUI(11)])) }
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         attr.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: attr.length))
@@ -370,7 +374,7 @@ final class ConnectionTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         cell.textField?.cell?.truncatesLastVisibleLine = true
         cell.toolTip = title
         cell.imageView?.image = image
-        cell.imageView?.contentTintColor = nil
+        cell.imageView?.contentTintColor = tint
         return cell
     }
 

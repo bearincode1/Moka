@@ -20,22 +20,24 @@ final class SubjectCell: NSView {
     var labels: [RefLabel] = [] { didSet { needsDisplay = true } }
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        let dark = GitStyle.isDark(self)
+        let dark = t.isDark
         var x: CGFloat = 2
-        let pillFont = UI.Font.ui(10.5, .medium)
+        let pillFont = UI.Font.monoUI(11)
         let limit = bounds.width * 0.6
         for l in labels {
-            let attrs: [NSAttributedString.Key: Any] = [.font: pillFont, .foregroundColor: l.color(dark: dark)]
+            let attrs: [NSAttributedString.Key: Any] = [.font: pillFont, .foregroundColor: l.color(in: t)]
             let w = ceil((l.name as NSString).size(withAttributes: attrs).width) + 12
             if x + w > limit { break }
             let rect = NSRect(x: x, y: bounds.midY - 8, width: w, height: 16)
-            l.color(dark: dark).withAlphaComponent(dark ? 0.22 : 0.16).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: UI.Radius.large, yRadius: UI.Radius.large).fill()
+            l.color(in: t).withAlphaComponent(dark ? 0.16 : 0.10).setFill()
+            let pill = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.small, yRadius: UI.Radius.small)
+            pill.fill()
+            l.color(in: t).withAlphaComponent(0.45).setStroke(); pill.lineWidth = 1; pill.stroke()
             (l.name as NSString).draw(at: NSPoint(x: rect.minX + 6, y: rect.midY - (pillFont.ascender - pillFont.descender) / 2), withAttributes: attrs)
             x += w + 4
         }
         let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
-        let font = UI.Font.ui(UI.Font.base)
+        let font = UI.Font.ui(13)
         let h = ceil(font.ascender - font.descender)
         (subject as NSString).draw(in: NSRect(x: x + 2, y: bounds.midY - h / 2, width: max(0, bounds.width - x - 4), height: h),
                                    withAttributes: [.font: font, .foregroundColor: t.text, .paragraphStyle: para])
@@ -69,14 +71,14 @@ final class FileRowCell: NSTableCellView {
     private let filesTable = NSTableView()
     private let filter = ChromeSearchField()
     private let branchPopup = FlatPopUpButton(frame: .zero, pullsDown: false)
-    private let subjectLabel = ThemedLabel("", size: 13, weight: .semibold, role: .primary)
-    private let metaLabel = ThemedLabel("", size: 12, role: .secondary)
-    private let bodyLabel = ThemedLabel("", size: 12, role: .primary)
+    private let subjectLabel = ThemedLabel("", size: 13, weight: .semibold, role: .primary)   // Fraunces 17, set in build()
+    private let metaLabel = ThemedLabel("", size: 13, role: .secondary)
+    private let bodyLabel = ThemedLabel("", size: 13, role: .primary)
     private let hashLabel = ThemedLabel("", size: 11, role: .secondary)
-    private var copyButton: FlatButton!
-    private let filesHeader = ThemedLabel("", size: 11, role: .secondary)
+    private var copyButton: RoastButton!
+    private let filesHeader = ThemedLabel("", size: 13, role: .secondary)
     private let detailPane = ThemedView()
-    private let emptyDetail = ThemedLabel("Select a commit to see its details", size: 12, role: .secondary)
+    private let emptyDetail = ThemedLabel("Select a commit to see its details", size: 13, role: .secondary)
     private var all: [CommitInfo] = []
     private var shown: [CommitInfo] = []
     private var files: [ChangedFile] = []
@@ -112,10 +114,10 @@ final class FileRowCell: NSTableCellView {
         filter.translatesAutoresizingMaskIntoConstraints = false
         filter.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
         branchPopup.isBordered = false
-        branchPopup.font = UI.Font.ui(UI.Font.body)
+        branchPopup.font = UI.Font.monoUI(12)
         branchPopup.target = self
         branchPopup.action = #selector(branchChanged)
-        let refresh = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshClicked))
+        let refresh = FolioIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshClicked))
         let bar = ToolbarRow(left: [filter, branchPopup], right: [refresh])
 
         for (id, title, w) in [("graph", "", 26.0), ("subject", "Subject", 380.0), ("author", "Author", 130.0), ("date", "Date", 100.0), ("sha", "Hash", 64.0)] {
@@ -139,14 +141,15 @@ final class FileRowCell: NSTableCellView {
         filesTable.doubleAction = #selector(fileDoubleClicked)
 
         // Details pane
+        subjectLabel.font = UI.Font.heading(17)
         subjectLabel.lineBreakMode = .byWordWrapping; subjectLabel.maximumNumberOfLines = 0
         subjectLabel.isSelectable = true
         bodyLabel.lineBreakMode = .byWordWrapping; bodyLabel.maximumNumberOfLines = 0
         bodyLabel.isSelectable = true
-        hashLabel.font = UI.Font.monoUI(UI.Font.caption)
+        hashLabel.font = UI.Font.monoUI(12)
         hashLabel.lineBreakMode = .byTruncatingMiddle
         hashLabel.isSelectable = true
-        copyButton = FlatButton(title: "Copy", style: .secondary, target: self, action: #selector(copyHash))
+        copyButton = RoastButton.folio("Copy", .secondary, compact: true, target: self, action: #selector(copyHash))
         copyButton.setContentHuggingPriority(.required, for: .horizontal)
         let hashRow = NSStackView(views: [hashLabel, copyButton])
         hashRow.spacing = 8; hashRow.alignment = .centerY
@@ -318,8 +321,8 @@ final class FileRowCell: NSTableCellView {
     private func textCell(_ tv: NSTableView, id: String, mono: Bool = false) -> NSTextField {
         let uid = NSUserInterfaceItemIdentifier(id)
         if let c = tv.makeView(withIdentifier: uid, owner: self) as? NSTextField { return c }
-        let c = ThemedLabel("", size: mono ? 11 : 12, role: .secondary)
-        if mono { c.font = UI.Font.monoUI(UI.Font.caption) }
+        let c = ThemedLabel("", size: 13, role: .secondary)
+        if mono { c.font = UI.Font.monoUI(12) }
         c.identifier = uid
         return c
     }
@@ -329,7 +332,7 @@ final class FileRowCell: NSTableCellView {
             let uid = NSUserInterfaceItemIdentifier("fileRow")
             let cell = (tv.makeView(withIdentifier: uid, owner: self) as? FileRowCell) ?? FileRowCell()
             let f = files[row]
-            cell.icon.image = FileIcon.image(for: f.path, dark: GitStyle.isDark(tv))
+            cell.icon.image = FileIcon.image(for: f.path, in: tv)
             cell.label.attributedStringValue = GitStyle.fileString(path: f.path, code: GitStyle.statusCode(f.kind), in: tv)
             return cell
         }

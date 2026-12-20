@@ -3,7 +3,7 @@ import AppKit
 import MokaCore
 @testable import MokaDatabase
 
-/// The Database screens (console header, tab strip, connection tree) under the Roast themes and today's.
+/// The Database screens (console header, tab strip, connection tree) in Folio II, in every theme.
 @MainActor
 final class DatabaseRoastTests: XCTestCase {
     private func makeStore() -> (ConnectionStore, ConnectionConfig) {
@@ -23,77 +23,43 @@ final class DatabaseRoastTests: XCTestCase {
         return c
     }
 
-    func testConsoleHeaderUsesRoastButtonsUnderRoast() {
+    /// One run and one cancel button in every theme: Folio icon buttons; run owns ⌘↩ exactly once.
+    func testConsoleHeaderHasOneRunAndCancel() {
+        for (dark, roast) in [(true, true), (false, true), (true, false)] {
+            RoastTestTheme.with(dark: dark, roast: roast) {
+                let c = console()
+                let v = c.visibleRunButtonsForTesting
+                XCTAssertEqual(v.count, 2)
+                XCTAssertTrue(v.allSatisfy { $0 is FolioIconButton })
+                XCTAssertEqual(v.map(\.toolTip), ["Run statement (⌘↩)", "Cancel"])
+                XCTAssertEqual(c.keyEquivalentOwnersForTesting, 1)
+                XCTAssertFalse(all(c).contains { $0 is RoastButton && ($0 as! RoastButton).title.isEmpty }, "no Roast icon twins")
+            }
+        }
+    }
+    private func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+
+    func testTabStripIsFolio() {
         RoastTestTheme.with(dark: true, roast: true) {
-            let c = console()
-            c.applyRoastHeader()
-            let v = c.visibleRunButtonsForTesting
-            XCTAssertEqual(v.count, 2)
-            XCTAssertTrue(v.allSatisfy { $0 is RoastButton })
-            let kinds = v.compactMap { ($0 as? RoastButton)?.kind }
-            if case .icon(let i, _) = kinds[0] { XCTAssertEqual(i, .run) } else { XCTFail("run is an icon button") }
-            if case .icon(let i, _) = kinds[1] { XCTAssertEqual(i, .stop) } else { XCTFail("stop is an icon button") }
-            // Exactly one visible button owns ⌘↩, so nothing is double-handled.
-            XCTAssertEqual(c.keyEquivalentOwnersForTesting, 1)
-        }
-    }
-
-    func testConsoleNonRoastKeepsToolbarButtons() {
-        RoastTestTheme.with(dark: false, roast: false) {
-            let c = console()
-            c.applyRoastHeader()
-            let v = c.visibleRunButtonsForTesting
-            XCTAssertEqual(v.count, 2)
-            XCTAssertTrue(v.allSatisfy { $0 is ToolbarIconButton && !($0 is RoastButton) })
-            XCTAssertEqual(c.keyEquivalentOwnersForTesting, 1)
-        }
-    }
-
-    func testConsoleFlipBothWays() {
-        var c: ConsoleView!
-        RoastTestTheme.with(dark: true, roast: false) {
-            c = console(); c.applyRoastHeader()
-            XCTAssertTrue(c.visibleRunButtonsForTesting.allSatisfy { $0 is ToolbarIconButton })
-        }
-        RoastTestTheme.with(dark: true, roast: true) {
-            c.applyRoastHeader()
-            XCTAssertTrue(c.visibleRunButtonsForTesting.allSatisfy { $0 is RoastButton })
-            XCTAssertEqual(c.keyEquivalentOwnersForTesting, 1)
-        }
-        RoastTestTheme.with(dark: false, roast: false) {
-            c.applyRoastHeader()
-            XCTAssertTrue(c.visibleRunButtonsForTesting.allSatisfy { $0 is ToolbarIconButton })
-            XCTAssertEqual(c.keyEquivalentOwnersForTesting, 1)
-        }
-    }
-
-    func testTabStripFontsAndFlip() {
-        var bar: ConsoleTabBar!
-        RoastTestTheme.with(dark: true, roast: false) {
-            bar = ConsoleTabBar()
+            let bar = ConsoleTabBar()
             bar.add(.init(id: UUID(), title: "console"))
-            XCTAssertEqual(bar.tabFontForTesting(selected: true), UI.Font.ui(UI.Font.body, .semibold))
-            XCTAssertEqual(bar.tabFontForTesting(selected: false), UI.Font.ui(UI.Font.body, .regular))
+            XCTAssertEqual(bar.tabFontForTesting(selected: true), UI.Font.ui(13, .semibold))
+            XCTAssertEqual(bar.tabFontForTesting(selected: false), UI.Font.ui(13, .regular))
             XCTAssertEqual(bar.tabRadiusForTesting, UI.Radius.medium)
-        }
-        RoastTestTheme.with(dark: true, roast: true) {
-            bar.refreshRoast()
-            XCTAssertEqual(bar.tabFontForTesting(selected: true).familyName, UITokens.current.uiFamily)
-            XCTAssertEqual(bar.tabFontForTesting(selected: true).pointSize, 13)
-            XCTAssertEqual(bar.tabRadiusForTesting, 10)
+            XCTAssertEqual(bar.fittingSize.height, FolioTool.tabHeaderHeight)
         }
     }
 
-    func testTreeDatabaseRowUsesEnamelUnderRoastOnly() {
+    /// Tree glyphs are template images tinted by the image view (no baked-in palette colours).
+    func testTreeRowGlyphsAreTemplates() {
         let (store, _) = makeStore()
-        var tree: ConnectionTreeView!
-        RoastTestTheme.with(dark: true, roast: false) {
-            tree = ConnectionTreeView(service: DatabaseService(store: store))
-            XCTAssertFalse(tree.usesEnamelRowIconsForTesting)
-        }
         RoastTestTheme.with(dark: true, roast: true) {
-            tree.refreshRoast()
-            XCTAssertTrue(tree.usesEnamelRowIconsForTesting)
+            let tree = ConnectionTreeView(service: DatabaseService(store: store))
+            tree.frame = NSRect(x: 0, y: 0, width: 300, height: 400)
+            tree.layoutSubtreeIfNeeded()
+            XCTAssertNotNil(tree.rowImageForTesting(row: 0)?.image, "the connection row has its technology icon")
+            XCTAssertNotNil(FolioIconButton.glyph("cylinder", size: 13))
+            XCTAssertTrue(FolioIconButton.glyph("cylinder", size: 13)!.isTemplate)
         }
     }
 
@@ -201,7 +167,6 @@ final class DatabaseRoastTests: XCTestCase {
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let c = console()
-                c.applyRoastHeader()
                 ViewSnapshot.write(c, size: NSSize(width: 900, height: 420), dark: dark, name: "screen-database-console-\(dark ? "dark" : "light")-roast")
             }
         }

@@ -46,9 +46,9 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private let countLabel = NSTextField(labelWithString: "")
     private lazy var transposeButton = NSButton(checkboxWithTitle: "Transpose", target: self, action: #selector(changeOrientation))
     private let copyFormatButton = FlatMenuButton(tip: "Format for copying rows (⌘C)")
-    private lazy var exportButton = ToolbarIconButton(symbol: "square.and.arrow.down", tip: "Export matching query records…", target: self, action: #selector(chooseExport(_:)))
-    private lazy var previous = ToolbarIconButton(symbol: "chevron.left", tip: "Previous records", target: self, action: #selector(previousPage))
-    private lazy var next = ToolbarIconButton(symbol: "chevron.right", tip: "Next records", target: self, action: #selector(nextPage))
+    private lazy var exportButton = FolioIconButton(symbol: "square.and.arrow.down", tip: "Export matching query records…", target: self, action: #selector(chooseExport(_:)))
+    private lazy var previous = FolioIconButton(symbol: "chevron.left", tip: "Previous records", target: self, action: #selector(previousPage))
+    private lazy var next = FolioIconButton(symbol: "chevron.right", tip: "Next records", target: self, action: #selector(nextPage))
     private let scroll = NSScrollView()
     private let table = GridTableView()
     private(set) var result = QueryResult()
@@ -71,11 +71,11 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private let bar = NSStackView()
     private let noteLabel = NSTextField(labelWithString: "")
     private let barBox = ThemedView()
-    private lazy var addButton = ToolbarIconButton(symbol: "plus", tip: "Add row (⌘N)", target: self, action: #selector(addRowAction))
-    private lazy var deleteButton = ToolbarIconButton(symbol: "minus", tip: "Mark selected rows for deletion (⌘⌫)", target: self, action: #selector(deleteRowsAction))
-    private lazy var submitButton = FlatButton(title: "Submit (⌘↩)", style: .primary, target: self, action: #selector(submitAction))
-    private lazy var revertButton = FlatButton(title: "Revert", style: .secondary, target: self, action: #selector(revertAction))
-    private lazy var previewButton = FlatButton(title: "Preview SQL…", style: .secondary, target: self, action: #selector(previewAction))
+    private lazy var addButton = FolioIconButton(symbol: "plus", tip: "Add row (⌘N)", target: self, action: #selector(addRowAction))
+    private lazy var deleteButton = FolioIconButton(symbol: "minus", tip: "Mark selected rows for deletion (⌘⌫)", target: self, action: #selector(deleteRowsAction))
+    private lazy var submitButton = RoastButton.folio("Submit (⌘↩)", .primary, compact: true, target: self, action: #selector(submitAction))
+    private lazy var revertButton = RoastButton.folio("Revert", .secondary, compact: true, target: self, action: #selector(revertAction))
+    private lazy var previewButton = RoastButton.folio("Preview SQL…", .secondary, compact: true, target: self, action: #selector(previewAction))
     private var barHeight: NSLayoutConstraint!
 
     var isEditable: Bool { model != nil }
@@ -144,9 +144,9 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         filter.action = #selector(filterChanged)
         filter.setContentHuggingPriority(.defaultLow, for: .horizontal)
         filter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        countLabel.font = UI.Font.ui(UI.Font.caption)
+        countLabel.font = UI.Font.monoUI(11.5)
         countLabel.textColor = DBChrome.secondary
-        transposeButton.font = UI.Font.ui(UI.Font.caption)
+        transposeButton.font = UI.Font.ui(12)
         transposeButton.contentTintColor = DBChrome.secondary
         copyFormatButton.setItems(ResultFormat.allCases.filter(\.isClipboard).map { ($0.title, $0) })
         syncCopyFormat()
@@ -307,7 +307,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             let n = m.changeCount
             noteLabel.stringValue = n == 0 ? "Editable: \(m.table.qualifiedName) · key (\(m.table.keyColumns.joined(separator: ", ")))"
                 : "\(n) pending change\(n == 1 ? "" : "s")"
-            noteLabel.textColor = n == 0 ? DBChrome.secondary : UI.Status.info
+            noteLabel.textColor = n == 0 ? DBChrome.secondary : DBChrome.lagoon
             submitButton.isEnabled = n > 0 && !submitting
             revertButton.isEnabled = n > 0 && !submitting
             previewButton.isEnabled = n > 0
@@ -343,25 +343,26 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             } else {
                 cell.stringValue = text
                 cell.font = font
-                cell.textColor = .labelColor
+                cell.textColor = DBChrome.text
             }
+        // Pending edits use the theme's diff roles: modified lagoon, added meadow, deleted poppy (low-alpha washes).
         case .modified:
             cell.stringValue = text
             cell.font = UI.Font.monoUI(font.pointSize, .bold)
-            cell.textColor = UI.Status.info
+            cell.textColor = DBChrome.lagoon
             cell.drawsBackground = true
-            cell.backgroundColor = UI.Status.info.withAlphaComponent(0.10)
+            cell.backgroundColor = DBChrome.lagoon.withAlphaComponent(0.10)
         case .added:
             cell.stringValue = text
             cell.font = font
-            cell.textColor = dim ? UI.Status.success.withAlphaComponent(0.6) : UI.Status.success
+            cell.textColor = dim ? DBChrome.green.withAlphaComponent(0.6) : DBChrome.green
             cell.drawsBackground = true
-            cell.backgroundColor = UI.Status.success.withAlphaComponent(0.12)
+            cell.backgroundColor = DBChrome.green.withAlphaComponent(0.12)
         case .deleted:
             cell.attributedStringValue = NSAttributedString(string: text, attributes: [
-                .font: font, .foregroundColor: UI.Status.danger, .strikethroughStyle: NSUnderlineStyle.single.rawValue])
+                .font: font, .foregroundColor: DBChrome.poppy, .strikethroughStyle: NSUnderlineStyle.single.rawValue])
             cell.drawsBackground = true
-            cell.backgroundColor = UI.Status.danger.withAlphaComponent(0.12)
+            cell.backgroundColor = DBChrome.poppy.withAlphaComponent(0.12)
         }
     }
 
@@ -520,7 +521,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         sv.autoresizingMask = [.width, .height]
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 260))
         container.addSubview(sv)
-        let apply = FlatButton(title: "Apply", style: .primary, size: .small, target: nil, action: nil)
+        let apply = RoastButton.folio("Apply", .primary, compact: true, target: nil, action: nil)
         apply.translatesAutoresizingMaskIntoConstraints = true
         apply.frame = NSRect(x: 380, y: 2, width: 76, height: UI.Control.small)
         apply.autoresizingMask = [.minXMargin]

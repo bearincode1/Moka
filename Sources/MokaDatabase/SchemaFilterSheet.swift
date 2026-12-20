@@ -62,8 +62,8 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         allBox.target = self
         allBox.action = #selector(allToggled)
         allBox.state = allSchemas ? .on : .off
-        let selectAll = FlatButton(title: "Select All", style: .secondary, target: self, action: #selector(selectAllTapped))
-        let selectNone = FlatButton(title: "Select None", style: .secondary, target: self, action: #selector(selectNoneTapped))
+        let selectAll = RoastButton.folio("Select All", .secondary, compact: true, target: self, action: #selector(selectAllTapped))
+        let selectNone = RoastButton.folio("Select None", .secondary, compact: true, target: self, action: #selector(selectNoneTapped))
         search.delegate = self
         search.setAccessibilityLabel("Filter schemas")
 

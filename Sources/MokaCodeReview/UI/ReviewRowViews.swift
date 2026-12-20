@@ -26,49 +26,7 @@ import MokaReview
 
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
 
-/// One request in the review list: number and title, branches and author, and the score badge on the right.
-@MainActor final class RequestRowView: ReviewRowView {
-    init(title: NSAttributedString, subtitle: NSAttributedString, badge: NSView?) {
-        super.init(frame: .zero)
-        let titleLabel = NSTextField(labelWithString: "")
-        titleLabel.attributedStringValue = title
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 2
-        titleLabel.cell?.wraps = true
-        titleLabel.cell?.truncatesLastVisibleLine = true
-        titleLabel.setContentCompressionResistancePriority(.init(250), for: .horizontal)
-        let subtitleLabel = NSTextField(labelWithString: "")
-        // An attributed value replaces the field's line break mode, so truncation goes in the string itself.
-        let single = NSMutableAttributedString(attributedString: subtitle)
-        let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
-        single.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: single.length))
-        subtitleLabel.attributedStringValue = single
-        subtitleLabel.maximumNumberOfLines = 1
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.setContentCompressionResistancePriority(.init(250), for: .horizontal)
-        let text = NSStackView(views: [titleLabel, subtitleLabel])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 3
-        let row = NSStackView(views: [text] + (badge.map { [$0] } ?? []))
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        row.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 8)
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
-    required init?(coder: NSCoder) { fatalError() }
-}
-
-/// One request in the review list under a Roast theme, laid out like an agent session card: an enamel disc for the
-/// request's state, the title with its age, "#number · author" with the score, and the branches in mono.
+/// One request in the review list, laid out like an agent session card: a disc for the request's state, the title with its age, "#number · author" with the score, and the branches in mono.
 @MainActor final class RequestCardView: ReviewRowView {
     let disc: EnamelDiscView
     let titleLabel = NSTextField(labelWithString: "")
@@ -146,7 +104,7 @@ final class FlippedView: NSView { override var isFlipped: Bool { true } }
         return (.meadow, "arrow.triangle.pull", "Open")
     }
 
-    /// "#32 · author", then the review decision and checks, in the theme's enamels.
+    /// "#32 · author", then the review decision and checks, in the theme's status colours.
     static func metaLine(_ p: PullRequestSummary, theme t: ChromeTheme) -> NSAttributedString {
         let out = NSMutableAttributedString()
         func add(_ s: String, _ c: NSColor, mono: Bool = false) {
@@ -154,15 +112,15 @@ final class FlippedView: NSView { override var isFlipped: Bool { true } }
         }
         add("#\(p.number)", t.secondaryText, mono: true)
         add(" · \(p.author)", t.secondaryText)
-        if p.isDraft { add(" · Draft", t.enamel(.marigold)) }
+        if p.isDraft { add(" · Draft", t.marigold) }
         switch p.reviewDecision {
-        case "approved": add(" · Approved", t.enamel(.meadow))
-        case "changes_requested": add(" · Changes requested", t.enamel(.poppy))
+        case "approved": add(" · Approved", t.meadow)
+        case "changes_requested": add(" · Changes requested", t.poppy)
         default: break
         }
         switch p.checksStatus {
-        case "failure": add(" · Checks failing", t.enamel(.poppy))
-        case "pending": add(" · Checks running", t.enamel(.marigold))
+        case "failure": add(" · Checks failing", t.poppy)
+        case "pending": add(" · Checks running", t.marigold)
         default: break
         }
         let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
