@@ -94,13 +94,17 @@ final class RecipeItem {
     var onDeleteRecipe: ((String) -> Void)?
     /// Roles… under the recipes.
     var onEditRoles: (() -> Void)?
+    /// + beside Recent runs: the panel shows the recipe chooser and launches the chosen recipe.
+    var onNewRun: (() -> Void)?
 
     let runsSection = NSView()
     let recipesSection = ThemedView()
     private let runsOutline = WorkflowSidebar.makeOutline()
     private let recipesOutline = WorkflowSidebar.makeOutline()
     private let searchField = ChromeSearchField()
-    private let plusButton: WorkflowButton
+    private let plusButton = WFIconButton(symbol: "plus", label: "New Recipe", side: 24, target: nil, action: nil)
+    /// + beside Recent runs: choose a recipe to launch.
+    private let newRunButton = WFIconButton(symbol: "plus", label: "Run Recipe…", side: 24, target: nil, action: nil)
     private let rolesButton = WorkflowButton(title: "Roles…", symbol: "person.2", style: .secondary, size: .small,
                                              target: nil, action: nil)
     private let emptyRuns = WrapLabel("No runs yet. Launch a recipe with ▶.", font: WF.text(13), color: RV.secondary)
@@ -121,7 +125,6 @@ final class RecipeItem {
     private var selectedRun: UUID?
 
     override init(frame: NSRect) {
-        plusButton = WorkflowButton(title: "", symbol: "plus", size: .small, target: nil, action: nil)
         super.init(frame: frame)
         build()
     }
@@ -392,6 +395,8 @@ final class RecipeItem {
 
     @objc private func newBlankTapped() { onNewBlank?() }
 
+    @objc private func newRunTapped() { onNewRun?() }
+
     @objc private func rolesTapped() { onEditRoles?() }
 
     @objc private func newFromBuiltInTapped(_ sender: NSMenuItem) {
@@ -448,13 +453,13 @@ final class RecipeItem {
 
     // MARK: NSOutlineViewDelegate
 
-    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { TimelineRowView() }
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { SidebarRowView() }
 
+    /// Runs 40 pt, recipes and node rows 30, group captions 24 (Folio II).
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         switch item {
-        case is RunItem: return 52
-        case is RecipeGroupItem: return 30
-        case is RecipeItem: return 40
+        case is RunItem: return 40
+        case is RecipeGroupItem: return 24
         default: return 30
         }
     }
@@ -465,11 +470,7 @@ final class RecipeItem {
         switch item {
         case let run as RunItem:
             let cell = reuse(outlineView) { RunCell(frame: .zero) }
-            let needsUser = Self.needsUser(run.run)
-            cell.show(badge: WorkflowStyle.badge(for: run.run.status), title: run.run.title,
-                      subtitle: WorkflowStyle.statusText(run.run), taskKey: run.run.taskOrigin?.key,
-                      trailing: needsUser ? "needs you" : WorkflowStyle.relativeTime(run.run.updatedAt),
-                      trailingColor: needsUser ? RV.accent : RV.dim)
+            cell.show(run.run)
             let provenance = WorkflowStyle.provenance(run.run)
             cell.toolTip = [WorkflowStyle.statusText(run.run), provenance.tooltip].filter { !$0.isEmpty }.joined(separator: "\n")
             return cell
@@ -482,7 +483,7 @@ final class RecipeItem {
             return cell
         case let group as RecipeGroupItem:
             let cell = reuse(outlineView) { SidebarCell(frame: .zero) }
-            cell.set(badge: nil, title: group.title, trailing: "", trailingColor: RV.dim, header: true)
+            cell.set(badge: nil, title: group.title.uppercased(), trailing: "", trailingColor: RV.dim, header: true)
             return cell
         case let recipe as RecipeItem:
             let cell = reuse(outlineView) { RecipeCell(frame: .zero) }
@@ -545,17 +546,22 @@ final class RecipeItem {
         outline.backgroundColor = .clear
         outline.rowSizeStyle = .custom
         outline.rowHeight = 30
-        outline.indentationPerLevel = 16
+        outline.indentationPerLevel = 14
         // Expanding nested steps would otherwise widen the column by their indentation, past the sidebar's edge.
         outline.autoresizesOutlineColumn = false
-        outline.intercellSpacing = NSSize(width: 0, height: 2)
+        outline.intercellSpacing = NSSize(width: 0, height: 0)
         outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outline.focusRingType = .none
         return outline
     }
 
+    /// Sidebar padding (Folio II: 12).
+    static let padding: CGFloat = 12
+
     private func build() {
-        usesWindowBackdrop = true
+        // Folio II: the navigation panel is its own island, on the side colour.
+        usesWindowBackdrop = false
+        fill = { $0.panel }
         rightBorder = false
         for outline in [runsOutline, recipesOutline] {
             outline.dataSource = self
@@ -569,28 +575,27 @@ final class RecipeItem {
         searchField.sendsSearchStringImmediately = true
         searchField.target = self
         searchField.action = #selector(searchChanged)
+        newRunButton.target = self
+        newRunButton.action = #selector(newRunTapped)
         plusButton.target = self
         plusButton.action = #selector(plusTapped)
         rolesButton.target = self
         rolesButton.action = #selector(rolesTapped)
-        plusButton.toolTip = "New Recipe"
-        plusButton.setAccessibilityLabel("New Recipe")
         let rolesRow = NSStackView(views: [rolesButton])
         rolesRow.orientation = .horizontal
-        rolesRow.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 12, right: 8)
+        rolesRow.edgeInsets = NSEdgeInsets(top: 6, left: Self.padding, bottom: Self.padding, right: Self.padding)
 
-        let heading = NSStackView(views: [lineLabel("Recipes", font: WF.heading(22), color: RV.text)])
-        heading.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 12)
         let searchRow = NSStackView(views: [searchField])
-        searchRow.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 6, right: 12)
-        layoutSection(runsSection, title: "Runs", accessory: NSView(), outline: runsOutline, above: [heading, searchRow])
-        layoutSection(recipesSection, title: "All recipes", accessory: plusButton, outline: recipesOutline, footer: rolesRow)
+        searchRow.edgeInsets = NSEdgeInsets(top: 0, left: Self.padding, bottom: 2, right: Self.padding)
+        layoutSection(runsSection, title: "Recent runs", accessory: newRunButton, outline: runsOutline, above: [searchRow])
+        layoutSection(recipesSection, title: "All recipes", accessory: plusButton, outline: recipesOutline, footer: rolesRow,
+                      separator: true)
         runsSection.addSubview(emptyRuns)
         NSLayoutConstraint.activate([
             emptyRuns.topAnchor.constraint(equalTo: searchRow.bottomAnchor, constant: 44),
-            emptyRuns.leadingAnchor.constraint(equalTo: runsSection.leadingAnchor, constant: 18),
-            emptyRuns.trailingAnchor.constraint(equalTo: runsSection.trailingAnchor, constant: -18),
-            searchField.widthAnchor.constraint(equalTo: runsSection.widthAnchor, constant: -24),
+            emptyRuns.leadingAnchor.constraint(equalTo: runsSection.leadingAnchor, constant: Self.padding + 10),
+            emptyRuns.trailingAnchor.constraint(equalTo: runsSection.trailingAnchor, constant: -Self.padding - 10),
+            searchField.widthAnchor.constraint(equalTo: runsSection.widthAnchor, constant: -2 * Self.padding),
         ])
 
         // Runs take the top half, Recipes the bottom half under a hairline.
@@ -612,22 +617,26 @@ final class RecipeItem {
         ])
     }
 
-    /// The section's header (title and accessory), its outline, and the `footer` under the outline when given.
+    /// The section's header (a Fraunces title and its + button), its outline, and the `footer` under the outline when
+    /// given; `separator` draws a hairline above the header.
     private func layoutSection(_ section: NSView, title: String, accessory: NSView, outline: NSOutlineView,
-                               footer: NSView? = nil, above: [NSView] = []) {
-        let label = sectionTitle(title)
+                               footer: NSView? = nil, above: [NSView] = [], separator: Bool = false) {
+        let label = lineLabel(title, font: UI.Font.heading(17), color: RV.text)
+        label.setAccessibilityRole(.staticText)
+        label.setAccessibilityLabel(title)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let bar = NSStackView(views: [label, spacer, accessory])
         bar.orientation = .horizontal
         bar.alignment = .centerY
         bar.spacing = 6
-        bar.edgeInsets = NSEdgeInsets(top: 10, left: 18, bottom: 4, right: 12)
+        bar.edgeInsets = NSEdgeInsets(top: 0, left: Self.padding + 10, bottom: 0, right: Self.padding + 2)
+        bar.heightAnchor.constraint(equalToConstant: 28).isActive = true
         let header = NSStackView(views: above + [bar])
         header.orientation = .vertical
         header.alignment = .leading
         header.spacing = 8
-        header.edgeInsets = NSEdgeInsets(top: above.isEmpty ? 4 : 16, left: 0, bottom: 0, right: 0)
+        header.edgeInsets = NSEdgeInsets(top: separator ? 16 : Self.padding, left: 0, bottom: 4, right: 0)
         for v in above + [bar] { v.widthAnchor.constraint(equalTo: header.widthAnchor).isActive = true }
         if let first = above.first { header.setCustomSpacing(12, after: first) }
         let scroll = NSScrollView()
@@ -644,9 +653,21 @@ final class RecipeItem {
             header.leadingAnchor.constraint(equalTo: section.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: section.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: section.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: section.trailingAnchor),
+            scroll.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: Self.padding),
+            scroll.trailingAnchor.constraint(equalTo: section.trailingAnchor, constant: -Self.padding),
         ])
+        if separator {
+            let line = ThemedView()
+            line.fill = { $0.hairline }
+            line.translatesAutoresizingMaskIntoConstraints = false
+            section.addSubview(line)
+            NSLayoutConstraint.activate([
+                line.topAnchor.constraint(equalTo: section.topAnchor, constant: 4),
+                line.heightAnchor.constraint(equalToConstant: 1),
+                line.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: Self.padding + 10),
+                line.trailingAnchor.constraint(equalTo: section.trailingAnchor, constant: -Self.padding - 10),
+            ])
+        }
         if let footer {
             NSLayoutConstraint.activate([
                 footer.topAnchor.constraint(equalTo: scroll.bottomAnchor),
@@ -662,55 +683,98 @@ final class RecipeItem {
 
 // MARK: - Cells
 
-/// A run: its status badge, title and task key, and under them its status ("Running · code-loop pass 2 of 3"), the
-/// time on the right.
-@MainActor final class RunCell: NSTableCellView {
-    private let badge = StateBadge(diameter: 26)
-    private let title = lineLabel(font: WF.text(13.5, .semibold), color: RV.text)
+/// A row that shows itself selected (accent ink on the selection wash).
+@MainActor protocol SidebarSelectable: AnyObject { func setSelected(_ selected: Bool) }
+
+/// The selected sidebar row: the selection wash, radius 7 (Folio II); a hover wash under the pointer.
+@MainActor final class SidebarRowView: NSTableRowView {
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    override var isSelected: Bool {
+        didSet { for case let cell as SidebarSelectable in subviews { cell.setSelected(isSelected) } }
+    }
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        (subview as? SidebarSelectable)?.setSelected(isSelected)
+    }
+    override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        guard hovering, !isSelected else { return }
+        ChromeTheme.current(for: self).hoverWash.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: WF.controlRadius, yRadius: WF.controlRadius).fill()
+    }
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        ChromeTheme.current(for: self).selectionWash.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: WF.controlRadius, yRadius: WF.controlRadius).fill()
+    }
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}
+
+/// A run: its state mark (a Folio icon), its title; the task key quiet after it. The status, time and provenance are in
+/// the tooltip and the accessible name.
+@MainActor final class RunCell: NSTableCellView, SidebarSelectable {
+    private let mark = NSImageView()
+    private let title = lineLabel(font: UI.Font.ui(13.5, .semibold), color: RV.text)
     private let taskKeyLabel = lineLabel(font: WF.mono(11), color: RV.dim)
-    private let subtitle = lineLabel(font: WF.text(12), color: RV.secondary)
-    private let trailing = lineLabel(font: WF.mono(11), color: RV.dim)
+    private var tint: NSColor = RV.secondary
+    private var icon = "live"
+    private var selected = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         taskKeyLabel.setContentCompressionResistancePriority(.init(150), for: .horizontal)
         taskKeyLabel.setContentHuggingPriority(.required, for: .horizontal)
-        trailing.setContentCompressionResistancePriority(.init(400), for: .horizontal)
-        trailing.setContentHuggingPriority(.required, for: .horizontal)
         title.setContentHuggingPriority(.init(1), for: .horizontal)
-        let top = NSStackView(views: [title, taskKeyLabel, trailing])
-        top.orientation = .horizontal
-        top.alignment = .firstBaseline
-        top.spacing = 6
-        let text = NSStackView(views: [top, subtitle])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 2
-        text.translatesAutoresizingMaskIntoConstraints = false
-        top.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
-        addSubview(badge)
-        addSubview(text)
+        title.lineBreakMode = .byTruncatingTail
+        mark.translatesAutoresizingMaskIntoConstraints = false
+        mark.imageScaling = .scaleProportionallyUpOrDown
+        let row = NSStackView(views: [mark, title, taskKeyLabel])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 7
+        row.setCustomSpacing(8, after: mark)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
         textField = title
         NSLayoutConstraint.activate([
-            badge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            badge.centerYAnchor.constraint(equalTo: centerYAnchor),
-            text.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 10),
-            text.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            text.centerYAnchor.constraint(equalTo: centerYAnchor),
+            mark.widthAnchor.constraint(equalToConstant: 15), mark.heightAnchor.constraint(equalToConstant: 15),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(badge look: StateBadge.Look, title t: String, subtitle sub: String, taskKey key: String?, trailing note: String,
-              trailingColor: NSColor) {
-        badge.look = look
-        title.stringValue = t
-        subtitle.stringValue = sub
-        taskKeyLabel.stringValue = key ?? ""
-        taskKeyLabel.isHidden = key == nil
-        trailing.stringValue = note
-        trailing.textColor = trailingColor
+    func show(_ run: WorkflowRun) {
+        let m = WorkflowStyle.mark(for: run.status)
+        icon = m.icon
+        tint = m.tint
+        title.stringValue = run.title
+        taskKeyLabel.stringValue = run.taskOrigin?.key ?? ""
+        taskKeyLabel.isHidden = run.taskOrigin == nil
+        setAccessibilityLabel("\(run.title), \(WorkflowStyle.statusWord(run.status))")
+        refresh()
     }
+
+    func setSelected(_ selected: Bool) {
+        self.selected = selected
+        refresh()
+    }
+
+    private func refresh() {
+        title.textColor = selected ? RV.accent : RV.text
+        mark.image = WF.symbol(icon, size: 12, weight: .regular, color: selected ? RV.accent : tint, for: self)
+    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
 }
 
 /// A node row under a run, or a group header: a small badge, title, and a trailing note (the pass).
@@ -743,82 +807,104 @@ final class RecipeItem {
         badge.isHidden = look == nil
         if let look { badge.look = look }
         title.stringValue = t
-        title.font = header ? WF.text(12.5, .semibold) : WF.text(12.5)
-        title.textColor = header ? RV.secondary : RV.text
+        title.font = header ? WF.mono(10.5) : UI.Font.ui(13)
+        title.textColor = header ? RV.dim : RV.text
         trailing.stringValue = note
         trailing.textColor = trailingColor
         trailing.isHidden = note.isEmpty
     }
 }
 
-/// A recipe row: its icon on a tinted tile, `name  description`, ✗ with the error on hover when the recipe is invalid,
-/// and a round ▶ to launch it.
-@MainActor final class RecipeCell: NSTableCellView {
+/// A recipe row: its Folio icon, its name (the description in the tooltip), ✗ with the error on hover when the recipe
+/// is invalid, and ▶ to launch it, shown under the pointer or on the selected row.
+@MainActor final class RecipeCell: NSTableCellView, SidebarSelectable {
     let errorMark = lineLabel("✗", font: WF.text(12, .bold), color: RV.red)
-    let launchButton = WorkflowButton(title: "", symbol: "play.fill", size: .small, target: nil, action: nil)
-    private let icon = RecipeIconTile()
-    private let name = lineLabel(font: WF.text(13, .semibold), color: RV.text)
-    private let summary = lineLabel(font: WF.text(12), color: RV.secondary)
+    let launchButton = WFIconButton(symbol: "play", label: "Launch…", side: 24, target: nil, action: nil)
+    private let icon = NSImageView()
+    private let name = lineLabel(font: UI.Font.ui(13.5), color: RV.text)
+    private var symbol = "recipes"
+    private var selected = false
+    private var hovering = false { didSet { refresh() } }
+    private var tracking: NSTrackingArea?
     var onLaunch: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         name.setContentCompressionResistancePriority(.init(300), for: .horizontal)
-        name.setContentHuggingPriority(.required, for: .horizontal)
-        summary.setContentHuggingPriority(.init(1), for: .horizontal)
+        name.setContentHuggingPriority(.init(1), for: .horizontal)
+        name.lineBreakMode = .byTruncatingTail
         errorMark.setContentCompressionResistancePriority(.required, for: .horizontal)
         launchButton.target = self
         launchButton.action = #selector(launchTapped)
-        launchButton.toolTip = "Launch…"
-        launchButton.setAccessibilityLabel("Launch…")
-        let row = NSStackView(views: [icon, errorMark, name, summary, launchButton])
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let row = NSStackView(views: [icon, errorMark, name, launchButton])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
-        row.setCustomSpacing(10, after: icon)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         textField = name
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            icon.widthAnchor.constraint(equalToConstant: 15), icon.heightAnchor.constraint(equalToConstant: 15),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        refresh()
     }
     required init?(coder: NSCoder) { fatalError() }
 
     func show(_ entry: RecipeEntry) {
         name.stringValue = entry.name
-        summary.stringValue = entry.recipe?.description ?? ""
         errorMark.isHidden = entry.error == nil
         launchButton.isHidden = entry.recipe == nil
-        let look = WorkflowStyle.recipeSymbol(entry.name)
-        icon.symbol = look.symbol
-        icon.tint = entry.error == nil ? look.tint : RV.red
-        toolTip = entry.error
+        symbol = WorkflowStyle.recipeSymbol(entry.name).symbol
+        toolTip = entry.error ?? entry.recipe?.description
+        refresh()
     }
+
+    func setSelected(_ selected: Bool) {
+        self.selected = selected
+        refresh()
+    }
+
+    override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    private func refresh() {
+        name.textColor = selected ? RV.accent : RV.text
+        icon.image = WF.symbol(symbol, size: 12, weight: .regular, color: selected ? RV.accent : RV.secondary, for: self)
+        // Still in the layout and the accessibility tree: only faded out until wanted.
+        launchButton.alphaValue = hovering || selected ? 1 : 0
+    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
 
     @objc private func launchTapped() { onLaunch?() }
 }
 
-/// A recipe's symbol on a rounded square of its colour.
+/// A recipe's icon on a rounded square of its colour (the recipe editor's title).
 @MainActor final class RecipeIconTile: NSView {
-    var symbol = "square.stack.3d.up" { didSet { needsDisplay = true } }
+    var symbol = "recipes" { didSet { needsDisplay = true } }
     var tint: NSColor = RV.accent { didSet { needsDisplay = true } }
 
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: 26).isActive = true
-        heightAnchor.constraint(equalToConstant: 26).isActive = true
+        widthAnchor.constraint(equalToConstant: 28).isActive = true
+        heightAnchor.constraint(equalToConstant: 28).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
         let color = WF.resolve(tint, for: self)
-        color.withAlphaComponent(0.18).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
-        guard let image = WF.symbol(symbol, size: 12.5, weight: .semibold, color: color, for: self) else { return }
+        color.withAlphaComponent(0.14).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: WF.controlRadius, yRadius: WF.controlRadius).fill()
+        guard let image = WF.symbol(symbol, size: 13, weight: .regular, color: color, for: self) else { return }
         image.draw(in: NSRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                               width: image.size.width, height: image.size.height))
     }
@@ -829,24 +915,29 @@ extension NSLayoutConstraint {
     func withPriority(_ p: NSLayoutConstraint.Priority) -> NSLayoutConstraint { priority = p; return self }
 }
 
-/// An outline whose disclosure chevrons sit inside the rounded selection and hover block (`TimelineRowView` insets
-/// it by 8pt), instead of in the margin to its left. Cells move right by the same amount, and stop short of the
-/// block's right edge.
+/// The sidebar's outlines, Folio II: runs, group captions and recipes start at the row's leading edge (their mark
+/// first, as in the reference), and a run's disclosure chevron sits at the row's trailing edge; a run's nodes indent
+/// under it with their chevrons leading as usual.
 @MainActor final class InsetOutlineView: NSOutlineView {
-    static let leadingInset: CGFloat = 12
-    static let trailingInset: CGFloat = 0
+    static let chevronWidth: CGFloat = 22
+
+    private func isFlat(_ row: Int) -> Bool {
+        let item = self.item(atRow: row)
+        return item is RunItem || item is RecipeGroupItem || item is RecipeItem
+    }
 
     override func frameOfOutlineCell(atRow row: Int) -> NSRect {
         let frame = super.frameOfOutlineCell(atRow: row)
-        guard !frame.isEmpty else { return frame }
-        return frame.offsetBy(dx: Self.leadingInset, dy: 0)
+        guard !frame.isEmpty, isFlat(row) else { return frame }
+        return NSRect(x: bounds.maxX - Self.chevronWidth, y: frame.minY, width: Self.chevronWidth - 4, height: frame.height)
     }
 
     override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
         var frame = super.frameOfCell(atColumn: column, row: row)
-        frame.origin.x += Self.leadingInset
-        frame.size.width = max(0, frame.width - Self.leadingInset - Self.trailingInset)
+        guard isFlat(row) else { return frame }
+        let expandable = isExpandable(item(atRow: row)) && item(atRow: row) is RunItem
+        frame.origin.x = 0
+        frame.size.width = max(0, bounds.width - (expandable ? Self.chevronWidth : 0))
         return frame
     }
 }
-

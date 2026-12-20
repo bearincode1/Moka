@@ -114,18 +114,47 @@ import MokaTasks
             : StateBadge.Look(symbol: state == .failed ? "xmark" : symbol(for: node), tint: color(for: state))
     }
 
-    /// The symbol of a recipe, from words in its name: bug fixes, tests, features, investigations, plans, goals, specs.
+    /// The Folio icon of a recipe, from words in its name: specs, fixes, investigations, pipelines, tests, plans,
+    /// goals; tinted with the theme's quiet ink in lists and its colour on the editor's tile.
     static func recipeSymbol(_ name: String) -> (symbol: String, tint: NSColor) {
         let n = name.lowercased()
         func has(_ words: String...) -> Bool { words.contains { n.contains($0) } }
-        if has("bug", "fix") { return ("ladybug", RV.red) }
-        if has("tdd", "test") { return ("flask", RV.green) }
-        if has("investigat", "explore", "research") { return ("magnifyingglass", RV.blue) }
-        if has("spec", "openspec") { return ("doc.text", RV.yellow) }
-        if has("plan", "build") { return ("hammer", RV.orange) }
-        if has("goal") { return ("flag", RV.accent) }
-        if has("feature", "pipeline") { return ("sparkles", RV.orange) }
-        return ("square.stack.3d.up", RV.accent)
+        if has("spec", "openspec") { return ("doc", RV.yellow) }
+        if has("bug", "fix") { return ("pulse", RV.red) }
+        if has("investigat", "explore", "research") { return ("search", RV.blue) }
+        if has("feature", "pipeline") { return ("map", RV.orange) }
+        if has("tdd", "test") { return ("check", RV.green) }
+        if has("plan", "build") { return ("steps", RV.orange) }
+        if has("goal") { return ("done", RV.accent) }
+        return ("recipes", RV.accent)
+    }
+
+    /// A run's state as a Folio mark for the sidebar: an icon and its tint (the accent while it needs the user).
+    static func mark(for status: RunStatus) -> (icon: String, tint: NSColor) {
+        switch status {
+        case .running: return ("live", RV.secondary)
+        case .needsUser: return ("pause", RV.accent)
+        case .paused: return ("pause", RV.yellow)
+        case .completed: return ("done", RV.blue)
+        case .inReview: return ("git", RV.blue)
+        case .finished: return ("done", RV.secondary)
+        case .failed: return ("xmark.circle", RV.red)
+        case .stopped: return ("stop.circle", RV.secondary)
+        }
+    }
+
+    /// The word of a run's state, for its stamp and its accessible name.
+    static func statusWord(_ status: RunStatus) -> String {
+        switch status {
+        case .running: return "Running"
+        case .needsUser: return "Needs you"
+        case .paused: return "Paused"
+        case .completed: return "Ready to finish"
+        case .inReview: return "In review"
+        case .failed: return "Failed"
+        case .stopped: return "Stopped"
+        case .finished: return "Finished"
+        }
     }
 
     /// Where a run came from, as text: its task, its branch and base commit. Shared by the run header and the sidebar.

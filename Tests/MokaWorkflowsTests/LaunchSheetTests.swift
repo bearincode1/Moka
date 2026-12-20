@@ -392,15 +392,16 @@ extension LaunchSheetTests {
             XCTAssertFalse(all(FieldPopUpButton.self, in: root).isEmpty)
             XCTAssertFalse(all(FieldSuggestBox.self, in: root).isEmpty)
             XCTAssertFalse(all(FieldTextArea.self, in: root).isEmpty)
-            XCTAssertEqual(sheet.headingFontForTesting.familyName, "JetBrains Mono")
+            XCTAssertEqual(sheet.headingFontForTesting.familyName, "Fraunces")
             let buttons = sheet.visibleButtonsForTesting
             XCTAssertTrue(buttons.allSatisfy { $0 is RoastButton })
             XCTAssertEqual(buttons.map(\.keyEquivalent), ["\u{1b}", "\r"])
         }
         RoastTestTheme.with(dark: true, roast: false) {
             let sheet = makeSheet(entry, r, isDirty: { false })
-            XCTAssertTrue(sheet.visibleButtonsForTesting.allSatisfy { !($0 is RoastButton) })
-            XCTAssertEqual(sheet.headingFontForTesting.familyName, "JetBrains Mono")
+            // Folio II: every theme has the same buttons and heading face.
+            XCTAssertTrue(sheet.visibleButtonsForTesting.allSatisfy { $0 is RoastButton })
+            XCTAssertEqual(sheet.headingFontForTesting.familyName, "Fraunces")
         }
     }
 }

@@ -33,15 +33,17 @@ import MokaTasks
     private let git: WorkflowGit
     private var observerToken: ObserverToken?
 
-    private let titleLabel = lineLabel(font: WF.heading(24), color: RV.text)
-    private let recipeLabel = lineLabel(font: WF.text(13, .medium), color: RV.secondary)
-    private let statusBadge = StateBadge(diameter: 18)
-    private let pillLabel = lineLabel(font: WF.text(12.5, .semibold), color: RV.dim)
+    private let titleLabel = lineLabel(font: UI.Font.heading(38), color: RV.text)
+    private let recipeLabel = lineLabel(font: UI.Font.ui(13.5), color: RV.secondary)
+    /// The run's state as a tilted stamp beside the title ("NEEDS YOU").
+    let stamp = StatusStamp()
     /// The status as the old pill read it ("◐ Running"), for the tests.
     private var pillText = ""
-    private let detailLabel = lineLabel(font: WF.mono(11.5), color: RV.secondary)
+    private let detailLabel = lineLabel(font: UI.Font.ui(13.5), color: RV.secondary)
     /// Where the run came from: its task (the key a link when the origin has a web URL), then its branch and base commit.
-    private let provenanceLabel = lineLabel(font: WF.mono(11.5), color: RV.secondary)
+    private let provenanceLabel = lineLabel(font: UI.Font.ui(13.5), color: RV.secondary)
+    /// The provenance as text ("Jira ABC-12 · Fix login   ⎇ branch @ base"), for the tests and VoiceOver.
+    private var provenanceString = ""
     /// The task's link, when the origin has an http or https URL.
     private(set) var taskLinkURL: URL?
     /// Tokens per step and in all, as Flows showed them per stage; hidden until some of the run's work reports counts.
@@ -50,15 +52,31 @@ import MokaTasks
     private let deleteButton = WorkflowButton(title: "", symbol: "trash", target: nil, action: nil)
     /// Switch to Worktree; its icon alone below `worktreeTitleWidth`.
     let worktreeButton = WorkflowButton(title: "", symbol: "folder", target: nil, action: nil)
-    static let worktreeTitleWidth: CGFloat = 900
+    static let worktreeTitleWidth: CGFloat = 1080
+    /// The secondary actions (Switch to Worktree, Delete Run…) when the header is too narrow for their buttons.
+    let moreButton = WFIconButton(symbol: "more", label: "More", side: 30, target: nil, action: nil)
+    /// Below this header width the secondary actions move into the More menu.
+    static let compactWidth: CGFloat = 760
     private let specStrip = NSStackView()
-    private let tabBar = PillTabBar(titles: RunView.tabTitles, symbols: ["list.bullet", "point.3.connected.trianglepath.dotted", "clock"])
+    private let tabBar = PillTabBar(titles: RunView.tabTitles, symbols: ["steps", "map", "pulse"])
     static let tabTitles = ["Steps", "Map", "Activity"]
+    /// The header (title, stamp, metadata, tabs and controls) and its decorative moka pot.
+    private let header = NSView()
+    private let headerStack = NSStackView()
+    private let tabRow = NSStackView()
+    private let controlsRow = NSStackView()
+    let headerArt = HeaderArtView()
+    /// The tab row stops short of the picture.
+    private lazy var tabRowTrailing = tabRow.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -Self.headerInset.width)
+    static let headerInset = NSSize(width: 25, height: 24)
     /// The Map tab: the recipe as a picture across the top, the selected node's detail under it. The outline keeps
     /// the selection and the chosen passes; the map shows them.
     let map = RecipeMapView()
     /// The split's first pane: the timeline, or the map in its place.
     private let leftPane = NSView()
+    /// The timeline with its "Progress" heading and count.
+    private let stepsColumn = NSView()
+    private let progressCount = lineLabel(font: UI.Font.display(13, weight: 560), color: RV.text)
     /// The timeline's share of the split while the Map tab has it, to give back.
     private var stepsShare: CGFloat?
     /// On the Map tab the upper pane is as tall as the picture (up to half the room): the rest is the detail's.
@@ -66,11 +84,8 @@ import MokaTasks
     private let split = ThemedSplitView()
     /// The split's right (or lower) pane: the selected node's detail, in a card.
     private let detailHost = NSView()
-    private let detailCard = WFCard(fill: { $0.editor })
-    private let activityCard = WFCard(fill: { $0.editor })
-    /// The detail card's margins: tight beside the timeline, wider under it.
-    private lazy var detailTop = detailCard.topAnchor.constraint(equalTo: detailHost.topAnchor, constant: 4)
-    private lazy var detailLeading = detailCard.leadingAnchor.constraint(equalTo: detailHost.leadingAnchor, constant: 4)
+    private let detailCard = WFCard(fill: { $0.document })
+    private let activityCard = WFCard(fill: { $0.document })
     private let detailPlaceholder = WrapLabel("Select a step to see its output, prompt, transcript and files.",
                                               font: RV.sans(UI.Font.base), color: RV.secondary)
     private let activity = RunActivityView(frame: .zero)
@@ -139,12 +154,17 @@ import MokaTasks
     var headerTitle: String { "\(recipeLabel.stringValue) · \(titleLabel.stringValue)" }
     var headerDetail: String { detailLabel.stringValue }
     /// The provenance row's text (tests).
-    var provenanceText: String { provenanceLabel.stringValue }
+    var provenanceText: String { provenanceString }
     var statusPill: String { pillText }
     /// The tokens line under the header (tests).
     var usageText: String { usageLabel.isHidden ? "" : usageLabel.stringValue }
     var headerButtonTitles: [String] { Control.allCases.filter { buttons[$0]?.isHidden == false }.map(\.rawValue) }
-    var canDelete: Bool { !deleteButton.isHidden && deleteButton.isEnabled }
+    /// Delete is offered by its button, or in the More menu when the header is narrow.
+    var canDelete: Bool { deleteButton.isEnabled && (!deleteButton.isHidden || !moreButton.isHidden) }
+    /// The More menu's items (tests).
+    var moreMenuTitles: [String] { moreMenu().items.map(\.title) }
+    /// The progress count over the steps ("2 of 6").
+    var progressText: String { progressCount.stringValue }
     var specStripHidden: Bool { specStrip.isHidden }
     var activityText: String { activity.plainText }
     private(set) var shownExecutionKey: String?
@@ -167,11 +187,10 @@ import MokaTasks
         titleLabel.stringValue = run.title
         recipeLabel.stringValue = run.recipe.name
         pillText = "\(WorkflowStyle.glyph(for: run.status)) \(Self.statusWord(run.status))"
-        pillLabel.stringValue = Self.statusWord(run.status)
-        pillLabel.textColor = WorkflowStyle.color(for: run.status)
-        statusBadge.look = WorkflowStyle.badge(for: run.status)
-        pillLabel.toolTip = WorkflowStyle.statusText(run)
-        statusBadge.toolTip = pillLabel.toolTip
+        stamp.text = Self.statusWord(run.status)
+        stamp.icon = WorkflowStyle.mark(for: run.status).icon
+        stamp.tint = Self.stampTint(run.status)
+        stamp.toolTip = WorkflowStyle.statusText(run)
         let steps = run.recipe.allNodes.filter {
             switch $0 { case .step, .command, .review: return true; default: return false }
         }.count
@@ -189,6 +208,9 @@ import MokaTasks
         refreshWorktreeButton()
         refreshSpecStrip(run)
         outline.update(recipe: run.recipe, mode: .run(run))
+        let progress = outline.progress
+        progressCount.stringValue = "\(progress.done) of \(progress.total)"
+        progressCount.setAccessibilityLabel("\(progress.done) of \(progress.total) steps done")
         activity.update(events: run.events)
         if case .needsUser = run.status, run.status != shownStatus { selectWaitingNode(run) }
         shownStatus = run.status
@@ -214,32 +236,48 @@ import MokaTasks
 
     /// The provenance row: "Jira ABC-12 · Fix login   ⎇ moka/fix-login @ a1b2c3d", or "Started without a task" for a run
     /// with no task origin. The key links to the task's URL when it is http or https.
+    /// Shown compactly, as the reference's metadata line: the task's key (a link when it has a web URL) and the branch,
+    /// each after its icon; the task's title and the base commit are in the tooltip. `provenanceText` keeps the full
+    /// line ("Jira ABC-12 · Fix login   ⎇ branch @ base", or "Started without a task   …").
     private func refreshProvenance(_ run: WorkflowRun) {
         let p = WorkflowStyle.provenance(run)
-        let font = WF.mono(11.5)
+        provenanceString = [p.task ?? "Started without a task", p.git].compactMap { $0 }.joined(separator: "   ")
+        let font = UI.Font.ui(13.5)
         let text = NSMutableAttributedString()
-        func append(_ s: String, color: NSColor = RV.secondary) {
-            text.append(NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color]))
+        func append(_ s: String, color: NSColor = RV.secondary, attributes: [NSAttributedString.Key: Any] = [:]) {
+            text.append(NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color].merging(attributes) { $1 }))
+        }
+        func icon(_ name: String) {
+            guard let image = WF.symbol(name, size: 11, weight: .regular, color: RV.secondary, for: self) else { return }
+            let attachment = NSTextAttachment()
+            attachment.image = image
+            attachment.bounds = NSRect(x: 0, y: font.descender + 1, width: image.size.width, height: image.size.height)
+            text.append(NSAttributedString(attachment: attachment))
+            append("  ")
         }
         taskLinkURL = nil
-        if let origin = run.taskOrigin, let task = p.task {
-            append(task)
+        if let origin = run.taskOrigin {
+            icon("tasks")
             if let url = origin.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                let keyStart = "\(origin.source == .jira ? "Jira" : "Task") ".utf16.count
-                text.addAttributes([.link: url, .foregroundColor: RV.accent],
-                                   range: NSRange(location: keyStart, length: origin.key.utf16.count))
+                append(origin.key, color: RV.accent, attributes: [.link: url])
                 taskLinkURL = url
+            } else {
+                append(origin.key)
             }
-        } else {
-            append("Started without a task")
         }
-        if let git = p.git {
-            if text.length > 0 { append("   ") }
+        if let branch = run.branch, !branch.isEmpty {
+            if text.length > 0 { append("  ·  ", color: RV.dim) }
+            icon("branch")
+            append(branch)
+        } else if let git = p.git {
+            if text.length > 0 { append("  ·  ", color: RV.dim) }
             append(git)
         }
         provenanceLabel.attributedStringValue = text
         provenanceLabel.isSelectable = taskLinkURL != nil
+        provenanceLabel.isHidden = text.length == 0
         provenanceLabel.toolTip = p.tooltip.isEmpty ? nil : p.tooltip
+        provenanceLabel.setAccessibilityLabel(provenanceString)
     }
 
     /// Selects the node that needs the user, showing the passes of the repeats it is in (their latest pass, as
@@ -293,16 +331,18 @@ import MokaTasks
             + " Review steps are not included."
     }
 
-    private static func statusWord(_ status: RunStatus) -> String {
+    private static func statusWord(_ status: RunStatus) -> String { WorkflowStyle.statusWord(status) }
+
+    /// The stamp's ink: the accent while the run needs the user, else its state's colour.
+    private static func stampTint(_ status: RunStatus) -> NSColor {
         switch status {
-        case .running: return "Running"
-        case .needsUser: return "Needs you"
-        case .paused: return "Paused"
-        case .completed: return "Ready to finish"
-        case .inReview: return "In review"
-        case .failed: return "Failed"
-        case .stopped: return "Stopped"
-        case .finished: return "Finished"
+        case .needsUser: return RV.accent
+        case .running: return RV.orange
+        case .failed: return RV.red
+        case .finished, .completed: return RV.green
+        case .paused: return RV.yellow
+        case .inReview: return RV.blue
+        case .stopped: return RV.secondary
         }
     }
 
@@ -325,14 +365,15 @@ import MokaTasks
         let texts = marks.map { m in m.approved ? (m.changed ? "\(m.name) ✓ changed since approval" : "\(m.name) ✓") : m.name }
         guard texts != specStripTexts || specStrip.views.isEmpty else { return }
         specStripTexts = texts
-        let views: [NSView] = [lineLabel("Spec", font: WF.text(12.5, .semibold), color: RV.secondary)]
-            + marks.map { m in
-                let text = NSMutableAttributedString(attributedString: RV.attributed(m.name, WF.text(12.5, .medium), RV.text))
-                if m.approved { text.append(RV.attributed(" ✓", WF.text(12.5, .semibold), RV.green)) }
-                if m.changed { text.append(RV.attributed(" changed since approval", WF.text(11.5), RV.orange)) }
+        let views: [NSView] = marks.map { m in
+                let text = NSMutableAttributedString(attributedString: RV.attributed(m.name, UI.Font.ui(13), RV.text))
+                if m.approved { text.append(RV.attributed(" ✓", UI.Font.ui(13, .semibold), RV.green)) }
+                if m.changed { text.append(RV.attributed(" changed since approval", UI.Font.ui(12), RV.orange)) }
                 let label = lineLabel()
                 label.attributedStringValue = text
-                let chip = ChipView(label, symbol: m.approved ? "checkmark.seal" : "doc.text")
+                label.setContentCompressionResistancePriority(.init(760), for: .horizontal)
+                let chip = ChipView(label, symbol: "doc")
+                chip.setAccessibilityLabel("Spec \(m.name)" + (m.approved ? ", approved" : "") + (m.changed ? ", changed since approval" : ""))
                 chip.toolTip = m.path
                 chip.identifier = NSUserInterfaceItemIdentifier(m.name)
                 chip.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(artifactClicked(_:))))
@@ -555,7 +596,7 @@ import MokaTasks
     // MARK: Layout
 
     private func build() {
-        fill = { $0.panel }
+        fill = { $0.editor }
         outline.onSelect = { [weak self] _ in
             self?.refreshMap()
             self?.refreshDetail()
@@ -574,71 +615,109 @@ import MokaTasks
         deleteButton.action = #selector(deleteTapped)
         deleteButton.toolTip = "Delete Run…"
         deleteButton.setAccessibilityLabel("Delete Run…")
+        moreButton.target = self
+        moreButton.action = #selector(moreTapped)
+        moreButton.isHidden = true
 
-        // Header: title, recipe and status, the controls on the right; then the run's facts as chips.
+        // Header: the title and its stamp; the recipe, task, branch and counts; the tabs, with the run's controls at
+        // the end of their row; the moka pot bottom-right, behind nothing and in nobody's way.
+        titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.init(300), for: .horizontal)
         titleLabel.setContentHuggingPriority(.required, for: .horizontal)
-        recipeLabel.setContentHuggingPriority(.required, for: .horizontal)
-        pillLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let pillWithBadge = NSStackView(views: [statusBadge, pillLabel])
-        pillWithBadge.orientation = .horizontal
-        pillWithBadge.spacing = 6
-        pillWithBadge.alignment = .centerY
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let controls = Control.allCases.compactMap { buttons[$0] } as [NSView]
-        let titleRow = NSStackView(views: [titleLabel, recipeLabel, pillWithBadge, spacer, worktreeButton] + controls + [deleteButton])
+        titleLabel.setAccessibilityRole(.staticText)
+        let titleRow = NSStackView(views: [titleLabel, stamp])
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
-        titleRow.spacing = 8
-        titleRow.setCustomSpacing(10, after: titleLabel)
-        titleRow.setCustomSpacing(14, after: recipeLabel)
-        let chips = NSStackView(views: [ChipView(detailLabel), ChipView(provenanceLabel)])
-        chips.orientation = .horizontal
-        chips.spacing = 6
+        titleRow.spacing = 14
+        for v in [recipeLabel, detailLabel, provenanceLabel] {
+            v.lineBreakMode = .byTruncatingTail
+            v.setContentCompressionResistancePriority(.init(250), for: .horizontal)
+        }
+        recipeLabel.setContentCompressionResistancePriority(.init(260), for: .horizontal)
         specStrip.orientation = .horizontal
         specStrip.alignment = .centerY
         specStrip.spacing = 6
-        let header = NSStackView(views: [titleRow, chips, usageLabel, specStrip, tabBar])
-        header.orientation = .vertical
-        header.alignment = .leading
-        header.spacing = 10
-        header.setCustomSpacing(14, after: specStrip)
-        header.setCustomSpacing(14, after: usageLabel)
-        header.setCustomSpacing(14, after: chips)
-        header.edgeInsets = NSEdgeInsets(top: 18, left: 22, bottom: 10, right: 16)
-        for v in [chips, usageLabel, specStrip] as [NSView] {
-            v.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -38).isActive = true
+        specStrip.setClippingResistancePriority(.init(760), for: .horizontal)
+        let metaRow = NSStackView(views: [provenanceLabel, Self.dot(), recipeLabel, Self.dot(), detailLabel, specStrip])
+        metaRow.orientation = .horizontal
+        metaRow.alignment = .centerY
+        metaRow.spacing = 9
+        controlsRow.orientation = .horizontal
+        controlsRow.alignment = .centerY
+        controlsRow.spacing = 8
+        controlsRow.setViews([worktreeButton] + Control.allCases.compactMap { buttons[$0] } + [deleteButton, moreButton], in: .leading)
+        controlsRow.setHuggingPriority(.required, for: .horizontal)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        tabRow.setViews([tabBar, spacer, controlsRow], in: .leading)
+        tabRow.orientation = .horizontal
+        tabRow.alignment = .centerY
+        tabRow.spacing = 12
+        headerStack.setViews([titleRow, metaRow, usageLabel], in: .leading)
+        headerStack.orientation = .vertical
+        headerStack.alignment = .leading
+        headerStack.spacing = 8
+        headerStack.setCustomSpacing(10, after: titleRow)
+        headerArt.translatesAutoresizingMaskIntoConstraints = true
+        header.addSubview(headerArt)
+        for v in [headerStack, tabRow] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(v)
         }
-        titleRow.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -38).isActive = true
+        let inset = Self.headerInset
+        NSLayoutConstraint.activate([
+            headerStack.topAnchor.constraint(equalTo: header.topAnchor, constant: inset.height),
+            headerStack.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: inset.width),
+            headerStack.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -inset.width),
+            titleRow.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -2 * inset.width),
+            metaRow.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -2 * inset.width),
+            usageLabel.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -2 * inset.width).withPriority(.init(700)),
+            tabRow.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 16),
+            tabRow.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: inset.width),
+            tabRowTrailing,
+            header.bottomAnchor.constraint(equalTo: tabRow.bottomAnchor, constant: 16),
+        ])
 
-        // Steps: the timeline beside the selected node's detail (above it when the panel is narrow).
+        // The steps column: "Progress" and its count over the timeline.
+        let progressTitle = lineLabel("Progress", font: UI.Font.heading(17), color: RV.text)
+        let progressSpacer = NSView()
+        progressSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let progressRow = NSStackView(views: [progressTitle, progressSpacer, progressCount])
+        progressRow.orientation = .horizontal
+        progressRow.alignment = .firstBaseline
+        progressRow.edgeInsets = NSEdgeInsets(top: 0, left: 11, bottom: 0, right: 6)
+        for v in [progressRow, outline] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            stepsColumn.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            progressRow.topAnchor.constraint(equalTo: stepsColumn.topAnchor),
+            progressRow.heightAnchor.constraint(equalToConstant: 40),
+            progressRow.leadingAnchor.constraint(equalTo: stepsColumn.leadingAnchor),
+            progressRow.trailingAnchor.constraint(equalTo: stepsColumn.trailingAnchor),
+            outline.topAnchor.constraint(equalTo: progressRow.bottomAnchor),
+            outline.leadingAnchor.constraint(equalTo: stepsColumn.leadingAnchor, constant: 4),
+            outline.trailingAnchor.constraint(equalTo: stepsColumn.trailingAnchor, constant: -4),
+            outline.bottomAnchor.constraint(equalTo: stepsColumn.bottomAnchor),
+        ])
+
+        // Steps: the timeline beside the selected node's document (above it when the panel is narrow), 14 pt apart.
         detailHost.translatesAutoresizingMaskIntoConstraints = true
         detailCard.addSubview(detailPlaceholder)
         detailPlaceholder.alignment = .center
-        detailHost.addSubview(detailCard)
+        pin(detailCard, to: detailHost)
         NSLayoutConstraint.activate([
             detailPlaceholder.centerYAnchor.constraint(equalTo: detailCard.centerYAnchor),
             detailPlaceholder.leadingAnchor.constraint(equalTo: detailCard.leadingAnchor, constant: 24),
             detailPlaceholder.trailingAnchor.constraint(equalTo: detailCard.trailingAnchor, constant: -24),
-            detailTop, detailLeading,
-            detailCard.trailingAnchor.constraint(equalTo: detailHost.trailingAnchor, constant: -16),
-            detailCard.bottomAnchor.constraint(equalTo: detailHost.bottomAnchor, constant: -16),
         ])
         split.isVertical = true
-        split.islandGap = 0
+        split.islandGap = Self.columnGap
         split.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
-        leftPane.frame = NSRect(x: 0, y: 0, width: 340, height: 500)
+        leftPane.frame = NSRect(x: 0, y: 0, width: 260, height: 500)
         map.isHidden = true
-        for v in [outline, map] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            leftPane.addSubview(v)
-            NSLayoutConstraint.activate([
-                v.topAnchor.constraint(equalTo: leftPane.topAnchor), v.bottomAnchor.constraint(equalTo: leftPane.bottomAnchor),
-                v.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), v.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
-            ])
-        }
-        detailHost.frame = NSRect(x: 340, y: 0, width: 460, height: 500)
+        for v in [stepsColumn, map] as [NSView] { pin(v, to: leftPane) }
+        detailHost.frame = NSRect(x: 274, y: 0, width: 526, height: 500)
         split.addArrangedSubview(leftPane)
         split.addArrangedSubview(detailHost)
         // The timeline holds its size above what the detail's contents prefer (the changes list's file column asks for
@@ -646,7 +725,7 @@ import MokaTasks
         split.setHoldingPriority(.init(450), forSubviewAt: 0)
         split.setHoldingPriority(.init(240), forSubviewAt: 1)
         NSLayoutConstraint.activate([
-            leftPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
+            leftPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
             leftPane.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
             detailHost.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
             detailHost.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
@@ -655,10 +734,10 @@ import MokaTasks
         activityCard.addSubview(activity)
         activityCard.isHidden = true
         NSLayoutConstraint.activate([
-            activity.topAnchor.constraint(equalTo: activityCard.topAnchor, constant: 4),
-            activity.leadingAnchor.constraint(equalTo: activityCard.leadingAnchor),
+            activity.topAnchor.constraint(equalTo: activityCard.topAnchor, constant: 6),
+            activity.leadingAnchor.constraint(equalTo: activityCard.leadingAnchor, constant: 8),
             activity.trailingAnchor.constraint(equalTo: activityCard.trailingAnchor),
-            activity.bottomAnchor.constraint(equalTo: activityCard.bottomAnchor, constant: -4),
+            activity.bottomAnchor.constraint(equalTo: activityCard.bottomAnchor, constant: -6),
         ])
         tabBar.onSelect = { [weak self] i in self?.showTab(i) }
 
@@ -666,16 +745,79 @@ import MokaTasks
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
+        let body = Self.bodyInsets
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            split.topAnchor.constraint(equalTo: header.bottomAnchor), split.leadingAnchor.constraint(equalTo: leadingAnchor),
-            split.trailingAnchor.constraint(equalTo: trailingAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
-            activityCard.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
-            activityCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            activityCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            activityCard.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            split.topAnchor.constraint(equalTo: header.bottomAnchor),
+            split.leadingAnchor.constraint(equalTo: leadingAnchor, constant: body.left),
+            split.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -body.right),
+            split.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -body.bottom),
+            activityCard.topAnchor.constraint(equalTo: header.bottomAnchor),
+            activityCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: body.left),
+            activityCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -body.right),
+            activityCard.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -body.bottom),
         ])
+    }
+
+    /// The quiet "·" between metadata.
+    private static func dot() -> NSTextField { lineLabel("·", font: UI.Font.ui(13.5), color: RV.dim) }
+
+    /// The body's margins and the gap between the steps and the document (Folio II).
+    static let bodyInsets = NSEdgeInsets(top: 0, left: 17, bottom: 15, right: 17)
+    static let columnGap: CGFloat = 14
+    /// The steps column's share of the body, side by side.
+    static let stepsShare: CGFloat = 0.27
+
+    // MARK: Header room
+
+    /// Fits the header to its width: the picture takes up to 37 % of it (400 × 170 at most) right of everything else,
+    /// and shrinks, then hides, before anything else gives way; below `compactWidth` the secondary actions move into
+    /// the More menu. Title, stamp, state and the primary action always stay.
+    private func fitHeader() {
+        let width = header.bounds.width
+        guard width > 0 else { return }
+        let compact = width < Self.compactWidth
+        let deleteShown = !compact
+        if deleteButton.isHidden == deleteShown || worktreeButton.isHidden == deleteShown || moreButton.isHidden != deleteShown {
+            deleteButton.isHidden = !deleteShown
+            worktreeButton.isHidden = !deleteShown
+            moreButton.isHidden = deleteShown
+        }
+        let inset = Self.headerInset.width
+        let content = max(headerStack.arrangedSubviews.filter { !$0.isHidden && $0 !== usageLabel }
+                            .map { $0.fittingSize.width }.max() ?? 0,
+                          tabBar.fittingSize.width + tabRow.spacing + controlsRow.fittingSize.width)
+        let room = width - inset - content - 16
+        var art = min(HeaderArtView.maxSize.width, (width * 0.37).rounded(.down), room)
+        if art < 150 || header.bounds.height < 60 { art = 0 }
+        let artFrame = NSRect(x: width - art, y: 0, width: art, height: header.bounds.height)
+        if headerArt.frame != artFrame { headerArt.frame = artFrame; headerArt.needsDisplay = true }
+        headerArt.isHidden = art == 0
+        let trailing = -(art > 0 ? art + 12 : inset)
+        if tabRowTrailing.constant != trailing { tabRowTrailing.constant = trailing }
+    }
+
+    @objc private func moreTapped() {
+        moreMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 4), in: moreButton)
+    }
+
+    /// The secondary actions folded into More: Switch to Worktree and Delete Run…, as their buttons would offer them.
+    func moreMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let worktree = NSMenuItem(title: worktreeButton.accessibilityLabel() ?? "Switch to Worktree",
+                                  action: #selector(worktreeTapped), keyEquivalent: "")
+        worktree.target = self
+        worktree.isEnabled = worktreeButton.isEnabled
+        worktree.toolTip = worktreeButton.toolTip
+        menu.addItem(worktree)
+        menu.addItem(.separator())
+        let delete = NSMenuItem(title: "Delete Run…", action: #selector(deleteTapped), keyEquivalent: "")
+        delete.target = self
+        delete.isEnabled = deleteButton.isEnabled
+        menu.addItem(delete)
+        return menu
     }
 
     /// Side by side from this width; the timeline above the detail below it.
@@ -693,6 +835,7 @@ import MokaTasks
             if total > 0 { stepsShare = (split.isVertical ? leftPane.frame.width : leftPane.frame.height) / total }
         }
         map.isHidden = !showMap
+        stepsColumn.isHidden = showMap
         outline.isHidden = showMap
         if !showMap { mapHeight.isActive = false }
         arrange(force: true)
@@ -718,14 +861,12 @@ import MokaTasks
         let sideBySide = !mapShown && bounds.width >= Self.sideBySideWidth
         guard force || split.isVertical != sideBySide else { return }
         split.isVertical = sideBySide
-        detailLeading.constant = sideBySide ? 4 : 16
-        detailTop.constant = sideBySide ? 4 : 8
         split.adjustSubviews()
         if mapShown { placeMapDivider(); return }
-        let share: CGFloat = stepsShare ?? (sideBySide ? 0.4 : 0.42)
+        let share: CGFloat = stepsShare ?? (sideBySide ? Self.stepsShare : 0.42)
         stepsShare = nil
         let total = sideBySide ? split.bounds.width : split.bounds.height
-        if total > 0 { split.setPosition((total * share).rounded(), ofDividerAt: 0) }
+        if total > 0 { split.setPosition(sideBySide ? max(220, (total * share).rounded()) : (total * share).rounded(), ofDividerAt: 0) }
     }
 
     private func placeMapDivider() {
@@ -739,6 +880,7 @@ import MokaTasks
 
     override func layout() {
         super.layout()
+        fitHeader()
         // The first time the split has its size, give the timeline its share (later the user's divider stays).
         guard !placedDivider, split.bounds.width > 0, split.bounds.height > 0 else { return }
         placedDivider = true
@@ -746,8 +888,8 @@ import MokaTasks
             DispatchQueue.main.async { [weak self] in self?.placeMapDivider() }
             return
         }
-        let total = split.isVertical ? split.bounds.width : split.bounds.height
-        let share: CGFloat = split.isVertical ? min(380, total * 0.42) : total * 0.42
+        let total = split.isVertical ? split.bounds.width + Self.columnGap : split.bounds.height
+        let share: CGFloat = split.isVertical ? max(220, total * Self.stepsShare) : total * 0.42
         DispatchQueue.main.async { [weak self] in self?.split.setPosition(share.rounded(), ofDividerAt: 0) }
     }
     private var placedDivider = false
@@ -768,7 +910,7 @@ import MokaTasks
         text.isEditable = false
         text.isSelectable = true
         text.drawsBackground = false
-        text.textContainerInset = NSSize(width: 16, height: 14)
+        text.textContainerInset = NSSize(width: 27, height: 22)
         text.isVerticallyResizable = true
         text.minSize = .zero
         text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -815,14 +957,14 @@ import MokaTasks
         for (i, e) in events.enumerated() {
             let milestone = e.text.hasPrefix("● ")
             let body = milestone || e.text.hasPrefix("└ ") ? String(e.text.dropFirst(2)) : e.text
-            if i > 0 { out.append(RV.attributed(milestone ? "\n\n" : "\n", RV.mono(6), RV.dim)) }
-            out.append(RV.attributed(time.string(from: e.at) + "  ", RV.mono(11), RV.dim))
+            if i > 0 { out.append(RV.attributed(milestone ? "\n\n" : "\n", UI.Font.ui(7), RV.dim)) }
+            out.append(RV.attributed(time.string(from: e.at) + "   ", UI.Font.monoUI(11.5), RV.dim))
             let bulletColor = e.level == "info" ? (milestone ? RV.accent : RV.dim) : color(e.level)
             out.append(RV.attributed(milestone ? "●  " : "  └ ", RV.mono(11, bold: milestone), bulletColor))
-            out.append(RV.attributed(body, RV.mono(12, bold: milestone), milestone && e.level == "info" ? RV.text : color(e.level)))
+            out.append(RV.attributed(body, UI.Font.ui(14, milestone ? .semibold : .regular), milestone && e.level == "info" ? RV.text : color(e.level)))
         }
         out.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: out.length))
-        if events.isEmpty { out.append(RV.attributed("No activity yet.", RV.mono(12), RV.dim)) }
+        if events.isEmpty { out.append(RV.attributed("No activity yet.", UI.Font.ui(14), RV.secondary)) }
         return out
     }
 }
