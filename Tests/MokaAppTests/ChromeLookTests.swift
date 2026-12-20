@@ -34,4 +34,13 @@ import SwiftUI
             win.close()
         }
     }
+
+    /// The terminal draws its own Folio header (Terminal / Tests / Problems): the dock's title steps aside, other tools keep it.
+    func testTerminalDockShowsOneHeader() {
+        let dock = ToolDock(anchor: .bottom)
+        dock.show(.terminal, view: NSView())
+        XCTAssertTrue(dock.headerHiddenForTesting)
+        dock.show(.problems, view: NSView())
+        XCTAssertFalse(dock.headerHiddenForTesting)
+    }
 }

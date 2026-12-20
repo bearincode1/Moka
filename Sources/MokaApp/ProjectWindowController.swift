@@ -59,8 +59,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// center: editors over the bottom dock
     let rightSplit = ThemedSplitView()
     let leftDock = ToolDock(anchor: .left)
-    lazy var leftPanelButton: FolioIconButton = {
-        let b = FolioIconButton(folio: "panel", tip: "Show Left Panel")
+    lazy var leftPanelButton: FolioBarButton = {
+        let b = FolioBarButton(folio: "panel", tip: "Show Left Panel")
         b.target = self; b.action = #selector(toggleLeftPanel(_:))
         return b
     }()
@@ -512,7 +512,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     private func toolbarButton(_ icon: ToolIcon, _ symbol: String, _ tip: String, _ action: Selector,
                                tint: ((ChromeTheme) -> NSColor)? = nil) -> NSButton {
-        let b = FolioIconButton(icon: icon, tip: tip, iconSize: 18, tint: tint)
+        let b = FolioBarButton(icon: icon, tip: tip, iconSize: 18, tint: tint)
         b.target = self
         b.action = action
         return b
@@ -550,7 +550,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         worktreeButton.toolTip = "Branches & worktrees (⌃⌘T)"
         worktreeButton.lineBreakMode = .byTruncatingTail
         worktreeButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let refresh = FolioIconButton(folio: "refresh", tip: "Refresh Git status", side: 24, iconSize: 15)
+        let refresh = FolioBarButton(folio: "refresh", tip: "Refresh Git status", side: 24, iconSize: 15)
         refresh.target = self; refresh.action = #selector(refreshGitStatusFromPanel(_:))
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -606,9 +606,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             item.label = "Navigation"
             item.autovalidates = false
             updateLeftPanelButton()
-            let back = FolioIconButton(folio: "back", tip: "Back (⌘[)")
+            let back = FolioBarButton(folio: "back", tip: "Back (⌘[)")
             back.target = self; back.action = #selector(navigateBack(_:))
-            let forward = FolioIconButton(folio: "next", tip: "Forward (⌘])")
+            let forward = FolioBarButton(folio: "next", tip: "Forward (⌘])")
             forward.target = self; forward.action = #selector(navigateForward(_:))
             item.view = toolbarGroup([toolbarRule(), back, forward, leftPanelButton], spacing: 6)
         case "crumb":
@@ -618,7 +618,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case "panels":
             item.label = "Panels"
             let terminal = toolbarButton(.terminal, "apple.terminal", "Terminal (⌥F12)", #selector(toggleTerminalFromToolbar(_:)))
-            let right = FolioIconButton(symbol: "sidebar.right", tip: "Toggle Right Panel", pointSize: 15)
+            let right = FolioBarButton(symbol: "sidebar.right", tip: "Toggle Right Panel", pointSize: 15)
             right.target = self; right.action = #selector(toggleRightPanelFromToolbar(_:))
             let settingsButton = toolbarButton(.settings, "gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
             settingsButton.target = NSApp.delegate

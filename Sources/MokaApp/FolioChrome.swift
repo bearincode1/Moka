@@ -7,7 +7,7 @@ import MokaCore
 
 /// A quiet icon button of the top bar and panel headers: a Folio line icon (or SF Symbol) in the quiet ink, the 4 %
 /// hover wash, ink on hover. `tint` overrides the resting colour (run green, stop red).
-final class FolioIconButton: NSButton {
+final class FolioBarButton: NSButton {
     private let source: () -> NSImage?
     private let tint: ((ChromeTheme) -> NSColor)?
     private var hovering = false { didSet { needsDisplay = true } }

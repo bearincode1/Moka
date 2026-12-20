@@ -294,6 +294,10 @@ final class ToolDock: ThemedView {
     private var themeToken: NSObjectProtocol?
     var titleFontForTesting: NSFont { titleLabel.font ?? UI.Font.ui(UI.Font.base) }
     private let anchor: ToolAnchor
+    private lazy var headerHeight = header.heightAnchor.constraint(equalToConstant: anchor == .left ? 36 : UI.Control.header)
+    /// Tools that draw their own Folio header (the terminal's Terminal / Tests / Problems tabs): the dock's title steps aside.
+    static let ownHeaderTools: Set<StatusBar.Tool> = [.terminal]
+    var headerHiddenForTesting: Bool { header.isHidden }
 
     init(anchor: ToolAnchor) {
         self.anchor = anchor
@@ -331,7 +335,7 @@ final class ToolDock: ThemedView {
             header.topAnchor.constraint(equalTo: accessoryTop.bottomAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: anchor == .left ? 36 : UI.Control.header),
+            headerHeight,
             titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: anchor == .left ? 23 : 12),
             titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             content.topAnchor.constraint(equalTo: header.bottomAnchor),
@@ -381,6 +385,9 @@ final class ToolDock: ThemedView {
     func show(_ tool: StatusBar.Tool, view: NSView) {
         self.tool = tool
         titleLabel.stringValue = tool.rawValue
+        let own = Self.ownHeaderTools.contains(tool)
+        header.isHidden = own
+        headerHeight.constant = own ? 0 : (anchor == .left ? 36 : UI.Control.header)
         if view.superview !== content {
             content.subviews.forEach { $0.removeFromSuperview() }
             view.translatesAutoresizingMaskIntoConstraints = false
