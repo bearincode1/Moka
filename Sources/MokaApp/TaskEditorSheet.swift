@@ -206,7 +206,6 @@ private struct TaskForm: View {
     @State private var themeTick = 0   // bumped when the active theme changes, to re-read `chrome`
 
     private var chrome: ChromeTheme { _ = themeTick; return ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
-    private var isRoast: Bool { _ = themeTick; return DialogRoast.isRoast(dark: scheme == .dark) }
     private var board: String { record.source == .jira ? "Jira" : "Local" }
     private var canSave: Bool {
         !isSaving && !images.isImporting && !record.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -259,18 +258,10 @@ private struct TaskForm: View {
         HStack(spacing: UI.Space.s) {
             if isSaving { ProgressView().controlSize(.small) }
             Spacer()
-            if isRoast {
-                // One owner of Return and Escape at a time: the Roast buttons here, the SwiftUI shortcuts below otherwise.
-                RoastButtonView(kind: .text(quiet: false), title: "Cancel", key: "\u{1b}") { cancel() }
-                RoastButtonView(kind: .primary(shortcut: "↩"), title: isNew ? "Create Task" : "Save Changes", key: "\r") { save() }
-                    .disabled(!canSave)
-            } else {
-                Button("Cancel") { cancel() }.keyboardShortcut(.cancelAction)
-                Button(isNew ? "Create Task" : "Save Changes") { save() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canSave)
-            }
+            // The Folio buttons own Return and Escape.
+            RoastButtonView(kind: .text(quiet: false), title: "Cancel", key: "\u{1b}") { cancel() }
+            RoastButtonView(kind: .primary(shortcut: "↩"), title: isNew ? "Create Task" : "Save Changes", key: "\r") { save() }
+                .disabled(!canSave)
         }
     }
 

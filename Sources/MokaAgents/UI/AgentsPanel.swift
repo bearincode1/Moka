@@ -120,7 +120,6 @@ import MokaGit
     private var rows: [Row] = []
     /// A session's place among the listed idle sessions (most recent first); the roast card fades with it.
     private var idleIndex: [UUID: Int] = [:]
-    private var rowsWereRoast = false
     /// The roast chrome (segmented tabs, bottom bar, roast empty state, heading title), built and styled in `AgentsPanel+Roast.swift`.
     let roast = AgentsRoastChrome()
     private var themeToken: NSObjectProtocol?
@@ -151,7 +150,6 @@ import MokaGit
         detail = SessionDetailView(manager: manager, settings: settings)
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 600))
         build()
-        rowsWereRoast = IconCatalog.isRoast(for: table)   // heights are queried under the state in effect now
         applyRoastChrome()
         themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadIfRoastChanged() }
@@ -173,16 +171,8 @@ import MokaGit
         }
     }
 
-    /// Cards and plain rows have different heights, so a theme or appearance switch across the boundary reloads the table.
-    private func reloadIfRoastChanged() {
-        let isRoast = IconCatalog.isRoast(for: table)
-        if isRoast { refreshRoastEmptyImage() }   // light <-> dark inside a roast swaps the enamel image
-        guard isRoast != rowsWereRoast else { return }
-        rowsWereRoast = isRoast
-        applyRoastChrome()
-        table.reloadData()
-        syncSelection()
-    }
+    /// A theme or appearance switch only recolours: the empty-state image follows light and dark.
+    private func reloadIfRoastChanged() { refreshRoastEmptyImage() }
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); reloadIfRoastChanged() }
 
     // MARK: Test / host accessors
@@ -896,10 +886,7 @@ import MokaGit
     /// Status group: small caps-ish caption with its count.
     private func groupCell(title: String, count: Int) -> NSView {
         let l = oneLineLabel(size: UI.Font.caption)
-        let s = NSMutableAttributedString(string: title, attributes: [.font: UI.Font.ui(UI.Font.caption, .medium), .foregroundColor: TX.dim])
-        s.append(NSAttributedString(string: "  \(count)", attributes: [.font: UI.Font.monoUI(UI.Font.caption), .foregroundColor: TX.dim]))
-        if IconCatalog.isRoast(for: table) { s.setAttributedString(roastHeader(title, count: count)) }
-        l.attributedStringValue = s
+        l.attributedStringValue = roastHeader(title, count: count)
         let v = NSView()
         v.addSubview(l)
         NSLayoutConstraint.activate([

@@ -211,11 +211,10 @@ public struct FormResult: Equatable {
     public var result: FormResult { FormResult(values: readers.map { $0() }) }
 
     func refreshRoast() {
-        let isRoast = IconCatalog.isRoast(for: root)
-        confirmTwin?.apply(isRoast: isRoast)
-        cancelTwin?.apply(isRoast: isRoast)
-        alternateTwin?.apply(isRoast: isRoast)
-        heading.font = isRoast ? UI.Font.heading(20) : UI.Font.ui(16, .semibold)
+        confirmTwin?.apply(isRoast: true)
+        cancelTwin?.apply(isRoast: true)
+        alternateTwin?.apply(isRoast: true)
+        heading.font = UI.Font.heading(20)
         root.needsLayout = true
     }
 

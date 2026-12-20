@@ -121,7 +121,7 @@ final class TaskManagerPanel: ThemedView {
     init(dark: Bool) {
         self.dark = dark
         chrome = ThemeRegistry.shared.resolvedChrome(dark: dark)
-        roast = DialogRoast.isRoast(dark: dark)
+        roast = true   // Folio II: one presentation in every theme
     }
 
     func color(_ c: NSColor) -> Color { Color(nsColor: c) }

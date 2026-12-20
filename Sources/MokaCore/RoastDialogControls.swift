@@ -102,19 +102,16 @@ open class RoastSheetRoot: ThemedView {
     public var visibleButtons: [NSButton] { [cancel?.visible, confirm.visible].compactMap { $0 } }
 
     private func refresh() {
-        let isRoast = IconCatalog.isRoast(for: self)
-        confirm.apply(isRoast: isRoast)
-        cancel?.apply(isRoast: isRoast)
+        confirm.apply(isRoast: true)
+        cancel?.apply(isRoast: true)
     }
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
     public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
 }
 
 public extension UI.Font {
-    /// The title of a sheet: the heading face under a Roast theme, the semibold UI face otherwise.
-    @MainActor static func sheetTitle(for view: NSView) -> NSFont {
-        IconCatalog.isRoast(for: view) ? heading(20) : ui(16, .semibold)
-    }
+    /// The title of a sheet: the heading face at 20 pt.
+    @MainActor static func sheetTitle(for view: NSView) -> NSFont { heading(20) }
 }
 
 /// The title of a sheet or a form: keeps `UI.Font.sheetTitle` as the theme and the appearance change.

@@ -120,26 +120,25 @@ extension AgentsPanel {
 
     // MARK: Style
 
-    /// Shows the roast chrome under a Roast theme and today's chrome otherwise.
+    /// Styles the Folio chrome: heading title, mono counts, segmented tabs, search and the New session bottom bar.
     func applyRoastChrome() {
-        let isRoast = IconCatalog.isRoast(for: table)
         let r = roast
-        titleLabel.font = isRoast ? UI.Font.heading(19) : UI.Font.ui(13, .semibold)
-        titleLabel.textColor = isRoast ? TX.text : .labelColor
-        countsLabel.font = isRoast ? UI.Font.monoUI(11) : UI.Font.ui(11)
-        countsLabel.textColor = isRoast ? TX.secondary : .secondaryLabelColor
-        r.countsPlainTrailing.isActive = !isRoast
-        r.countsRoastTrailing.isActive = isRoast
-        // Under a roast the header holds only the title and the counts; with the title in the dock it goes away.
-        let collapse = isRoast && !showsTitle
-        r.headerHeight.constant = collapse ? 0 : isRoast ? AgentsRoastChrome.roastHeaderHeight : AgentsRoastChrome.plainHeaderHeight
+        titleLabel.font = UI.Font.heading(19)
+        titleLabel.textColor = TX.text
+        countsLabel.font = UI.Font.monoUI(11)
+        countsLabel.textColor = TX.secondary
+        r.countsPlainTrailing.isActive = false
+        r.countsRoastTrailing.isActive = true
+        // The header holds only the title and the counts; with the title in the dock it goes away.
+        let collapse = !showsTitle
+        r.headerHeight.constant = collapse ? 0 : AgentsRoastChrome.roastHeaderHeight
         countsLabel.isHidden = collapse
-        r.tabsHeight.constant = isRoast ? AgentsRoastChrome.roastTabsHeight : UI.Control.header
-        r.searchHeight.constant = isRoast ? AgentsRoastChrome.roastSearchHeight : UI.Control.header
-        r.bottomBar.isHidden = !isRoast
-        r.bottomHeight.constant = isRoast ? AgentsRoastChrome.roastBottomHeight : 0
-        r.plus?.isHidden = isRoast   // new session moves to the bottom bar
-        sourcesButton.isHidden = isRoast || conversationsOnly   // no outside scanner: nothing to filter by
+        r.tabsHeight.constant = AgentsRoastChrome.roastTabsHeight
+        r.searchHeight.constant = AgentsRoastChrome.roastSearchHeight
+        r.bottomBar.isHidden = false
+        r.bottomHeight.constant = AgentsRoastChrome.roastBottomHeight
+        r.plus?.isHidden = true   // new session lives in the bottom bar
+        sourcesButton.isHidden = true   // the text-button filter (`roast.sources`) replaces it
         applyRoastSourcesTitle()
         refreshRoastEmptyImage()
         updateEmptyState(isEmpty: listIsEmpty)
@@ -148,7 +147,6 @@ extension AgentsPanel {
 
     /// The enamel image follows light/dark within a roast too, so it is refreshed on every appearance change.
     func refreshRoastEmptyImage() {
-        guard IconCatalog.isRoast(for: table) else { return }
         let img = IconCatalog.image(.beans, fallbackSymbol: "cup.and.saucer", for: table, pointSize: 32)
         img?.size = NSSize(width: 32, height: 32)
         roast.emptyImage.image = img
@@ -160,13 +158,12 @@ extension AgentsPanel {
 
     func applyRoastSourcesTitle() {
         roast.sources?.title = Self.sourcesTitle(sources)
-        roast.sources?.isHidden = !IconCatalog.isRoast(for: table) || conversationsOnly
+        roast.sources?.isHidden = conversationsOnly   // no outside scanner: nothing to filter by
     }
 
     func updateEmptyState(isEmpty: Bool) {
-        let isRoast = IconCatalog.isRoast(for: table)
-        emptyLabel.isHidden = !isEmpty || isRoast
-        roast.emptyStack.isHidden = !isEmpty || !isRoast
+        emptyLabel.isHidden = true
+        roast.emptyStack.isHidden = !isEmpty
     }
 
     /// Section and status headers under a roast: sentence case, `ui(12, .medium)`, secondary text, a mono count.
