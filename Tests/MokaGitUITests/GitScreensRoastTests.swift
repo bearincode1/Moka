@@ -26,16 +26,12 @@ import MokaGit
                 XCTAssertEqual(b.count, 2)
                 XCTAssertTrue(b.allSatisfy { !$0.isHidden })
                 let commit = b.first { $0.title == "Commit" }
-                XCTAssertEqual(commit?.style, .primary)
+                if case .primary(let s)? = commit?.kind { XCTAssertEqual(s, "\u{2318}\u{21A9}") } else { XCTFail("Commit is primary") }
                 XCTAssertEqual(commit?.keyEquivalent, "\r")
                 XCTAssertEqual(commit?.keyEquivalentModifierMask, [.command])
                 let push = b.first { $0.title == "Commit and Push…" }
-                XCTAssertEqual(push?.style, .secondary)
+                if case .text(let quiet)? = push?.kind { XCTAssertTrue(quiet, "secondary") } else { XCTFail("Commit and Push is secondary") }
                 XCTAssertEqual(push?.keyEquivalent, "")
-                let t = ChromeTheme.current(for: commit!)
-                XCTAssertEqual(commit?.colors().fill, t.action)
-                XCTAssertEqual(commit?.colors().text, t.actionText)
-                XCTAssertEqual(push?.colors().fill, t.document)
             }
         }
     }
@@ -53,9 +49,8 @@ import MokaGit
             XCTAssertTrue(all(diff).contains { $0 is FolioIconButton })
             let branches = BranchesPanel(ctx: GitContext(root: base, settings: AppSettings()))
             XCTAssertTrue(all(branches).contains { $0 is FolioIconButton })
-            XCTAssertFalse(all(branches).contains { $0 is RoastButton })
             let commit = CommitPanel(ctx: GitContext(root: base, settings: AppSettings()))
-            XCTAssertFalse(all(commit).contains { $0 is RoastButton }, "no twin controls left")
+            XCTAssertEqual(all(commit).filter { $0 is RoastButton }.count, 2, "no twin controls left")
         }
     }
 

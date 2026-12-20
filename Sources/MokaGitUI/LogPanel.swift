@@ -75,7 +75,7 @@ final class FileRowCell: NSTableCellView {
     private let metaLabel = ThemedLabel("", size: 13, role: .secondary)
     private let bodyLabel = ThemedLabel("", size: 13, role: .primary)
     private let hashLabel = ThemedLabel("", size: 11, role: .secondary)
-    private var copyButton: FolioButton!
+    private var copyButton: RoastButton!
     private let filesHeader = ThemedLabel("", size: 13, role: .secondary)
     private let detailPane = ThemedView()
     private let emptyDetail = ThemedLabel("Select a commit to see its details", size: 13, role: .secondary)
@@ -149,7 +149,7 @@ final class FileRowCell: NSTableCellView {
         hashLabel.font = UI.Font.monoUI(12)
         hashLabel.lineBreakMode = .byTruncatingMiddle
         hashLabel.isSelectable = true
-        copyButton = FolioButton(title: "Copy", style: .secondary, compact: true, target: self, action: #selector(copyHash))
+        copyButton = RoastButton.folio("Copy", .secondary, compact: true, target: self, action: #selector(copyHash))
         copyButton.setContentHuggingPriority(.required, for: .horizontal)
         let hashRow = NSStackView(views: [hashLabel, copyButton])
         hashRow.spacing = 8; hashRow.alignment = .centerY

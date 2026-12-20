@@ -103,8 +103,8 @@ final class ChangeCell: NSTableCellView {
     private let signoff = FlatToggleButton(title: "Sign-off", target: nil, action: nil)
     private let branchLabel = ThemedLabel("", size: 11, role: .secondary)
     private let emptyView = NSView()
-    private var commitButton: FolioButton!
-    private var commitPushButton: FolioButton!
+    private var commitButton: RoastButton!
+    private var commitPushButton: RoastButton!
     private var groupButton: FolioIconButton!
     private var monoButton: FolioIconButton!
     private let split = ThemedSplitView()
@@ -130,7 +130,7 @@ final class ChangeCell: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Commit (primary, ⌘↩) and Commit and Push… (secondary).
-    var commitButtonsForTesting: [FolioButton] { [commitPushButton, commitButton] }
+    var commitButtonsForTesting: [RoastButton] { [commitPushButton, commitButton] }
 
     private func iconButton(_ symbol: String, _ tip: String, _ sel: Selector) -> FolioIconButton {
         FolioIconButton(symbol: symbol, tip: tip, target: self, action: sel)
@@ -223,13 +223,10 @@ final class ChangeCell: NSTableCellView {
         amend.target = self; amend.action = #selector(amendToggled)
         amend.controlSize = .regular; signoff.controlSize = .regular
         monoButton = iconButton("textformat", "Monospaced Commit Message", #selector(toggleMono))
-        // Commit is bound to Command-Return; the tooltip names it.
-        commitButton = FolioButton(title: "Commit", style: .primary, target: self, action: #selector(commitClicked))
-        commitButton.keyEquivalent = "\r"
+        // Commit is bound to Command-Return; the button is labelled with it.
+        commitButton = RoastButton.folio("Commit", .primary, shortcut: "\u{2318}\u{21A9}", target: self, action: #selector(commitClicked))
         commitButton.keyEquivalentModifierMask = [.command]
-        commitButton.toolTip = "Commit (\u{2318}\u{21A9})"
-        commitButton.leadingImage = FolioIcons.image("check", size: 15)
-        commitPushButton = FolioButton(title: "Commit and Push…", style: .secondary, target: self, action: #selector(commitPushClicked))
+        commitPushButton = RoastButton.folio("Commit and Push…", .secondary, target: self, action: #selector(commitPushClicked))
         let leftRow = NSStackView(views: [amend, signoff, monoButton])
         leftRow.spacing = 10; leftRow.alignment = .centerY
         let rightRow = NSStackView(views: [commitPushButton, commitButton])

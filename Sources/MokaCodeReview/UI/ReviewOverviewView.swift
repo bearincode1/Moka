@@ -63,22 +63,10 @@ import MokaCore
             document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
+        // Every colour is dynamic and the fonts are the same for every theme, so a theme change needs no rebuild.
         rebuild()
-        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.rebuildIfLookChanged() }
-        }
     }
     required init?(coder: NSCoder) { fatalError() }
-    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
-
-    private var themeObserver: NSObjectProtocol?
-    private var builtRoast = RV.isRoast
-    /// Fonts and shapes are chosen when the views are built: rebuild when the Roast look comes or goes.
-    private func rebuildIfLookChanged() {
-        guard RV.isRoast != builtRoast else { return }
-        rebuild()
-    }
-    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); rebuildIfLookChanged() }
 
     // MARK: State
 
@@ -112,7 +100,6 @@ import MokaCore
     }
 
     private func rebuild() {
-        builtRoast = RV.isRoast
         let origin = scroll.contentView.bounds.origin
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         progressLabel = nil
@@ -146,7 +133,7 @@ import MokaCore
         ring.color = RV.score(ring.score)
 
         let word = lineLabel(review == nil ? "No AI review yet" : Self.readinessWord(readiness),
-                             font: RV.isRoast ? UI.Font.heading(26) : RV.sans(UI.Font.title + 3, .bold),
+                             font: UI.Font.heading(24),
                              color: review == nil ? RV.text : color)
         var lines: [NSView] = [word]
         if let review {
@@ -183,17 +170,17 @@ import MokaCore
         text.spacing = 5
         text.setHuggingPriority(.init(1), for: .horizontal)
 
-        let run = FolioButton(title: review == nil ? "Run AI Review" : "Re-run", style: review == nil ? .primary : .secondary,
-                             compact: true, target: self, action: #selector(runTapped))
+        let run = RoastButton.folio(review == nil ? "Run AI Review" : "Re-run", review == nil ? .primary : .secondary, compact: true,
+                             target: self, action: #selector(runTapped))
         run.isEnabled = !busy
         var buttons: [NSView] = []
         if busy {
-            let cancel = FolioButton(title: "Cancel", style: .secondary, compact: true, target: self, action: #selector(cancelTapped))
+            let cancel = RoastButton.folio("Cancel", .secondary, compact: true, target: self, action: #selector(cancelTapped))
             buttons.append(cancel)
         } else { buttons.append(run) }
         if review != nil {
-            let post = FolioButton(title: posting ? "Posting…" : "Post \(postable)", style: postable > 0 ? .primary : .secondary,
-                                  compact: true, target: self, action: #selector(postTapped))
+            let post = RoastButton.folio(posting ? "Posting…" : "Post \(postable)", postable > 0 ? .primary : .secondary, compact: true,
+                                  target: self, action: #selector(postTapped))
             post.isEnabled = !busy && !stale && !posting && postable > 0
             post.toolTip = stale ? "Run the review again before posting: the request has new commits."
                 : "Post the accepted and edited findings as comments on their lines"
@@ -300,7 +287,7 @@ import MokaCore
             case .incomplete, .unknown: return RV.secondary
             }
         }()
-        let tag = TagView(RV.isRoast ? review.summary.verdict.displayName : review.summary.verdict.displayName.uppercased(), color: verdictColor)
+        let tag = TagView(review.summary.verdict.displayName, color: verdictColor)
         let text = WrapLabel(review.summary.headline.isEmpty ? "The agent gave no headline." : review.summary.headline,
                              font: RV.sans(UI.Font.title, .medium), color: RV.text)
         // Top-aligned: the tag has no text baseline, so .firstBaseline centres it against a wrapped headline.
@@ -355,7 +342,7 @@ import MokaCore
             box.addArrangedSubview(section)
             section.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
         }
-        let rule = ThemedView(); rule.fill = { $0.selected }
+        let rule = ThemedView(); rule.fill = { $0.hairline }
         rule.translatesAutoresizingMaskIntoConstraints = false
         rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
         box.addArrangedSubview(rule)

@@ -101,7 +101,7 @@ final class DataSourceChooserView: ThemedView, NSTableViewDataSource, NSTableVie
     func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { if case .header = rows[row] { return true }; return false }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { isSelectable(rows[row]) }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        if case .tech = rows[row] { return FolioRowView() }
+        if case .tech = rows[row] { return FlatRowView() }
         return nil
     }
     func tableViewSelectionDidChange(_ notification: Notification) { buttons.confirm.isEnabled = selectedTechnology != nil }

@@ -62,8 +62,8 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         allBox.target = self
         allBox.action = #selector(allToggled)
         allBox.state = allSchemas ? .on : .off
-        let selectAll = FolioButton(title: "Select All", style: .secondary, compact: true, target: self, action: #selector(selectAllTapped))
-        let selectNone = FolioButton(title: "Select None", style: .secondary, compact: true, target: self, action: #selector(selectNoneTapped))
+        let selectAll = RoastButton.folio("Select All", .secondary, compact: true, target: self, action: #selector(selectAllTapped))
+        let selectNone = RoastButton.folio("Select None", .secondary, compact: true, target: self, action: #selector(selectNoneTapped))
         search.delegate = self
         search.setAccessibilityLabel("Filter schemas")
 
@@ -167,7 +167,7 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { visible.count }
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FolioRowView() }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FlatRowView() }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard row < visible.count else { return nil }
         let name = visible[row]

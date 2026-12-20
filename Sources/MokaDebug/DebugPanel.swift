@@ -46,7 +46,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     private let outButton = NSButton()
     private let stopButton = NSButton()
     private let firstLineCheck = FlatToggleButton(title: "Break at first line", target: nil, action: nil)
-    private let mappingsButton = FolioButton(title: "Path Mappings…", style: .secondary, compact: true, target: nil, action: nil)
+    private let mappingsButton = RoastButton.folio("Path Mappings…", .secondary, compact: true, target: nil, action: nil)
     private let helpButton = NSButton()
     // Roast twins (resume, stop, path mappings, context tabs); `applyRoastToolbar()` shows one set and hides the other.
     private lazy var roastResumeButton = RoastButton(kind: .icon(.run, fallbackSymbol: "play.fill"), title: "", target: self, action: #selector(doResume))

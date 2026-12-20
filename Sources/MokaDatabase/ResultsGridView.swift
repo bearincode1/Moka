@@ -73,9 +73,9 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private let barBox = ThemedView()
     private lazy var addButton = FolioIconButton(symbol: "plus", tip: "Add row (⌘N)", target: self, action: #selector(addRowAction))
     private lazy var deleteButton = FolioIconButton(symbol: "minus", tip: "Mark selected rows for deletion (⌘⌫)", target: self, action: #selector(deleteRowsAction))
-    private lazy var submitButton = FolioButton(title: "Submit (⌘↩)", style: .primary, compact: true, target: self, action: #selector(submitAction))
-    private lazy var revertButton = FolioButton(title: "Revert", style: .secondary, compact: true, target: self, action: #selector(revertAction))
-    private lazy var previewButton = FolioButton(title: "Preview SQL…", style: .secondary, compact: true, target: self, action: #selector(previewAction))
+    private lazy var submitButton = RoastButton.folio("Submit (⌘↩)", .primary, compact: true, target: self, action: #selector(submitAction))
+    private lazy var revertButton = RoastButton.folio("Revert", .secondary, compact: true, target: self, action: #selector(revertAction))
+    private lazy var previewButton = RoastButton.folio("Preview SQL…", .secondary, compact: true, target: self, action: #selector(previewAction))
     private var barHeight: NSLayoutConstraint!
 
     var isEditable: Bool { model != nil }
@@ -520,7 +520,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         sv.autoresizingMask = [.width, .height]
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 260))
         container.addSubview(sv)
-        let apply = FolioButton(title: "Apply", style: .primary, compact: true, target: nil, action: nil)
+        let apply = RoastButton.folio("Apply", .primary, compact: true, target: nil, action: nil)
         apply.translatesAutoresizingMaskIntoConstraints = true
         apply.frame = NSRect(x: 380, y: 2, width: 76, height: UI.Control.small)
         apply.autoresizingMask = [.minXMargin]

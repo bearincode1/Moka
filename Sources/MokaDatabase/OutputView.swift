@@ -7,7 +7,7 @@ import MokaCore
 final class OutputView: ThemedView {
     private let scroll = NSScrollView()
     private let textView = OutputTextView()
-    private lazy var clearButton = FolioButton(title: "Clear", style: .secondary, compact: true, target: self, action: #selector(clearTapped))
+    private lazy var clearButton = RoastButton.folio("Clear", .secondary, compact: true, target: self, action: #selector(clearTapped))
     private let strip = ThemedView()
     /// Length in the text view's string of each shown entry's line, for hit-testing clicks.
     private var lineLengths: [Int] = []

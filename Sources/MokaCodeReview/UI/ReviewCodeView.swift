@@ -148,8 +148,8 @@ import MokaGit
     private let text = NSTextView()
     private let errorLabel = lineLabel(font: RV.sans(UI.Font.caption), color: RV.red)
     private let hint = lineLabel("⌘↩ to add", font: RV.mono(10), color: RV.dim)
-    private var addButton: FolioButton?
-    private var cancelButton: FolioButton?
+    private var addButton: RoastButton?
+    private var cancelButton: RoastButton?
     /// What the user has typed so far.
     var draft: String { text.string }
 
@@ -165,8 +165,8 @@ import MokaGit
         scroll.documentView = text
         scroll.hasVerticalScroller = true
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        let add = FolioButton(title: "Add comment", style: .primary, compact: true, target: self, action: #selector(submit))
-        let cancel = FolioButton(title: "Cancel", style: .secondary, compact: true, target: self, action: #selector(cancel))
+        let add = RoastButton.folio("Add comment", .primary, compact: true, target: self, action: #selector(submit))
+        let cancel = RoastButton.folio("Cancel", .secondary, compact: true, target: self, action: #selector(cancel))
         addButton = add; cancelButton = cancel
         errorLabel.isHidden = true
         errorLabel.lineBreakMode = .byTruncatingTail

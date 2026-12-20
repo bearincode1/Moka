@@ -4,8 +4,8 @@ import XCTest
 import MokaCore
 import MokaReview
 
-/// The review list under a Roast theme looks like the agents' list: a heading with counts, quiet tabs, a rounded
-/// search box and cards with an enamel disc.
+/// The review list (every theme) looks like the agents' list: a heading with counts, quiet tabs, a rounded search
+/// box and cards with a state disc.
 @MainActor
 final class ReviewSidebarRoastTests: XCTestCase {
     private let dir = NSTemporaryDirectory() + "review-sidebar-\(UUID().uuidString)"
@@ -39,7 +39,6 @@ final class ReviewSidebarRoastTests: XCTestCase {
         for dark in [false, true] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let p = panel()
-                XCTAssertTrue(p.sidebarIsRoast)
                 XCTAssertEqual(p.roastCountsForTesting, "3 requested")
                 let cards = p.listRowViewsForTesting.compactMap { $0 as? RequestCardView }
                 XCTAssertEqual(cards.count, 3)
@@ -88,11 +87,14 @@ final class ReviewSidebarRoastTests: XCTestCase {
         XCTAssertTrue(p.detailSurface === detail)
     }
 
-    func testOtherThemesKeepTodaysRows() {
-        RoastTestTheme.with(dark: false, roast: false) {
-            let p = panel()
-            XCTAssertFalse(p.sidebarIsRoast)
-            XCTAssertTrue(p.listRowViewsForTesting.allSatisfy { $0 is RequestRowView })
+    /// Every theme gets the same cards: only the colours change.
+    func testEveryThemeUsesTheCards() {
+        for (dark, roast) in [(false, false), (true, false)] {
+            RoastTestTheme.with(dark: dark, roast: roast) {
+                let p = panel()
+                XCTAssertEqual(p.listRowViewsForTesting.count, 3)
+                XCTAssertTrue(p.listRowViewsForTesting.allSatisfy { $0 is RequestCardView })
+            }
         }
     }
 }

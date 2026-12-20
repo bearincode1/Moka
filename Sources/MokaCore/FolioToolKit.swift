@@ -1,7 +1,7 @@
 import AppKit
 
 // Folio II pieces shared by the tool surfaces (Git, code review, databases, containers, debugger, terminal): one
-// tab strip, one selected-row look, one primary/secondary button and one icon button, so every tool draws the same
+// tab strip, one icon button and the diff colours (buttons are `RoastButton`, rows `FlatRowView`), so every tool draws the same
 // way and themes only change colours. Colours come from `ChromeTheme`; fonts from `UI.Font`.
 
 /// Type and colour roles of the tool surfaces.
@@ -34,30 +34,6 @@ public enum FolioTool {
     public static func fillerLine(_ t: ChromeTheme) -> NSColor { t.text.withAlphaComponent(0.035) }
     /// Line numbers and other gutters.
     public static func gutterText(_ t: ChromeTheme) -> NSColor { t.mutedText }
-}
-
-// MARK: - Selected row
-
-/// Table row: `selectionWash` fill and a 3 pt accent bar on the leading edge when selected; the shape (the bar) keeps
-/// the selection visible without colour alone. Text keeps its own colours (no inverted "emphasized" style).
-public final class FolioRowView: NSTableRowView {
-    /// Horizontal inset of the wash from the row's edges.
-    public var inset: CGFloat = 0 { didSet { needsDisplay = true } }
-
-    public override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none else { return }
-        Self.drawSelected(in: bounds.insetBy(dx: inset, dy: 0), view: self, active: window?.isKeyWindow ?? true)
-    }
-    public override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
-
-    /// The Folio selection: wash plus a 3 pt bar on the leading edge (accent when the window is key, quiet otherwise).
-    @MainActor public static func drawSelected(in rect: NSRect, view: NSView, active: Bool = true) {
-        let t = ChromeTheme.current(for: view)
-        t.selectionWash.setFill()
-        rect.fill(using: .sourceOver)
-        (active ? t.accent : t.secondaryText).setFill()
-        NSRect(x: rect.minX, y: rect.minY, width: 3, height: rect.height).fill()
-    }
 }
 
 // MARK: - Tab strip
@@ -157,101 +133,21 @@ public final class FolioTabStrip: ThemedView {
 
 // MARK: - Buttons
 
-/// Folio button. `primary`: `action` fill and `actionText` label; `secondary`: `document` fill, 1 pt hairline and ink
-/// label; `quiet`: no fill until hovered. Radius 7, 14 pt semibold, 36 pt high (`compact`: 13 pt, 28 pt high).
-open class FolioButton: NSButton {
-    public enum Style { case primary, secondary, quiet }
-    public var style: Style { didSet { needsDisplay = true } }
-    public let compact: Bool
-    /// Optional glyph drawn before the title, tinted with the title colour (template image).
-    public var leadingImage: NSImage? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
-    /// Title colour instead of the style's own (a destructive action in poppy).
-    public var titleColorOverride: NSColor? { didSet { needsDisplay = true } }
-    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+/// The two Folio actions of the tool surfaces, drawn by `RoastButton`: primary (`action` fill) and secondary
+/// (`document` fill with a hairline).
+public enum FolioAction { case primary, secondary }
 
-    public static func height(compact: Bool) -> CGFloat { max(compact ? 28 : 36, UI.Font.scaled(compact ? 28 : 36).rounded()) }
-
-    public init(title: String, style: Style, compact: Bool = false, target: AnyObject?, action: Selector?) {
-        self.style = style
-        self.compact = compact
-        super.init(frame: .zero)
-        self.title = title
-        self.target = target
-        self.action = action
-        isBordered = false
-        setButtonType(.momentaryPushIn)
-        focusRingType = .exterior
-        translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: Self.height(compact: compact)).isActive = true
+public extension RoastButton {
+    /// A Folio action button. `compact` pins it to 28 pt for toolbars and strips; otherwise it keeps RoastButton's
+    /// 34 pt. `shortcut` labels the primary button with its real binding (and makes it the Return button).
+    static func folio(_ title: String, _ action: FolioAction, compact: Bool = false, shortcut: String? = nil,
+                      target: AnyObject?, action selector: Selector?) -> RoastButton {
+        let b = RoastButton(kind: action == .primary ? .primary(shortcut: shortcut) : .text(quiet: true),
+                            title: title, target: target, action: selector)
+        b.translatesAutoresizingMaskIntoConstraints = false
+        if compact { b.heightAnchor.constraint(equalToConstant: max(28, UI.Font.scaled(28).rounded())).isActive = true }
+        return b
     }
-    public required init?(coder: NSCoder) { fatalError() }
-
-    private var titleFont: NSFont { UI.Font.ui(compact ? 13 : 14, style == .quiet ? .medium : .semibold) }
-    private var glyphSize: CGFloat { compact ? 13 : 15 }
-
-    open override var intrinsicContentSize: NSSize {
-        var w = ceil((title as NSString).size(withAttributes: [.font: titleFont]).width)
-        if leadingImage != nil { w += glyphSize + (title.isEmpty ? 0 : 7) }
-        return NSSize(width: w + (compact ? 20 : 30), height: Self.height(compact: compact))
-    }
-
-    open override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for a in trackingAreas where a.owner === self { removeTrackingArea(a) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
-    open override func mouseEntered(with event: NSEvent) { hovering = true }
-    open override func mouseExited(with event: NSEvent) { hovering = false }
-    open override func viewDidHide() { super.viewDidHide(); hovering = false }
-    open override var isEnabled: Bool { didSet { needsDisplay = true } }
-    open override var isHighlighted: Bool { didSet { needsDisplay = true } }
-    open override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
-
-    /// Fill and label colours for the current state.
-    public func colors() -> (fill: NSColor, border: NSColor?, text: NSColor) {
-        let t = ChromeTheme.current(for: self)
-        let pressed = isHighlighted || (hovering && isEnabled)
-        switch style {
-        case .primary:
-            let fill = pressed ? (t.action.blended(withFraction: 0.08, of: t.text) ?? t.action) : t.action
-            return (fill, nil, titleColorOverride ?? t.actionText)
-        case .secondary:
-            let fill = pressed ? (t.document.blended(withFraction: 0.05, of: t.text) ?? t.document) : t.document
-            return (fill, t.hairline, titleColorOverride ?? t.text)
-        case .quiet:
-            return (pressed ? t.hoverWash : .clear, nil, titleColorOverride ?? (pressed ? t.text : t.secondaryText))
-        }
-    }
-
-    open override func draw(_ dirtyRect: NSRect) {
-        let c = colors()
-        let ctx = NSGraphicsContext.current?.cgContext
-        let faded = !isEnabled
-        if faded { ctx?.setAlpha(0.45); ctx?.beginTransparencyLayer(auxiliaryInfo: nil) }
-        defer { if faded { ctx?.endTransparencyLayer() } }
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
-        if c.fill.alphaComponent > 0 { c.fill.setFill(); path.fill() }
-        if let border = c.border { border.setStroke(); path.lineWidth = 1; path.stroke() }
-        let attrs: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: c.text]
-        let ts = (title as NSString).size(withAttributes: attrs)
-        let gap: CGFloat = title.isEmpty ? 0 : 7
-        let total = ts.width + (leadingImage == nil ? 0 : glyphSize + gap)
-        var x = (bounds.width - total) / 2
-        if let img = leadingImage {
-            let g = glyphSize
-            let tinted = NSImage(size: NSSize(width: g, height: g), flipped: false) { r in
-                img.draw(in: r); c.text.setFill(); r.fill(using: .sourceIn); return true
-            }
-            tinted.draw(in: NSRect(x: x, y: (bounds.height - g) / 2, width: g, height: g))
-            x += g + gap
-        }
-        (title as NSString).draw(at: NSPoint(x: x, y: (bounds.height - ts.height) / 2), withAttributes: attrs)
-    }
-
-    open override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
-    }
-    open override var focusRingMaskBounds: NSRect { bounds }
 }
 
 /// Borderless icon button for tool headers and toolbars: a Folio line icon when one matches the SF Symbol, else the

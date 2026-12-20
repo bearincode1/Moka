@@ -99,7 +99,7 @@ import MokaCore
         var tags: [NSView] = []
         if finding.category != .unknown { tags.append(TagView(finding.category.displayName.lowercased(), color: RV.secondary, filled: false, font: RV.mono(10))) }
         if let tag = Self.statusTag(finding.status) { tags.append(tag) }
-        if !finding.id.hasPrefix("manual-") { tags.append(TagView(RV.isRoast ? finding.severity.displayName : finding.severity.displayName.uppercased(), color: color)) }
+        if !finding.id.hasPrefix("manual-") { tags.append(TagView(finding.severity.displayName, color: color)) }
         let header = NSStackView(views: [dot, title] + tags)
         header.orientation = .horizontal
         header.alignment = isExpanded ? .top : .centerY
@@ -164,8 +164,8 @@ import MokaCore
 
     private func actions() -> NSView {
         let posted = finding.status == .posted
-        func button(_ title: String, _ style: FolioButton.Style, _ action: Selector, enabled: Bool) -> FolioButton {
-            let b = FolioButton(title: title, style: style, compact: true, target: self, action: action)
+        func button(_ title: String, _ style: FolioAction, _ action: Selector, enabled: Bool) -> RoastButton {
+            let b = RoastButton.folio(title, style, compact: true, target: self, action: action)
             b.isEnabled = enabled && !posted
             return b
         }
@@ -214,14 +214,15 @@ import MokaCore
 
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium + 2, yRadius: UI.Radius.medium + 2)
+        // Expanded: a raised Folio document card (radius 12, hairline) with a 3 pt severity bar on its leading edge.
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.large, yRadius: UI.Radius.large)
         if isExpanded {
-            t.editor.setFill(); path.fill()
-            t.selected.setStroke(); path.lineWidth = 1; path.stroke()
+            t.document.setFill(); path.fill()
+            t.hairline.setStroke(); path.lineWidth = 1; path.stroke()
             RV.severity(finding.severity).withAlphaComponent(finding.status == .rejected ? 0.3 : 0.9).setFill()
             NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 3, height: bounds.height), xRadius: 1.5, yRadius: 1.5).fill()
         } else if hovering {
-            t.hover.setFill(); path.fill()
+            t.hoverWash.setFill(); path.fill()
         }
     }
 
