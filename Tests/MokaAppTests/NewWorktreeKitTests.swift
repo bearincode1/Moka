@@ -36,11 +36,12 @@ import SwiftUI
         }
     }
 
-    func testOtherThemesKeepSystemDialogButtons() {
+    /// Folio II: the same Folio buttons in every theme.
+    func testOtherThemesShowTheFolioButtonsToo() {
         RoastTestTheme.with(dark: true, roast: false) {
             let roast = dialogButtons(in: host()).compactMap { $0 as? RoastButton }.map(\.title)
-            XCTAssertFalse(roast.contains("Create Worktree"), "the system buttons own Return and Escape")
-            XCTAssertFalse(roast.contains("Cancel"))
+            XCTAssertTrue(roast.contains("Create Worktree"))
+            XCTAssertTrue(roast.contains("Cancel"))
         }
     }
 }

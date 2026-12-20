@@ -78,7 +78,7 @@ final class ProjectWindowTests: XCTestCase {
                                            environment: AppEnvironment(store: store))
         }
         func items(_ c: ProjectWindowController) -> [NSToolbarItem.Identifier] {
-            c.window?.toolbar?.items.map(\.itemIdentifier) ?? []
+            c.topBar.identifiers   // Folio II top bar
         }
         let other = open("Plain", plain)
         defer { other.close() }
@@ -180,13 +180,15 @@ final class ProjectWindowTests: XCTestCase {
         let resolved = registry.resolvedStyle(dark: dark, settings: controller.settings)
         try XCTSkipUnless(resolved.islands, "islands are switched off in Settings")
         let radius = CGFloat(resolved.cornerRadius)
-        XCTAssertEqual(controller.leftDock.cornerRadius, 0)
+        // Folio II: the navigation panel and the main surface are islands; panels inside the main surface are square.
+        XCTAssertEqual(controller.leftDock.cornerRadius, radius)
+        XCTAssertEqual(controller.mainSurface.cornerRadius, radius)
         XCTAssertFalse(controller.leftDock.isOpaque)
         XCTAssertFalse(controller.leftStripe.isOpaque)
         XCTAssertEqual(controller.rightDock.cornerRadius, radius)
 
-        // The banner above the editor is a surface of its own: rounded, and one gap above the editor while it shows.
-        XCTAssertEqual(controller.reviewBanner.cornerRadius, radius)
+        // The banner above the editor sits inside the main surface: square, and one gap above the editor while it shows.
+        XCTAssertEqual(controller.reviewBanner.cornerRadius, 0)
         XCTAssertFalse(controller.reviewBanner.bottomBorder)
         XCTAssertEqual(controller.reviewBannerGap.constant, 0, "no gap while the banner is hidden")
         controller.reviewBanner.isHidden = false
@@ -198,24 +200,24 @@ final class ProjectWindowTests: XCTestCase {
         // The task board takes the place of the whole split and is styled as it is created.
         try XCTSkipUnless(controller.taskManagerEnabled, "the task manager plugin is switched off in Settings")
         controller.showTool(.taskManager)
-        XCTAssertEqual(try XCTUnwrap(controller.taskManagerController?.panel).cornerRadius, radius)
+        XCTAssertEqual(try XCTUnwrap(controller.taskManagerController?.panel).cornerRadius, 0, "inside the main surface")
 
         // The Agents list sits in the left dock; the conversation stands in for the editor and takes the radius too.
         try XCTSkipUnless(controller.agentsEnabled, "the agents plugin is switched off in Settings")
         controller.showTool(.agents)
         let panel = try XCTUnwrap(controller.agentsPanel)
         XCTAssertTrue(panel.listPane.isDescendant(of: controller.leftDock))
-        XCTAssertEqual((panel.detailPane as? ThemedView)?.cornerRadius, radius)
+        XCTAssertEqual((panel.detailPane as? ThemedView)?.cornerRadius, 0, "inside the main surface")
 
         // The review opens in place of the editor and is created on demand.
         let manager = try XCTUnwrap(controller.agentManager)
         let review = ReviewChangesView(manager: manager, sessionID: UUID(), settings: controller.settings)
         controller.agentReview = review
         controller.applyIslands()
-        XCTAssertEqual(review.cornerRadius, radius)
+        XCTAssertEqual(review.cornerRadius, 0, "inside the main surface")
     }
 
-    /// Roast extras are built-in only and need islands (pure decision, no settings or registry involved).
+    /// The Folio presentation needs islands, and applies to user themes too (pure decision).
     func testRoastGating() {
         var on = ThemeStyle(); on.islands = true
         var off = ThemeStyle(); off.islands = false
@@ -224,6 +226,6 @@ final class ProjectWindowTests: XCTestCase {
         XCTAssertNil(ProjectWindowController.roastForWindow(theme: BuiltInThemes.darkRoast, style: off))
         let user = Theme(id: BuiltInThemes.darkRoastID, name: "Mine", isDark: true, style: on)
         XCTAssertNil(user.source)
-        XCTAssertNil(ProjectWindowController.roastForWindow(theme: user, style: on))
+        XCTAssertNotNil(ProjectWindowController.roastForWindow(theme: user, style: on))
     }
 }

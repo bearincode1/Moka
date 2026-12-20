@@ -81,8 +81,8 @@ final class IslandsTests: XCTestCase {
         r.apply(settings: s)
         let base = r.resolvedStyle(dark: true, settings: s)
         XCTAssertTrue(base.islands)
-        XCTAssertEqual(base.cornerRadius, 12)
-        XCTAssertEqual(base.gap, 6)
+        XCTAssertEqual(base.cornerRadius, 17)
+        XCTAssertEqual(base.gap, 9)
 
         s.islandsOverride = false
         XCTAssertFalse(r.resolvedStyle(dark: true, settings: s).islands)
@@ -113,8 +113,8 @@ final class IslandsTests: XCTestCase {
         var on = theme("moka-glass-dark").style; on.islands = true
         k.layout.apply(on, theme: theme("moka-glass-dark"))
         k.settle()
-        XCTAssertEqual(k.mainSplit.dividerThickness, 6)
-        XCTAssertEqual(k.leftDock.cornerRadius, 12)
+        XCTAssertEqual(k.mainSplit.dividerThickness, 9)
+        XCTAssertEqual(k.leftDock.cornerRadius, 17)
 
         var off = on; off.islands = false
         k.layout.apply(off, theme: theme("moka-glass-dark"))
@@ -136,16 +136,15 @@ final class IslandsTests: XCTestCase {
         XCTAssertEqual(k.colour(k.content), t.style.windowBackground)
         XCTAssertEqual(k.colour(k.leftStripe), t.style.windowBackground, "stripes sit on the backdrop")
         XCTAssertFalse(k.leftStripe.rightBorder || k.rightStripe.leftBorder || k.statusBar.topBorder, "no 1px lines on the backdrop")
-        // Distinct tool window background: 3% lighter than the editor in a dark theme.
-        let editor = try XCTUnwrap(ThemeColor.parse(t.chrome["editor"]!))
-        let tool = try XCTUnwrap(ThemeColor.parse(k.colour(k.leftDock)))
-        XCTAssertGreaterThan(Contrast.luminance(tool), Contrast.luminance(editor))
+        // Folio II: tool windows sit on the theme's side panel, the editor on paper.
+        XCTAssertEqual(k.colour(k.leftDock), t.chrome["panel"])
+        XCTAssertNotEqual(k.colour(k.leftDock), t.chrome["editor"])
         // The outer gap: the split is inset from the stripes and the status bar.
         let split = k.frameInContent(k.mainSplit), stripe = k.frameInContent(k.leftStripe)
-        XCTAssertEqual(split.minX - stripe.maxX, 6, accuracy: 0.5)
+        XCTAssertEqual(split.minX - stripe.maxX, 9, accuracy: 0.5)
         // The inner gaps: dividers are as wide as the gap.
-        XCTAssertEqual(k.frameInContent(k.editor).minX - k.frameInContent(k.leftDock).maxX, 6, accuracy: 0.5)
-        XCTAssertEqual(k.frameInContent(k.editor).minY - k.frameInContent(k.bottomDock).maxY, 6, accuracy: 0.5)
+        XCTAssertEqual(k.frameInContent(k.editor).minX - k.frameInContent(k.leftDock).maxX, 9, accuracy: 0.5)
+        XCTAssertEqual(k.frameInContent(k.editor).minY - k.frameInContent(k.bottomDock).maxY, 9, accuracy: 0.5)
     }
 
     func testCollapsedAndNarrowDocks() throws {

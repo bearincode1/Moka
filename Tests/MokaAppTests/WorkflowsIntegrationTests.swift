@@ -161,11 +161,11 @@ final class WorkflowsIntegrationTests: XCTestCase {
         c.showTool(.workflows)
         XCTAssertNotEqual(c.visibleTool(at: .left), .workflows)
 
-        // Plugin on: the tool is on the stripe, right after Agents.
+        // Plugin on: the tool heads the Folio column, then Agents.
         await install(try runner([]), in: c)
         XCTAssertFalse(c.leftStripe.isToolHidden(.workflows))
         let top = c.leftStripe.topTools
-        XCTAssertEqual(Array(top.prefix(3)), [.agents, .workflows, .taskManager], "Workflows right after Agents; Flows were removed")
+        XCTAssertEqual(Array(top.prefix(3)), [.workflows, .agents, .taskManager], "Recipes first, then Agents; Flows were removed")
         let menuItem = try XCTUnwrap(MainMenu.build().items.lazy.compactMap { $0.submenu }
             .flatMap(\.items).first { $0.action == #selector(ProjectActions.showWorkflowsTool(_:)) })
         XCTAssertEqual(menuItem.title, "Recipes")

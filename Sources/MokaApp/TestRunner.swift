@@ -202,7 +202,7 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
         treeScroll.drawsBackground = false
 
         output.isEditable = false
-        output.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? UI.Font.monoUI(UI.Font.body)
+        output.font = UI.Font.monoUI(12)
         output.textContainerInset = NSSize(width: 6, height: 6)
         let outScroll = NSTextView.scrollableTextView()
         outScroll.documentView = output

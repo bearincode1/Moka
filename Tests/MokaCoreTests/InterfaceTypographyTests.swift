@@ -9,19 +9,19 @@ final class InterfaceTypographyTests: XCTestCase {
         super.tearDown()
     }
 
-    func testNewSettingsDefaultToInterAtElevenPoints() {
+    func testNewSettingsDefaultToFolioType() {
         let s = AppSettings()
-        XCTAssertEqual(s.interfaceFontFamily, "Inter Variable")
-        XCTAssertEqual(s.interfaceFontSize, 11)
-        XCTAssertEqual(s.fontSize, 13)
-        XCTAssertEqual(s.fontName, "JetBrainsMono-Regular", "the editor keeps JetBrains Mono")
+        XCTAssertEqual(s.interfaceFontFamily, "Instrument Sans")
+        XCTAssertEqual(s.interfaceFontSize, 13)
+        XCTAssertEqual(s.fontSize, 14)
+        XCTAssertEqual(s.fontName, "IBMPlexMono-Regular", "Folio II code is IBM Plex Mono")
     }
 
     func testAnOlderSettingsFileGetsTheDefaults() throws {
         let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"fontName":"Menlo-Regular","fontSize":15}"#.utf8))
         XCTAssertEqual(old.fontName, "Menlo-Regular")
-        XCTAssertEqual(old.interfaceFontFamily, "Inter Variable")
-        XCTAssertEqual(old.interfaceFontSize, 11)
+        XCTAssertEqual(old.interfaceFontFamily, "Instrument Sans")
+        XCTAssertEqual(old.interfaceFontSize, 13)
     }
 
     func testSettingsValuesBecomeFamilyAndScale() {
@@ -33,13 +33,13 @@ final class InterfaceTypographyTests: XCTestCase {
         XCTAssertEqual(UITokens.Interface(settingsFamily: "Inter Variable", size: 4).scale, 11.0 / 13.0, accuracy: 0.0001)
     }
 
-    func testTheInterfaceFamilyReplacesHeadingsAndTextInEveryThemeButNotMonospacedChrome() {
+    func testTheInterfaceFamilyReplacesTextInEveryThemeButNotFolioHeadingsOrMonospacedChrome() {
         UITokens.interface = .init(family: "Inter Variable", scale: 1)
         for theme in BuiltInThemes.all {
             let t = UITokens.tokens(for: theme)
             XCTAssertEqual(t.uiFamily, "Inter Variable", theme.name)
-            XCTAssertEqual(t.headingFamily, "Inter Variable", theme.name)
-            XCTAssertEqual(t.monoFamily, "JetBrains Mono", theme.name)
+            XCTAssertEqual(t.headingFamily, "Fraunces", theme.name)
+            XCTAssertEqual(t.monoFamily, "IBM Plex Mono", theme.name)
         }
         UITokens.interface = .init(family: nil, scale: 1)
         XCTAssertNil(UITokens.tokens(for: BuiltInThemes.glassLight).uiFamily, "the system font")

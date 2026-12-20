@@ -130,11 +130,12 @@ final class TaskManagerPanel: ThemedView {
     var panel: Color { color(chrome.panel) }
     var quietFill: Color { color(chrome.fill) }
     var rim: Color { color(dark ? chrome.rim : chrome.border) }
-    /// Cards sit a step lighter than the lane in both appearances.
-    var card: Color { color(dark ? chrome.fill : chrome.editor) }
-    /// The espresso (light) or cream (dark) solid of the primary button, and its label.
-    var primaryFill: Color { color(chrome.text) }
-    var primaryText: Color { color(chrome.panel) }
+    /// Cards are Folio documents: the raised paper of the theme.
+    var card: Color { color(chrome.document) }
+    var hairline: Color { color(chrome.hairline) }
+    /// The Folio action colour of the primary button, and its label.
+    var primaryFill: Color { color(chrome.action) }
+    var primaryText: Color { color(chrome.actionText) }
 
     static func stripe(_ status: TaskStatus) -> ChromeTheme.Stripe {
         switch status {
@@ -157,24 +158,27 @@ final class TaskManagerPanel: ThemedView {
     func ink(_ s: ChromeTheme.Stripe) -> Color { color(EnamelDisc.symbolColour(chrome.enamel(s))) }
 
     func heading(_ size: CGFloat) -> Font {
-        roast ? Font(UI.Font.heading(size) as CTFont) : Font(UI.Font.ui(size - 2, .semibold) as CTFont)
+        Font(UI.Font.heading(size) as CTFont)
     }
     func ui(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> Font { Font(UI.Font.ui(size, weight) as CTFont) }
     func mono(_ size: CGFloat) -> Font { Font(UI.Font.monoUI(size) as CTFont) }
 }
 
-/// A capsule-ish button in the board's style: `primary` is the solid espresso button, otherwise the quiet fill.
+/// The Folio action buttons on the board: `primary` on the action colour, otherwise a document-paper button with a
+/// hairline rim (the same values as `RoastButton`).
 private struct BoardButtonStyle: ButtonStyle {
     let look: TaskBoardLook
     var primary = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(look.ui(13, .semibold))
+        let shape = RoundedRectangle(cornerRadius: UI.Radius.medium, style: .continuous)
+        return configuration.label
+            .font(look.ui(14, primary ? .semibold : .medium))
             .foregroundStyle(primary ? look.primaryText : look.text)
-            .padding(.horizontal, 12).frame(height: 30)
-            .background(primary ? look.primaryFill : look.quietFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 14).frame(height: RoastButton.height)
+            .background(primary ? look.primaryFill : look.card, in: shape)
+            .overlay(shape.strokeBorder(primary ? Color.clear : look.hairline, lineWidth: 1))
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .contentShape(shape)
     }
 }
 
@@ -269,13 +273,13 @@ private struct TaskWorkspace: View {
             sourceSwitch(look)
             searchBox(look)
             Button { model.panel?.onRefresh?() } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .medium)).foregroundStyle(look.secondary)
+                Image(nsImage: FolioIcons.image("refresh", size: 18) ?? NSImage()).renderingMode(.template).foregroundStyle(look.secondary)
                     .frame(width: 30, height: 30).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Refresh tasks").accessibilityLabel("Refresh tasks")
             if model.source == .local {
-                Button { model.panel?.onCreate?() } label: { Label("New task", systemImage: "plus") }
+                Button { model.panel?.onCreate?() } label: { Label { Text("New task") } icon: { Image(nsImage: FolioIcons.image("plus", size: 16) ?? NSImage()).renderingMode(.template) } }
                     .buttonStyle(BoardButtonStyle(look: look, primary: true))
             }
         }

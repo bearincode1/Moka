@@ -51,7 +51,7 @@ final class VibrancyTests: XCTestCase {
         v.apply(BuiltInThemes.darkRoast.style, opaqueBackground: .black, roast: roast)
         XCTAssertEqual(content.subviews.filter { $0 is PaintedBackdropView }.count, 1)
         XCTAssertTrue(content.subviews.first is PaintedBackdropView)
-        XCTAssertEqual(stripe.fillAlpha, 0.55, accuracy: 0.001)
+        XCTAssertEqual(stripe.fillAlpha, CGFloat(BuiltInThemes.darkRoast.style.chromeOpacity), accuracy: 0.001, "Folio: opaque")
         XCTAssertEqual(content.fillAlpha, 0)
         XCTAssertTrue(w.isOpaque)
         XCTAssertTrue(w.contentView === content)
@@ -208,7 +208,7 @@ final class VibrancyTests: XCTestCase {
         XCTAssertFalse(AppearanceModel.opacityApplies(style: none, theme: plain))
         XCTAssertTrue(AppearanceModel.opacityApplies(style: mat, theme: plain))
         for t in [BuiltInThemes.darkRoast, BuiltInThemes.lightRoast] {
-            XCTAssertTrue(AppearanceModel.opacityApplies(style: none, theme: t))
+            XCTAssertFalse(AppearanceModel.opacityApplies(style: none, theme: t), "Folio II: a matte frame, nothing shows through")
             XCTAssertFalse(AppearanceModel.opacityApplies(style: noIslands, theme: t), "no islands, no backdrop")
         }
     }

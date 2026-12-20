@@ -406,7 +406,8 @@ public final class ToolbarIconButton: NSButton {
 
     public init(symbol: String, tip: String, target: AnyObject?, action: Selector?) {
         super.init(frame: NSRect(x: 0, y: 0, width: UI.Control.small, height: UI.Control.small))
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?.withSymbolConfiguration(.init(pointSize: UI.Icon.small, weight: .regular))
+        image = FolioIcons.image(forSymbol: symbol, pointSize: UI.Icon.small)
+            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?.withSymbolConfiguration(.init(pointSize: UI.Icon.small, weight: .regular))
         imagePosition = .imageOnly
         isBordered = false
         toolTip = tip
@@ -427,8 +428,8 @@ public final class ToolbarIconButton: NSButton {
     public override func mouseExited(with event: NSEvent) { hovering = false }
     public override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        if hovering && isEnabled { t.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
-        contentTintColor = isEnabled ? t.text.withAlphaComponent(0.85) : t.secondaryText.withAlphaComponent(0.5)
+        if hovering && isEnabled { t.hoverWash.setFill(); NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
+        contentTintColor = isEnabled ? (hovering ? t.text : t.secondaryText) : t.mutedText
         super.draw(dirtyRect)
     }
 }
@@ -478,13 +479,15 @@ open class FlatButton: NSButton {
         let fg: NSColor
         switch style {
         case .primary:
-            (isEnabled ? (hovering ? t.accent.blended(withFraction: 0.12, of: .white) ?? t.accent : t.accent) : t.selected).setFill()
+            // Folio II: the theme's action colour and its label colour.
+            let action = t.action
+            (isEnabled ? (hovering ? action.blended(withFraction: 0.08, of: t.text) ?? action : action) : action.withAlphaComponent(0.45)).setFill()
             path.fill()
-            fg = isEnabled ? .white : t.secondaryText
+            fg = isEnabled ? t.actionText : t.actionText.withAlphaComponent(0.7)
         case .secondary:
-            (hovering ? t.hover : NSColor.clear).setFill()
+            (hovering ? t.document.blended(withFraction: 0.04, of: t.text) ?? t.document : t.document).setFill()
             path.fill()
-            t.selected.setStroke(); path.lineWidth = 1; path.stroke()
+            t.hairline.setStroke(); path.lineWidth = 1; path.stroke()
             fg = isEnabled ? t.text : t.secondaryText
         }
         let attrs: [NSAttributedString.Key: Any] = [.font: font ?? UI.Font.ui(size.fontSize), .foregroundColor: fg]

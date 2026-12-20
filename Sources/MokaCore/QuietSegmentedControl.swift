@@ -1,7 +1,7 @@
 import AppKit
 
-/// The quiet segmented control of the Roast themes: a `fill` track (radius 10) with the selected segment drawn on the
-/// selected fill plus a 1-px `rim`. Wired like `FlatTabBar` (`onSelect`, `select(_:notify:)`) and also sends its
+/// The Folio II segmented control: a `fill` track (radius 10) with the selected segment on raised `document` paper
+/// plus a 1-px `hairline`. Wired like `FlatTabBar` (`onSelect`, `select(_:notify:)`) and also sends its
 /// target/action. A radio group for accessibility; Left/Right arrows move the selection when it has keyboard focus.
 /// Built from `symbols`, the segments show an SF Symbol each; their labels become tooltips and accessibility names.
 @MainActor public final class QuietSegmentedControl: NSControl, NSViewToolTipOwner {
@@ -137,8 +137,8 @@ import AppKit
             let selected = i == selectedSegment
             if selected {
                 let path = NSBezierPath(roundedRect: r, xRadius: Self.segmentRadius, yRadius: Self.segmentRadius)
-                c.selected.setFill(); path.fill()
-                c.rim.setStroke(); path.lineWidth = 1
+                c.document.setFill(); path.fill()
+                c.hairline.setStroke(); path.lineWidth = 1
                 NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: Self.segmentRadius, yRadius: Self.segmentRadius).stroke()
             }
             let color = selected ? c.text : (hoverSegment == i ? c.text : c.secondaryText)

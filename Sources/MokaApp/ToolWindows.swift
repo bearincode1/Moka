@@ -103,6 +103,9 @@ final class StripeButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
 
+    /// SF Symbol fallbacks carry alignment insets that would grow the frame past the 35 pt square.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
     /// The tool's Folio line icon, a template tinted in `draw`.
     func refreshImage() {
         image = IconCatalog.image(tool.icon, size: 20)
@@ -157,9 +160,12 @@ final class ToolStripe: ThemedView {
     private var buttons: [StatusBar.Tool: StripeButton] = [:]
     /// The tools of the top group, in order.
     let topTools: [StatusBar.Tool]
+    /// The tools of the bottom group, in order.
+    let bottomTools: [StatusBar.Tool]
 
     init(top: [StatusBar.Tool], bottom: [StatusBar.Tool], edge: NSRectEdge) {
         topTools = top
+        bottomTools = bottom
         super.init(frame: .zero)
         if edge == .minX { usesWindowBackdrop = true } else { leftBorder = true }
         translatesAutoresizingMaskIntoConstraints = false
@@ -224,6 +230,7 @@ final class StripeActionButton: NSButton {
         heightAnchor.constraint(equalToConstant: StripeButton.side).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
     override func updateTrackingAreas() {
         if let tracking { removeTrackingArea(tracking) }
         tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
@@ -420,33 +427,33 @@ final class StructurePanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
 
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? Node else { return nil }
+        // Folio II: an italic mono kind mark in the theme's inks, no filled badge.
+        let t = ChromeTheme.current(for: o)
         let (letter, color): (String, NSColor) = {
             switch n.sym.kind {
-            case .class: return ("C", ChromeTheme.hex(0x3574F0))
-            case .interface: return ("I", ChromeTheme.hex(0x5FB865))
-            case .trait: return ("T", ChromeTheme.hex(0xE5A04C))
-            case .enum: return ("E", ChromeTheme.hex(0x9B73E0))
-            case .method, .function: return ("m", ChromeTheme.hex(0xE5534B))
-            case .property: return ("f", ChromeTheme.hex(0xE5A04C))
-            case .constant: return ("c", ChromeTheme.hex(0x9B73E0))
-            default: return ("•", .secondaryLabelColor)
+            case .class: return ("C", t.accent)
+            case .interface: return ("I", t.lagoon)
+            case .trait: return ("T", t.tangerine)
+            case .enum: return ("E", t.plum)
+            case .method, .function: return ("fn", t.lagoon)
+            case .property: return ("$", t.secondaryText)
+            case .constant: return ("K", t.marigold)
+            default: return ("•", t.mutedText)
             }
         }()
         let badge = NSTextField(labelWithString: letter)
-        badge.font = UI.Font.ui(UI.Font.caption, .bold)
+        badge.font = NSFontManager.shared.convert(UI.Font.monoUI(11, .semibold), toHaveTrait: .italicFontMask)
         badge.alignment = .center
-        badge.textColor = .white
-        badge.wantsLayer = true
-        badge.layer?.backgroundColor = color.cgColor
-        badge.layer?.cornerRadius = UI.Radius.medium
+        badge.textColor = color
         let name = NSTextField(labelWithString: n.sym.name.trimmingCharacters(in: .whitespaces))
-        name.font = UI.Font.ui(UI.Font.base)
+        name.font = UI.Font.ui(14)
+        name.textColor = t.text
         name.lineBreakMode = .byTruncatingTail
         let v = NSTableCellView()
         for x in [badge, name] as [NSView] { x.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(x) }
         NSLayoutConstraint.activate([
             badge.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 2), badge.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            badge.widthAnchor.constraint(equalToConstant: 14), badge.heightAnchor.constraint(equalToConstant: 14),
+            badge.widthAnchor.constraint(equalToConstant: 18),
             name.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 6), name.centerYAnchor.constraint(equalTo: v.centerYAnchor),
             name.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -4),
         ])

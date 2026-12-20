@@ -16,33 +16,30 @@ final class BuiltInThemesTests: XCTestCase {
         XCTAssertEqual(BuiltInThemes.defaultID(dark: false), "moka-glass-light")
     }
 
-    func testStylesAndSources() throws {
+    /// Folio II: every built-in shares one style (islands 17 / gap 9 on the matte frame, no material); only colour differs.
+    func testOneFolioStyleForEveryTheme() throws {
         let by = Dictionary(uniqueKeysWithValues: BuiltInThemes.all.map { ($0.id, $0) })
-        XCTAssertTrue(BuiltInThemes.all.allSatisfy { $0.style.islands }, "every built-in is an islands theme")
-        for id in ["moka-glass-dark", "moka-glass-light"] {
-            let g = by[id]!
-            XCTAssertEqual(g.style.material, "underWindow")
-            XCTAssertEqual(g.style.chromeOpacity, 0.72, accuracy: 0.0001)
-            XCTAssertEqual(g.style.cornerRadius, 12)
+        for t in BuiltInThemes.all {
+            XCTAssertTrue(t.style.islands, t.id)
+            XCTAssertEqual(t.style.cornerRadius, 17, t.id)
+            XCTAssertEqual(t.style.gap, 9, t.id)
+            XCTAssertEqual(t.style.material, "none", t.id)
+            XCTAssertEqual(t.style.chromeOpacity, 1, accuracy: 0.0001, t.id)
+            XCTAssertEqual(t.style.editorOpacity, 1, accuracy: 0.0001, t.id)
+            XCTAssertNotNil(RoastStyle.for(t), "\(t.id) gets the Folio presentation")
+            for key in ["document", "action", "actionText", "wash"] { XCTAssertNotNil(t.chrome[key], "\(t.id) \(key)") }
         }
-        XCTAssertEqual(by["tundra"]!.chrome["accent"], "#8FB8D8")
-        XCTAssertEqual(by["terracotta"]!.chrome["panel"], "#F9EFE6")
-        // Only the two Roast themes get the Roast look (painted backdrop, enamel icons).
-        XCTAssertEqual(BuiltInThemes.all.filter { RoastStyle.for($0) != nil }.map(\.id), ["dark-roast", "light-roast"])
+        XCTAssertEqual(by["tundra"]!.chrome["accent"], "#A0BFDA")
+        XCTAssertEqual(by["terracotta"]!.chrome["panel"], "#F6EDE4")
     }
 
-    func testRoastStyles() {
+    func testRoastPalettes() {
         for (t, dark) in [(BuiltInThemes.darkRoast, true), (BuiltInThemes.lightRoast, false)] {
             XCTAssertEqual(t.isDark, dark)
-            XCTAssertTrue(t.style.islands)
-            XCTAssertEqual(t.style.cornerRadius, 22)
-            XCTAssertEqual(t.style.gap, 8)
-            XCTAssertEqual(t.style.material, "none")
-            XCTAssertEqual(t.style.chromeOpacity, dark ? 0.55 : 0.58, accuracy: 0.0001)
-            XCTAssertEqual(t.style.editorOpacity, dark ? 0.82 : 0.86, accuracy: 0.0001)
-            XCTAssertEqual(t.chrome["panel"], dark ? "#2B2621" : "#FDFBF7")
-            XCTAssertEqual(t.chrome["text"], dark ? "#EDE5D8" : "#2A231D")
-            XCTAssertEqual(t.style.windowBackground, dark ? "#171411" : "#ECE2D4")
+            XCTAssertEqual(t.chrome["panel"], dark ? "#211E1B" : "#F6F1E7")
+            XCTAssertEqual(t.chrome["text"], dark ? "#F6EEDE" : "#2A2520")
+            XCTAssertEqual(t.chrome["accent"], dark ? "#FF9272" : "#AC3821")
+            XCTAssertEqual(t.style.windowBackground, dark ? "#0A0807" : "#E6DCCD")
         }
     }
 

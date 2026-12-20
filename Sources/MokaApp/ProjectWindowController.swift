@@ -59,7 +59,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// center: editors over the bottom dock
     let rightSplit = ThemedSplitView()
     let leftDock = ToolDock(anchor: .left)
-    private lazy var leftPanelButton: FolioIconButton = {
+    lazy var leftPanelButton: FolioIconButton = {
         let b = FolioIconButton(folio: "panel", tip: "Show Left Panel")
         b.target = self; b.action = #selector(toggleLeftPanel(_:))
         return b
@@ -539,7 +539,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func installNavigationAccessories() {
         let header = FolioProjectHeader(name: project.name, target: self, action: #selector(showProjectMenu(_:)))
         worktreeButton.isBordered = false
-        worktreeButton.font = UI.Font.ui(14, .medium)
+        worktreeButton.font = UI.Font.ui(14)
         worktreeButton.image = FolioIcons.image("branch", size: 17)
         worktreeButton.imagePosition = .imageLeading
         worktreeButton.imageHugsTitle = true
@@ -964,7 +964,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func updateWindowTitle() {
         guard let window else { return }
         let wt = current.title
-        worktreeButton.title = repository == nil ? "No Git" : wt
+        worktreeButton.attributedTitle = NSAttributedString(string: repository == nil ? "No Git" : wt, attributes: [
+            .font: UI.Font.ui(14), .foregroundColor: ChromeTheme.current(for: leftDock).secondaryText])
         let file = current.activeDocument.map { " — " + relativePath($0.path) } ?? ""
         window.title = "\(project.name) [\(wt)]\(file)"
         window.representedURL = current.activeDocument.map { URL(fileURLWithPath: $0.path) }
@@ -1716,19 +1717,17 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func updateStatusBar() {
         updateToolbarCrumb()
         guard let current else { return }
+        for area in [editorArea, editorArea2] { area.pathRoot = current.path }
         if repository != nil {
             let st = current.gitStatus
-            var t = st?.branch ?? current.title
-            if let st {
-                if st.ahead > 0 { t += " ↑\(st.ahead)" }
-                if st.behind > 0 { t += " ↓\(st.behind)" }
-                if st.changedCount > 0 { t += " · \(st.changedCount) changed" }
-            }
             let others = worktrees.count > 1 ? "  (\(worktrees.count) worktrees)" : ""
-            statusBar.branch.title = t + others
+            statusBar.branch.title = (st?.branch ?? current.title) + others
             statusBar.branch.isHidden = false
+            statusBar.sync.stringValue = st.map { StatusBar.syncText(ahead: $0.ahead, behind: $0.behind, changed: $0.changedCount) } ?? ""
+            statusBar.sync.isHidden = st == nil
         } else {
             statusBar.branch.isHidden = true
+            statusBar.sync.isHidden = true
         }
         if let p = current.indexProgress, !current.indexReady {
             statusBar.progress.stringValue = "Indexing \(p.done)/\(p.total)"
@@ -1740,7 +1739,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if let d = current.activeDocument {
             statusBar.setBreadcrumb([project.name] + relativePath(d.path).split(separator: "/").map(String.init))
             let pos = d.editor.cursorPosition
-            statusBar.position.stringValue = "\(pos.line + 1):\(pos.character + 1)"
+            statusBar.position.stringValue = "Ln \(pos.line + 1), Col \(pos.character + 1)"
             statusBar.language.stringValue = d.language.displayName
             statusBar.indent.stringValue = settings.insertSpaces ? "\(settings.tabWidth) spaces" : "Tab"
             let errors = d.diagnostics.filter { $0.severity == .error }.count
@@ -2013,38 +2012,4 @@ extension ProjectWindowController: @MainActor ProjectActions {
     @objc func decreaseFontSize(_ sender: Any?) { environment.update { $0.fontSize = max(8, $0.fontSize - 1) } }
 
     @objc func reindexProject(_ sender: Any?) { startIndexing(current, force: true) }
-}
-
-/// A borderless toolbar button that shows the enamel icon under a Roast theme (untinted) and today's SF Symbol (with the
-/// optional tint) otherwise. The image follows appearance and theme changes.
-final class EnamelToolbarButton: NSButton {
-    private let icon: ToolIcon, symbol: String, tip: String, tint: NSColor?
-    private var themeObserver: NSObjectProtocol?
-
-    init(icon: ToolIcon, symbol: String, tip: String, tint: NSColor?) {
-        self.icon = icon; self.symbol = symbol; self.tip = tip; self.tint = tint
-        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
-        imagePosition = .imageOnly
-        setAccessibilityLabel(tip)
-        refreshImage()
-        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshImage() }
-        }
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
-
-    func refreshImage() {
-        let enamel = IconCatalog.isRoast(for: self)
-        let img = IconCatalog.image(icon, fallbackSymbol: symbol, for: self, pointSize: 14)
-            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
-        if enamel { img?.isTemplate = false }
-        image = img
-        contentTintColor = enamel ? nil : tint
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        refreshImage()
-    }
 }

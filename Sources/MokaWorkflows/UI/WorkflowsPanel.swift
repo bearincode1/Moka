@@ -48,13 +48,15 @@ import MokaCore
     private let split = ThemedSplitView()
     /// The sidebar's width as the user last dragged it, kept across launches.
     nonisolated private static let sidebarWidthKey = "MokaWorkflowsSidebarWidth"
+    /// The sidebar's width before the user drags it (Folio II).
+    static let initialSidebarWidth: CGFloat = 212
     private var sidebarWidth: CGFloat = {
         let saved = UserDefaults.standard.double(forKey: WorkflowsPanel.sidebarWidthKey)
-        return saved >= 200 ? saved : 280
+        return saved >= 200 ? saved : WorkflowsPanel.initialSidebarWidth
     }()
     private let right = ThemedView()
     /// Holds the sidebar at the user's width. It follows every drag of the divider: a fixed constant here pinned the
-    /// sidebar at 280, so drags snapped back and any relayout of the detail (opening Transcript) jumped it again.
+    /// sidebar at one width, so drags snapped back and any relayout of the detail (opening Transcript) jumped it again.
     private lazy var sidebarWidthConstraint = sidebar.widthAnchor.constraint(equalToConstant: sidebarWidth)
         .withPriority(.init(400))
     /// The selected run's view.
@@ -311,6 +313,9 @@ import MokaCore
         sidebar.onSelectRun = { [weak self] id in self?.select(run: id) }
         sidebar.onSelectRecipe = { [weak self] id in self?.select(recipe: id) }
         sidebar.onEditRoles = { [weak self] in self?.onEditRoles?() }
+        sidebar.onNewRun = { [weak self] in
+            self?.chooseRecipe { [weak self] entry in self?.onLaunch?(entry) }
+        }
         sidebar.onNewBlank = { [weak self] in
             guard let self else { return }
             self.createRecipe(named: "new-recipe") { try self.library.newProjectRecipe(name: $0) }
@@ -321,7 +326,7 @@ import MokaCore
         }
         sidebar.onDeleteRecipe = { [weak self] id in self?.deleteRecipe(id) }
 
-        right.fill = { $0.panel }
+        right.fill = { $0.editor }
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         right.addSubview(placeholder)
         placeholder.alignment = .center
@@ -350,6 +355,14 @@ import MokaCore
             split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
             sidebarWidthConstraint,
         ])
+    }
+
+    /// The split resizes its panes in proportion when the panel's size changes; the sidebar keeps its width.
+    public override func layout() {
+        super.layout()
+        guard !sidebar.isHidden, sidebarWidth >= 200, split.bounds.width - sidebarWidth >= 360,
+              abs(sidebar.frame.width - sidebarWidth) > 0.5 else { return }
+        split.setPosition(sidebarWidth, ofDividerAt: 0)
     }
 
     // MARK: NSSplitViewDelegate

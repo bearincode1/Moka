@@ -100,9 +100,8 @@ final class AppearanceModel: ObservableObject {
     }
     /// Whether the chrome/editor opacities have any visible effect: over a window material, or over a Roast theme's
     /// painted backdrop (built-in Roast with islands on, which applies them with material none).
-    static func opacityApplies(style: ThemeStyle, theme: Theme) -> Bool {
-        style.material != "none" || ProjectWindowController.roastForWindow(theme: theme, style: style) != nil
-    }
+    /// Folio II paints a matte frame (no backdrop shows through), so opacity only matters over a material.
+    static func opacityApplies(style: ThemeStyle, theme: Theme) -> Bool { style.material != "none" }
     var opacityApplies: Bool { Self.opacityApplies(style: currentStyle, theme: currentTheme) }
     var cornerRadius: Double {
         get { currentStyle.cornerRadius }
@@ -135,6 +134,10 @@ final class AppearanceModel: ObservableObject {
         let s = readSettings()
         return s.materialOverride != nil || s.chromeOpacityOverride != nil || s.editorOpacityOverride != nil
     }
+    /// True while any layout or transparency override moves the window away from Folio II.
+    var folioOverridden: Bool { readSettings().hasAppearanceOverrides }
+    /// Clears every layout and transparency override, so the theme's Folio values apply again.
+    func restoreFolioDefaults() { changeSettings { $0.resetAppearanceOverrides() } }
     func useThemeVibrancy() {
         changeSettings { $0.materialOverride = nil; $0.chromeOpacityOverride = nil; $0.editorOpacityOverride = nil }
     }
@@ -238,9 +241,9 @@ final class AppearanceModel: ObservableObject {
         }
     }
 
-    /// Panel, editor, accent and five token colours, for the list's swatch strip.
+    /// Folio palette strip: side panel, paper, action (else accent), then five token colours.
     static func swatches(_ t: Theme) -> [Color] {
-        let hexes = [t.chrome["panel"], t.editor["background"], t.chrome["accent"]]
+        let hexes = [t.chrome["panel"], t.editor["background"], t.chrome["action"] ?? t.chrome["accent"]]
             + ["keyword", "string", "number", "function", "comment"].map { t.tokens[$0] }
         return hexes.map { $0.flatMap(ThemeColor.parse).map(Color.init(nsColor:)) ?? .clear }
     }
@@ -324,6 +327,12 @@ struct AppearanceSettingsView: View {
                 }
                 if model.vibrancyOverridden {
                     KitButton("Use the theme's transparency") { model.useThemeVibrancy() }
+                }
+            }
+            if model.folioOverridden {
+                SettingsSection("Folio II") {
+                    SettingsNote("Your layout or transparency differs from the Folio II design.")
+                    KitButton("Restore Folio defaults") { model.restoreFolioDefaults() }
                 }
             }
         }

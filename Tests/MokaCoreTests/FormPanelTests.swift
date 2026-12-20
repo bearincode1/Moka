@@ -73,7 +73,7 @@ final class FormPanelTests: XCTestCase {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let f = form()
                 f.refreshRoast()
-                XCTAssertEqual(f.headingFontForTesting.familyName, "JetBrains Mono")
+                XCTAssertEqual(f.headingFontForTesting.familyName, "Fraunces")
                 XCTAssertTrue(f.visibleButtonsForTesting.allSatisfy { $0 is RoastButton })
                 XCTAssertEqual(f.visibleButtonsForTesting.filter { $0.keyEquivalent == "\r" }.count, 1)
                 XCTAssertEqual(f.visibleButtonsForTesting.filter { $0.keyEquivalent == "\u{1b}" }.count, 1)
@@ -83,7 +83,7 @@ final class FormPanelTests: XCTestCase {
         RoastTestTheme.with(dark: true, roast: false) {
             let f = form()
             f.refreshRoast()
-            XCTAssertTrue(f.visibleButtonsForTesting.allSatisfy { $0 is FlatButton })
+            XCTAssertTrue(f.visibleButtonsForTesting.allSatisfy { $0 is RoastButton }, "one Folio look in every theme")
             ViewSnapshot.write(f.snapshotView, size: f.snapshotView.fittingSize, dark: true, name: "form-panel-dark")
         }
     }

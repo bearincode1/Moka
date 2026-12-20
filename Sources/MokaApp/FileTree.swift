@@ -103,11 +103,12 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         menu.delegate = self
         outline.menu = menu
         outline.setDraggingSourceOperationMask(.copy, forLocal: false)
-        // Long names run past the panel edge and scroll sideways (cell: 2 + icon 16 + 5 + name + 2).
-        let nameFont = UI.Font.ui(UI.Font.base)
+        // Long names run past the panel edge and scroll sideways (cell: 2 + icon 22 + 4 + name + 2), measured in
+        // the medium face so a selected (medium) name fits too.
+        let nameFont = UI.Font.ui(14, .medium)
         outline.rowContentWidth = { [unowned outline] row in
             guard let node = outline.item(atRow: row) as? FileNode else { return 0 }
-            return 25 + OverflowOutlineView.labelWidth(NSAttributedString(string: node.name, attributes: [.font: nameFont]))
+            return 30 + OverflowOutlineView.labelWidth(NSAttributedString(string: node.name, attributes: [.font: nameFont]))
         }
 
         scroll.documentView = outline
@@ -153,6 +154,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             structurePanel.trailingAnchor.constraint(equalTo: trailingAnchor),
             structurePanel.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        refreshRoastHeader()
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
@@ -161,8 +163,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     /// The tree's root line: the project folder in the quiet ink (the panel title above already says "Project").
     func refreshRoastHeader() {
-        header.font = UI.Font.ui(13, .medium)
-        header.textColor = ChromeTheme.current(for: self).secondaryText
+        header.font = UI.Font.ui(12, .medium)
+        header.textColor = ChromeTheme.current(for: self).mutedText
         structureButton.font = UI.Font.heading(17)
         structureButton.contentTintColor = ChromeTheme.current(for: self).text
         iconCache = [:]

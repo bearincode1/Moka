@@ -367,7 +367,7 @@ public final class FieldTextArea: NSView {
         textView.isRichText = false
         textView.drawsBackground = false
         textView.font = mono ? UI.Font.monoUI(12) : UI.Font.ui(13)
-        textView.textContainerInset = NSSize(width: 8, height: 8)
+        textView.textContainerInset = NSSize(width: 3, height: 8)   // text lines up with the single-line fields
         textView.isAutomaticQuoteSubstitutionEnabled = false
         // The text view is the scroll view's document: it grows downwards only, and its lines wrap at its own width,
         // which `fitTextViewToViewport` keeps at the viewport's.

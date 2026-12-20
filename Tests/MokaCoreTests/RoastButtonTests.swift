@@ -8,18 +8,18 @@ import AppKit
         return [s.redComponent, s.greenComponent, s.blueComponent].map { Int(($0 * 255).rounded()) }
     }
 
-    func testKindSizesUnderRoast() {
+    func testFolioKindSizesInEveryTheme() {
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let icon = RoastButton(kind: .icon(.agents, fallbackSymbol: "star"), title: "", target: nil, action: nil)
                 XCTAssertEqual(icon.intrinsicContentSize, NSSize(width: 34, height: 34))
                 let text = RoastButton(kind: .text(quiet: true), title: "Cancel", target: nil, action: nil)
-                let w = ("Cancel" as NSString).size(withAttributes: [.font: UI.Font.ui(13, .medium)]).width
-                XCTAssertEqual(text.intrinsicContentSize.height, 30)
-                XCTAssertEqual(text.intrinsicContentSize.width, ceil(w) + 28, accuracy: 0.5)
+                let w = ("Cancel" as NSString).size(withAttributes: [.font: UI.Font.ui(14, .medium)]).width
+                XCTAssertEqual(text.intrinsicContentSize.height, RoastButton.height)
+                XCTAssertEqual(text.intrinsicContentSize.width, ceil(w) + 30, accuracy: 0.5)
                 let plain = RoastButton(kind: .primary(shortcut: nil), title: "Run", target: nil, action: nil)
                 let withKey = RoastButton(kind: .primary(shortcut: "⌘↩"), title: "Run", target: nil, action: nil)
-                XCTAssertEqual(plain.intrinsicContentSize.height, 30)
+                XCTAssertEqual(plain.intrinsicContentSize.height, RoastButton.height)
                 XCTAssertGreaterThan(withKey.intrinsicContentSize.width, plain.intrinsicContentSize.width + 8)
             }
         }
@@ -30,35 +30,37 @@ import AppKit
             let b = RoastButton(kind: .text(quiet: true), title: "Go", target: nil, action: nil)
             let short = b.intrinsicContentSize.width
             b.title = "A much longer title"
-            let w = ("A much longer title" as NSString).size(withAttributes: [.font: UI.Font.ui(13, .medium)]).width
+            let w = ("A much longer title" as NSString).size(withAttributes: [.font: UI.Font.ui(14, .medium)]).width
             XCTAssertGreaterThan(b.intrinsicContentSize.width, short + 20)
-            XCTAssertEqual(b.intrinsicContentSize.width, ceil(w) + 28, accuracy: 0.5)
+            XCTAssertEqual(b.intrinsicContentSize.width, ceil(w) + 30, accuracy: 0.5)
         }
     }
 
-    func testNonRoastKeepsRoundedBezelAndSymbol() {
+    /// Folio II has one look: every theme draws the same button, keeps the default key, and uses line icons.
+    func testEveryThemeDrawsTheFolioButton() {
         RoastTestTheme.with(dark: false, roast: false) {
             let text = RoastButton(kind: .text(quiet: true), title: "Cancel", target: nil, action: nil)
-            XCTAssertEqual(text.bezelStyle, .rounded)
-            XCTAssertTrue(text.isBordered)
+            XCTAssertFalse(text.isBordered)
             let primary = RoastButton(kind: .primary(shortcut: "⌘↩"), title: "Run", target: nil, action: nil)
-            XCTAssertEqual(primary.bezelStyle, .rounded)
             XCTAssertEqual(primary.keyEquivalent, "\r")
             let none = RoastButton(kind: .primary(shortcut: nil), title: "Run", target: nil, action: nil)
             XCTAssertEqual(none.keyEquivalent, "")
             let icon = RoastButton(kind: .icon(.agents, fallbackSymbol: "star"), title: "", target: nil, action: nil)
             XCTAssertFalse(icon.isBordered)
-            XCTAssertNotNil(icon.image)
-            XCTAssertTrue(icon.image?.isTemplate ?? false, "SF Symbol, not enamel")
+            XCTAssertTrue(icon.image?.isTemplate ?? false, "a Folio line icon, tinted when drawn")
         }
     }
 
-    func testPrimaryColoursPerRoast() {
+    func testPrimaryUsesTheThemeActionColours() {
         let b = RoastButton(kind: .primary(shortcut: nil), title: "Run", target: nil, action: nil)
-        XCTAssertEqual(rgb(b.fillColor(for: true)), [0xED, 0xE5, 0xD8])
-        XCTAssertEqual(rgb(b.titleColor(for: true)), [0x1E, 0x1A, 0x16])
-        XCTAssertEqual(rgb(b.fillColor(for: false)), [0x2A, 0x23, 0x1D])
-        XCTAssertEqual(rgb(b.titleColor(for: false)), [0xFB, 0xF8, 0xF2])
+        for dark in [true, false] {
+            let c = ThemeRegistry.shared.resolvedChrome(dark: dark)
+            XCTAssertEqual(rgb(b.fillColor(for: dark)), rgb(c.action))
+            XCTAssertEqual(rgb(b.titleColor(for: dark)), rgb(c.actionText))
+        }
+        let quiet = RoastButton(kind: .text(quiet: true), title: "Cancel", target: nil, action: nil)
+        XCTAssertNotNil(quiet.rimColor(for: false), "the secondary button has a hairline rim")
+        XCTAssertNil(b.rimColor(for: false))
     }
 
     func testDisabledDrawsAtReducedAlphaAndLabels() {
@@ -72,7 +74,7 @@ import AppKit
             XCTAssertEqual(i.accessibilityLabel(), ToolIcon.agents.rawValue)
             i.toolTip = "Agents"
             XCTAssertEqual(i.accessibilityLabel(), "Agents")
-            XCTAssertFalse(i.image?.isTemplate ?? true, "enamel image under a roast")
+            XCTAssertTrue(i.image?.isTemplate ?? false, "a Folio line icon")
         }
     }
 

@@ -21,7 +21,6 @@ struct WelcomeView: View {
     @State private var themeTick = 0   // bumped when the active theme changes, to re-read the Roast state
 
     private var dark: Bool { _ = themeTick; return scheme == .dark }
-    private var isRoast: Bool { DialogRoast.isRoast(dark: dark) }
     private var chrome: ChromeTheme { ThemeRegistry.shared.resolvedChrome(dark: dark) }
 
     private func openDatabase() { NSApp.sendAction(#selector(AppDelegate.openDatabaseExplorer(_:)), to: nil, from: nil) }
@@ -29,45 +28,41 @@ struct WelcomeView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 14) {
-                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .font(.system(size: 34, weight: .semibold))
+            VStack(alignment: .leading, spacing: 12) {
+                if let art = FolioArt.mokaPot(dark: dark) {
+                    Image(nsImage: art).resizable().aspectRatio(contentMode: .fit)
+                        .frame(width: 190, alignment: .leading)
+                        .padding(.leading, -12)
+                        .accessibilityHidden(true)
+                }
+                Text("MOKA").font(Font(UI.Font.mono(11, .semibold))).tracking(1.6)
                     .foregroundStyle(Color(nsColor: chrome.accent))
-                Text("Moka").font(Font(DialogRoast.headingNSFont(dark: dark, size: 26) ?? UI.Font.ui(26, .bold)))
+                Text("Moka").font(Font(UI.Font.display(34, weight: 560)))
                     .foregroundStyle(Color(nsColor: chrome.text))
                 Text("Lightweight IDE for PHP, JS, HTML & Python")
-                    .font(Font(UI.Font.ui(13))).foregroundStyle(Color(nsColor: chrome.secondaryText))
+                    .font(Font(UI.Font.ui(14))).foregroundStyle(Color(nsColor: chrome.secondaryText))
                 Spacer().frame(height: 10)
-                if isRoast {
-                    // One owner of ⌘O at a time: this Roast button here, the SwiftUI shortcut below otherwise.
-                    RoastButtonView(kind: .primary(shortcut: "⌘O"), title: "Open Folder…", key: "o", modifiers: [.command],
-                                    leadingImage: DialogRoast.enamel(.project, dark: dark)) { browse() }
-                    RoastButtonView(kind: .text(quiet: true), title: "Database Explorer",
-                                    leadingImage: DialogRoast.enamel(.database, dark: dark)) { openDatabase() }
-                    RoastButtonView(kind: .text(quiet: true), title: "Settings & Plugins",
-                                    leadingImage: DialogRoast.enamel(.settings, dark: dark)) { openSettings() }
-                } else {
-                    Button { browse() } label: { Label("Open Folder…", systemImage: "folder") }
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut("o", modifiers: [.command])
-                    Button { openDatabase() } label: {
-                        Label("Database Explorer", systemImage: "cylinder.split.1x2")
-                    }
-                    Button { openSettings() } label: {
-                        Label("Settings & Plugins", systemImage: "gearshape")
-                    }
-                }
+                // One owner of ⌘O: this button.
+                RoastButtonView(kind: .primary(shortcut: "⌘O"), title: "Open Folder…", key: "o", modifiers: [.command],
+                                leadingImage: DialogRoast.enamel(.project, dark: dark)) { browse() }
+                RoastButtonView(kind: .text(quiet: true), title: "Database Explorer",
+                                leadingImage: DialogRoast.enamel(.database, dark: dark)) { openDatabase() }
+                RoastButtonView(kind: .text(quiet: true), title: "Settings & Plugins",
+                                leadingImage: DialogRoast.enamel(.settings, dark: dark)) { openSettings() }
                 Spacer()
                 Text("Drop a folder here, or run `moka <path>` from a terminal.")
                     .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: chrome.secondaryText))
             }
             .font(Font(UI.Font.ui(13)))
-            .padding(24)
-            .frame(width: 250, alignment: .leading)
+            .padding(28)
+            .frame(width: 280, alignment: .leading)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(Color(nsColor: chrome.panel))
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Recent projects").font(Font(UI.Font.display(22, weight: 540)))
+                    .foregroundStyle(Color(nsColor: chrome.text))
+                    .padding(.top, 8)
                 FieldText("Search projects", text: $model.filter, leadingSymbol: "magnifyingglass")
                     .frame(height: FieldStyle.height)
                 if model.filtered.isEmpty {
@@ -80,15 +75,12 @@ struct WelcomeView: View {
                     List(model.filtered) { r in
                         Button { open(r.rootPath) } label: {
                             HStack(spacing: 10) {
-                                Text(String(r.name.prefix(2)).uppercased())
-                                    .font(Font(UI.Font.ui(12, .bold)))
+                                Image(nsImage: FolioBadge.image(r.name, side: 32, theme: chrome))
                                     .frame(width: 32, height: 32)
-                                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(color(for: r.name)))
-                                    .foregroundStyle(Color(nsColor: dark ? chrome.panel : .white))
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(r.name).font(Font(UI.Font.ui(13, .medium))).foregroundStyle(Color(nsColor: chrome.text))
+                                    Text(r.name).font(Font(UI.Font.ui(14, .medium))).foregroundStyle(Color(nsColor: chrome.text))
                                     Text((r.rootPath as NSString).abbreviatingWithTildeInPath)
-                                        .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: chrome.secondaryText))
+                                        .font(Font(UI.Font.mono(11))).foregroundStyle(Color(nsColor: chrome.secondaryText))
                                         .lineLimit(1).truncationMode(.middle)
                                 }
                                 Spacer()
@@ -110,7 +102,7 @@ struct WelcomeView: View {
                     .scrollContentBackground(.hidden)
                 }
             }
-            .padding(16)
+            .padding(24)
             .background(Color(nsColor: chrome.editor))
         }
         .tint(Color(nsColor: chrome.accent))
@@ -124,13 +116,6 @@ struct WelcomeView: View {
             }
             return true
         }
-    }
-
-    private func color(for name: String) -> Color {
-        let c = chrome   // the theme's own inks, so the tiles sit with the rest of the chrome
-        let palette = [c.lagoon, c.plum, c.tangerine, c.meadow, c.poppy, c.marigold].map { Color(nsColor: $0) }
-        let h = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
-        return palette[h % palette.count]
     }
 }
 

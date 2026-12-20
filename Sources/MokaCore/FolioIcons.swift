@@ -65,4 +65,20 @@ public enum FolioIcons {
         "terminal": ###"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" fill-opacity=".16" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.5" d="M3 4h18v16H3zM7 9l3 3-3 3m6 0h4"/></svg>"###,
     ]
     // END Folio icons
+
+    /// Folio line icons standing in for the SF Symbols the app's controls name.
+    public static let symbolMap: [String: String] = [
+        "xmark": "close", "arrow.clockwise": "refresh", "plus": "plus", "play": "play", "play.fill": "play",
+        "pause": "pause", "pause.fill": "pause", "chevron.down": "down", "chevron.right": "right", "chevron.left": "back",
+        "arrow.up.forward.square": "open", "magnifyingglass": "search", "gearshape": "settings", "terminal": "terminal",
+        "folder": "folder", "doc": "doc", "doc.text": "doc", "ellipsis": "more", "checkmark": "check", "bell": "bell",
+        "lock": "lock", "sidebar.left": "panel", "sidebar.right": "panel", "arrow.triangle.branch": "branch",
+        "cylinder.split.1x2": "db", "list.bullet": "tasks", "arrow.right": "arrow", "checkmark.circle": "done",
+    ]
+
+    /// The Folio icon for an SF Symbol name at `pointSize` (drawn 4/3 larger, as line icons read lighter), or nil.
+    @MainActor public static func image(forSymbol symbol: String, pointSize: CGFloat) -> NSImage? {
+        guard let name = symbolMap[symbol] else { return nil }
+        return image(name, size: (pointSize * 4 / 3).rounded())
+    }
 }

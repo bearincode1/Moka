@@ -50,7 +50,7 @@ final class ThemeStoreTests: XCTestCase {
             store.reload()
             XCTAssertEqual(r.active(dark: true, settings: s).id, BuiltInThemes.darkID)
             XCTAssertEqual(r.resolvedTheme(dark: true).id, BuiltInThemes.darkID)
-            XCTAssertEqual(ThemeColor.hex(r.resolvedChrome(dark: true).editor), ThemeColor.hex(ChromeTheme.dark.editor))
+            XCTAssertEqual(ThemeColor.hex(r.resolvedChrome(dark: true).editor), ThemeColor.hex(BuiltInThemes.glassDark.chromeTheme.editor))
         }
         // deleting the file behaves the same
         try store.save(Theme(id: "custom", name: "Custom", isDark: true))
