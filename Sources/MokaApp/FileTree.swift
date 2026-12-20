@@ -153,6 +153,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             structurePanel.trailingAnchor.constraint(equalTo: trailingAnchor),
             structurePanel.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        refreshRoastHeader()
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
@@ -161,8 +162,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     /// The tree's root line: the project folder in the quiet ink (the panel title above already says "Project").
     func refreshRoastHeader() {
-        header.font = UI.Font.ui(13, .medium)
-        header.textColor = ChromeTheme.current(for: self).secondaryText
+        header.font = UI.Font.ui(12, .medium)
+        header.textColor = ChromeTheme.current(for: self).mutedText
         structureButton.font = UI.Font.heading(17)
         structureButton.contentTintColor = ChromeTheme.current(for: self).text
         iconCache = [:]

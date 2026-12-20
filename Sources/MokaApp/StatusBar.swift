@@ -1,8 +1,8 @@
 import AppKit
 import MokaCore
 
-/// PhpStorm New UI status bar: navigation breadcrumbs on the left, editor info widgets on the right.
-/// (Tool window buttons live on the stripes; branch/worktree lives in the main toolbar.)
+/// The Folio II status bar inside the main surface: branch and sync state, then the file's path, on the left; editor
+/// info on the right. Instrument Sans 12 in the quiet ink, line icons.
 @MainActor
 final class StatusBar: ThemedView {
     convenience init() { self.init(frame: .zero) }
@@ -30,8 +30,11 @@ final class StatusBar: ThemedView {
 
     private let infoStack = NSStackView()
     let breadcrumb = NSTextField(labelWithString: "")
-    /// Kept for status text / automation; shown in the main toolbar's VCS widget, not here.
+    /// The branch (and worktree count); opens the worktree switcher.
     let branch = FlatChipButton()
+    /// "Synced", or what is ahead, behind or changed.
+    let sync = NSTextField(labelWithString: "")
+    private let leftStack = NSStackView()
     let progress = NSTextField(labelWithString: "")
     let blame = NSTextField(labelWithString: "")
     let server = FlatChipButton()
@@ -55,12 +58,22 @@ final class StatusBar: ThemedView {
         server.isBordered = false
         server.font = UI.Font.ui(UI.Font.body)
         server.target = self; server.action = #selector(serverTapped)
-        breadcrumb.font = UI.Font.ui(UI.Font.body)
+        breadcrumb.font = UI.Font.ui(12)
         breadcrumb.textColor = .secondaryLabelColor
+        branch.image = FolioIcons.image("branch", size: 15)
+        branch.imagePosition = .imageLeading
+        branch.font = UI.Font.ui(12)
+        branch.contentTintColor = .secondaryLabelColor
+        branch.target = self; branch.action = #selector(branchTapped)
+        sync.font = UI.Font.ui(12)
+        sync.textColor = .secondaryLabelColor
+        leftStack.orientation = .horizontal
+        leftStack.spacing = 18
+        for v in [branch, sync, breadcrumb] as [NSView] { leftStack.addArrangedSubview(v) }
         breadcrumb.lineBreakMode = .byTruncatingHead
         breadcrumb.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for l in [progress, blame, problems, position, lineSeparator, encoding, language, indent] {
-            l.font = UI.Font.ui(UI.Font.body)
+            l.font = UI.Font.ui(12)
             l.textColor = .secondaryLabelColor
         }
         blame.lineBreakMode = .byTruncatingTail
@@ -69,14 +82,14 @@ final class StatusBar: ThemedView {
         for v in [spinner, progress, blame, server, problems, position, lineSeparator, encoding, indent, language] as [NSView] {
             infoStack.addArrangedSubview(v)
         }
-        for v in [breadcrumb, infoStack] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [leftStack, infoStack] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: max(30, UI.Control.small)),
-            breadcrumb.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            breadcrumb.centerYAnchor.constraint(equalTo: centerYAnchor),
-            infoStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            leftStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            leftStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            infoStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
             infoStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            infoStack.leadingAnchor.constraint(greaterThanOrEqualTo: breadcrumb.trailingAnchor, constant: 16),
+            infoStack.leadingAnchor.constraint(greaterThanOrEqualTo: leftStack.trailingAnchor, constant: 16),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -86,9 +99,9 @@ final class StatusBar: ThemedView {
         let s = NSMutableAttributedString()
         let t = ChromeTheme.current(for: self)
         for (i, p) in parts.enumerated() {
-            if i > 0 { s.append(NSAttributedString(string: "  ›  ", attributes: [.foregroundColor: t.secondaryText, .font: UI.Font.ui(UI.Font.body)])) }
+            if i > 0 { s.append(NSAttributedString(string: "  ›  ", attributes: [.foregroundColor: t.mutedText, .font: UI.Font.ui(12)])) }
             let last = i == parts.count - 1
-            s.append(NSAttributedString(string: p, attributes: [.foregroundColor: last ? t.text : t.secondaryText, .font: UI.Font.ui(UI.Font.body)]))
+            s.append(NSAttributedString(string: p, attributes: [.foregroundColor: last ? t.text : t.secondaryText, .font: UI.Font.ui(12)]))
         }
         breadcrumb.attributedStringValue = s
     }
@@ -97,4 +110,14 @@ final class StatusBar: ThemedView {
     func setBusy(_ busy: Bool) { busy ? spinner.startAnimation(nil) : spinner.stopAnimation(nil) }
 
     @objc private func serverTapped() { onServerClick?() }
+    @objc private func branchTapped() { onBranchClick?() }
+
+    /// The sync label for a branch: "Synced" when nothing is ahead, behind or changed.
+    static func syncText(ahead: Int, behind: Int, changed: Int) -> String {
+        var parts: [String] = []
+        if ahead > 0 { parts.append("↑\(ahead)") }
+        if behind > 0 { parts.append("↓\(behind)") }
+        if changed > 0 { parts.append("\(changed) changed") }
+        return parts.isEmpty ? "Synced" : parts.joined(separator: " · ")
+    }
 }
