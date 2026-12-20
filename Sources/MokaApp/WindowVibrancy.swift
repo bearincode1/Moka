@@ -42,7 +42,7 @@ final class WindowVibrancy {
             }
             window.isOpaque = true
             window.backgroundColor = opaqueBackground
-            if let roast {
+            if let roast {   // pre-Folio painted backdrop; the project window passes nil since Folio II
                 installBackdrop(roast.backdrop)
                 for v in translucent { v.fillAlpha = CGFloat(style.chromeOpacity) }
                 (content as? ThemedView)?.fillAlpha = 0   // after the loop: the backdrop shows through the content

@@ -64,8 +64,15 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let rightDock = ToolDock(anchor: .right)
     let bottomDock = ToolDock(anchor: .bottom)
     var bottomContainer: NSView { bottomDock }
-    let leftStripe = ToolStripe(top: [.agents, .workflows, .taskManager, .project, .git, .review], bottom: [.terminal, .tests, .debug, .problems, .find], edge: .minX)
-    let rightStripe = ToolStripe(top: [.database, .containers], bottom: [], edge: .maxX)
+    /// Folio II: one tool column on the left. Right-docked tools (Database, Containers) sit in its lower group and
+    /// still open in the right dock; Settings closes the column.
+    let leftStripe = ToolStripe(top: [.workflows, .agents, .taskManager, .project, .git, .review],
+                                bottom: [.database, .containers, .terminal, .tests, .debug, .problems, .find], edge: .minX)
+    /// Kept for the calls that address the old right column; it is never shown.
+    let rightStripe = ToolStripe(top: [], bottom: [], edge: .maxX)
+    /// The main surface: the editor or tool content over the bottom dock, with the status bar at its foot, in one
+    /// rounded paper island.
+    let mainSurface = ThemedView()
     private var structureTask: Task<Void, Never>?
     private weak var structureDocument: Document?
     var terminalPanel: TerminalPanel!
@@ -294,8 +301,20 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         conversationReviewSplit.addArrangedSubview(workspace)
         rightSplit.addArrangedSubview(conversationReviewSplit)
         rightSplit.addArrangedSubview(bottomDock)
+        mainSurface.fill = { $0.editor }
+        for v in [rightSplit, statusBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; mainSurface.addSubview(v) }
+        NSLayoutConstraint.activate([
+            rightSplit.topAnchor.constraint(equalTo: mainSurface.topAnchor),
+            rightSplit.leadingAnchor.constraint(equalTo: mainSurface.leadingAnchor),
+            rightSplit.trailingAnchor.constraint(equalTo: mainSurface.trailingAnchor),
+            rightSplit.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            statusBar.leadingAnchor.constraint(equalTo: mainSurface.leadingAnchor),
+            statusBar.trailingAnchor.constraint(equalTo: mainSurface.trailingAnchor),
+            statusBar.bottomAnchor.constraint(equalTo: mainSurface.bottomAnchor),
+        ])
+        bottomDock.fill = { $0.editor }
         mainSplit.addArrangedSubview(leftDock)
-        mainSplit.addArrangedSubview(rightSplit)
+        mainSplit.addArrangedSubview(mainSurface)
         mainSplit.addArrangedSubview(rightDock)
         mainSplit.setHoldingPriority(.defaultLow + 10, forSubviewAt: 0)
         mainSplit.setHoldingPriority(.defaultLow, forSubviewAt: 1)
@@ -312,32 +331,31 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         } }
         leftStripe.onToggle = { [weak self] t in self?.toggleTool(t) }
         rightStripe.onToggle = { [weak self] t in self?.toggleTool(t) }
+        leftStripe.addSettingsButton(target: NSApp.delegate, action: #selector(AppDelegate.showSettings(_:)))
+        rightStripe.isHidden = true
 
-        for v in [leftStripe, mainSplit, rightStripe, statusBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        for v in [leftStripe, mainSplit] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        // Folio II frame: 10 pt outer margins, the tool column flush with the left margin, 9 pt between surfaces.
         let splitTop = mainSplit.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor)
         let splitLeading = mainSplit.leadingAnchor.constraint(equalTo: leftStripe.trailingAnchor)
-        let splitTrailing = mainSplit.trailingAnchor.constraint(equalTo: rightStripe.leadingAnchor)
-        let splitBottom = mainSplit.bottomAnchor.constraint(equalTo: statusBar.topAnchor)
+        let splitTrailing = mainSplit.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -1)
+        let splitBottom = mainSplit.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -1)
+        let stripeLeading = leftStripe.leadingAnchor.constraint(equalTo: content.leadingAnchor)
+        let stripeBottom = leftStripe.bottomAnchor.constraint(equalTo: content.bottomAnchor)
         NSLayoutConstraint.activate([
             leftStripe.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
-            leftStripe.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            leftStripe.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-            rightStripe.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
-            rightStripe.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            rightStripe.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            stripeLeading, stripeBottom,
             splitTop, splitLeading, splitTrailing, splitBottom,
-            statusBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            statusBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            statusBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
 
-        islandLayout = IslandLayout(backdrop: content, chrome: [rightStripe, statusBar],
-                                    splits: [mainSplit, rightSplit, editorSplit, conversationReviewSplit, workflowSplit],
-                                    toolIslands: [rightDock, bottomDock],
-                                    editorIslands: [editorArea, editorArea2, workflowEditor],
-                                    edges: [(splitTop, 1), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1)])
+        islandLayout = IslandLayout(backdrop: content, chrome: [leftStripe, rightStripe],
+                                    splits: [mainSplit, workflowSplit],
+                                    toolIslands: [leftDock, rightDock],
+                                    editorIslands: [mainSurface],
+                                    edges: [(splitTop, 0), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1),
+                                            (stripeLeading, 10.0 / 9.0), (stripeBottom, -1)])
         vibrancy = WindowVibrancy(window: window, content: content,
-                                  translucent: [content, rightStripe, statusBar])
+                                  translucent: [content, leftStripe, rightStripe])
         applyIslands()
         themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyIslands() }
@@ -407,17 +425,18 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let radius = style.islands ? CGFloat(style.cornerRadius) : 0
         // The conversation and the session review stand in for the editor and are created on demand like the details
         // sidebar, so they take the island radius here too.
-        (agentsPanel?.detailPane as? ThemedView)?.cornerRadius = radius
-        agentReview?.cornerRadius = radius
-        sessionInspector?.cornerRadius = radius
-        // The board, workflow detail and review banner each form their own surface.
-        taskManagerController?.panel.cornerRadius = radius
-        workflowsPanel?.detailCornerRadius = radius
-        reviewBanner.cornerRadius = radius
+        // Folio II: they live inside the main surface, which carries the rounding, so they stay square.
+        _ = radius
+        (agentsPanel?.detailPane as? ThemedView)?.cornerRadius = 0
+        agentReview?.cornerRadius = 0
+        sessionInspector?.cornerRadius = 0
+        taskManagerController?.panel.cornerRadius = 0
+        workflowsPanel?.detailCornerRadius = 0
+        reviewBanner.cornerRadius = 0
         reviewBanner.bottomBorder = !style.islands
         updateReviewBannerGap()
         let opaque = style.islands ? (style.windowBackground.flatMap(ThemeColor.parse) ?? theme.chromeTheme.panel) : theme.chromeTheme.panel
-        vibrancy?.apply(style, opaqueBackground: opaque, roast: Self.roastForWindow(theme: theme, style: style))
+        vibrancy?.apply(style, opaqueBackground: opaque, roast: nil)   // Folio II: a matte frame, never the painted backdrop
     }
 
     private var didInitialLayout = false

@@ -1,13 +1,20 @@
 import AppKit
 
 /// Per-theme UI tokens: the font families and corner radii `UI.Font` and `UI.Radius` draw from. A nil family means
-/// the system font. Every theme draws in one typeface, `appFamily`, unless `interface` (the Typography setting) names
-/// another for headings and interface text; the radii differ between the Roast themes and the rest.
+/// the system font. Folio II gives every theme the same set: Fraunces headings, Instrument Sans interface text and
+/// IBM Plex Mono for code and technical names, with 4 / 7 / 12 / 17 pt radii. The Typography setting (`interface`)
+/// may replace the interface family; headings stay Fraunces.
 public struct UITokens: Equatable, Sendable {
-    /// The themes' typeface (headings, interface text, monospaced chrome), bundled in Resources/Fonts.
+    /// The bundled code typeface the editor offered before Folio II; still installed and selectable.
     public static let appFamily = "JetBrains Mono"
-    /// The default interface typeface: Inter, bundled (SIL OFL). Its variable font registers as "Inter Variable".
-    public static let interfaceDefaultFamily = "Inter Variable"
+    /// Folio II editorial heading face (variable, SOFT/WONK/opsz/wght axes), bundled.
+    public static let headingFamily = "Fraunces"
+    /// Folio II monospaced face for code, paths, hashes and stamps, bundled.
+    public static let monoFamily = "IBM Plex Mono"
+    /// The default interface typeface: Instrument Sans, bundled (SIL OFL).
+    public static let interfaceDefaultFamily = "Instrument Sans"
+    /// The interface default before Folio II. Saved settings that still name it move to `interfaceDefaultFamily`.
+    public static let legacyInterfaceDefaultFamily = "Inter Variable"
     /// The Settings value that means the system font (SF Pro).
     public static let systemFamily = "System"
     /// The interface size `UI.Font` is drawn at when the scale is 1 (`UI.Font.base`).
@@ -29,8 +36,8 @@ public struct UITokens: Equatable, Sendable {
     }
     /// Interface sizes Settings offers. Rows and toolbars are laid out for this range.
     public static let interfaceSizes: ClosedRange<Int> = 11...16
-    /// Nil until the app applies the Typography setting: then every theme's headings and interface text use its family,
-    /// and every `UI.Font` (monospaced chrome included) and `UI.Control` height is multiplied by its scale.
+    /// Nil until the app applies the Typography setting: then every theme's interface text uses its family (headings
+    /// keep Fraunces), and every `UI.Font` (monospaced chrome included) and `UI.Control` height is multiplied by its scale.
     nonisolated(unsafe) public static var interface: Interface?
 
     public var headingFamily: String?
@@ -43,18 +50,10 @@ public struct UITokens: Equatable, Sendable {
     public var radiusIsland: CGFloat
 
     public static func tokens(for theme: Theme) -> UITokens {
-        var tokens: UITokens
-        if let roast = RoastStyle.for(theme) {
-            tokens = UITokens(headingFamily: roast.fonts.heading, uiFamily: roast.fonts.ui, monoFamily: roast.fonts.mono,
-                              radiusSmall: 6, radiusMedium: 10, radiusLarge: 16, radiusIsland: 22)
-        } else {
-            tokens = UITokens(headingFamily: appFamily, uiFamily: appFamily, monoFamily: appFamily, radiusSmall: 4, radiusMedium: 6,
-                              radiusLarge: 10, radiusIsland: CGFloat(theme.style.cornerRadius))
-        }
-        if let interface {
-            tokens.headingFamily = interface.family
-            tokens.uiFamily = interface.family
-        }
+        let fonts = RoastFonts()
+        var tokens = UITokens(headingFamily: fonts.heading, uiFamily: fonts.ui, monoFamily: fonts.mono,
+                              radiusSmall: 4, radiusMedium: 7, radiusLarge: 12, radiusIsland: 17)
+        if let interface { tokens.uiFamily = interface.family }
         return tokens
     }
 

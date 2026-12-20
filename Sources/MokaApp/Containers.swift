@@ -30,7 +30,7 @@ extension ProjectWindowController {
     /// Plugin switched on or off (globally or for this project): the stripe button follows, and turning it off
     /// closes the tool window and drops the panel.
     func containersSettingsChanged() {
-        rightStripe.setHidden(.containers, !containersEnabled)
+        leftStripe.setHidden(.containers, !containersEnabled)
         guard !containersEnabled else { return }
         if visibleTool(at: .right) == .containers { hideDock(.right) }
         containersPanel = nil

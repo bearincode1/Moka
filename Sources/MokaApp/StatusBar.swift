@@ -46,6 +46,7 @@ final class StatusBar: ThemedView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         topBorder = true
+        fill = { $0.editor }
         infoStack.orientation = .horizontal
         infoStack.spacing = 16
         spinner.isDisplayedWhenStopped = false
@@ -70,7 +71,7 @@ final class StatusBar: ThemedView {
         }
         for v in [breadcrumb, infoStack] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: UI.Control.small),
+            heightAnchor.constraint(equalToConstant: max(30, UI.Control.small)),
             breadcrumb.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             breadcrumb.centerYAnchor.constraint(equalTo: centerYAnchor),
             infoStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),

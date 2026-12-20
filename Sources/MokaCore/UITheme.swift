@@ -30,18 +30,25 @@ public enum UI {
 
         static func headingFont(family: String?, size: CGFloat) -> NSFont {
             guard let family else { return .systemFont(ofSize: scaled(size), weight: .semibold) }
-            // A display face (Fraunces) carries a heading at regular weight; a text face needs its semibold or bold.
-            let font = make(family: family, size: size, weight: family == "Fraunces" ? .regular : .semibold)
-            return family == "Fraunces" && font.familyName == family ? soft(font) : font
+            // A display face (Fraunces) carries a heading at a book weight; a text face needs its semibold or bold.
+            let font = make(family: family, size: size, weight: family == UITokens.headingFamily ? .regular : .semibold)
+            return family == UITokens.headingFamily && font.familyName == family ? folioCut(font) : font
         }
 
-        /// Fraunces' SOFT axis ('SOFT') at 100: the rounded, "wonky-soft" cut the Roast headings use.
-        private static func soft(_ font: NSFont) -> NSFont {
-            let tag = 0x534F4654   // 'SOFT'
+        /// Folio II heading cut of Fraunces: weight 520 on the variable `wght` axis, the default SOFT and WONK, and the
+        /// optical size following the point size, so 38 pt run titles and 17 pt section titles both read as designed.
+        static func folioCut(_ font: NSFont, weight: CGFloat = 520) -> NSFont {
+            let wght = 0x77676874, opsz = 0x6F70737A   // 'wght', 'opsz'
             let descriptor = font.fontDescriptor.addingAttributes([
-                NSFontDescriptor.AttributeName(kCTFontVariationAttribute as String): [tag: 100],
+                NSFontDescriptor.AttributeName(kCTFontVariationAttribute as String): [wght: weight, opsz: min(max(font.pointSize, 9), 144)],
             ])
             return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
+        }
+
+        /// The Folio II numeral and display face (Fraunces) at `size` and an explicit `weight` on its variable axis.
+        public static func display(_ size: CGFloat, weight: CGFloat = 520) -> NSFont {
+            let font = make(family: UITokens.headingFamily, size: size, weight: .regular)
+            return font.familyName == UITokens.headingFamily ? folioCut(font, weight: weight) : headingFont(family: nil, size: size)
         }
 
         /// `size` times the interface scale from Settings (1 until the app applies it).
@@ -127,7 +134,21 @@ public struct ChromeTheme {
     public let mutedText: NSColor
     /// Background of the agent composer. Roast themes set it; every other theme falls back to `editor`.
     public let composer: NSColor
+    /// Folio II roles. `document`: a raised page inside the work area (an approval document, a card). `action`: the
+    /// primary button's fill; `actionText` its label and glyph (dark text on the light action of dark themes).
+    /// `wash`: a soft highlight behind waiting or attention states. Partial themes derive them (see `init`).
+    public let document: NSColor
+    public let action: NSColor
+    public let actionText: NSColor
+    public let wash: NSColor
     private let enamels: [Stripe: NSColor]?
+
+    /// Selected-row fill: the accent at 10 % (light) or 14 % (dark), per the Folio II spec.
+    public var selectionWash: NSColor { accent.withAlphaComponent(isDark ? 0.14 : 0.10) }
+    /// Hairline: text at 12 % (light) or 15 % (dark).
+    public var hairline: NSColor { text.withAlphaComponent(isDark ? 0.15 : 0.12) }
+    /// Hover fill: text at 4 %.
+    public var hoverWash: NSColor { text.withAlphaComponent(0.04) }
 
     /// The surface every boxed input shares (text fields, text areas, pop-up fields): a quiet fill that stands off
     /// the sheet, inside a hairline rim. The accent replaces the rim while the input has the keyboard focus.
@@ -150,11 +171,6 @@ public struct ChromeTheme {
         }
     }
 
-    /// Enamel values (dark, light) of the built-in Roast themes.
-    private static let roastEnamels: [Stripe: (dark: UInt32, light: UInt32)] = [
-        .meadow: (0x7FAF6A, 0x6A9E55), .marigold: (0xD9AE55, 0xD0A043), .tangerine: (0xD9874E, 0xCF7A40),
-        .poppy: (0xC9675E, 0xBE5A51), .plum: (0xA774A0, 0x96638F), .lagoon: (0x5E98C2, 0x4F89B4)]
-
     /// Optional stripe/surface parameters default to nil and then fall back: meadow/marigold/poppy/lagoon take the
     /// static status colours (not the dynamic `UI.Status` ones, which resolve through the registry), plum the accent,
     /// tangerine is warning blended 40% toward danger, rim the border, fill the hover colour, mutedText the secondary
@@ -163,7 +179,8 @@ public struct ChromeTheme {
          treeSelection: NSColor, accent: NSColor, text: NSColor, secondaryText: NSColor,
          meadow: NSColor? = nil, marigold: NSColor? = nil, tangerine: NSColor? = nil, poppy: NSColor? = nil,
          plum: NSColor? = nil, lagoon: NSColor? = nil, rim: NSColor? = nil, fill: NSColor? = nil,
-         mutedText: NSColor? = nil, composer: NSColor? = nil, enamels: [Stripe: NSColor]? = nil) {
+         mutedText: NSColor? = nil, composer: NSColor? = nil, document: NSColor? = nil, action: NSColor? = nil,
+         actionText: NSColor? = nil, wash: NSColor? = nil, enamels: [Stripe: NSColor]? = nil) {
         self.isDark = isDark; self.panel = panel; self.editor = editor; self.border = border; self.hover = hover
         self.selected = selected; self.treeSelection = treeSelection; self.accent = accent; self.text = text
         self.secondaryText = secondaryText
@@ -179,6 +196,12 @@ public struct ChromeTheme {
         self.fill = fill ?? hover
         self.mutedText = mutedText ?? (secondaryText.blended(withFraction: 0.25, of: panel) ?? secondaryText)
         self.composer = composer ?? editor
+        self.document = document ?? editor
+        let action = action ?? accent
+        self.action = action
+        let white = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), ink = ChromeTheme.hex(0x251715)
+        self.actionText = actionText ?? (ChromeTheme.contrast(white, action) >= ChromeTheme.contrast(ink, action) ? white : ink)
+        self.wash = wash ?? (isDark ? ChromeTheme.hex(0xE89B40).withAlphaComponent(0.14) : ChromeTheme.hex(0xFFF1D9))
         self.enamels = enamels
     }
 
@@ -187,12 +210,7 @@ public struct ChromeTheme {
         let fallback = theme.isDark ? ChromeTheme.dark : ChromeTheme.light
         func c(_ key: String, _ fb: NSColor) -> NSColor { theme.chrome[key].flatMap(ThemeColor.parse) ?? fb }
         func o(_ key: String) -> NSColor? { theme.chrome[key].flatMap(ThemeColor.parse) }
-        var enamels: [Stripe: NSColor]?
-        if RoastStyle.for(theme) != nil {
-            enamels = Dictionary(uniqueKeysWithValues: Stripe.allCases.compactMap { s in
-                ChromeTheme.roastEnamels[s].map { (s, ChromeTheme.hex(theme.isDark ? $0.dark : $0.light)) }
-            })
-        }
+        let enamels: [Stripe: NSColor]? = nil   // Folio II: stripes are the palette's own colours, no separate enamel set
         // Surfaces the optional keys may be derived from must use the resolved values, so build the required ones first.
         let panel = c("panel", fallback.panel), border = c("border", fallback.border), hover = c("hover", fallback.hover)
         let accent = c("accent", fallback.accent), secondary = c("secondaryText", fallback.secondaryText)
@@ -202,6 +220,7 @@ public struct ChromeTheme {
                   accent: accent, text: c("text", fallback.text), secondaryText: secondary,
                   meadow: o("meadow"), marigold: o("marigold"), tangerine: o("tangerine"), poppy: o("poppy"),
                   plum: o("plum"), lagoon: o("lagoon"), rim: o("rim"), fill: o("fill"), mutedText: o("mutedText"), composer: o("composer"),
+                  document: o("document"), action: o("action"), actionText: o("actionText"), wash: o("wash"),
                   enamels: enamels)
     }
 
@@ -213,7 +232,8 @@ public struct ChromeTheme {
          "meadow": ThemeColor.hex(meadow), "marigold": ThemeColor.hex(marigold), "tangerine": ThemeColor.hex(tangerine),
          "poppy": ThemeColor.hex(poppy), "plum": ThemeColor.hex(plum), "lagoon": ThemeColor.hex(lagoon),
          "rim": ThemeColor.hex(rim), "fill": ThemeColor.hex(fill), "mutedText": ThemeColor.hex(mutedText),
-         "composer": ThemeColor.hex(composer)]
+         "composer": ThemeColor.hex(composer), "document": ThemeColor.hex(document), "action": ThemeColor.hex(action),
+         "actionText": ThemeColor.hex(actionText), "wash": ThemeColor.hex(wash)]
     }
 
     /// WCAG relative luminance of a colour.
@@ -238,7 +258,8 @@ public struct ChromeTheme {
         return ChromeTheme(isDark: isDark, panel: panel, editor: editor, border: border, hover: hover, selected: selected,
                            treeSelection: treeSelection, accent: accent, text: text, secondaryText: c,
                            meadow: meadow, marigold: marigold, tangerine: tangerine, poppy: poppy, plum: plum,
-                           lagoon: lagoon, rim: rim, fill: fill, mutedText: mutedText, composer: composer, enamels: enamels)
+                           lagoon: lagoon, rim: rim, fill: fill, mutedText: mutedText, composer: composer,
+                           document: document, action: action, actionText: actionText, wash: wash, enamels: enamels)
     }
 
     public static func hex(_ v: UInt32) -> NSColor {

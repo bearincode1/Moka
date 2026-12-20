@@ -79,23 +79,22 @@ final class StripeButton: NSButton {
     private var hovering = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
     private var themeObserver: NSObjectProtocol?
-    /// Whether the icon currently shown is the enamel one (drawing then skips the tint).
-    private var showsEnamel = false
 
-    /// The hit area is 34x34 when the button is created while a Roast theme is active (and stays so until rebuilt),
-    /// otherwise 30 wide as before.
+    /// Folio II tool target: 35 x 35 pt around a 20 pt line icon.
+    static let side: CGFloat = 35
+
     init(tool: StatusBar.Tool) {
         self.tool = tool
-        let roast = IconCatalog.isRoast(for: NSView())
-        super.init(frame: NSRect(x: 0, y: 0, width: roast ? 34 : 30, height: roast ? 34 : 30))
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
         isBordered = false
         title = ""
         imagePosition = .imageOnly
+        imageScaling = .scaleNone
         toolTip = "\(tool.rawValue)  \(tool.shortcutHint)"
         setAccessibilityLabel(tool.rawValue)
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: roast ? 34 : 30).isActive = true
-        heightAnchor.constraint(equalToConstant: roast ? 34 : UI.Control.regular).isActive = true
+        widthAnchor.constraint(equalToConstant: Self.side).isActive = true
+        heightAnchor.constraint(equalToConstant: Self.side).isActive = true
         refreshImage()
         themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshImage() }
@@ -104,14 +103,9 @@ final class StripeButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
 
-    /// Sets the enamel icon under a Roast theme, else today's SF Symbol (15 pt, regular).
+    /// The tool's Folio line icon, a template tinted in `draw`.
     func refreshImage() {
-        let enamel = IconCatalog.isRoast(for: self)
-        showsEnamel = enamel
-        let img = IconCatalog.image(tool.icon, fallbackSymbol: tool.symbol, for: self, pointSize: 15)
-        if enamel { img?.isTemplate = false }
-        image = img
-        if enamel { contentTintColor = nil }
+        image = IconCatalog.image(tool.icon, size: 20)
         needsDisplay = true
     }
 
@@ -128,35 +122,28 @@ final class StripeButton: NSButton {
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
 
+    /// Active: solid action fill with the glyph inverted. Hover: the 4 % ink wash. Rest: the quiet ink.
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        let enamel = IconCatalog.isRoast(for: self)
-        if enamel != showsEnamel { refreshImage() }
-        if enamel {
-            if isActiveTool || hovering {
-                let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-                let path = NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12)
-                (isActiveTool ? t.selected : t.fill).setFill()
-                path.fill()
-                if isActiveTool { t.rim.setStroke(); path.lineWidth = 1; path.stroke() }
-            }
-            contentTintColor = nil
+        let path = NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium + 1, yRadius: UI.Radius.medium + 1)
+        if isActiveTool {
+            t.action.setFill(); path.fill()
+            contentTintColor = t.actionText
         } else {
-            if isActiveTool || hovering {
-                (isActiveTool ? t.selected : t.hover).setFill()
-                NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
-            }
-            contentTintColor = isActiveTool ? t.text : t.secondaryText
+            if hovering { t.hoverWash.setFill(); path.fill() }
+            contentTintColor = hovering ? t.text : t.secondaryText
         }
         super.draw(dirtyRect)
         if badge > 0 {
             let text = badge > 9 ? "9+" : "\(badge)"
-            let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.caption, .bold), .foregroundColor: NSColor.white]
+            let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.caption - 1, .semibold), .foregroundColor: t.actionText]
             let size = (text as NSString).size(withAttributes: attrs)
-            let w = max(13, size.width + 7)
-            let r = NSRect(x: bounds.maxX - w - 1, y: bounds.maxY - 14, width: w, height: 13)
-            (enamel ? t.enamel(.poppy) : UI.Status.danger).setFill()
-            NSBezierPath(roundedRect: r, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
+            let w = max(14, size.width + 7)
+            let r = NSRect(x: bounds.maxX - w + 2, y: isFlipped ? -2 : bounds.maxY - 12, width: w, height: 14)
+            t.action.setFill()
+            NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7).fill()
+            (isActiveTool ? t.editor : t.panel).setStroke()
+            let ring = NSBezierPath(roundedRect: r.insetBy(dx: -0.5, dy: -0.5), xRadius: 7.5, yRadius: 7.5); ring.lineWidth = 1.5; ring.stroke()
             (text as NSString).draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), withAttributes: attrs)
         }
     }
@@ -164,6 +151,8 @@ final class StripeButton: NSButton {
 
 /// Vertical bar of tool-window buttons: top group (main tools) and bottom group (bottom-docked tools).
 final class ToolStripe: ThemedView {
+    /// Folio II tool column width.
+    static let width: CGFloat = 36
     var onToggle: ((StatusBar.Tool) -> Void)?
     private var buttons: [StatusBar.Tool: StripeButton] = [:]
     /// The tools of the top group, in order.
@@ -174,11 +163,11 @@ final class ToolStripe: ThemedView {
         super.init(frame: .zero)
         if edge == .minX { usesWindowBackdrop = true } else { leftBorder = true }
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: 40).isActive = true
+        widthAnchor.constraint(equalToConstant: Self.width).isActive = true
         let topStack = NSStackView(), bottomStack = NSStackView()
         for (stack, tools) in [(topStack, top), (bottomStack, bottom)] {
             stack.orientation = .vertical
-            stack.spacing = 4
+            stack.spacing = 9
             stack.translatesAutoresizingMaskIntoConstraints = false
             for t in tools {
                 let b = StripeButton(tool: t)
@@ -190,15 +179,25 @@ final class ToolStripe: ThemedView {
             addSubview(stack)
         }
         NSLayoutConstraint.activate([
-            topStack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            topStack.topAnchor.constraint(equalTo: topAnchor, constant: 3),
             topStack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            bottomStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            bottomStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
             bottomStack.centerXAnchor.constraint(equalTo: centerXAnchor),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func tapped(_ sender: StripeButton) { onToggle?(sender.tool) }
+
+    private var bottomStack: NSStackView? { subviews.compactMap { $0 as? NSStackView }.last }
+
+    /// Adds the Settings target at the foot of the column, styled like the tool buttons.
+    func addSettingsButton(target: AnyObject?, action: Selector) {
+        let b = StripeActionButton(icon: .settings, tip: "Settings (⌘,)")
+        b.target = target
+        b.action = action
+        bottomStack?.addArrangedSubview(b)
+    }
 
     func setActive(_ active: Set<StatusBar.Tool>) {
         for (t, b) in buttons { b.isActiveTool = active.contains(t) }
@@ -208,6 +207,36 @@ final class ToolStripe: ThemedView {
     func isToolHidden(_ tool: StatusBar.Tool) -> Bool { buttons[tool]?.isHidden ?? true }
     func setBadge(_ tool: StatusBar.Tool, _ n: Int) { buttons[tool]?.badge = n }
     func badge(_ tool: StatusBar.Tool) -> Int { buttons[tool]?.badge ?? 0 }
+}
+
+/// A column button that runs an action instead of toggling a tool (Settings).
+final class StripeActionButton: NSButton {
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+    init(icon: ToolIcon, tip: String) {
+        super.init(frame: NSRect(x: 0, y: 0, width: StripeButton.side, height: StripeButton.side))
+        isBordered = false; title = ""; imagePosition = .imageOnly; imageScaling = .scaleNone
+        image = IconCatalog.image(icon, size: 20)
+        toolTip = tip
+        setAccessibilityLabel(tip)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: StripeButton.side).isActive = true
+        heightAnchor.constraint(equalToConstant: StripeButton.side).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        if hovering { t.hoverWash.setFill(); NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium + 1, yRadius: UI.Radius.medium + 1).fill() }
+        contentTintColor = hovering ? t.text : t.secondaryText
+        super.draw(dirtyRect)
+    }
 }
 
 // MARK: - Dock (tool window frame with header)
@@ -224,7 +253,7 @@ final class ToolDock: ThemedView {
     init(anchor: ToolAnchor) {
         super.init(frame: .zero)
         switch anchor {
-        case .left: usesWindowBackdrop = true
+        case .left: usesWindowBackdrop = false   // Folio II: the navigation panel is its own island
         case .right: leftBorder = false
         case .bottom: topBorder = false
         }
