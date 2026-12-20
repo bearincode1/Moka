@@ -2,13 +2,14 @@ import AppKit
 import UniformTypeIdentifiers
 import MokaCore
 
-/// Rounded card background that follows light/dark.
+/// A Folio card: the document fill, a hairline rim, radius 12.
 @MainActor class CardView: NSView {
-    var fillColor: (ChromeTheme) -> NSColor = { $0.panel } { didSet { refresh() } }
+    var fillColor: (ChromeTheme) -> NSColor = { $0.document } { didSet { refresh() } }
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = UI.Radius.large
+        layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
         translatesAutoresizingMaskIntoConstraints = false
     }
@@ -18,7 +19,7 @@ import MokaCore
     func refresh() {
         let t = ChromeTheme.current(for: self)
         layer?.backgroundColor = fillColor(t).cgColor
-        layer?.borderColor = t.hover.cgColor
+        layer?.borderColor = t.hairline.cgColor
     }
 }
 
@@ -39,12 +40,16 @@ import MokaCore
     /// Answers chosen but not sent yet.
     var questionDraft: (UUID) -> [FormAnswer]? = { _ in nil }
     var onQuestionDraft: (UUID, [FormAnswer]) -> Void = { _, _ in }
-    /// "All Changes" on a turn card.
+    /// "Review changes" on a turn's files.
     var onReview: () -> Void = {}
     /// The session's worktree is gone: its files open from the kept history instead (when there is one).
     var worktreeRemoved = false
     /// Opens a changed file (path relative to the worktree) from the session's history; nil when none was kept.
     var onOpenHistoryFile: ((String) -> Void)? = nil
+    /// The agent's name at the head of each of its turns ("Codex"); nil leaves the heads out.
+    var agentName: String? = nil
+    /// When the session last did something: the latest turn's head says how long ago.
+    var lastActivity: Date? = nil
     /// The look in effect for the transcript's appearance; `TranscriptView` fills it in before configuring items.
     var style = TranscriptStyle.resolve(for: nil)
 }
@@ -76,15 +81,29 @@ import MokaCore
     override func resetCursorRects() { if onClick != nil { addCursorRect(bounds, cursor: .pointingHand) } }
 }
 
-private func gutterGlyph(_ s: String, color: NSColor = TX.secondary, size: CGFloat = 10) -> NSTextField {
-    let l = NSTextField(labelWithString: s)
-    l.font = UI.Font.ui(size)
-    l.textColor = color
-    l.alignment = .center
-    l.translatesAutoresizingMaskIntoConstraints = false
-    l.setContentHuggingPriority(.required, for: .horizontal)
-    l.widthAnchor.constraint(equalToConstant: TX.gutter).isActive = true
-    return l
+/// A 14-pt template icon in the gutter of an activity line.
+@MainActor private func lineIcon(_ name: String) -> NSImageView {
+    let v = NSImageView()
+    v.image = FolioAgent.icon(name, size: 14)
+    v.imageScaling = .scaleProportionallyUpOrDown
+    v.translatesAutoresizingMaskIntoConstraints = false
+    v.setAccessibilityElement(false)
+    NSLayoutConstraint.activate([v.widthAnchor.constraint(equalToConstant: 14), v.heightAnchor.constraint(equalToConstant: 14)])
+    return v
+}
+
+/// The disclosure chevron at the end of an activity line: › closed, ⌄ open.
+@MainActor private final class DisclosureIcon: NSImageView {
+    var open = false { didSet { image = FolioAgent.icon(open ? "down" : "next", size: 13) } }
+    init() {
+        super.init(frame: .zero)
+        image = FolioAgent.icon("next", size: 13)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityElement(false)
+        setContentHuggingPriority(.required, for: .horizontal)
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 13), heightAnchor.constraint(equalToConstant: 13)])
+    }
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 /// Lays `content` to the right of a fixed-width gutter column holding `marker`, aligned to the first line.
@@ -110,55 +129,73 @@ func stripCodeFences(_ text: String) -> String {
     return lines.joined(separator: "\n")
 }
 
+/// The user's prompt: a Inter semibold 17 quote beside a 3-pt accent bar, its attachments and "Queued" under it.
 @MainActor final class UserItemView: NSView, TranscriptItemView {
     private let text = wrappingLabel()
-    private let meta = oneLineLabel(size: 11, color: TX.secondary)
-    private let stack = NSStackView()
-    private let block = CardView(frame: .zero)
+    private let meta = oneLineLabel(size: 12)
+    private let bar = ThemedView()
     override init(frame: NSRect) {
         super.init(frame: frame)
-        block.fillColor = { $0.hover.withAlphaComponent($0.hover.alphaComponent * ($0.isDark ? 0.55 : 0.7)) }
-        block.layer?.borderWidth = 0
-        block.layer?.cornerRadius = UI.Radius.medium
-        text.textColor = TX.text
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = TX.s2
-        stack.addArrangedSubview(text); stack.addArrangedSubview(meta)
-        pin(stack, in: block, insets: NSEdgeInsets(top: TX.s3, left: 0, bottom: TX.s3, right: TX.s4))
-        text.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        let marker = gutterGlyph("›", color: TX.secondary, size: 15)
-        block.addSubview(marker)
-        marker.leadingAnchor.constraint(equalTo: block.leadingAnchor, constant: 2).isActive = true
-        marker.topAnchor.constraint(equalTo: block.topAnchor, constant: TX.s3 - 2).isActive = true
-        stack.leadingAnchor.constraint(equalTo: block.leadingAnchor, constant: TX.gutter + 2).isActive = true
-        pin(block, in: self, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0))
-        // Re-pin the stack's leading edge (pin() added its own with inset 0).
-        for c in block.constraints where c.firstItem === stack && c.firstAttribute == .leading && c.constant == 0 { c.isActive = false }
+        translatesAutoresizingMaskIntoConstraints = false
+        bar.fill = { $0.accent }
+        let stack = NSStackView(views: [text, meta])
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 6
+        for v in [bar, stack] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor), bar.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2), bar.widthAnchor.constraint(equalToConstant: TranscriptStyle.quoteBarWidth),
+            stack.leadingAnchor.constraint(equalTo: bar.trailingAnchor, constant: 14), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            text.widthAnchor.constraint(equalTo: stack.widthAnchor),
+        ])
     }
     required init?(coder: NSCoder) { fatalError() }
-    /// Roast: the message sits on `fill` with the interface font; other themes keep the tinted block.
-    private func applyRoast(_ style: TranscriptStyle) {
-        guard style.roast != nil else { return }
-        block.fillColor = { $0.fill }
-        block.layer?.cornerRadius = 12
-        block.layer?.cornerCurve = .continuous
-        text.font = UI.Font.ui(14)
-        text.textColor = style.chrome.text
-        meta.font = UI.Font.monoUI(10.5)
-    }
+    var quoteFont: NSFont? { text.font }
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .user(_, let t, let atts) = item else { return }
-        applyRoast(context.style)
-        text.stringValue = t
+        let st = context.style
+        let para = NSMutableParagraphStyle(); para.lineSpacing = 3
+        text.attributedStringValue = NSAttributedString(string: t, attributes: [.font: st.quoteFont, .foregroundColor: st.chrome.text, .paragraphStyle: para])
         var parts: [String] = []
         if context.queuedUserIDs.contains(item.id) { parts.append("Queued") }
         if !atts.isEmpty { parts.append("📎 " + atts.joined(separator: ", ")) }
+        meta.font = UI.Font.monoUI(12); meta.textColor = st.chrome.mutedText
         meta.stringValue = parts.joined(separator: " · ")
         meta.isHidden = parts.isEmpty
     }
 }
 
+/// The head of an agent's turn: its name in Inter semibold 19 and, on the latest turn, how long ago it last acted.
+@MainActor final class AgentTurnHeadView: NSView {
+    let name = oneLineLabel(size: 19)
+    let time = oneLineLabel(size: 12)
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        // The final fonts before the baseline constraint: it measures the fonts the labels have when it is made.
+        name.font = UI.Font.heading(19); time.font = UI.Font.ui(12.5)
+        time.alignment = .right
+        time.setContentHuggingPriority(.required, for: .horizontal)
+        time.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for v in [name, time] as [NSView] { addSubview(v) }
+        NSLayoutConstraint.activate([
+            name.leadingAnchor.constraint(equalTo: leadingAnchor), name.topAnchor.constraint(equalTo: topAnchor), name.bottomAnchor.constraint(equalTo: bottomAnchor),
+            time.trailingAnchor.constraint(equalTo: trailingAnchor), time.firstBaselineAnchor.constraint(equalTo: name.firstBaselineAnchor),
+            name.trailingAnchor.constraint(lessThanOrEqualTo: time.leadingAnchor, constant: -8),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func configure(name agent: String, time ago: String?, style: TranscriptStyle) {
+        name.font = style.agentNameFont; name.textColor = style.chrome.text
+        name.stringValue = agent
+        time.font = UI.Font.ui(12.5); time.textColor = style.chrome.mutedText
+        time.stringValue = ago ?? ""
+        time.isHidden = ago == nil
+    }
+}
+
 @MainActor final class AgentItemView: NSView, TranscriptItemView {
-    let text = wrappingLabel(14)
+    let text = wrappingLabel(15)
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
@@ -177,35 +214,32 @@ func stripCodeFences(_ text: String) -> String {
     }
 }
 
-@MainActor final class ThoughtItemView: NSView, TranscriptItemView {
-    private let head = ClickRow()
-    private let title = oneLineLabel(size: 12, color: TX.dim)
-    private let chevron = oneLineLabel(size: 10, color: TX.dim)
-    private let glyph = gutterGlyph("∴", color: TX.dim, size: 14)
-    private let text = wrappingLabel(12)
-    private var expanded = false
-    private let stack = NSStackView()
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+/// A collapsible activity line (thinking, project instructions): icon, label, chevron; the text under it when open.
+@MainActor class DisclosureItemView: NSView {
+    fileprivate let head = ClickRow()
+    let title = oneLineLabel(size: 13)
+    fileprivate let chevron = DisclosureIcon()
+    fileprivate let glyph: NSImageView
+    let text = wrappingLabel(12)
+    fileprivate let textRow = NSView()
+    private(set) var expanded = false
+    init(icon: String) {
+        glyph = lineIcon(icon)
+        super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        title.stringValue = "Thinking…"
-        title.font = UI.Font.ui(UI.Font.body).italic()
-        chevron.setContentHuggingPriority(.required, for: .horizontal)
-        chevron.font = UI.Font.ui(UI.Font.caption); chevron.alignment = .center
-        chevron.widthAnchor.constraint(equalToConstant: 12).isActive = true
         let row = NSStackView(views: [glyph, title, chevron])
-        row.orientation = .horizontal; row.spacing = 0; row.alignment = .firstBaseline
+        row.orientation = .horizontal; row.spacing = 8; row.alignment = .centerY
         row.translatesAutoresizingMaskIntoConstraints = false
         head.addSubview(row)
-        NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: head.leadingAnchor), row.trailingAnchor.constraint(equalTo: head.trailingAnchor),
+        NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: head.leadingAnchor), row.trailingAnchor.constraint(lessThanOrEqualTo: head.trailingAnchor),
                                      row.topAnchor.constraint(equalTo: head.topAnchor), row.bottomAnchor.constraint(equalTo: head.bottomAnchor)])
-        head.onClick = { [weak self] in self?.flip() }
-        text.textColor = TX.secondary
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = TX.s2
-        let textRow = NSView(); textRow.translatesAutoresizingMaskIntoConstraints = false
-        installGutter(NSView(), content: text, in: textRow)
-        textRow.isHidden = true
-        self.textRow = textRow
+        head.onClick = { [weak self] in self?.toggle() }
+        head.setAccessibilityElement(true)
+        head.setAccessibilityRole(.disclosureTriangle)
+        let stack = NSStackView()
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 6
+        textRow.translatesAutoresizingMaskIntoConstraints = false
+        installGutter(NSView(), content: text, in: textRow, spacing: 4)
         stack.addArrangedSubview(head); stack.addArrangedSubview(textRow)
         pin(stack, in: self, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0))
         head.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -213,94 +247,60 @@ func stripCodeFences(_ text: String) -> String {
         update()
     }
     required init?(coder: NSCoder) { fatalError() }
-    private func update() {
-        chevron.stringValue = expanded ? "▾" : "▸"
-        textRow?.isHidden = !expanded
+    fileprivate func update() {
+        chevron.open = expanded
+        textRow.isHidden = !expanded
+        head.setAccessibilityLabel(title.stringValue)
+        head.setAccessibilityValue(expanded ? "expanded" : "collapsed")
     }
-    private var textRow: NSView?
-    private func flip() { expanded.toggle(); update() }
+    func toggle() { expanded.toggle(); update() }
+    fileprivate func style(_ st: TranscriptStyle, bodyFont: NSFont) {
+        let c = st.chrome
+        title.font = UI.Font.ui(13); title.textColor = c.secondaryText
+        glyph.contentTintColor = c.secondaryText
+        chevron.contentTintColor = c.mutedText
+        text.font = bodyFont; text.textColor = c.secondaryText
+    }
+}
+
+@MainActor final class ThoughtItemView: DisclosureItemView, TranscriptItemView {
+    init() { super.init(icon: "pulse"); title.stringValue = "Thinking…" }
+    required init?(coder: NSCoder) { fatalError() }
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .thought(_, let t) = item else { return }
-        if context.style.roast != nil {
-            let st = context.style
-            title.font = UI.Font.monoUI(12); title.textColor = st.chrome.secondaryText
-            chevron.textColor = st.chrome.secondaryText
-            text.font = UI.Font.monoUI(11.5); text.textColor = st.chrome.secondaryText
-            glyph.textColor = st.chrome.secondaryText; glyph.font = UI.Font.monoUI(12)
-        }
+        style(context.style, bodyFont: UI.Font.ui(13))
         text.stringValue = t
+        update()
     }
 }
 
 /// The project-instructions block Moka put before the first prompt: one collapsed line, the block in mono when opened.
-@MainActor final class InstructionsItemView: NSView, TranscriptItemView {
-    private let head = ClickRow()
-    private let title = oneLineLabel(size: 12, color: TX.dim)
-    private let chevron = oneLineLabel(size: 10, color: TX.dim)
-    private let glyph = gutterGlyph("§", color: TX.dim, size: 13)
-    private let text = wrappingLabel(12)
-    private let textRow = NSView()
-    private let stack = NSStackView()
-    private var expanded = false
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
-        title.font = UI.Font.ui(UI.Font.body)
-        chevron.setContentHuggingPriority(.required, for: .horizontal)
-        chevron.font = UI.Font.ui(UI.Font.caption); chevron.alignment = .center
-        chevron.widthAnchor.constraint(equalToConstant: 12).isActive = true
-        let row = NSStackView(views: [glyph, title, chevron])
-        row.orientation = .horizontal; row.spacing = 0; row.alignment = .firstBaseline
-        row.translatesAutoresizingMaskIntoConstraints = false
-        head.addSubview(row)
-        NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: head.leadingAnchor), row.trailingAnchor.constraint(equalTo: head.trailingAnchor),
-                                     row.topAnchor.constraint(equalTo: head.topAnchor), row.bottomAnchor.constraint(equalTo: head.bottomAnchor)])
-        head.onClick = { [weak self] in self?.toggle() }
-        text.font = UI.Font.monoUI(11.5)
-        text.textColor = TX.secondary
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = TX.s2
-        textRow.translatesAutoresizingMaskIntoConstraints = false
-        installGutter(NSView(), content: text, in: textRow)
-        stack.addArrangedSubview(head); stack.addArrangedSubview(textRow)
-        pin(stack, in: self, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0))
-        head.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        textRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        update()
-    }
+@MainActor final class InstructionsItemView: DisclosureItemView, TranscriptItemView {
+    init() { super.init(icon: "doc") }
     required init?(coder: NSCoder) { fatalError() }
-    private func update() {
-        chevron.stringValue = expanded ? "▾" : "▸"
-        textRow.isHidden = !expanded
-    }
-    func toggle() { expanded.toggle(); update() }
     var titleText: String { title.stringValue }
     var isExpanded: Bool { expanded }
     var bodyText: String { text.stringValue }
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .instructions(_, let t, let files) = item else { return }
-        if context.style.roast != nil {
-            let st = context.style
-            title.font = UI.Font.monoUI(12); title.textColor = st.chrome.secondaryText
-            chevron.textColor = st.chrome.secondaryText
-            text.textColor = st.chrome.secondaryText
-            glyph.textColor = st.chrome.secondaryText; glyph.font = UI.Font.monoUI(12)
-        }
+        style(context.style, bodyFont: UI.Font.monoUI(12))
         title.stringValue = "Project instructions · \(files.count) \(files.count == 1 ? "file" : "files")"
         text.stringValue = t
+        update()
     }
 }
 
-/// One compact line per tool call: `● Name  title … ✓ ▸`, a dim `⎿ summary` line, and an optional inline body.
+/// One activity line per tool call: a status icon (the cup while it runs), the verb and its subject, a chevron when
+/// it opens; open, a `└ summary` line and the call's diff, output or locations.
 @MainActor final class ToolItemView: NSView, TranscriptItemView {
     static let previewLines = 15
     private let head = ClickRow()
-    private let bullet = gutterGlyph("●", size: 8)
-    private let name = oneLineLabel(size: 12, weight: .semibold, color: TX.text)
-    private let title = oneLineLabel(size: 12, color: TX.secondary)
-    private let state = oneLineLabel(size: 12, color: TX.secondary)
+    private let icon = lineIcon("done")
+    private let name = oneLineLabel(size: 13)
+    private let title = oneLineLabel(size: 13)
     private let spinner = MokaLoadingView()
-    private let chevron = oneLineLabel(size: 10, color: TX.dim)
-    private let summary = oneLineLabel(size: 11, color: TX.dim)
+    private let chevron = DisclosureIcon()
+    private let summary = oneLineLabel(size: 12)
     private let summaryRow = NSView()
     private let body = NSStackView()
     private let outer = NSStackView()
@@ -309,43 +309,45 @@ func stripCodeFences(_ text: String) -> String {
     private var current: ToolCallInfo?
     private var ctx: TranscriptContext?
     private var linkTargets: [String: (String, Int)] = [:]
-    private let elbow = gutterGlyph("⎿", color: TX.dim, size: 11)
+    private let elbow = oneLineLabel(size: 12)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         spinner.isDisplayedWhenStopped = false
         spinner.translatesAutoresizingMaskIntoConstraints = false
-        spinner.widthAnchor.constraint(equalToConstant: 12).isActive = true
-        spinner.heightAnchor.constraint(equalToConstant: 12).isActive = true
-        chevron.alignment = .center
-        chevron.font = UI.Font.ui(UI.Font.caption)
-        chevron.widthAnchor.constraint(equalToConstant: 12).isActive = true
-        for l in [state, chevron] { l.setContentHuggingPriority(.required, for: .horizontal); l.setContentCompressionResistancePriority(.required, for: .horizontal) }
+        spinner.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        spinner.heightAnchor.constraint(equalToConstant: 14).isActive = true
         name.setContentCompressionResistancePriority(.init(900), for: .horizontal)
         name.setContentHuggingPriority(.required, for: .horizontal)
-        let row = NSStackView(views: [bullet, name, title, spinner, state, chevron])
-        row.orientation = .horizontal; row.alignment = .firstBaseline; row.spacing = 6
-        row.setCustomSpacing(0, after: bullet)
+        let spacer = NSView(); spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let row = NSStackView(views: [icon, spinner, name, title, spacer, chevron])
+        row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 5
+        row.setCustomSpacing(8, after: icon); row.setCustomSpacing(8, after: spinner)
         row.translatesAutoresizingMaskIntoConstraints = false
         head.addSubview(row)
         NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: head.leadingAnchor), row.trailingAnchor.constraint(equalTo: head.trailingAnchor),
-                                     row.topAnchor.constraint(equalTo: head.topAnchor), row.bottomAnchor.constraint(equalTo: head.bottomAnchor)])
+                                     row.topAnchor.constraint(equalTo: head.topAnchor), row.bottomAnchor.constraint(equalTo: head.bottomAnchor),
+                                     head.heightAnchor.constraint(greaterThanOrEqualToConstant: 18)])
         head.onClick = { [weak self] in self?.toggle() }
+        head.setAccessibilityElement(true)
+        head.setAccessibilityRole(.button)
 
         summaryRow.translatesAutoresizingMaskIntoConstraints = false
         summaryRow.addSubview(elbow); summaryRow.addSubview(summary)
+        elbow.setContentHuggingPriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
-            elbow.leadingAnchor.constraint(equalTo: summaryRow.leadingAnchor), elbow.firstBaselineAnchor.constraint(equalTo: summary.firstBaselineAnchor),
-            summary.leadingAnchor.constraint(equalTo: elbow.trailingAnchor), summary.trailingAnchor.constraint(equalTo: summaryRow.trailingAnchor),
+            elbow.leadingAnchor.constraint(equalTo: summaryRow.leadingAnchor, constant: 3), elbow.firstBaselineAnchor.constraint(equalTo: summary.firstBaselineAnchor),
+            summary.leadingAnchor.constraint(equalTo: summaryRow.leadingAnchor, constant: 22), summary.trailingAnchor.constraint(equalTo: summaryRow.trailingAnchor),
             summary.topAnchor.constraint(equalTo: summaryRow.topAnchor), summary.bottomAnchor.constraint(equalTo: summaryRow.bottomAnchor),
         ])
-        body.orientation = .vertical; body.alignment = .leading; body.spacing = TX.s2
-        outer.orientation = .vertical; outer.alignment = .leading; outer.spacing = TX.s1
+        body.orientation = .vertical; body.alignment = .leading; body.spacing = 6
+        outer.orientation = .vertical; outer.alignment = .leading; outer.spacing = 6
         outer.addArrangedSubview(head); outer.addArrangedSubview(summaryRow); outer.addArrangedSubview(body)
         pin(outer, in: self, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0))
         for v in [head, summaryRow] as [NSView] { v.widthAnchor.constraint(equalTo: outer.widthAnchor).isActive = true }
-        body.edgeInsets = NSEdgeInsets(top: 0, left: TX.gutter, bottom: 0, right: 0)
+        body.edgeInsets = NSEdgeInsets(top: 0, left: 22, bottom: 0, right: 0)
         body.widthAnchor.constraint(equalTo: outer.widthAnchor).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -368,6 +370,7 @@ func stripCodeFences(_ text: String) -> String {
     var nameFont: NSFont? { name.font }
     var info: ToolCallInfo? { current }
     var resultMarker: String { elbow.stringValue }
+    var iconTint: NSColor? { icon.contentTintColor }
 
     static func displayName(_ t: ToolCallInfo) -> String {
         switch t.kind {
@@ -381,6 +384,23 @@ func stripCodeFences(_ text: String) -> String {
         case .fetch: return "Fetch"
         case .switch_mode: return "Mode"
         case .other: return "Tool"
+        }
+    }
+
+    /// The verb of a finished call as the line says it ("Edited", "Ran"); a running or failed call keeps the name.
+    static func pastTense(_ t: ToolCallInfo) -> String {
+        guard t.status == .completed else { return displayName(t) }
+        switch t.kind {
+        case .read: return "Read"
+        case .edit: return t.diffs.count == 1 && t.diffs[0].oldText == nil ? "Created" : "Edited"
+        case .delete: return "Deleted"
+        case .move: return "Moved"
+        case .search: return "Searched"
+        case .execute: return "Ran"
+        case .think: return "Thought"
+        case .fetch: return "Fetched"
+        case .switch_mode: return "Mode"
+        case .other: return displayName(t)
         }
     }
 
@@ -423,48 +443,38 @@ func stripCodeFences(_ text: String) -> String {
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .tool(let t) = item else { return }
         current = t; ctx = context
-        name.stringValue = Self.displayName(t)
+        let st = context.style, c = st.chrome
+        name.stringValue = Self.pastTense(t)
         var shownTitle = Self.oneLine(t.title.isEmpty ? t.kind.rawValue : t.title)
-        for prefix in [name.stringValue, t.kind.rawValue.capitalized] where shownTitle.hasPrefix(prefix + " ") {
+        for prefix in [Self.displayName(t), t.kind.rawValue.capitalized] where shownTitle.hasPrefix(prefix + " ") {
             shownTitle = String(shownTitle.dropFirst(prefix.count + 1)); break
         }
         title.stringValue = shownTitle
+        let line = TranscriptStyle.lineKind(t.kind, t.status)
+        let attrs = st.attributes(for: line)
+        name.font = attrs[.font] as? NSFont; name.textColor = t.status == .failed ? c.poppy : c.text
+        title.font = attrs[.font] as? NSFont; title.textColor = c.secondaryText
         spinner.stopAnimation(nil)
-        state.isHidden = false
-        let st = context.style
-        var line = TranscriptStyle.lineKind(t.kind, t.status)
-        if st.roast == nil, line == .thinking { line = .toolUse }  // today a think call's bullet is a plain tool bullet
-        let (okColour, badColour) = (st.diffColours.added, st.diffColours.deleted)
         switch t.status {
-        case .pending: state.stringValue = "…"; state.textColor = TX.dim
-        case .in_progress: state.isHidden = true; spinner.startAnimation(nil)
-        case .completed: state.stringValue = "✓"; state.textColor = okColour
-        case .failed: state.stringValue = "✗"; state.textColor = badColour
+        case .in_progress:
+            icon.isHidden = true; spinner.isHidden = false; spinner.startAnimation(nil)
+        case .failed:
+            icon.isHidden = false; spinner.isHidden = true; icon.image = FolioAgent.icon("close", size: 14)
+        case .pending, .completed:
+            icon.isHidden = false; spinner.isHidden = true; icon.image = FolioAgent.icon("done", size: 14)
         }
-        bullet.textColor = st.bulletColor(for: line, pending: t.status == .pending)
+        icon.contentTintColor = st.bulletColor(for: line, pending: t.status == .pending)
+        let result = st.attributes(for: .result)
         summary.stringValue = Self.summaryText(t)
-        summary.textColor = t.status == .failed ? badColour : TX.dim
+        summary.font = result[.font] as? NSFont
+        summary.textColor = t.status == .failed ? c.poppy : c.mutedText
         elbow.stringValue = st.resultMarker
-        if st.roast != nil { applyRoast(st, line: line, failed: t.status == .failed) }
+        elbow.font = result[.font] as? NSFont; elbow.textColor = c.mutedText
+        chevron.contentTintColor = c.mutedText
+        head.setAccessibilityLabel("\(name.stringValue) \(shownTitle), \(summary.stringValue)")
         head.onClick = { [weak self] in self?.toggle() }
         head.window?.invalidateCursorRects(for: head)
-        chevron.stringValue = expandable ? (expanded ? "▾" : "▸") : ""
         rebuildBody()
-    }
-
-    /// Roast look of the line: mono text, the kind's bullet, `└` and secondary-text results.
-    private func applyRoast(_ st: TranscriptStyle, line: TranscriptStyle.LineKind, failed: Bool) {
-        let c = st.chrome
-        name.font = UI.Font.monoUI(12, .semibold); name.textColor = c.text
-        title.font = UI.Font.monoUI(12); title.textColor = c.secondaryText
-        state.font = UI.Font.monoUI(12)
-        chevron.textColor = c.secondaryText
-        bullet.font = st.bulletFont
-        let result = st.attributes(for: .result)
-        summary.font = result[.font] as? NSFont
-        summary.textColor = failed ? c.enamel(.poppy) : c.secondaryText
-        elbow.font = result[.font] as? NSFont
-        elbow.textColor = c.secondaryText
     }
 
     private static func oneLine(_ s: String) -> String {
@@ -472,12 +482,15 @@ func stripCodeFences(_ text: String) -> String {
     }
 
     private func rebuildBody() {
-        chevron.stringValue = expandable ? (expanded ? "▾" : "▸") : ""
+        chevron.isHidden = !expandable
+        chevron.open = expanded
+        head.setAccessibilityValue(expandable ? (expanded ? "expanded" : "collapsed") : nil)
+        summaryRow.isHidden = !expanded && current?.status != .failed
         body.arrangedSubviews.forEach { body.removeArrangedSubview($0); $0.removeFromSuperview() }
         body.isHidden = true
         guard expanded, let t = current, let context = ctx else { return }
         linkTargets = [:]
-        func add(_ v: NSView) { body.addArrangedSubview(v); v.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -TX.gutter).isActive = true }
+        func add(_ v: NSView) { body.addArrangedSubview(v); v.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -22).isActive = true }
         for loc in t.locations {
             let abs = loc.path.hasPrefix("/") ? loc.path : context.worktree + "/" + loc.path
             var shown = loc.path
@@ -485,7 +498,7 @@ func stripCodeFences(_ text: String) -> String {
             let label = loc.line.map { "\(shown):\($0)" } ?? shown
             let b = NSButton(title: label, target: self, action: #selector(openLink(_:)))
             b.isBordered = false; b.alignment = .left
-            b.attributedTitle = NSAttributedString(string: label, attributes: [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: TX.accent])
+            b.attributedTitle = NSAttributedString(string: label, attributes: [.font: UI.Font.monoUI(12), .foregroundColor: context.style.chrome.accent])
             b.lineBreakMode = .byTruncatingMiddle
             b.setContentCompressionResistancePriority(.init(100), for: .horizontal)
             linkTargets[label] = (abs, loc.line ?? 1)
@@ -496,7 +509,7 @@ func stripCodeFences(_ text: String) -> String {
         var shownText = NSMutableAttributedString()
         if !t.diffs.isEmpty {
             for d in t.diffs.prefix(3) {
-                var lines = Self.diffLines(old: d.oldText, new: d.newText, font: context.style.bodyFont ?? context.codeFont, style: context.style)
+                var lines = Self.diffLines(old: d.oldText, new: d.newText, font: context.style.bodyFont, style: context.style)
                 total += lines.count
                 if !showAll { lines = Array(lines.prefix(cap)) }
                 for l in lines { if shownText.length > 0 { shownText.append(NSAttributedString(string: "\n")) }; shownText.append(l) }
@@ -506,19 +519,18 @@ func stripCodeFences(_ text: String) -> String {
             total = lines.count
             let used = showAll ? lines : Array(lines.prefix(cap))
             shownText = NSMutableAttributedString(string: used.joined(separator: "\n"), attributes: [
-                .font: context.style.bodyFont ?? context.codeFont,
-                .foregroundColor: context.style.roast != nil ? context.style.chrome.secondaryText : TX.secondary])
+                .font: context.style.bodyFont, .foregroundColor: context.style.chrome.secondaryText])
         }
         if shownText.length > 0 {
-            let l = wrappingLabel(11)
+            let l = wrappingLabel(12)
             l.attributedStringValue = shownText
             l.maximumNumberOfLines = 0
-            if context.style.roast != nil { add(RoastBlockView(content: l)) } else { add(l) }
+            add(OutputBlockView(content: l))
         }
         if total > cap, !showAll {
             let b = NSButton(title: "Show all \(total) lines", target: self, action: #selector(revealAll))
             b.isBordered = false; b.alignment = .left
-            b.attributedTitle = NSAttributedString(string: "Show all \(total) lines", attributes: [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: TX.accent])
+            b.attributedTitle = NSAttributedString(string: "Show all \(total) lines", attributes: [.font: UI.Font.ui(12.5), .foregroundColor: context.style.chrome.accent])
             add(b)
         }
         body.isHidden = body.arrangedSubviews.isEmpty
@@ -529,7 +541,7 @@ func stripCodeFences(_ text: String) -> String {
         if let t = linkTargets[b.title] { ctx?.onOpenFile(t.0, t.1) }
     }
 
-    /// −/+ lines of a diff (changed region only), whole removed lines in red and added in green.
+    /// −/+ lines of a diff (changed region only), whole removed lines in poppy and added in meadow.
     static func diffLines(old: String?, new: String, font: NSFont, style: TranscriptStyle? = nil) -> [NSAttributedString] {
         let colours = style?.diffColours ?? (added: TX.added, deleted: TX.deleted)
         func split(_ s: String) -> [Substring] {
@@ -554,83 +566,85 @@ func stripCodeFences(_ text: String) -> String {
     private let stack = NSStackView()
     override init(frame: NSRect) {
         super.init(frame: frame)
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = TX.s1
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 6
         pin(stack, in: self, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0))
     }
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .plan(_, let entries) = item else { return }
+        let c = context.style.chrome
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
         let done = entries.filter { $0.status == "completed" }.count
-        let head = oneLineLabel(size: 12, weight: .semibold, color: TX.secondary)
+        let head = oneLineLabel(size: 13, weight: .semibold, color: c.text)
         head.stringValue = "Plan  \(done)/\(entries.count)"
-        let headRow = NSView(); headRow.translatesAutoresizingMaskIntoConstraints = false
-        let hm = gutterGlyph("☰", color: TX.secondary, size: 11)
-        installGutter(hm, content: head, in: headRow, markerTop: 0)
+        let headIcon = lineIcon("steps"); headIcon.contentTintColor = c.secondaryText
+        let headRow = NSStackView(views: [headIcon, head]); headRow.spacing = 8; headRow.alignment = .centerY
         stack.addArrangedSubview(headRow)
-        headRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         for e in entries {
-            let mark: String, color: NSColor, markColor: NSColor
+            let iconName: String, color: NSColor, tint: NSColor
             switch e.status {
-            case "completed": mark = "☑"; color = TX.dim; markColor = TX.added
-            case "in_progress": mark = "◐"; color = TX.text; markColor = TX.accent
-            default: mark = "☐"; color = TX.text; markColor = TX.secondary
+            case "completed": iconName = "done"; color = c.mutedText; tint = c.meadow
+            case "in_progress": iconName = "pulse"; color = c.text; tint = c.accent
+            default: iconName = "done"; color = c.text; tint = c.hairline
             }
-            let l = wrappingLabel(12)
+            let l = wrappingLabel(13)
             l.attributedStringValue = NSAttributedString(string: e.content, attributes: [
-                .font: UI.Font.ui(UI.Font.body), .foregroundColor: color,
+                .font: UI.Font.ui(13), .foregroundColor: color,
                 .strikethroughStyle: e.status == "completed" ? NSUnderlineStyle.single.rawValue : 0])
+            let mark = lineIcon(iconName); mark.contentTintColor = tint
+            mark.setAccessibilityElement(true); mark.setAccessibilityLabel(e.status.replacingOccurrences(of: "_", with: " "))
             let row = NSView(); row.translatesAutoresizingMaskIntoConstraints = false
-            installGutter(gutterGlyph(mark, color: markColor, size: 12), content: l, in: row, markerTop: 0)
+            installGutter(mark, content: l, in: row, markerTop: 2, spacing: 4)
             stack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
     }
 }
 
+/// A permission the agent waits for: a card with the call and its options (the allowing one primary), the answer
+/// once given. The rim is the accent while it waits.
 @MainActor final class PermissionItemView: CardView, TranscriptItemView {
-    private let title = wrappingLabel(12)
+    private let title = wrappingLabel(13)
     private let buttons = NSStackView()
-    private let result = oneLineLabel(size: 11, color: TX.secondary)
+    private let result = oneLineLabel(size: 12)
     private var permissionID: UUID?
     private var onAnswer: ((UUID, String?) -> Void)?
     private var optionIDs: [String] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        fillColor = { $0.panel }
-        layer?.cornerRadius = UI.Radius.medium
-        buttons.orientation = .horizontal; buttons.spacing = TX.s3; buttons.alignment = .centerY
+        buttons.orientation = .horizontal; buttons.spacing = 8; buttons.alignment = .centerY
         buttons.setContentHuggingPriority(.required, for: .horizontal)
-        buttons.setContentCompressionResistancePriority(.required, for: .horizontal)
-        title.textColor = TX.text
         title.setContentCompressionResistancePriority(.init(250), for: .horizontal)
-        let row = NSStackView(views: [title, buttons, result])
-        row.orientation = .horizontal; row.spacing = TX.s4; row.alignment = .centerY
-        pin(row, in: self, insets: NSEdgeInsets(top: TX.s3, left: TX.s4, bottom: TX.s3, right: TX.s3))
+        let col = NSStackView(views: [title, buttons, result])
+        col.orientation = .vertical; col.spacing = 10; col.alignment = .leading
+        pin(col, in: self, insets: NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16))
+        title.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func refresh() {
         super.refresh()
         let t = ChromeTheme.current(for: self)
-        layer?.borderColor = (answered ? t.hover : t.accent).cgColor
+        layer?.borderColor = (answered ? t.hairline : t.accent).cgColor
     }
     private var answered = false
 
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .permission(let id, let req, let answer) = item else { return }
+        let c = context.style.chrome
         permissionID = id
         onAnswer = context.onAnswer
         answered = answer != nil
         let what = req.toolCall.title.isEmpty ? req.toolCall.kind.rawValue : req.toolCall.title
         title.attributedStringValue = {
-            let s = NSMutableAttributedString(string: "Allow ", attributes: [.font: UI.Font.ui(UI.Font.body, .semibold), .foregroundColor: TX.text])
-            s.append(NSAttributedString(string: what + "?", attributes: [.font: UI.Font.ui(UI.Font.body), .foregroundColor: TX.text]))
+            let s = NSMutableAttributedString(string: "Allow ", attributes: [.font: UI.Font.ui(13, .semibold), .foregroundColor: c.text])
+            s.append(NSAttributedString(string: what + "?", attributes: [.font: UI.Font.monoUI(12.5), .foregroundColor: c.text]))
             return s
         }()
         buttons.arrangedSubviews.forEach { buttons.removeArrangedSubview($0); $0.removeFromSuperview() }
         optionIDs = req.options.map(\.id)
+        result.font = UI.Font.ui(12.5); result.textColor = c.mutedText
         if let answer {
             buttons.isHidden = true
             result.isHidden = false
@@ -640,7 +654,7 @@ func stripCodeFences(_ text: String) -> String {
             buttons.isHidden = false
             result.isHidden = true
             for (i, o) in req.options.enumerated() {
-                let b = FlatButton(title: o.name, style: o.kind.hasPrefix("allow") ? .primary : .secondary, target: self, action: #selector(pick(_:)))
+                let b = FolioButton(o.kind.hasPrefix("allow") ? .primary : .secondary, title: o.name, compact: true, target: self, action: #selector(pick(_:)))
                 b.tag = i
                 buttons.addArrangedSubview(b)
             }
@@ -655,32 +669,30 @@ func stripCodeFences(_ text: String) -> String {
 }
 
 @MainActor final class ErrorItemView: NSView, TranscriptItemView {
-    private let text = wrappingLabel(12)
-    private let mark = gutterGlyph("✗", color: TX.deleted, size: 12)
+    private let text = wrappingLabel(13)
+    private let mark = lineIcon("close")
     override init(frame: NSRect) {
         super.init(frame: frame)
-        text.textColor = TX.deleted
-        installGutter(mark, content: text, in: self)
+        mark.setAccessibilityElement(true); mark.setAccessibilityLabel("Error")
+        installGutter(mark, content: text, in: self, markerTop: 1, spacing: 4)
     }
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ item: TranscriptItem, context: TranscriptContext) {
         guard case .error(_, let t) = item else { return }
-        if context.style.roast != nil {
-            let poppy = context.style.chrome.enamel(.poppy)
-            text.font = UI.Font.monoUI(12); text.textColor = poppy
-            mark.font = context.style.bulletFont; mark.textColor = poppy; mark.stringValue = "●"
-        }
+        let poppy = context.style.chrome.poppy
+        text.font = UI.Font.ui(13); text.textColor = poppy
+        mark.contentTintColor = poppy
         text.stringValue = t
     }
 }
 
-/// A rounded block on `fill` that holds a diff or a tool's output under a Roast theme.
-@MainActor final class RoastBlockView: NSView {
+/// A rounded block on the faint fill that holds a diff or a tool's output.
+@MainActor final class OutputBlockView: NSView {
     init(content: NSView) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = UI.Radius.medium
         layer?.cornerCurve = .continuous
         pin(content, in: self, insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12))
     }
@@ -736,19 +748,19 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         stack.alignment = .leading
         stack.spacing = TX.gap
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.edgeInsets = NSEdgeInsets(top: 28, left: 28, bottom: 28, right: 28)
+        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 24, right: 20)
         doc.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(stack)
         scroll.documentView = doc
         addSubview(scroll)
         let clip = scroll.contentView
-        let readingWidth = stack.widthAnchor.constraint(equalTo: doc.widthAnchor); readingWidth.priority = .defaultHigh; readingWidth.isActive = true
+        let readingWidth = stack.widthAnchor.constraint(equalTo: doc.widthAnchor); readingWidth.priority = .init(490); readingWidth.isActive = true   // under the window's stay-put 500
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             doc.leadingAnchor.constraint(equalTo: clip.leadingAnchor), doc.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
             doc.topAnchor.constraint(equalTo: clip.topAnchor),
-            stack.centerXAnchor.constraint(equalTo: doc.centerXAnchor), stack.widthAnchor.constraint(lessThanOrEqualTo: doc.widthAnchor), stack.widthAnchor.constraint(lessThanOrEqualToConstant: TX.column + 56),
+            stack.centerXAnchor.constraint(equalTo: doc.centerXAnchor), stack.widthAnchor.constraint(lessThanOrEqualTo: doc.widthAnchor), stack.widthAnchor.constraint(lessThanOrEqualToConstant: TX.column + 40),
             stack.topAnchor.constraint(equalTo: doc.topAnchor), stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
         ])
         stack.setHuggingPriority(.init(100), for: .horizontal)
@@ -775,7 +787,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
 
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyleIfNeeded() }
 
-    /// Re-renders the items when the roast look in effect changed (roast or not, dark or light roast).
+    /// Re-renders the items when the look in effect changed (another theme, light or dark).
     private func restyleIfNeeded() {
         guard renderedKey != nil, renderedKey != TranscriptStyle.resolve(for: self).renderKey else { return }
         render(lastItems, hidden: lastHidden, forceBottom: false, running: lastRunning)
@@ -831,11 +843,12 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     private func turnFiles(_ items: [TranscriptItem], running: Bool) -> [Int: [TurnFile]] {
         var out: [Int: [TurnFile]] = [:]
         var current: [String: Int] = [:]
+        var removedBy: [String: Int] = [:]
         var order: [String] = []
         var visibleDiffs: [String: (revision: UUID, files: [TurnFile])] = [:]
         func flush(_ at: Int) {
-            if !order.isEmpty { out[at] = order.map { TurnFile(path: $0, added: current[$0] ?? 0) } }
-            current = [:]; order = []
+            if !order.isEmpty { out[at] = order.map { TurnFile(path: $0, added: current[$0] ?? 0, removed: removedBy[$0] ?? 0) } }
+            current = [:]; removedBy = [:]; order = []
         }
         for (i, item) in items.enumerated() {
             switch item {
@@ -847,13 +860,15 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
                 } else {
                     diffLineCountComputations += 1
                     files = t.diffs.map { diff in
-                        TurnFile(path: diff.path, added: ToolItemView.counts(old: diff.oldText, new: diff.newText).added)
+                        let n = ToolItemView.counts(old: diff.oldText, new: diff.newText)
+                        return TurnFile(path: diff.path, added: n.added, removed: n.removed)
                     }
                 }
                 visibleDiffs[t.id] = (t.diffRevision, files)
                 for file in files {
                     if current[file.path] == nil { order.append(file.path) }
                     current[file.path, default: 0] += file.added
+                    removedBy[file.path, default: 0] += file.removed
                 }
             default: break
             }
@@ -879,16 +894,25 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         renderedKey = style.renderKey
         var ctx = context()
         ctx.style = style
-        if style.roast != nil, let f = style.attributes(for: .prose)[.font] as? NSFont { ctx.font = f }
+        if let f = style.attributes(for: .prose)[.font] as? NSFont { ctx.font = f }
         var entries: [Entry] = []
         let turns = turnFiles(items, running: running)
+        let heads = Self.turnHeads(items)
+        let lastHead = heads.max()
         for (index, item) in items.enumerated() {
             let id = item.id
+            if let agent = ctx.agentName, heads.contains(index) {
+                // The agent's name opens each of its turns; the latest says how long ago it acted.
+                let ago = index == lastHead ? ctx.lastActivity.map { Self.ago($0) } : nil
+                var h = Hasher(); h.combine(agent); h.combine(ago)
+                entries.append(Entry(id: "head-" + id, kind: "head", fingerprint: h.finalize(), make: { AgentTurnHeadView() },
+                                     apply: { ($0 as? AgentTurnHeadView)?.configure(name: agent, time: ago, style: ctx.style) }))
+            }
             entries.append(Entry(id: id, kind: Self.kind(item), fingerprint: Self.fingerprint(item, queued: ctx.queuedUserIDs.contains(id)),
                                  make: { Self.makeView(item) }, apply: { ($0 as? TranscriptItemView)?.configure(item, context: ctx) }))
             if let files = turns[index] {
-                var h = Hasher(); for f in files { h.combine(f.path); h.combine(f.added) }
-                entries.append(Entry(id: "turn-" + id, kind: "turn", fingerprint: h.finalize(), make: { TurnSummaryView(roast: ctx.style.roast != nil) },
+                var h = Hasher(); for f in files { h.combine(f.path); h.combine(f.added); h.combine(f.removed) }
+                entries.append(Entry(id: "turn-" + id, kind: "turn", fingerprint: h.finalize(), make: { TurnSummaryView() },
                                      apply: { ($0 as? TurnSummaryView)?.configure(files: files, context: ctx) }))
             }
         }
@@ -923,18 +947,48 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
                 if !(v === notice) { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -(stack.edgeInsets.left + stack.edgeInsets.right)).isActive = true }
             }
         }
-        // Tool calls read as one compact run; prose and cards get the full gap.
-        let toolKinds = Set(["tool", "thought"])
+        // Activity lines read as one compact run under the agent's name; prose and cards get the full gap.
         for (i, v) in desired.enumerated() where i + 1 < desired.count {
             let a = entries.indices.contains(i - (hidden > 0 ? 1 : 0)) ? entries[i - (hidden > 0 ? 1 : 0)].kind : ""
             let b = entries.indices.contains(i + 1 - (hidden > 0 ? 1 : 0)) ? entries[i + 1 - (hidden > 0 ? 1 : 0)].kind : ""
-            stack.setCustomSpacing(toolKinds.contains(a) && toolKinds.contains(b) ? 8 : TX.gap, after: v)
+            stack.setCustomSpacing(Self.spacing(after: a, before: b), after: v)
         }
         if wasAtBottom {
             // Layout settles over a pass or two; scroll after it.
             scrollToBottom()
             DispatchQueue.main.async { [weak self] in if self?.pinned == true { self?.scrollToBottom() } }
         }
+    }
+
+    static let activityKinds: Set<String> = ["tool", "thought", "instructions"]
+    /// The gap between two entries: tight between activity lines and under a turn's head, 14 before its prose.
+    static func spacing(after a: String, before b: String) -> CGFloat {
+        if a == "head" { return activityKinds.contains(b) ? 10 : 8 }
+        if activityKinds.contains(a) && activityKinds.contains(b) { return 12 }
+        if activityKinds.contains(a) && b == "agent" { return 14 }
+        if b == "turn" { return 16 }
+        return TX.gap
+    }
+
+    /// Indices of the items that open an agent's turn: the first item after each prompt (and the first item when the
+    /// transcript does not start with one) that is not the user's.
+    static func turnHeads(_ items: [TranscriptItem]) -> Set<Int> {
+        var out: Set<Int> = []
+        var open = true
+        for (i, item) in items.enumerated() {
+            switch item {
+            case .user: open = true
+            case .instructions: continue
+            default: if open { out.insert(i); open = false }
+            }
+        }
+        return out
+    }
+
+    /// "2m ago", "now".
+    static func ago(_ d: Date, now: Date = Date()) -> String {
+        let r = SessionFormat.relative(d, now: now)
+        return r == "now" ? "just now" : r + " ago"
     }
 
     private static func kind(_ i: TranscriptItem) -> String {
@@ -986,7 +1040,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
 extension TranscriptView {
     private var toolViews: [ToolItemView] { stack.arrangedSubviews.compactMap { $0 as? ToolItemView } }
     /// Test hooks.
-    var isRoastRendered: Bool { renderedKey.map { $0 != "plain" } ?? false }
+    var isRendered: Bool { renderedKey != nil }
     var toolNameFontsForTesting: [NSFont] { toolViews.compactMap(\.nameFont) }
     var resultMarkersForTesting: [String] { toolViews.map(\.resultMarker) }
     /// Opens the tool lines `which` accepts (snapshots).

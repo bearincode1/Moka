@@ -37,12 +37,12 @@ enum Fuzzy {
 @MainActor
 final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
     let panel: NSPanel
-    private let field = NSTextField()
+    let field = NSTextField()
     let table = NSTableView()
     let effect = PaletteBackdropView()
     let roastBackdrop = ThemedView()
     var roastObserver: RoastAppearanceObserver?
-    private let hint = NSTextField(labelWithString: "")
+    let hint = NSTextField(labelWithString: "")
     var items: [PaletteItem] = []
     private var provider: ((String) async -> [PaletteItem])?
     private var searchTask: Task<Void, Never>?
@@ -64,21 +64,21 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         panel.contentView = effect
 
         field.placeholderString = "Search"
-        field.font = UI.Font.ui(UI.Font.title)
+        field.font = UI.Font.ui(17)
         field.focusRingType = .none
         field.isBordered = false
         field.drawsBackground = false
         field.delegate = self
         field.translatesAutoresizingMaskIntoConstraints = false
 
-        hint.font = UI.Font.ui(UI.Font.caption)
-        hint.textColor = .secondaryLabelColor
+        hint.font = UI.Font.monoUI(10.5, .semibold)
         hint.translatesAutoresizingMaskIntoConstraints = false
 
         let col = NSTableColumn(identifier: .init("c"))
         table.addTableColumn(col)
         table.headerView = nil
-        table.rowHeight = 34
+        table.rowHeight = 44
+        table.intercellSpacing = NSSize(width: 0, height: 2)
         table.style = .plain
         table.backgroundColor = .clear
         table.dataSource = self
@@ -90,7 +90,7 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        let sep = NSBox(); sep.boxType = .separator; sep.translatesAutoresizingMaskIntoConstraints = false
+        let sep = ThemedView(); sep.fill = { $0.hairline }; sep.translatesAutoresizingMaskIntoConstraints = false
 
         roastBackdrop.translatesAutoresizingMaskIntoConstraints = false
         roastBackdrop.isHidden = true
@@ -99,15 +99,16 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         NSLayoutConstraint.activate([
             roastBackdrop.topAnchor.constraint(equalTo: effect.topAnchor), roastBackdrop.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
             roastBackdrop.leadingAnchor.constraint(equalTo: effect.leadingAnchor), roastBackdrop.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            hint.topAnchor.constraint(equalTo: effect.topAnchor, constant: 10),
-            hint.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 16),
-            field.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 4),
-            field.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 14),
-            field.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -14),
-            sep.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 8),
+            hint.topAnchor.constraint(equalTo: effect.topAnchor, constant: 16),
+            hint.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 20),
+            field.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 6),
+            field.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 18),
+            field.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -18),
+            sep.heightAnchor.constraint(equalToConstant: 1),
+            sep.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 12),
             sep.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
             sep.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: sep.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
@@ -120,7 +121,7 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     func show(over window: NSWindow?, title: String, placeholder: String, initialQuery: String = "",
               provider: @escaping (String) async -> [PaletteItem]) {
         self.provider = provider
-        hint.stringValue = title
+        hint.stringValue = title.uppercased()
         field.placeholderString = placeholder
         field.stringValue = initialQuery
         items = []
@@ -190,32 +191,50 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        IconCatalog.isRoast(for: effect) ? PaletteRoastRowView() : nil
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { PaletteRoastRowView() }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        table.reloadData(forRowIndexes: IndexSet(integersIn: 0..<items.count), columnIndexes: [0])
+    }
+
+    /// The Folio line icon for a palette item's SF Symbol name, else the symbol itself (both templates).
+    static func folioIcon(_ symbol: String) -> NSImage {
+        let map = ["doc": "doc", "doc.text": "doc", "folder": "folder", "terminal": "terminal", "magnifyingglass": "search",
+                   "gearshape": "settings", "cylinder.split.1x2": "db", "list.bullet": "tasks", "checkmark.diamond": "done",
+                   "arrow.right.circle": "arrow", "clock.arrow.circlepath": "refresh", "sparkles": "agents",
+                   "mappin": "map", "bolt": "pulse", "arrow.triangle.branch": "branch", "play": "play"]
+        if let name = map[symbol], let img = FolioIcons.image(name, size: 18) { return img }
+        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular)) ?? NSImage()
+        img.isTemplate = true
+        return img
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let item = items[row]
         let v = NSTableCellView()
-        let icon = NSImageView(image: NSImage(systemSymbolName: item.icon, accessibilityDescription: nil) ?? NSImage())
-        icon.contentTintColor = .secondaryLabelColor
+        let chrome = ChromeTheme.current(for: effect)
+        let selected = table.selectedRow == row
+        let icon = NSImageView(image: Self.folioIcon(item.icon))
+        icon.contentTintColor = selected ? chrome.accent : chrome.secondaryText
         let title = NSTextField(labelWithString: item.title)
-        title.font = UI.Font.ui(UI.Font.base, .medium)
+        title.font = UI.Font.ui(14, .medium)
+        title.textColor = chrome.text
         title.lineBreakMode = .byTruncatingTail
         let sub = NSTextField(labelWithString: item.subtitle)
-        sub.font = UI.Font.ui(UI.Font.caption)
-        sub.textColor = .secondaryLabelColor
+        sub.font = UI.Font.monoUI(11)
+        sub.textColor = chrome.secondaryText
         sub.lineBreakMode = .byTruncatingHead
         for x in [icon, title, sub] as [NSView] { x.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(x) }
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 12),
+            icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 20),
             icon.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 16),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            title.topAnchor.constraint(equalTo: v.topAnchor, constant: 2),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
+            title.topAnchor.constraint(equalTo: v.topAnchor, constant: 5),
             title.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -10),
             sub.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            sub.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 0),
+            sub.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 1),
             sub.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -10),
         ])
         return v

@@ -39,25 +39,22 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     public var onRequestPathMappings: (() -> Void)?
 
     private let session: DebugSession
-    private let listenButton = NSButton()
-    private let resumeButton = NSButton()
-    private let overButton = NSButton()
-    private let intoButton = NSButton()
-    private let outButton = NSButton()
-    private let stopButton = NSButton()
+    // One toolbar in every theme: Folio icon buttons (template glyphs, tinted from the theme).
+    private lazy var listenButton = FolioIconButton(symbol: "phone.connection", tip: "Start/Stop Listening for PHP Debug Connections (port \(session.port))",
+                                                    target: self, action: #selector(toggleListen))
+    private lazy var resumeButton = FolioIconButton(symbol: "play.fill", tip: "Resume Program (F9)", target: self, action: #selector(doResume))
+    private lazy var overButton = FolioIconButton(symbol: "arrow.turn.down.right", tip: "Step Over (F8)", target: self, action: #selector(doOver))
+    private lazy var intoButton = FolioIconButton(symbol: "arrow.down.to.line", tip: "Step Into (F7)", target: self, action: #selector(doInto))
+    private lazy var outButton = FolioIconButton(symbol: "arrow.up.to.line", tip: "Step Out (⇧F8)", target: self, action: #selector(doOut))
+    private lazy var stopButton = FolioIconButton(symbol: "stop.fill", tip: "Stop (detach from the script)", target: self, action: #selector(doStop))
     private let firstLineCheck = FlatToggleButton(title: "Break at first line", target: nil, action: nil)
-    private let mappingsButton = FlatButton(title: "Path Mappings…", style: .secondary, size: .small, target: nil, action: nil)
+    private let mappingsButton = RoastButton.folio("Path Mappings…", .secondary, compact: true, target: nil, action: nil)
     private let helpButton = NSButton()
-    // Roast twins (resume, stop, path mappings, context tabs); `applyRoastToolbar()` shows one set and hides the other.
-    private lazy var roastResumeButton = RoastButton(kind: .icon(.run, fallbackSymbol: "play.fill"), title: "", target: self, action: #selector(doResume))
-    private lazy var roastStopButton = RoastButton(kind: .icon(.stop, fallbackSymbol: "stop.fill"), title: "", target: self, action: #selector(doStop))
-    private lazy var roastMappingsButton = RoastButton(kind: .text(quiet: true), title: "Path Mappings…", target: self, action: #selector(openMappings))
-    private let roastContextControl = QuietSegmentedControl(titles: ["Locals", "Superglobals", "Constants"])
-    private var roastObserver: RoastAppearanceObserver?
+    /// Locals / Superglobals / Constants.
+    private let contextControl = QuietSegmentedControl(titles: ["Locals", "Superglobals", "Constants"])
     private let statusLabel = NSTextField(labelWithString: "Not listening")
 
     private let framesTable = NSTableView()
-    private let contextControl = NSSegmentedControl(labels: ["Locals", "Superglobals", "Constants"], trackingMode: .selectOne, target: nil, action: nil)
     private let outline = NSOutlineView()
     private let evalBox = FieldTextBox(placeholder: "Evaluate… (↩)", height: UI.Control.regular)
     private var evalField: NSTextField { evalBox.field }
@@ -86,15 +83,6 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     // MARK: Build
 
-    private func configure(_ b: NSButton, symbol: String, fallback: String, tip: String, action: Selector) {
-        b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
-        if b.image == nil { b.title = fallback }
-        b.toolTip = tip
-        b.isBordered = false
-        b.target = self; b.action = action
-        b.imagePosition = .imageOnly
-    }
-
     private func scroll(_ v: NSView) -> NSScrollView {
         let s = NSScrollView(); s.documentView = v; s.hasVerticalScroller = true; s.hasHorizontalScroller = false
         s.borderType = .noBorder; s.drawsBackground = false
@@ -110,13 +98,9 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     }
 
     private func build() {
-        configure(listenButton, symbol: "phone.connection", fallback: "Listen", tip: "Start/Stop Listening for PHP Debug Connections (port \(session.port))", action: #selector(toggleListen))
         listenButton.setButtonType(.pushOnPushOff)
-        configure(resumeButton, symbol: "play.fill", fallback: "Resume", tip: "Resume Program (F9)", action: #selector(doResume))
-        configure(overButton, symbol: "arrow.turn.down.right", fallback: "Over", tip: "Step Over (F8)", action: #selector(doOver))
-        configure(intoButton, symbol: "arrow.down.to.line", fallback: "Into", tip: "Step Into (F7)", action: #selector(doInto))
-        configure(outButton, symbol: "arrow.up.to.line", fallback: "Out", tip: "Step Out (⇧F8)", action: #selector(doOut))
-        configure(stopButton, symbol: "stop.fill", fallback: "Stop", tip: "Stop (detach from the script)", action: #selector(doStop))
+        resumeButton.tint = { $0.meadow }
+        stopButton.tint = { $0.poppy }
         firstLineCheck.target = self; firstLineCheck.action = #selector(firstLineChanged)
         firstLineCheck.state = session.breakOnFirstLine ? .on : .off
         mappingsButton.target = self; mappingsButton.action = #selector(openMappings)
@@ -125,18 +109,18 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         helpButton.toolTip = "How to configure Xdebug"
         statusLabel.lineBreakMode = .byTruncatingMiddle
         statusLabel.textColor = UI.dynamic { $0.secondaryText }
+        statusLabel.font = UI.Font.ui(13)
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        roastResumeButton.toolTip = resumeButton.toolTip; roastStopButton.toolTip = stopButton.toolTip
-        roastContextControl.onSelect = { [weak self] i in
-            guard let self else { return }
-            self.contextControl.selectedSegment = i
-            self.contextChanged()
-        }
-        roastContextControl.setAccessibilityLabel("Variable scope")
-        let bar = NSStackView(views: [listenButton, NSBox.separatorView(), resumeButton, roastResumeButton, overButton, intoButton, outButton, stopButton, roastStopButton,
-                                      firstLineCheck, mappingsButton, roastMappingsButton, helpButton, statusLabel])
-        bar.orientation = .horizontal; bar.spacing = 6; bar.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+        contextControl.onSelect = { [weak self] _ in self?.contextChanged() }
+        contextControl.setAccessibilityLabel("Variable scope")
+        let sep = FolioHairline(vertical: true)
+        sep.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        let bar = NSStackView(views: [listenButton, sep, resumeButton, overButton, intoButton, outButton, stopButton,
+                                      firstLineCheck, mappingsButton, helpButton, statusLabel])
+        bar.orientation = .horizontal; bar.spacing = 4; bar.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
+        bar.setCustomSpacing(12, after: stopButton); bar.setCustomSpacing(10, after: firstLineCheck)
+        bar.heightAnchor.constraint(equalToConstant: FolioTool.tabHeaderHeight).isActive = true
         bar.setHuggingPriority(.defaultHigh, for: .vertical)
 
         // Frames
@@ -147,9 +131,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         let framesScroll = scroll(framesTable)
 
         // Variables
-        contextControl.selectedSegment = 0
-        contextControl.target = self; contextControl.action = #selector(contextChanged)
-        contextControl.controlSize = .small
+        contextControl.select(0, notify: false)
         outline.addTableColumn(column("name", "Name", width: 150))
         outline.addTableColumn(column("value", "Value", width: 220))
         outline.addTableColumn(column("type", "Type", width: 70))
@@ -157,18 +139,18 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         outline.dataSource = self; outline.delegate = self
         outline.rowSizeStyle = .small
         outline.target = self; outline.doubleAction = #selector(editValue)
-        let varsBox = NSStackView(views: [contextControl, roastContextControl, scroll(outline)])
+        let varsBox = NSStackView(views: [contextControl, scroll(outline)])
         varsBox.orientation = .vertical; varsBox.spacing = 4; varsBox.alignment = .leading
         varsBox.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 0, right: 0)
-        varsBox.arrangedSubviews[2].setContentHuggingPriority(.defaultLow, for: .vertical)
-        varsBox.arrangedSubviews[2].translatesAutoresizingMaskIntoConstraints = false
-        varsBox.arrangedSubviews[2].widthAnchor.constraint(equalTo: varsBox.widthAnchor).isActive = true
+        varsBox.arrangedSubviews[1].setContentHuggingPriority(.defaultLow, for: .vertical)
+        varsBox.arrangedSubviews[1].translatesAutoresizingMaskIntoConstraints = false
+        varsBox.arrangedSubviews[1].widthAnchor.constraint(equalTo: varsBox.widthAnchor).isActive = true
 
         // Evaluate + watches
         for f in [evalField, watchField] { f.font = UI.Font.body() }
         evalField.target = self; evalField.action = #selector(runEval)
         watchField.target = self; watchField.action = #selector(addWatch)
-        let removeWatch = ToolbarIconButton(symbol: "minus", tip: "Remove watch", target: self, action: #selector(removeSelectedWatch))
+        let removeWatch = FolioIconButton(symbol: "minus", tip: "Remove watch", target: self, action: #selector(removeSelectedWatch))
         let watchRow = NSStackView(views: [watchBox_, removeWatch]); watchRow.spacing = 4
         watchTable.addTableColumn(column("expr", "Watch", width: 110))
         watchTable.addTableColumn(column("result", "Value", width: 140))
@@ -222,34 +204,11 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
             varsBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 260),
             rightSplit.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
-        roastObserver = RoastAppearanceObserver { [weak self] in self?.applyRoastToolbar() }
-        applyRoastToolbar()
     }
 
-    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
-
-    /// Shows the Roast buttons and quiet context tabs under a Roast theme and today's controls otherwise. Step buttons
-    /// and the listen toggle have no matching enamel icon and stay as they are.
-    func applyRoastToolbar() {
-        let isRoast = IconCatalog.isRoast(for: self)
-        for b in [resumeButton, stopButton, mappingsButton] as [NSView] { b.isHidden = isRoast }
-        for b in [roastResumeButton, roastStopButton, roastMappingsButton] as [NSView] { b.isHidden = !isRoast }
-        contextControl.isHidden = true   // kept only as the selection's store: every theme shows the quiet control
-        roastContextControl.isHidden = false
-        roastContextControl.select(max(0, contextControl.selectedSegment), notify: false)
-        syncRoastEnabled()
-    }
-
-    private func syncRoastEnabled() {
-        roastResumeButton.isEnabled = resumeButton.isEnabled
-        roastStopButton.isEnabled = stopButton.isEnabled
-    }
-
-    /// Resume, stop and path mappings, whichever look is showing.
-    var visibleActionButtonsForTesting: [NSButton] {
-        [resumeButton, roastResumeButton, stopButton, roastStopButton, mappingsButton, roastMappingsButton].filter { !$0.isHidden }
-    }
-    var visibleContextControlForTesting: NSView { roastContextControl.isHidden ? contextControl : roastContextControl }
+    /// Resume, stop and path mappings.
+    var visibleActionButtonsForTesting: [NSButton] { [resumeButton, stopButton, mappingsButton].filter { !$0.isHidden } }
+    var visibleContextControlForTesting: NSView { contextControl }
 
     // MARK: State
 
@@ -268,7 +227,6 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         case .failed(let m): statusLabel.stringValue = "Error: \(m)"
         }
         stopButton.isEnabled = { switch s { case .connected, .running, .paused: return true; default: return false } }()
-        syncRoastEnabled()
         if paused {
             refreshAll()
             if case .paused(let p, let l) = s { onNavigate?(p, l) }

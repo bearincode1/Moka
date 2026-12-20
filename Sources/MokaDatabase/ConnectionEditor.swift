@@ -106,7 +106,6 @@ struct ConnectionEditorForm: View {
     @Environment(\.colorScheme) private var scheme
     @State private var themeTick = 0   // bumped when the active theme changes, to re-read `theme`
     private var theme: ChromeTheme { _ = themeTick; return ThemeRegistry.shared.resolvedChrome(dark: scheme == .dark) }
-    private var isRoast: Bool { _ = themeTick; return RoastStyle.for(ThemeRegistry.shared.resolvedTheme(dark: scheme == .dark)) != nil }
 
     /// A field of the form kit: its label over the control, which takes the column's width.
     private func field<C: View>(_ label: String, width: CGFloat? = nil, @ViewBuilder _ content: () -> C) -> some View {
@@ -125,8 +124,8 @@ struct ConnectionEditorForm: View {
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Text(title).font(Font(UI.Font.ui(12, .semibold))).foregroundColor(Color(nsColor: theme.text))
-                Rectangle().fill(Color(nsColor: theme.inputRim)).frame(height: 1)
+                Text(title).font(Font(UI.Font.heading(17))).foregroundColor(Color(nsColor: theme.text))
+                Rectangle().fill(Color(nsColor: theme.hairline)).frame(height: 1)
             }
             content()
         }
@@ -142,7 +141,7 @@ struct ConnectionEditorForm: View {
                 HStack(spacing: 10) {
                     Image(nsImage: (model.technology ?? DataSourceTechnology.forKind(model.kind)).icon(size: 22))
                     Text(model.technology?.name ?? model.kind.displayName)
-                        .font(Font(isRoast ? UI.Font.heading(20) : UI.Font.ui(16, .semibold)))
+                        .font(Font(UI.Font.heading(19)))
                         .foregroundColor(Color(nsColor: theme.text))
                     Spacer()
                 }
@@ -232,9 +231,9 @@ struct ConnectionEditorForm: View {
             if let r = model.testResult {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: model.testOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                        .foregroundColor(model.testOK ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.danger))
+                        .foregroundColor(model.testOK ? Color(nsColor: theme.meadow) : Color(nsColor: theme.poppy))
                     Text(r).font(Font(UI.Font.ui(12)))
-                        .foregroundColor(model.testOK ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.danger))
+                        .foregroundColor(model.testOK ? Color(nsColor: theme.meadow) : Color(nsColor: theme.poppy))
                         .lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 }
             }

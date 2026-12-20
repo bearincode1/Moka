@@ -68,9 +68,9 @@ final class LookAuditSnapshots: XCTestCase {
             RoastTestTheme.with(dark: v.dark, roast: v.roast) {
                 let find = ResultsPanel(frame: .zero)
                 find.show(title: "Find in project", root: "/p", results: [
-                    ResultLine(path: "/p/src/Cart.php", line: 11, column: 8, length: 5, text: "        $total = $this->sum();"),
-                    ResultLine(path: "/p/src/Cart.php", line: 40, column: 15, length: 5, text: "        return $total * 1.21;"),
-                    ResultLine(path: "/p/src/Order.php", line: 3, column: 4, length: 5, text: "    $total = 0;")])
+                    ResultLine(path: "/p/src/Cart.php", line: 11, column: 8, length: 6, text: "        $total = $this->sum();"),
+                    ResultLine(path: "/p/src/Cart.php", line: 40, column: 15, length: 6, text: "        return $total * 1.21;"),
+                    ResultLine(path: "/p/src/Order.php", line: 3, column: 4, length: 6, text: "    $total = 0;")])
                 shoot(find, NSSize(width: 900, height: 260), dark: v.dark, "audit-find-\(v.tag)")
 
                 let tests = TestResultsPanel(frame: .zero)

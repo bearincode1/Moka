@@ -258,12 +258,15 @@ extension ProjectWindowController {
     /// Shows the selected session's conversation in place of the editor (with its details beside it), or the editor
     /// again. A review open beside the conversation closes either way.
     func displayConversation(_ visible: Bool) {
+        // The centre takes the conversation back from beside the editor; showing the editor leaves it there.
+        if visible { leaveConversationBeside() }
         sessionInspector?.removeFromSuperview()
         workspace.isHidden = false
         agentReview?.removeFromSuperview()
         agentReview = nil
         editorSplit.isHidden = visible && agentsPanel?.detailPane != nil
         guard let pane = agentsPanel?.detailPane else { return }
+        if conversationBesideHost != nil { conversationReviewSplit.adjustSubviews(); return }
         if visible && pane.superview !== workspace {
             pane.removeFromSuperview()
             pane.translatesAutoresizingMaskIntoConstraints = false
@@ -364,8 +367,10 @@ extension ProjectWindowController {
         let p = AgentsPanel(manager: m, settings: settings, hosted: true)
         p.showsTitle = false   // the tool window dock already shows "Agents"
         p.onActivate = { [weak self] _ in
-            // Selecting a session shows its conversation; "Switch to Worktree" switches worktrees.
-            self?.displayConversation(true)
+            // Selecting a session shows its conversation (where it already is when beside the editor); "Switch to
+            // Worktree" switches worktrees.
+            guard let self else { return }
+            if self.conversationBesideHost == nil { self.displayConversation(true) }
         }
         p.onActivateExternal = { [weak self] _ in self?.displayConversation(true) }
         p.onOpenFile = { [weak self] path, line in self?.openAgentFile(path, line: line) }
@@ -387,6 +392,8 @@ extension ProjectWindowController {
         p.onOpenHistoryFile = { [weak self] id, f in self?.openSessionHistoryFile(id, f) }
         p.detailView.onToggleInspector = { [weak self] in self?.toggleSessionDetails(nil) }
         p.detailView.onOpenTerminal = { [weak self] id in self?.openAgentTerminal(id) }
+        p.detailView.onToggleBeside = { [weak self] in self?.toggleConversationBeside() }
+        p.detailView.onNewSession = { [weak self] in self?.presentNewSession() }
         // The panel's own memory, per project.
         let d = UserDefaults.standard
         if d.object(forKey: agentsSourcesKey) != nil { p.sources = SessionSources(rawValue: d.integer(forKey: agentsSourcesKey)) }
@@ -458,6 +465,7 @@ extension ProjectWindowController {
     }
 
     func shutdownAgents() {
+        leaveConversationBeside()
         if let o = agentObserver { agentManager?.removeObserver(o) }
         agentObserver = nil
         agentChangeThrottle.cancelAll()
@@ -470,6 +478,7 @@ extension ProjectWindowController {
     func agentSettingsChanged() {
         if !agentsEnabled, agentManager != nil {
             if leftTool == .agents { showTool(.project) }
+            leaveConversationBeside()
             displayConversation(false)
             agentsPanel?.detailPane.removeFromSuperview()
             shutdownAgents()
@@ -619,7 +628,7 @@ extension ProjectWindowController {
         let run = workflowRun(forSession: id)
         noteWorkflowSessionWait(id, status: rec.status, run: run)
         if let run, rec.status == .doneUnreviewed || rec.status == .failed, isDrivenByWorkflow(id, run: run) { return }
-        let showingAgent = leftTool == .agents && conversationVisible && !mainSplit.isHidden
+        let showingAgent = (leftTool == .agents && conversationVisible || conversationBesideShown) && !mainSplit.isHidden
             && window?.isKeyWindow == true && agentsPanel?.selectedSessionID == id
         let showingRun = run.map { window?.isKeyWindow == true && displayedWorkflowRunID == $0.id } ?? false
         let showing = showingAgent || showingRun
@@ -987,4 +996,178 @@ extension ProjectWindowController {
         default: break
         }
     }
+}
+
+// MARK: - The conversation beside the editor
+
+extension ProjectWindowController {
+    /// The host of the conversation beside the editor while it is there (it lives in the main surface, next to the
+    /// editor and terminal split).
+    var conversationBesideHost: ConversationBesideHost? {
+        rightSplit.superview?.subviews.lazy.compactMap { $0 as? ConversationBesideHost }.first
+    }
+
+    /// Whether the conversation shows beside the editor now (for notifications: the user can see it).
+    var conversationBesideShown: Bool { conversationBesideHost.map { !$0.isHiddenOrHasHiddenAncestor } ?? false }
+
+    /// Moves the selected session's conversation (the same view: session, draft, focus and scroll stay) from the
+    /// centre into a resizable column beside the editor and terminal. The editor comes back and absorbs width
+    /// changes; the left tool stays as it is. `focusAgentSession` (or the header's button) returns it to the centre.
+    func showConversationBesideEditor() {
+        guard agentsEnabled, conversationBesideHost == nil, let panel = agentsPanel ?? makeAgentsPanel(),
+              panel.selectedSessionID != nil, let surface = rightSplit.superview else { return }
+        let pane = panel.detailPane
+        let responder = Self.responder(in: pane, of: window)
+        sessionInspector?.removeFromSuperview()
+        agentReview?.removeFromSuperview()
+        agentReview = nil
+        panel.detailView.inspectorShown = false
+        workspace.isHidden = false
+        pane.removeFromSuperview()
+        editorSplit.isHidden = false
+        conversationReviewSplit.adjustSubviews()
+        let host = ConversationBesideHost(pane: pane)
+        host.onHidden = { [weak self] in self?.leaveConversationBeside() }
+        host.install(in: surface, beside: rightSplit)
+        pane.isHidden = false
+        panel.detailView.besideShown = true
+        applyIslands()
+        if let responder { window?.makeFirstResponder(responder) }
+    }
+
+    /// Takes the conversation out of the beside column and back to the centre, hidden (the caller shows it, or
+    /// leaves the editor there). Nothing happens when it is not beside the editor.
+    func leaveConversationBeside() {
+        guard let host = conversationBesideHost else { return }
+        let pane = host.pane
+        let responder = Self.responder(in: pane, of: window)
+        host.uninstall()
+        agentsPanel?.detailView.besideShown = false
+        guard agentsPanel?.detailPane === pane else { return }   // the panel went with the plugin
+        pane.translatesAutoresizingMaskIntoConstraints = false
+        workspace.addSubview(pane)
+        NSLayoutConstraint.activate([pane.leadingAnchor.constraint(equalTo: workspace.leadingAnchor), pane.trailingAnchor.constraint(equalTo: workspace.trailingAnchor), pane.topAnchor.constraint(equalTo: workspace.topAnchor), pane.bottomAnchor.constraint(equalTo: workspace.bottomAnchor)])
+        pane.isHidden = true
+        if let responder { DispatchQueue.main.async { [weak self] in if !pane.isHiddenOrHasHiddenAncestor { self?.window?.makeFirstResponder(responder) } } }
+    }
+
+    /// The conversation header's button: beside the editor, or back in the centre with the session list.
+    func toggleConversationBeside() {
+        if conversationBesideHost != nil {
+            guard let id = agentsPanel?.selectedSessionID else { leaveConversationBeside(); return }
+            showTool(.agents)
+            if agentsPanel?.selectedSessionID != id { agentsPanel?.select(id) }
+        } else {
+            showConversationBesideEditor()
+        }
+    }
+
+    /// The first responder when it sits inside `view` (the composer, a question's field), to give it focus back.
+    private static func responder(in view: NSView, of window: NSWindow?) -> NSResponder? {
+        guard let r = window?.firstResponder as? NSView, r.isDescendant(of: view) else { return nil }
+        return r
+    }
+}
+
+/// The column beside the editor that holds the conversation: a hairline divider the user drags to resize it, and
+/// the conversation pane filling the rest. It starts 326 pt wide; the editor and terminal take every other change
+/// in width. Hidden with its surface (Recipes, the task board), it hands the conversation back.
+@MainActor final class ConversationBesideHost: NSView {
+    static let minWidth: CGFloat = 260
+    static let editorMinWidth: CGFloat = 320
+    let pane: NSView
+    var onHidden: (() -> Void)?
+    private let handle = BesideDividerView()
+    private var width: NSLayoutConstraint!
+    /// The editor split's trailing pin to the surface, set aside while the column is in.
+    private var editorTrailing: [NSLayoutConstraint] = []
+    private var own: [NSLayoutConstraint] = []
+
+    init(pane: NSView) {
+        self.pane = pane
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        pane.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pane)
+        addSubview(handle)
+        handle.onDrag = { [weak self] dx in self?.resize(by: dx) }
+        NSLayoutConstraint.activate([
+            handle.leadingAnchor.constraint(equalTo: leadingAnchor), handle.topAnchor.constraint(equalTo: topAnchor),
+            handle.bottomAnchor.constraint(equalTo: bottomAnchor), handle.widthAnchor.constraint(equalToConstant: 1),
+            pane.leadingAnchor.constraint(equalTo: handle.trailingAnchor), pane.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pane.topAnchor.constraint(equalTo: topAnchor), pane.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Conversation beside the editor")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    var widthForTesting: CGFloat { width.constant }
+
+    /// Pins the column to the right of `editor` (its sibling in `surface`), with the editor's old trailing edge.
+    func install(in surface: NSView, beside editor: NSView) {
+        editorTrailing = surface.constraints.filter { c in
+            c.isActive && ((c.firstItem === editor && c.firstAttribute == .trailing) || (c.secondItem === editor && c.secondAttribute == .trailing))
+        }
+        NSLayoutConstraint.deactivate(editorTrailing)
+        surface.addSubview(self)
+        width = widthAnchor.constraint(equalToConstant: SessionDetailView.besideWidth)
+        width.priority = .init(740)
+        let room = editor.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.editorMinWidth)
+        room.priority = .init(730)
+        own = [
+            leadingAnchor.constraint(equalTo: editor.trailingAnchor), trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+            topAnchor.constraint(equalTo: editor.topAnchor), bottomAnchor.constraint(equalTo: editor.bottomAnchor),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minWidth), width, room,
+        ]
+        NSLayoutConstraint.activate(own)
+        surface.layoutSubtreeIfNeeded()
+    }
+
+    func uninstall() {
+        NSLayoutConstraint.deactivate(own)
+        own = []
+        pane.removeFromSuperview()
+        removeFromSuperview()
+        NSLayoutConstraint.activate(editorTrailing)
+        editorTrailing = []
+        onHidden = nil
+    }
+
+    private func resize(by dx: CGFloat) {
+        let limit = max(Self.minWidth, (superview?.bounds.width ?? 0) - Self.editorMinWidth)
+        width.constant = min(limit, max(Self.minWidth, width.constant - dx))
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        // An ancestor hid (Recipes or the task board covering the main surface): hand the conversation back after
+        // this pass, if it is still hidden then.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.superview != nil, self.isHiddenOrHasHiddenAncestor else { return }
+            self.onHidden?()
+        }
+    }
+}
+
+/// The 1-pt hairline at the column's leading edge; a 7-pt band around it resizes the column.
+@MainActor private final class BesideDividerView: NSView {
+    var onDrag: ((CGFloat) -> Void)?
+    private var last: CGFloat?
+    override func draw(_ dirtyRect: NSRect) { ChromeTheme.current(for: self).hairline.setFill(); bounds.fill() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    private var hitBand: NSRect { bounds.insetBy(dx: -3, dy: 0) }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let s = superview else { return nil }
+        return hitBand.contains(convert(point, from: s)) ? self : nil
+    }
+    override func resetCursorRects() { addCursorRect(hitBand, cursor: .resizeLeftRight) }
+    override func mouseDown(with event: NSEvent) { last = event.locationInWindow.x }
+    override func mouseDragged(with event: NSEvent) {
+        guard let l = last else { return }
+        onDrag?(event.locationInWindow.x - l)
+        last = event.locationInWindow.x
+    }
+    override func mouseUp(with event: NSEvent) { last = nil }
 }

@@ -13,9 +13,9 @@ final class TaskBoardRoastTests: XCTestCase {
         XCTAssertEqual([TaskPriority.low, .medium, .high].map(TaskBoardLook.stripe), [.lagoon, .marigold, .poppy])
     }
 
-    func testRoastHeadingsUseTheHeadingFace() {
+    func testEveryThemeUsesTheFolioBoard() {
         RoastTestTheme.with(dark: false, roast: true) { XCTAssertTrue(TaskBoardLook(dark: false).roast) }
-        RoastTestTheme.with(dark: false, roast: false) { XCTAssertFalse(TaskBoardLook(dark: false).roast) }
+        RoastTestTheme.with(dark: false, roast: false) { XCTAssertTrue(TaskBoardLook(dark: false).roast) }
     }
 
     func testSnapshots() {

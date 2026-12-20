@@ -32,10 +32,10 @@ final class TranscriptRoastTests: XCTestCase {
 
     func testComposerColourPerTheme() {
         RoastTestTheme.with(dark: true, roast: true) {
-            sameColour(ChromeTheme.current(for: nil).composer, ChromeTheme.hex(0x1F1B17), "dark roast composer")
+            sameColour(ChromeTheme.current(for: nil).composer, ChromeTheme.hex(0x25211F), "dark roast composer")
         }
         RoastTestTheme.with(dark: false, roast: true) {
-            sameColour(ChromeTheme.current(for: nil).composer, ChromeTheme.hex(0xFFFDF9), "light roast composer")
+            sameColour(ChromeTheme.current(for: nil).composer, ChromeTheme.hex(0xFFFCF4), "light roast composer")
         }
         RoastTestTheme.with(dark: true, roast: false) {
             let c = ChromeTheme.current(for: nil)
@@ -45,24 +45,6 @@ final class TranscriptRoastTests: XCTestCase {
             let c = ChromeTheme.current(for: nil)
             sameColour(c.composer, c.editor, "light fallback")
         }
-    }
-
-    // MARK: Glow maths
-
-    func testGlowRectInsetsEighteenPercentPerSide() {
-        let r = SessionDetailView.glowRect(in: NSRect(x: 10, y: 20, width: 1000, height: 80))
-        XCTAssertEqual(r.minX, 10 + 180, accuracy: 0.001)
-        XCTAssertEqual(r.maxX, 10 + 820, accuracy: 0.001)
-        XCTAssertEqual(r.width, 640, accuracy: 0.001)
-        XCTAssertEqual(r.midY, 20, accuracy: 0.001, "the band is centred on the composer's bottom edge")
-        XCTAssertEqual(SessionDetailView.glowRect(in: NSRect(x: 0, y: 0, width: 500, height: 80)).width, 320, accuracy: 0.001)
-    }
-
-    func testGlowGradientUsesTheSixArcColours() {
-        XCTAssertEqual(SessionDetailView.glowHex, RoastBackdrop.bands)
-        XCTAssertEqual(SessionDetailView.glowHex.count, 6)
-        XCTAssertEqual(SessionDetailView.glowOpacity, 0.35, accuracy: 0.0001)
-        XCTAssertEqual(SessionDetailView.glowBlur, 10)
     }
 
     // MARK: Line kinds
@@ -83,33 +65,35 @@ final class TranscriptRoastTests: XCTestCase {
         XCTAssertEqual(k(.execute, .failed), .error)
     }
 
-    func testRoastAttributesPerLineKind() {
+    func testFolioAttributesPerLineKind() {
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let s = style()
-                XCTAssertNotNil(s.roast)
                 let c = s.chrome
-                sameColour(s.bulletColor(for: .toolUse), c.enamel(.tangerine), "toolUse bullet")
-                sameColour(s.bulletColor(for: .read), c.enamel(.lagoon), "read bullet")
-                sameColour(s.bulletColor(for: .edit), c.enamel(.plum), "edit bullet")
-                sameColour(s.bulletColor(for: .bash), c.enamel(.meadow), "bash bullet")
-                sameColour(s.bulletColor(for: .error), c.enamel(.poppy), "error bullet")
-                sameColour(s.bulletColor(for: .thinking), c.secondaryText, "thinking bullet")
-                sameColour(s.bulletColor(for: .system), c.secondaryText, "system bullet")
-                for kind in [TranscriptStyle.LineKind.toolUse, .read, .edit, .bash, .error] {
-                    let a = s.attributes(for: kind)
-                    XCTAssertEqual((a[.font] as? NSFont)?.fontName, UI.Font.monoUI(12).fontName, "\(kind) font")
-                    XCTAssertEqual((a[.font] as? NSFont)?.pointSize, 12)
-                    sameColour(a[.foregroundColor] as? NSColor, c.text, "\(kind) text colour")
+                sameColour(s.bulletColor(for: .bash), c.meadow, "bash bullet")
+                sameColour(s.bulletColor(for: .error), c.poppy, "error bullet")
+                for kind in [TranscriptStyle.LineKind.toolUse, .read, .edit, .thinking] {
+                    sameColour(s.bulletColor(for: kind), c.secondaryText, "\(kind) bullet")
                 }
+                sameColour(s.bulletColor(for: .read, pending: true), c.mutedText, "pending bullet")
+                for kind in [TranscriptStyle.LineKind.toolUse, .read, .edit, .bash] {
+                    let a = s.attributes(for: kind)
+                    XCTAssertEqual((a[.font] as? NSFont)?.fontName, UI.Font.ui(13).fontName, "\(kind) font")
+                    XCTAssertEqual((a[.font] as? NSFont)?.pointSize, 13)
+                    sameColour(a[.foregroundColor] as? NSColor, c.secondaryText, "\(kind) text colour")
+                }
+                sameColour(s.attributes(for: .error)[.foregroundColor] as? NSColor, c.poppy, "error text")
                 let result = s.attributes(for: .result)
-                XCTAssertEqual((result[.font] as? NSFont)?.fontName, UI.Font.monoUI(11).fontName)
-                sameColour(result[.foregroundColor] as? NSColor, c.secondaryText, "result colour")
+                XCTAssertEqual((result[.font] as? NSFont)?.fontName, UI.Font.monoUI(12).fontName)
+                sameColour(result[.foregroundColor] as? NSColor, c.mutedText, "result colour")
                 XCTAssertEqual(s.resultMarker, "└")
                 let prose = s.attributes(for: .prose)
-                XCTAssertEqual((prose[.font] as? NSFont)?.fontName, UI.Font.ui(14).fontName)
-                XCTAssertEqual((prose[.font] as? NSFont)?.pointSize, 14)
+                XCTAssertEqual((prose[.font] as? NSFont)?.fontName, UI.Font.ui(15).fontName)
+                XCTAssertEqual((prose[.font] as? NSFont)?.pointSize, 15)
                 sameColour(prose[.foregroundColor] as? NSColor, c.text, "prose colour")
+                XCTAssertEqual(s.agentNameFont.pointSize, 19)
+                XCTAssertEqual(s.agentNameFont.fontName, UI.Font.heading(19).fontName, "the agent's name is in the heading face")
+                XCTAssertEqual(s.quoteFont.fontName, UI.Font.heading(17).fontName, "the prompt is quoted in the heading face")
             }
         }
     }
@@ -120,57 +104,20 @@ final class TranscriptRoastTests: XCTestCase {
             let lines = ToolItemView.diffLines(old: "a\nb\nc", new: "a\nB\nc", font: UI.Font.monoUI(12), style: s)
             XCTAssertEqual(lines.count, 2)
             let del = lines[0].attributes(at: 0, effectiveRange: nil), add = lines[1].attributes(at: 0, effectiveRange: nil)
-            sameColour(del[.foregroundColor] as? NSColor, s.chrome.enamel(.poppy), "deleted text")
-            sameColour(add[.foregroundColor] as? NSColor, s.chrome.enamel(.meadow), "added text")
-            sameColour(del[.backgroundColor] as? NSColor, s.chrome.enamel(.poppy).withAlphaComponent(0.12), "deleted background")
-            sameColour(add[.backgroundColor] as? NSColor, s.chrome.enamel(.meadow).withAlphaComponent(0.12), "added background")
+            sameColour(del[.foregroundColor] as? NSColor, s.chrome.poppy, "deleted text")
+            sameColour(add[.foregroundColor] as? NSColor, s.chrome.meadow, "added text")
+            sameColour(del[.backgroundColor] as? NSColor, s.chrome.poppy.withAlphaComponent(0.12), "deleted background")
+            sameColour(add[.backgroundColor] as? NSColor, s.chrome.meadow.withAlphaComponent(0.12), "added background")
         }
     }
 
-    func testNonRoastAttributesAreTodays() {
-        for dark in [true, false] {
-            RoastTestTheme.with(dark: dark, roast: false) {
-                let s = style()
-                XCTAssertNil(s.roast)
-                @MainActor func font(_ k: TranscriptStyle.LineKind) -> NSFont? { s.attributes(for: k)[.font] as? NSFont }
-                @MainActor func colour(_ k: TranscriptStyle.LineKind) -> NSColor? { s.attributes(for: k)[.foregroundColor] as? NSColor }
-                // Today: tool title 12 regular in TX.secondary; bullet colour TX.secondary (TX.deleted when failed).
-                for k in [TranscriptStyle.LineKind.toolUse, .read, .edit, .bash] {
-                    XCTAssertEqual(font(k), UI.Font.ui(12), "\(k)")
-                    XCTAssertEqual(colour(k), TX.secondary, "\(k)")
-                    XCTAssertEqual(s.bulletColor(for: k), TX.secondary, "\(k) bullet")
-                }
-                XCTAssertEqual(font(.error), UI.Font.ui(12))
-                XCTAssertEqual(colour(.error), TX.deleted)
-                XCTAssertEqual(s.bulletColor(for: .error), TX.deleted)
-                XCTAssertEqual(s.bulletColor(for: .toolUse, pending: true), TX.dim)
-                XCTAssertEqual(font(.result), UI.Font.ui(11))
-                XCTAssertEqual(colour(.result), TX.dim)
-                XCTAssertEqual(s.resultMarker, "⎿")
-                XCTAssertEqual(font(.prose), UI.Font.ui(UI.Font.base))
-                XCTAssertEqual(colour(.prose), TX.text)
-                XCTAssertEqual(s.bulletColor(for: .thinking), TX.dim)
-                // Diff lines: today's TX colours and 12 % backgrounds, whatever the caller's style argument.
-                let lines = ToolItemView.diffLines(old: "a", new: "b", font: .monospacedSystemFont(ofSize: 12, weight: .regular))
-                XCTAssertEqual(lines[0].attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, TX.deleted)
-                XCTAssertEqual(lines[1].attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, TX.added)
+    /// Every theme renders the same Folio transcript; only the colours change.
+    func testEveryThemeSharesTheFolioStyle() {
+        for roast in [true, false] {
+            RoastTestTheme.with(dark: true, roast: roast) {
+                XCTAssertEqual((style().attributes(for: .prose)[.font] as? NSFont)?.pointSize, 15)
+                XCTAssertEqual(style().resultMarker, "└")
             }
-        }
-    }
-
-    func testStyleFlipsBetweenRoastAndNonRoast() {
-        RoastTestTheme.with(dark: true, roast: true) {
-            XCTAssertEqual((style().attributes(for: .prose)[.font] as? NSFont)?.pointSize, 14)
-            XCTAssertNotNil(style().roast)
-            var s = AppSettings()
-            s.lightThemeID = BuiltInThemes.lightID; s.darkThemeID = BuiltInThemes.darkID
-            ThemeRegistry.shared.apply(settings: s)
-            XCTAssertNil(style().roast, "flipping to a plain theme drops the roast style")
-            XCTAssertEqual(style().attributes(for: .prose)[.font] as? NSFont, UI.Font.ui(UI.Font.base))
-            XCTAssertEqual(style().resultMarker, "⎿")
-            s.lightThemeID = BuiltInThemes.lightRoastID; s.darkThemeID = BuiltInThemes.darkRoastID
-            ThemeRegistry.shared.apply(settings: s)
-            XCTAssertEqual(style().resultMarker, "└", "and back")
         }
     }
 
@@ -197,7 +144,7 @@ final class TranscriptRoastTests: XCTestCase {
         ]
     }
 
-    func testTranscriptRestylesBothWaysOnThemeChange() {
+    func testTranscriptRestylesOnThemeChange() {
         RoastTestTheme.with(dark: true, roast: true) {
             let ctx = TranscriptContext(font: .systemFont(ofSize: 13), codeFont: .monospacedSystemFont(ofSize: 12, weight: .regular),
                                         worktree: "", queuedUserIDs: [], onOpenFile: { _, _ in }, onAnswer: { _, _ in })
@@ -206,24 +153,18 @@ final class TranscriptRoastTests: XCTestCase {
             win.contentView = t; windows.append(win)
             t.update(sampleItems())
             t.layoutSubtreeIfNeeded()
-            XCTAssertTrue(t.isRoastRendered)
-            XCTAssertEqual(t.toolNameFontsForTesting.first?.pointSize, 12)
-            XCTAssertEqual(t.toolNameFontsForTesting.first?.familyName, UI.Font.monoUI(12).familyName)
-            XCTAssertTrue(t.resultMarkersForTesting.allSatisfy { $0 == "└" }, "\(t.resultMarkersForTesting)")
+            XCTAssertTrue(t.isRendered)
+            XCTAssertEqual(t.toolNameFontsForTesting.first?.pointSize, 13)
+            XCTAssertEqual(t.toolNameFontsForTesting.first?.familyName, UI.Font.ui(13).familyName)
             XCTAssertFalse(t.resultMarkersForTesting.isEmpty)
+            XCTAssertTrue(t.resultMarkersForTesting.allSatisfy { $0 == "└" }, "\(t.resultMarkersForTesting)")
 
             var s = AppSettings()
             s.lightThemeID = BuiltInThemes.lightID; s.darkThemeID = BuiltInThemes.darkID
             ThemeRegistry.shared.apply(settings: s)
             t.layoutSubtreeIfNeeded()
-            XCTAssertFalse(t.isRoastRendered, "the transcript re-rendered after the flip")
-            XCTAssertEqual(t.toolNameFontsForTesting.first, UI.Font.ui(12, .semibold))
-            XCTAssertTrue(t.resultMarkersForTesting.allSatisfy { $0 == "⎿" })
-
-            s.lightThemeID = BuiltInThemes.lightRoastID; s.darkThemeID = BuiltInThemes.darkRoastID
-            ThemeRegistry.shared.apply(settings: s)
-            t.layoutSubtreeIfNeeded()
-            XCTAssertTrue(t.isRoastRendered, "and back to the roast")
+            XCTAssertTrue(t.isRendered, "the transcript re-rendered after the flip")
+            XCTAssertEqual(t.toolNameFontsForTesting.first?.pointSize, 13, "the same type in every theme")
             XCTAssertTrue(t.resultMarkersForTesting.allSatisfy { $0 == "└" })
         }
     }
@@ -264,7 +205,7 @@ final class TranscriptRoastTests: XCTestCase {
                 XCTAssertTrue(d.startingPot.isAnimating)
                 XCTAssertEqual(d.startingPot.variant, .pot)
                 XCTAssertEqual(d.startingPot.frame.width, 40)
-                XCTAssertEqual(d.startingNote, roast ? "Heating up…" : "Starting the agent…")
+                XCTAssertEqual(d.startingNote, "Heating up…")
                 if roast { ViewSnapshot.write(d, size: d.bounds.size, dark: dark, name: "session-starting-\(dark ? "dark" : "light")-roast") }
 
                 managers.last?.setStatusForTesting(rec.id, .working)
@@ -333,9 +274,13 @@ final class TranscriptRoastTests: XCTestCase {
                     for current in [nil, rec.worktreePath] {
                         d.currentWorktree = current
                         settle(d)
-                        XCTAssertEqual(d.bounds.width, width, "the header does not push the view wider (roast \(roast))")
-                        XCTAssertEqual(d.shownWorktreeButton === d.worktreeButton, width < 740)
-                        XCTAssertEqual(d.shownWorktreeText, current == nil ? "Switch to Worktree" : "Current Worktree")
+                        XCTAssertEqual(d.bounds.width, width, "the header does not push the view wider (roast \(roast)) at \(width)")
+                        if width < SessionDetailView.narrowHeaderWidth {
+                            XCTAssertNil(d.shownWorktreeButton, "a narrow header (beside the editor) leaves it to the ⋯ menu")
+                        } else {
+                            XCTAssertEqual(d.shownWorktreeButton === d.worktreeButton, width < 740, "at \(width)")
+                            XCTAssertEqual(d.shownWorktreeText, current == nil ? "Switch to Worktree" : "Current Worktree")
+                        }
                         let frames = d.headerFramesForTesting
                         for (i, a) in frames.enumerated() {
                             XCTAssertLessThanOrEqual(a.1.maxX, width, "\(a.0) fits \(width) (roast \(roast))")
@@ -352,78 +297,39 @@ final class TranscriptRoastTests: XCTestCase {
         }
     }
 
-    func testHeaderAndComposerFlipBothWays() {
-        RoastTestTheme.with(dark: true, roast: true) {
-            let (d, _) = detail()
-            settle(d)
-            XCTAssertTrue(d.isRoastLayout)
-            XCTAssertEqual(d.headerTitleFont.pointSize, 19)
-            XCTAssertEqual(d.headerTitleFont.fontName, UI.Font.heading(19).fontName)
-            XCTAssertEqual(d.headerSubtitleFont.pointSize, 11)
-            XCTAssertEqual(d.headerSubtitleFont.fontName, UI.Font.monoUI(11).fontName)
-            XCTAssertEqual(d.headerNote, "Claude Code · Current checkout", "agent, where it works (this record works in the project folder)")
-            XCTAssertEqual(d.roastBadgeDiameter, 32)
-            XCTAssertFalse(d.glowHidden, "the glow sits behind the composer under a roast")
-            XCTAssertTrue(d.roastButtonsShown)
-            XCTAssertEqual(d.sendKeyBinding.key, "\r")
-            XCTAssertEqual(d.sendKeyBinding.modifiers, .command, "Send is bound to ⌘↵ and shows ⌘↵")
-            XCTAssertEqual(d.finishKeyBinding.key, "", "Finish has no key binding, so it shows no shortcut either")
-            XCTAssertEqual(d.sendShortcutLabel, "⌘↵")
-            XCTAssertNil(d.finishShortcutLabel)
-            XCTAssertEqual(d.changesTitle, "Changes  +14 −3")
-            XCTAssertEqual(d.composerRadius, 16)
-            sameColour(d.composerFillColour, ChromeTheme.hex(0x1F1B17), "composer colour")
-            XCTAssertTrue(d.glowIgnoresClicks)
-
-            var s = AppSettings()
-            s.lightThemeID = BuiltInThemes.lightID; s.darkThemeID = BuiltInThemes.darkID
-            ThemeRegistry.shared.apply(settings: s)
-            settle(d)
-            XCTAssertFalse(d.isRoastLayout)
-            XCTAssertEqual(d.headerTitleFont, UI.Font.ui(UI.Font.base, .semibold))
-            XCTAssertEqual(d.headerSubtitleFont, UI.Font.ui(UI.Font.caption))
-            XCTAssertEqual(d.headerNote, "Claude Code · Current checkout", "the same subtitle in every theme")
-            XCTAssertTrue(d.glowHidden, "no glow outside the roasts")
-            XCTAssertFalse(d.roastButtonsShown)
-            XCTAssertEqual(d.composerRadius, UI.Radius.large)
-            XCTAssertEqual(d.sendKeyBinding.key, "")
-
-            s.lightThemeID = BuiltInThemes.lightRoastID; s.darkThemeID = BuiltInThemes.darkRoastID
-            ThemeRegistry.shared.apply(settings: s)
-            settle(d)
-            XCTAssertTrue(d.isRoastLayout, "and back")
-            XCTAssertEqual(d.headerTitleFont.pointSize, 19)
-            XCTAssertFalse(d.glowHidden)
+    func testHeaderAndComposerAreFolio() {
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let (d, _) = detail()
+                settle(d)
+                let c = ChromeTheme.current(for: d)
+                XCTAssertEqual(d.headerTitleFont.pointSize, 15)
+                XCTAssertEqual(d.headerTitleFont.fontName, UI.Font.heading(15).fontName, "\"My brews\" in the heading face")
+                XCTAssertEqual(d.headerSubtitleFont.fontName, UI.Font.monoUI(12).fontName)
+                XCTAssertEqual(d.headerNote, "Claude Code · Current checkout", "agent, where it works (this record works in the project folder)")
+                XCTAssertEqual(d.sendKeyBinding.key, "\r")
+                XCTAssertEqual(d.sendKeyBinding.modifiers, .command, "Send is bound to ⌘↵")
+                XCTAssertEqual(d.finishKeyBinding.key, "", "Finish has no key binding")
+                XCTAssertEqual(d.changesTitle, "Changes  +14 −3")
+                XCTAssertEqual(d.composerRadius, UI.Radius.large)
+                sameColour(d.composerFillColour, c.document, "the composer is a document card")
+                XCTAssertEqual(d.composerPlaceholderForTesting, "Ask a follow-up…")
+                XCTAssertTrue(d.agentChipTitle.hasPrefix("Claude Code"), d.agentChipTitle)
+            }
         }
     }
 
-    func testNonRoastDetailIsUnchanged() {
-        RoastTestTheme.with(dark: false, roast: false) {
-            let (d, _) = detail()
-            settle(d)
-            XCTAssertFalse(d.isRoastLayout)
-            XCTAssertEqual(d.headerTitleFont, UI.Font.ui(UI.Font.base, .semibold))
-            XCTAssertTrue(d.glowHidden)
-            XCTAssertFalse(d.roastButtonsShown)
-            XCTAssertEqual(d.roastBadgeDiameter, 32)
-            XCTAssertFalse(d.roastBadgeShown)
-            XCTAssertEqual(d.composerRadius, UI.Radius.large)
-        }
-    }
-
-    func testSendAndFinishStillWorkUnderRoast() {
+    func testSendAndFinishWork() {
         RoastTestTheme.with(dark: false, roast: true) {
             let (d, rec) = detail(status: .doneUnreviewed)
             settle(d)
             var finished: UUID?, reviewed: UUID?
             d.onFinish = { finished = $0 }
             d.onReview = { reviewed = $0 }
-            d.roastFinishButton.performClick(nil)
-            d.roastChangesButton.performClick(nil)
+            d.finishButton.performClick(nil)
+            d.reviewButton.performClick(nil)
             XCTAssertEqual(finished, rec.id)
             XCTAssertEqual(reviewed, rec.id)
-            d.composerText = "hello"
-            XCTAssertEqual(d.roastSendButton.title, "Send")
         }
     }
 
@@ -439,23 +345,11 @@ final class TranscriptRoastTests: XCTestCase {
             let ev = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
                                                     windowNumber: d.window?.windowNumber ?? 0, context: nil, characters: "\r",
                                                     charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-            _ = d.roastSendButton.performKeyEquivalent(with: ev)
+            _ = d.sendButton.performKeyEquivalent(with: ev)
             XCTAssertEqual(sent, [], "composition in progress: ⌘↵ must not send")
             d.composerView.unmarkText()
-            _ = d.roastSendButton.performKeyEquivalent(with: ev)
+            _ = d.sendButton.performKeyEquivalent(with: ev)
             XCTAssertEqual(sent.count, 1, "no marked text: ⌘↵ sends")
-        }
-    }
-
-    func testGlowBlurIsCachedAcrossDraws() {
-        RoastTestTheme.with(dark: true, roast: true) {
-            let (d, _) = detail()
-            settle(d)
-            d.glow.display()
-            let k1 = d.glow.glowCacheKeyForTesting
-            XCTAssertNotNil(k1)
-            d.glow.needsDisplay = true; d.glow.display()
-            XCTAssertEqual(d.glow.glowCacheKeyForTesting, k1)
         }
     }
 
@@ -474,11 +368,6 @@ final class TranscriptRoastTests: XCTestCase {
                 XCTAssertLessThan(a, 0.5, "the chip is a faint wash, not an opaque pill")
             }
         }
-        RoastTestTheme.with(dark: true, roast: false) {
-            let c = ChromeTheme.current(for: nil)
-            XCTAssertEqual(srgb(resolved(TX.codePill, dark: true)), srgb(c.selected.withAlphaComponent(0.75)),
-                           "non-roast chip is unchanged")
-        }
     }
 
     /// A dynamic colour resolved under the given appearance. Converting it directly uses the current drawing
@@ -491,7 +380,7 @@ final class TranscriptRoastTests: XCTestCase {
         return out
     }
 
-    func testCommandReturnSendsExactlyOnceUnderRoast() throws {
+    func testCommandReturnSendsExactlyOnce() throws {
         try RoastTestTheme.with(dark: true, roast: true) {
             let (d, _) = detail(status: .idle)
             var sent: [String] = []

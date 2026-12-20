@@ -5,6 +5,7 @@ import MokaCore
 struct TurnFile: Equatable {
     var path: String
     var added: Int
+    var removed: Int = 0
 }
 
 /// File-type icons for file lists (transcript cards, session tree), cached by extension.
@@ -24,64 +25,51 @@ struct TurnFile: Equatable {
 
 @MainActor final class TurnFileRow: ClickRow {}
 
-/// "N files changed · Since last turn": the files the agent edited during a turn with `+n` counts, collapsed after four,
-/// and an "All Changes" button that opens the review.
-@MainActor final class TurnSummaryView: CardView {
+/// The files the agent edited during a turn, between hairlines: each name with its `+n` in meadow and `−n` in poppy,
+/// collapsed after four, and a full-width "Review changes ›" that opens the review.
+@MainActor final class TurnSummaryView: NSView {
     static let collapsedCount = 4
-    private let title = NSTextField(labelWithString: "")
-    private let allChanges: NSButton
-    private let roast: Bool
+    static let rowHeight: CGFloat = 30
+    private let allChanges = FolioButton(.secondary, title: "Review changes", chevron: true)
     private let list = NSStackView()
     private let more = NSButton(title: "", target: nil, action: nil)
+    private let topRule = HairlineView()
+    private let bottomRule = HairlineView()
     private var expanded = false
     private var files: [TurnFile] = []
     private var ctx: TranscriptContext?
-    private var moreHidden: NSLayoutConstraint!
-    private var moreShown: [NSLayoutConstraint] = []
 
-    /// `roast`: the card sits on `fill` with a hairline rim and a text button (radius 16), under a Roast theme.
-    init(roast: Bool = false) {
-        self.roast = roast
-        allChanges = roast ? RoastButton(kind: .text(quiet: true), title: "All Changes", target: nil, action: nil)
-                           : FlatButton(title: "All Changes", style: .secondary, size: .small, target: nil, action: nil)
+    init() {
         super.init(frame: .zero)
-        fillColor = roast ? { $0.fill } : { $0.editor }
-        layer?.cornerRadius = roast ? 16 : UI.Radius.large
-        if roast { layer?.cornerCurve = .continuous }
-        title.translatesAutoresizingMaskIntoConstraints = false
-        // The title gives way in a narrow pane (it truncates) so the row never sets the pane's minimum width.
-        title.lineBreakMode = .byTruncatingTail
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        translatesAutoresizingMaskIntoConstraints = false
         allChanges.target = self; allChanges.action = #selector(openReview)
-        allChanges.translatesAutoresizingMaskIntoConstraints = false
-        list.orientation = .vertical; list.alignment = .leading; list.spacing = 5
-        list.translatesAutoresizingMaskIntoConstraints = false
+        allChanges.stretches = true
+        allChanges.toolTip = "Review all the session's changes"
+        list.orientation = .vertical; list.alignment = .leading; list.spacing = 0
         more.isBordered = false
         more.target = self; more.action = #selector(toggle)
-        more.translatesAutoresizingMaskIntoConstraints = false
-        for v in [title, allChanges, list, more] as [NSView] { addSubview(v) }
+        let stack = NSStackView(views: [topRule, list, more, allChanges, bottomRule])
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 0
+        stack.setCustomSpacing(6, after: topRule)
+        stack.setCustomSpacing(8, after: list)
+        stack.setCustomSpacing(8, after: more)
+        stack.setCustomSpacing(14, after: allChanges)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16), title.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            allChanges.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), allChanges.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: allChanges.leadingAnchor, constant: -8),
-            list.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16), list.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            list.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12),
-            more.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        moreShown = [more.topAnchor.constraint(equalTo: list.bottomAnchor, constant: 4), more.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10)]
-        moreHidden = list.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14)
+        for v in [topRule, list, allChanges, bottomRule] as [NSView] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override func refresh() {
-        super.refresh()
-        let t = ChromeTheme.current(for: self)
-        layer?.borderColor = (roast ? t.rim : t.border).cgColor
-    }
-
     var rowCount: Int { list.arrangedSubviews.count }
-    var titleText: String { title.stringValue }
+    var titleText: String { let n = files.count; return "\(n) file\(n == 1 ? "" : "s") changed" }
     var showMoreTitle: String? { more.isHidden ? nil : more.title }
+    var reviewButtonForTesting: FolioButton { allChanges }
     func toggleForTesting() { toggle() }
 
     func configure(files: [TurnFile], context: TranscriptContext) {
@@ -91,10 +79,8 @@ struct TurnFile: Equatable {
 
     private func render() {
         guard let context = ctx else { return }
-        let n = files.count
-        let t = NSMutableAttributedString(string: "\(n) file\(n == 1 ? "" : "s") changed", attributes: [.font: roast ? UI.Font.ui(13, .medium) : UI.Font.ui(UI.Font.base, .medium), .foregroundColor: TX.text])
-        t.append(NSAttributedString(string: "  ·  Since last turn", attributes: [.font: roast ? UI.Font.ui(12) : UI.Font.ui(UI.Font.body), .foregroundColor: TX.secondary]))
-        title.attributedStringValue = t
+        let c = context.style.chrome
+        setAccessibilityLabel(titleText)
         list.arrangedSubviews.forEach { list.removeArrangedSubview($0); $0.removeFromSuperview() }
         let shown = expanded ? files : Array(files.prefix(Self.collapsedCount))
         for f in shown {
@@ -110,37 +96,42 @@ struct TurnFile: Equatable {
                 row.onClick = { [weak self] in self?.ctx?.onOpenFile(abs, 1) }
             }
             row.toolTip = f.path
-            let icon = NSImageView(image: FileIcons.icon(for: f.path))
-            icon.translatesAutoresizingMaskIntoConstraints = false
-            let name = oneLineLabel(size: 13, color: TX.secondary)
+            let name = oneLineLabel(size: 14, weight: .medium, color: c.text)
             name.stringValue = (f.path as NSString).lastPathComponent
-            let count = oneLineLabel(size: 12, color: TX.added)
-            if roast {
-                name.font = UI.Font.monoUI(12); count.font = UI.Font.monoUI(11.5)
-                count.textColor = ChromeTheme.current(for: self).enamel(.meadow)
-            }
-            count.stringValue = f.added > 0 ? "+\(f.added)" : "edited"
-            if f.added == 0 { count.textColor = TX.dim }
+            let count = NSTextField(labelWithAttributedString: Self.counts(f, chrome: c))
+            count.translatesAutoresizingMaskIntoConstraints = false
             count.setContentHuggingPriority(.required, for: .horizontal)
-            for v in [icon, name, count] as [NSView] { row.addSubview(v) }
+            count.setContentCompressionResistancePriority(.required, for: .horizontal)
+            for v in [name, count] as [NSView] { row.addSubview(v) }
             NSLayoutConstraint.activate([
-                icon.leadingAnchor.constraint(equalTo: row.leadingAnchor), icon.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-                icon.widthAnchor.constraint(equalToConstant: 14), icon.heightAnchor.constraint(equalToConstant: 14),
-                name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8), name.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-                count.leadingAnchor.constraint(equalTo: name.trailingAnchor, constant: 8), count.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-                count.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor),
-                row.heightAnchor.constraint(equalToConstant: 20),
+                name.leadingAnchor.constraint(equalTo: row.leadingAnchor), name.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                count.trailingAnchor.constraint(equalTo: row.trailingAnchor), count.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                name.trailingAnchor.constraint(lessThanOrEqualTo: count.leadingAnchor, constant: -8),
+                row.heightAnchor.constraint(equalToConstant: Self.rowHeight),
             ])
+            row.setAccessibilityElement(true)
+            row.setAccessibilityRole(.button)
+            row.setAccessibilityLabel("\(name.stringValue), \(count.stringValue)")
             list.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         }
         allChanges.isHidden = context.worktreeRemoved && context.onOpenHistoryFile == nil
-        let needsMore = files.count > Self.collapsedCount
-        more.isHidden = !needsMore
-        moreHidden.isActive = !needsMore
-        for c in moreShown { c.isActive = needsMore }
-        more.attributedTitle = NSAttributedString(string: expanded ? "Show less ⌃" : "Show more ⌄", attributes: [.font: UI.Font.ui(UI.Font.body), .foregroundColor: TX.secondary])
-        refresh()
+        more.isHidden = files.count <= Self.collapsedCount
+        more.attributedTitle = NSAttributedString(string: expanded ? "Show less" : "Show \(files.count - Self.collapsedCount) more",
+                                                  attributes: [.font: UI.Font.ui(12.5), .foregroundColor: c.secondaryText])
+    }
+
+    /// `+8 −4`: added in meadow, removed in poppy; a file with neither counted says "edited".
+    static func counts(_ f: TurnFile, chrome c: ChromeTheme) -> NSAttributedString {
+        let font = UI.Font.ui(14, .semibold)
+        let s = NSMutableAttributedString()
+        if f.added > 0 { s.append(NSAttributedString(string: "+\(f.added)", attributes: [.font: font, .foregroundColor: c.meadow])) }
+        if f.removed > 0 {
+            if s.length > 0 { s.append(NSAttributedString(string: " ", attributes: [.font: font])) }
+            s.append(NSAttributedString(string: "−\(f.removed)", attributes: [.font: font, .foregroundColor: c.poppy]))
+        }
+        if s.length == 0 { s.append(NSAttributedString(string: "edited", attributes: [.font: UI.Font.ui(13), .foregroundColor: c.mutedText])) }
+        return s
     }
 
     @objc private func toggle() { expanded.toggle(); render() }

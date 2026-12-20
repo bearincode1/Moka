@@ -177,20 +177,21 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
         }
         let rr = button("arrow.clockwise", "Rerun", #selector(rerunAll)); rerunButton.image = rr.image
         let rf = button("arrow.uturn.backward.circle", "Rerun Failed Tests", #selector(rerunFailed))
-        let st = button("stop.fill", "Stop", #selector(stop))
+        let st = button("stop", "Stop", #selector(stop))
         let close = button("xmark", "Close", #selector(closeTapped))
         progress.style = .spinning; progress.controlSize = .small; progress.isDisplayedWhenStopped = false
-        summary.font = UI.Font.ui(UI.Font.body, .medium)
+        summary.font = UI.Font.ui(12, .medium)
         close.isHidden = true   // the tool window header has the hide button
         let bar = NSStackView(views: [rr, rf, st, progress, summary])
-        bar.spacing = 10
-        bar.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
+        bar.spacing = 6
+        bar.setCustomSpacing(12, after: progress)
+        bar.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
 
         let col = NSTableColumn(identifier: .init("t"))
         outline.addTableColumn(col)
         outline.outlineTableColumn = col
         outline.headerView = nil
-        outline.rowHeight = 24
+        outline.rowHeight = 30   // the file tree's row height
         outline.style = .plain
         outline.backgroundColor = .clear
         outline.dataSource = self
@@ -202,8 +203,8 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
         treeScroll.drawsBackground = false
 
         output.isEditable = false
-        output.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? UI.Font.monoUI(UI.Font.body)
-        output.textContainerInset = NSSize(width: 6, height: 6)
+        output.font = UI.Font.monoUI(12)
+        output.textContainerInset = NSSize(width: 14, height: 10)
         let outScroll = NSTextView.scrollableTextView()
         outScroll.documentView = output
         outScroll.drawsBackground = false
@@ -304,31 +305,36 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
     func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? TestNode)?.isSuite ?? false }
     func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
 
+    /// A test's line mark (Folio icons where the kit has one) and its ink: meadow passed, poppy failed, quiet otherwise.
+    static func mark(for status: TestNode.Status) -> (symbol: String, color: NSColor) {
+        switch status {
+        case .passed: return ("checkmark.circle", UI.Status.success)
+        case .failed, .error: return ("xmark", UI.Status.danger)
+        case .skipped: return ("minus.circle", UI.Status.neutral)
+        case .running: return ("clock", UI.Status.neutral)
+        }
+    }
+
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? TestNode else { return nil }
-        let (symbol, color): (String, NSColor) = {
-            switch n.aggregate {
-            case .passed: return ("checkmark.circle.fill", UI.Status.success)
-            case .failed, .error: return ("xmark.circle.fill", UI.Status.danger)
-            case .skipped: return ("minus.circle", UI.Status.neutral)
-            case .running: return ("clock", UI.Status.neutral)
-            }
-        }()
-        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!)
+        let (symbol, color) = Self.mark(for: n.aggregate)
+        let icon = NSImageView(image: FolioIcons.image(forSymbol: symbol, pointSize: 12)
+                               ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!)
         icon.contentTintColor = color
         let title = n.name.isEmpty ? (n.testClass ?? "Tests") : (n.name as NSString).lastPathComponent
         let label = NSTextField(labelWithString: title)
-        label.font = UI.Font.ui(UI.Font.body, n.isSuite ? .medium : .regular)
+        label.font = UI.Font.ui(UI.Font.base, n.isSuite ? .medium : .regular)
+        label.textColor = UI.dynamic { $0.text }
         label.lineBreakMode = .byTruncatingTail
         let time = NSTextField(labelWithString: n.time > 0 ? String(format: "%.0f ms", n.time * 1000) : "")
-        time.font = UI.Font.monoUI(10)
-        time.textColor = .tertiaryLabelColor
+        time.font = UI.Font.monoUI(11)
+        time.textColor = UI.dynamic { $0.mutedText }
         let v = NSTableCellView()
         for x in [icon, label, time] as [NSView] { x.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(x) }
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 2), icon.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 14),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5), label.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8), label.centerYAnchor.constraint(equalTo: v.centerYAnchor),
             time.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 6),
             time.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -4), time.centerYAnchor.constraint(equalTo: v.centerYAnchor),
         ])

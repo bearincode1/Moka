@@ -250,7 +250,7 @@ final class AgentsListTests: XCTestCase {
             p.select(r.id)
             settle(p.detailPane)
             let title = detail.titleLabel
-            XCTAssertLessThan(title.frame.width, title.intrinsicContentSize.width, "too narrow: cut")
+            XCTAssertTrue(title.isHidden || title.frame.width < title.intrinsicContentSize.width, "too narrow: hidden (the prompt names it) or cut")
             win.setContentSize(NSSize(width: 640, height: 700))
             settle(p.detailPane)
             XCTAssertGreaterThanOrEqual(title.frame.width, title.intrinsicContentSize.width - 0.5, "room to spare: the whole title")

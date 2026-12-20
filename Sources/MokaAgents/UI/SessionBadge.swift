@@ -1,15 +1,15 @@
 import AppKit
 import MokaCore
 
-/// The "faded print" colours of the session badge: the agent's enamel washed toward cream for the disc, toward
-/// espresso for the symbol.
+/// The "faded print" colours of the session badge: the agent's enamel washed halfway toward the theme's paper
+/// (`document`) for the disc, toward its ink (`text`) for the symbol. Every theme brings its own paper and ink.
 enum BadgeColours {
-    static func disc(_ enamel: NSColor) -> NSColor { mix(enamel, toward: 0xF3EADB) }
-    static func symbol(_ enamel: NSColor) -> NSColor { mix(enamel, toward: 0x2A1E16) }
+    static func disc(_ enamel: NSColor, _ chrome: ChromeTheme) -> NSColor { mix(enamel, toward: chrome.document) }
+    static func symbol(_ enamel: NSColor, _ chrome: ChromeTheme) -> NSColor { mix(enamel, toward: chrome.text) }
 
-    private static func mix(_ c: NSColor, toward hex: UInt32) -> NSColor {
+    static func mix(_ c: NSColor, toward target: NSColor) -> NSColor {
         let a = c.usingColorSpace(.sRGB) ?? c
-        let t = ChromeTheme.hex(hex).usingColorSpace(.sRGB)!
+        let t = target.usingColorSpace(.sRGB) ?? target
         func m(_ x: CGFloat, _ y: CGFloat) -> CGFloat { (x + y) / 2 }
         return NSColor(srgbRed: m(a.redComponent, t.redComponent), green: m(a.greenComponent, t.greenComponent),
                        blue: m(a.blueComponent, t.blueComponent), alpha: a.alphaComponent)
@@ -133,7 +133,7 @@ struct StatusDot: Equatable {
     /// The faded-print disc and the agent's glyph, without a status dot.
     static func drawRoastDisc(in disc: NSRect, provider: String, symbol: String, chrome: ChromeTheme) {
         let enamel = chrome.enamel(MokaAgents.stripe(forProvider: provider))
-        BadgeColours.disc(enamel).setFill()
+        BadgeColours.disc(enamel, chrome).setFill()
         NSBezierPath(ovalIn: disc).fill()
         guard let glyph = ProviderArtwork.image(profileID: provider, symbol: symbol) else { return }
         let side = disc.width * 0.54
@@ -141,7 +141,7 @@ struct StatusDot: Equatable {
         let aspect = glyph.size.width / max(1, glyph.size.height)
         if aspect > 1 { rect.size.height = side / aspect; rect.origin.y = disc.midY - rect.height / 2 }
         else if aspect < 1 { rect.size.width = side * aspect; rect.origin.x = disc.midX - rect.width / 2 }
-        glyph.tinted(BadgeColours.symbol(enamel)).draw(in: rect)
+        glyph.tinted(BadgeColours.symbol(enamel, chrome)).draw(in: rect)
     }
 
     /// The agent's badge as an image (for menus and pop-up fields). It draws for the appearance it is drawn under:

@@ -101,8 +101,7 @@ import MokaGitUI
 
     public func update() {
         let style = TranscriptStyle.resolve(for: self)
-        let roast = style.roast != nil
-        applyRoastTitle(style)
+        applyTitle(style)
         guard let id = sessionID, let r = manager.sessions.first(where: { $0.id == id }) else {
             if !signature.isEmpty || stack.arrangedSubviews.isEmpty == false { clear(); signature = "" }
             return
@@ -137,14 +136,14 @@ import MokaGitUI
 
         // Status
         add(SectionHeading("Status", style: style))
-        add(roast ? RoastStatusLine(status: r.status, style: style) : StatusLine(status: r.status))
+        add(StatusMarkLine(status: r.status, style: style))
         var times = "Started \(SessionFormat.relative(r.createdAt, now: Date()))" + (SessionFormat.relative(r.createdAt) == "now" ? "" : " ago")
         if r.lastActivity > r.createdAt.addingTimeInterval(60) {
             let rel = SessionFormat.relative(r.lastActivity)
             times += " · active " + (rel == "now" ? "now" : rel + " ago")
         }
         add(caption(times, style))
-        if let c = r.costUSD { add(roast ? roastCostLine(c, style) : caption("Cost \(SessionFormat.cost(c))", style)) }
+        if let c = r.costUSD { add(costLine(c, style)) }
 
         // Pull request
         if r.pr != nil {
@@ -166,7 +165,7 @@ import MokaGitUI
         if !plan.isEmpty {
             let done = plan.filter { $0.status == "completed" }.count
             // A flow session's checklist is its steps: the agent reports no per-step progress, so the bar is done/total steps.
-            add(SectionHeading(roast && r.origin == .flow ? "Flow steps" : "Plan", trailing: "\(done)/\(plan.count)", style: style))
+            add(SectionHeading(r.origin == .flow ? "Flow steps" : "Plan", trailing: "\(done)/\(plan.count)", style: style))
             add(ProgressBar(fraction: Self.progress(done: done, total: plan.count), style: style))
             for e in plan { add(planRow(e, style)) }
         }
@@ -192,8 +191,8 @@ import MokaGitUI
 
         // Changes
         let stat = r.diffStat.flatMap { $0.added + $0.removed > 0 ? $0 : nil }
-        add(SectionHeading("Changes", trailingAttributed: stat.map { roast ? Self.roastDiffString($0, style) : SessionRowView.diffString($0) }, style: style))
-        if roast, let stat { add(SplitBar(added: stat.added, removed: stat.removed, style: style)) }
+        add(SectionHeading("Changes", trailingAttributed: stat.map { Self.diffString($0, style) }, style: style))
+        if let stat { add(SplitBar(added: stat.added, removed: stat.removed, style: style)) }
         shownFiles = Array((files.filter(\.isLastTurn) + files.filter { !$0.isLastTurn }).prefix(Self.maxFiles))
         if r.worktreeRemoved {
             addHistory(r, hasHistory: hasHistory, style)
@@ -205,8 +204,7 @@ import MokaGitUI
         }
         if !r.worktreeRemoved {
             let title = files.isEmpty ? "Open Review" : "Review \(files.count) File\(files.count == 1 ? "" : "s")"
-            let b: NSView = roast ? RoastButton(kind: .text(quiet: true), title: title, target: self, action: #selector(reviewAll))
-                                  : FlatButton(title: title, style: .secondary, size: .small, target: self, action: #selector(reviewAll))
+            let b = FolioButton(.secondary, title: title, compact: true, chevron: true, target: self, action: #selector(reviewAll))
             add(b, spacingBefore: UI.Space.s)
         }
     }
@@ -255,7 +253,7 @@ import MokaGitUI
         default: .other
         }
         b.attributedTitle = FileChangeStyle.attributed(path: " " + (f.path as NSString).lastPathComponent, oldPath: nil, kind: kind,
-                                                        font: style.roast != nil ? UI.Font.ui(13) : UI.Font.ui(UI.Font.body))
+                                                        font: UI.Font.ui(13))
         b.cell?.lineBreakMode = .byTruncatingMiddle
         b.toolTip = f.oldPath.map { "\($0) → \(f.path)" } ?? f.path
         b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -278,7 +276,7 @@ import MokaGitUI
             return
         }
         stack.addArrangedSubview(v)
-        if v is SectionHeading || v is ProgressBar || v is NSButton && !(v is FlatButton) && !(v is RoastButton) || v is NSStackView || v is SplitBar {
+        if v is SectionHeading || v is ProgressBar || v is NSButton && !(v is FolioButton) || v is NSStackView || v is SplitBar {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         } else {
             v.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
@@ -287,19 +285,18 @@ import MokaGitUI
 
     private func caption(_ text: String, _ style: TranscriptStyle) -> NSTextField {
         let l = NSTextField(wrappingLabelWithString: text)
-        if style.roast != nil { l.font = UI.Font.ui(12); l.textColor = style.chrome.secondaryText }
-        else { l.font = UI.Font.ui(UI.Font.caption); l.textColor = TX.secondary }
+        l.font = UI.Font.ui(12.5); l.textColor = style.chrome.secondaryText
         return l
     }
 
     private func fact(_ symbol: String, _ text: String, tip: String? = nil, dim: Bool = false, style: TranscriptStyle, mono: Bool = false) -> NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         icon.symbolConfiguration = .init(pointSize: 12, weight: .regular)
-        icon.contentTintColor = style.roast != nil ? style.chrome.secondaryText : TX.secondary
+        icon.contentTintColor = style.chrome.secondaryText
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
         let l = oneLineLabel(size: UI.Font.body, color: dim ? TX.dim : TX.text)
-        if style.roast != nil { l.font = mono ? UI.Font.monoUI(12) : UI.Font.ui(13); l.textColor = dim ? style.chrome.secondaryText : style.chrome.text }
+        l.font = mono ? UI.Font.monoUI(12) : UI.Font.ui(13); l.textColor = dim ? style.chrome.mutedText : style.chrome.text
         l.stringValue = text
         l.lineBreakMode = .byTruncatingMiddle
         let row = NSStackView(views: [icon, l]); row.spacing = 6; row.alignment = .centerY
@@ -310,9 +307,9 @@ import MokaGitUI
     private func planRow(_ e: (content: String, status: String), _ style: TranscriptStyle) -> NSView {
         let c = style.chrome
         let (symbol, color): (String, NSColor) = switch e.status {
-        case "completed": ("checkmark.circle.fill", style.roast != nil ? c.enamel(.meadow) : UI.Status.success)
-        case "in_progress": ("circle.lefthalf.filled", style.roast != nil ? c.enamel(.tangerine) : TX.accent)
-        default: ("circle", style.roast != nil ? c.secondaryText : TX.dim)
+        case "completed": ("checkmark.circle.fill", c.meadow)
+        case "in_progress": ("circle.lefthalf.filled", c.accent)
+        default: ("circle", c.mutedText)
         }
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: e.status) ?? NSImage())
         icon.symbolConfiguration = .init(pointSize: 11, weight: .regular)
@@ -320,8 +317,8 @@ import MokaGitUI
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
         let l = NSTextField(wrappingLabelWithString: e.content)
-        l.font = style.roast != nil ? UI.Font.ui(13) : UI.Font.ui(UI.Font.body)
-        l.textColor = style.roast != nil ? (e.status == "completed" ? c.secondaryText : c.text) : (e.status == "completed" ? TX.secondary : TX.text)
+        l.font = UI.Font.ui(13)
+        l.textColor = e.status == "completed" ? c.secondaryText : c.text
         l.maximumNumberOfLines = 2
         l.lineBreakMode = .byTruncatingTail
         l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -338,7 +335,7 @@ import MokaGitUI
         b.imageHugsTitle = true
         b.image = FileIcons.icon(for: f.path, size: 14)
         b.attributedTitle = FileChangeStyle.attributed(path: " " + (f.path as NSString).lastPathComponent, oldPath: nil, kind: f.change.kind,
-                                                        font: style.roast != nil ? UI.Font.ui(13) : UI.Font.ui(UI.Font.body))
+                                                        font: UI.Font.ui(13))
         b.cell?.lineBreakMode = .byTruncatingMiddle
         b.toolTip = f.warning.map { "\(f.path)\n⚠︎ \($0)" } ?? f.path
         b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -348,8 +345,7 @@ import MokaGitUI
     private func link(_ title: String, _ action: Selector, _ style: TranscriptStyle) -> NSButton {
         let b = NSButton(title: title, target: self, action: action)
         b.isBordered = false
-        let attrs: [NSAttributedString.Key: Any] = style.roast != nil ? [.font: UI.Font.ui(12, .medium), .foregroundColor: style.chrome.text]
-                                                                      : [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: TX.accent]
+        let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(12.5, .medium), .foregroundColor: style.chrome.accent]
         b.attributedTitle = NSAttributedString(string: title, attributes: attrs)
         return b
     }
@@ -379,22 +375,18 @@ import MokaGitUI
 
 private final class FlippedView: NSView { override var isFlipped: Bool { true } }
 
-/// "CHANGES ……… +12 −3": a dim caption with an optional right-aligned value.
+/// "Changes ……… +12 −3": a sentence-case label with an optional right-aligned value.
 @MainActor final class SectionHeading: NSView {
     let title: String
     let label: NSTextField
     init(_ title: String, trailing: String? = nil, trailingAttributed: NSAttributedString? = nil, style: TranscriptStyle) {
         self.title = title
-        let roast = style.roast != nil
-        let l = oneLineLabel(size: UI.Font.caption, weight: .semibold, color: TX.secondary)
+        let l = oneLineLabel(size: 12, weight: .medium, color: style.chrome.secondaryText)
         label = l
         super.init(frame: .zero)
-        l.stringValue = roast ? title : title.uppercased()
-        let r = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
-        if roast {
-            l.font = UI.Font.ui(12, .medium); l.textColor = style.chrome.secondaryText
-            r.font = UI.Font.monoUI(11); r.textColor = style.chrome.secondaryText
-        }
+        l.stringValue = title
+        let r = oneLineLabel(size: 12)
+        r.font = UI.Font.monoUI(12); r.textColor = style.chrome.mutedText
         if let a = trailingAttributed { r.attributedStringValue = a } else { r.stringValue = trailing ?? "" }
         r.alignment = .right
         r.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -408,38 +400,12 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// A coloured dot and the status text ("● Working").
-@MainActor final class StatusLine: NSStackView {
-    init(status: SessionStatus) {
-        super.init(frame: .zero)
-        let color: NSColor = switch status {
-        case .working, .starting: TX.accent
-        case .needsApproval, .asking, .needsInput: UI.Status.warning
-        case .doneUnreviewed, .done: UI.Status.success
-        case .failed: UI.Status.danger
-        case .idle: TX.dim
-        }
-        let dot = NSImageView(image: NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil) ?? NSImage())
-        dot.symbolConfiguration = .init(pointSize: 8, weight: .regular)
-        dot.contentTintColor = color
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        let l = oneLineLabel(size: UI.Font.base, weight: .medium)
-        l.stringValue = SessionFormat.statusText(status)
-        addArrangedSubview(dot); addArrangedSubview(l)
-        spacing = 6; alignment = .centerY
-    }
-    required init?(coder: NSCoder) { fatalError() }
-}
-
-/// Thin rounded progress track for the plan.
+/// Thin rounded progress track for the plan: 3 pt, the accent on the faint fill.
 @MainActor final class ProgressBar: NSView {
     let fraction: CGFloat
-    let roast: Bool
-    var barHeight: CGFloat { roast ? 3 : 4 }
+    let barHeight: CGFloat = 3
     init(fraction: CGFloat, style: TranscriptStyle) {
         self.fraction = max(0, min(1, fraction))
-        roast = style.roast != nil
         super.init(frame: .zero)
         heightAnchor.constraint(equalToConstant: barHeight).isActive = true
     }
@@ -447,9 +413,9 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         let r = barHeight / 2
-        (roast ? t.fill : t.selected).setFill(); NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+        t.fill.setFill(); NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
         guard fraction > 0 else { return }
-        (roast ? t.enamel(.tangerine) : UI.Status.success).setFill()
+        t.accent.setFill()
         NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height), xRadius: r, yRadius: r).fill()
     }
 }

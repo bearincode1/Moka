@@ -20,7 +20,7 @@ final class SessionRowRoastTests: XCTestCase {
         let v = SessionRowView()
         v.configure(r, agentName: agent, iconName: "sparkles", permission: permission, expandable: expandable, expanded: false,
                     showsCost: false, flowStep: flowStep, activity: activity, idleIndex: idleIndex)
-        let h = SessionRowView.height(roast: v.isRoast, approval: permission != nil && r.status == .needsApproval)
+        let h = SessionRowView.height(approval: permission != nil && r.status == .needsApproval)
         v.frame = NSRect(x: 0, y: 0, width: width, height: h)
         v.layoutSubtreeIfNeeded()
         return v
@@ -30,10 +30,9 @@ final class SessionRowRoastTests: XCTestCase {
         RoastTestTheme.with(dark: true, roast: true) {
             let chrome = ChromeTheme.current(for: nil)
             let v = row(record("Fix login", .working), activity: "Editing LoginForm.swift")
-            XCTAssertTrue(v.isRoast)
             XCTAssertEqual(v.lineTexts, ["Fix login", "Claude · direct", "Editing LoginForm.swift"])
             XCTAssertEqual(v.timeText, "2m")
-            XCTAssertEqual(v.activityTextColor?.usingColorSpace(.sRGB), chrome.enamel(.tangerine).usingColorSpace(.sRGB))
+            XCTAssertEqual(v.activityTextColor?.usingColorSpace(.sRGB), chrome.accent.usingColorSpace(.sRGB), "the live activity is in the accent")
             XCTAssertTrue(v.contentFitsHeight)
             // No activity text known: the coffee label stands in.
             XCTAssertEqual(row(record("Fix login", .working)).lineTexts[2], "Brewing…")
@@ -55,10 +54,6 @@ final class SessionRowRoastTests: XCTestCase {
             idle.layoutSubtreeIfNeeded()
             XCTAssertEqual(idle.activityFrame.minX, idle.spinnerFrame.maxX + 5, accuracy: 0.5)
             XCTAssertFalse(idle.stateIconShown)
-        }
-        RoastTestTheme.with(dark: true, roast: false) {
-            let v = row(record("Fix login", .working))
-            XCTAssertGreaterThan(v.spinnerFrame.minX, v.titleAlignmentFrame.minX + 20, "outside the roasts the indicator stays at the trailing edge")
         }
     }
 
@@ -85,10 +80,6 @@ final class SessionRowRoastTests: XCTestCase {
                 XCTAssertFalse(v.stateIconShown, "\(status)")
                 XCTAssertEqual(v.activityFrame.minX, textX, accuracy: 0.5, "\(status)")
             }
-        }
-        RoastTestTheme.with(dark: false, roast: false) {
-            XCTAssertFalse(row(record("x", .idle)).stateIconShown, "no state icons outside the roasts")
-            XCTAssertTrue(row(record("x", .starting)).loadingIndicatorRunning, "a starting session still spins there")
         }
     }
 
@@ -135,60 +126,44 @@ final class SessionRowRoastTests: XCTestCase {
             XCTAssertEqual(v.alphaValue, 0.62, accuracy: 0.001)
             XCTAssertEqual(row(record("a", .working), idleIndex: 7).alphaValue, 1)
         }
-        RoastTestTheme.with(dark: true, roast: false) {
-            XCTAssertEqual(row(record("a", .idle), idleIndex: 7).alphaValue, 1, "no fade outside the roasts")
-        }
     }
 
     func testCardStyle() {
         let sel = SessionRowView.cardStyle(selected: true)
-        XCTAssertEqual(sel, .init(radius: 16, paddingV: 10, paddingH: 12, fillsBackground: true, rimWidth: 1))
+        XCTAssertEqual(sel, .init(radius: UI.Radius.medium, paddingV: 10, paddingH: 12, fillsBackground: true, barWidth: 3))
         let off = SessionRowView.cardStyle(selected: false)
         XCTAssertFalse(off.fillsBackground)
-        XCTAssertEqual(off.rimWidth, 0)
-        XCTAssertEqual(off.radius, 16)
+        XCTAssertEqual(off.barWidth, 0)
+        XCTAssertEqual(SessionRowView.height(approval: false), 80)
+        XCTAssertEqual(SessionRowView.height(approval: true), 114)
     }
 
-    func testNonRoastRowKeepsTodaysHeightAndLayout() {
-        RoastTestTheme.with(dark: true, roast: false) {
-            XCTAssertEqual(SessionRowView.height(roast: false, approval: false), 44)
-            XCTAssertEqual(SessionRowView.height(roast: false, approval: true), 92)
-            XCTAssertEqual(SessionRowView.baseHeight, 44)
-            let v = row(record("Fix login", .working, branch: "agent/fix-login"))
-            XCTAssertFalse(v.isRoast)
-            XCTAssertEqual(v.lineTexts, ["Fix login", "fix-login"])
-            XCTAssertEqual(v.frame.height, 44)
-            XCTAssertTrue(v.contentFitsHeight)
-            XCTAssertTrue(v.branchIsUnderTitle)
-            XCTAssertEqual(v.alphaValue, 1)
+    /// The selected row is the selection wash with a 3-pt accent bar, in every theme.
+    func testSelectedRowIsTheSelectionWashWithAnAccentBar() {
+        for roast in [true, false] {
+            RoastTestTheme.with(dark: true, roast: roast) {
+                let t = ChromeTheme.current(for: nil)
+                let hold = PillRowView(frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+                hold.isSelected = true
+                hold.layoutSubtreeIfNeeded()
+                XCTAssertEqual(hold.selectionFillForTesting?.usingColorSpace(.sRGB), t.selectionWash.usingColorSpace(.sRGB))
+                XCTAssertEqual(hold.selectionBarWidthForTesting, 3)
+                hold.isSelected = false
+                XCTAssertNil(hold.selectionFillForTesting)
+            }
         }
     }
 
-    func testThemeFlipRestylesRowBothWays() throws {
+    func testThemeFlipKeepsTheRow() throws {
         try RoastTestTheme.with(dark: true, roast: true) {
             let r = record("Fix login", .working, branch: "agent/fix-login")
             let v = row(r)
             XCTAssertEqual(v.lineTexts.count, 3)
-            XCTAssertTrue(v.contentFitsHeight)
-            // Roast -> plain.
             var s = AppSettings(); s.lightThemeID = BuiltInThemes.lightID; s.darkThemeID = BuiltInThemes.darkID
             ThemeRegistry.shared.apply(settings: s)
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-            XCTAssertFalse(v.isRoast)
-            XCTAssertEqual(v.lineTexts, ["Fix login", "fix-login"])
-            v.frame.size.height = SessionRowView.height(roast: false, approval: false)
             v.layoutSubtreeIfNeeded()
-            XCTAssertEqual(v.frame.height, 44)
-            XCTAssertTrue(v.contentFitsHeight)
-            XCTAssertTrue(v.branchIsUnderTitle)
-            // Plain -> roast.
-            s.lightThemeID = BuiltInThemes.lightRoastID; s.darkThemeID = BuiltInThemes.darkRoastID
-            ThemeRegistry.shared.apply(settings: s)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-            XCTAssertTrue(v.isRoast)
-            v.frame.size.height = SessionRowView.height(roast: true, approval: false)
-            v.layoutSubtreeIfNeeded()
-            XCTAssertEqual(v.lineTexts, ["Fix login", "Claude · direct", "Brewing…"])
+            XCTAssertEqual(v.lineTexts, ["Fix login", "Claude · direct", "Brewing…"], "the same three lines in every theme")
             XCTAssertTrue(v.contentFitsHeight)
         }
     }
@@ -227,12 +202,12 @@ final class SessionRowRoastTests: XCTestCase {
         RoastTestTheme.with(dark: false, roast: true) {
             let id = UUID()
             let v = row(record("Edit", .needsApproval), permission: (id, "a", "r", "Run swift test"))
-            XCTAssertEqual(v.frame.height, SessionRowView.roastApprovalHeight)
+            XCTAssertEqual(v.frame.height, SessionRowView.approvalHeight)
             XCTAssertEqual(v.lineTexts[2], "Allow: Run swift test")
             XCTAssertTrue(v.contentFitsHeight)
             var answered: String?
             v.onAnswer = { _, o in answered = o }
-            let buttons = v.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews).compactMap { $0 as? FlatButton }
+            let buttons = v.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews).compactMap { $0 as? FolioButton }
             XCTAssertEqual(buttons.count, 2)
             buttons.first?.performClick(nil)
             XCTAssertEqual(answered, "a")
@@ -277,7 +252,7 @@ final class SessionRowRoastTests: XCTestCase {
     private func snapshot(dark: Bool, width: CGFloat, name: String) {
         RoastTestTheme.with(dark: dark, roast: true) {
             let items = group()
-            let heights = items.map { SessionRowView.height(roast: true, approval: $0.0.status == .needsApproval) }
+            let heights = items.map { SessionRowView.height(approval: $0.0.status == .needsApproval) }
             let stack = ThemedView(); stack.frame = NSRect(x: 0, y: 0, width: width, height: heights.reduce(0, +))
             var y = stack.frame.height
             for (i, item) in items.enumerated() {
@@ -303,15 +278,12 @@ final class SessionRowRoastTests: XCTestCase {
         snapshot(dark: true, width: 220, name: "cards-narrow-220")
     }
 
-    /// Hovering a card keeps the theme's own faint quiet fill: the alpha is scaled, never replaced (60% brown was the bug).
-    func testRoastHoverKeepsTheQuietFill() {
+    /// Hovering a row shows the theme's hover wash, which is faint.
+    func testHoverIsTheHoverWash() {
         for dark in [false, true] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let t = ChromeTheme.current(for: nil)
-                let fill = PillRowView.hoverFill(t, roast: true)
-                XCTAssertEqual(fill.alphaComponent, t.hover.alphaComponent, accuracy: 0.001)
-                XCTAssertLessThan(fill.alphaComponent, 0.1)
-                XCTAssertLessThan(PillRowView.hoverFill(t, roast: false).alphaComponent, 0.1)
+                XCTAssertEqual(PillRowView.hoverFill(t).usingColorSpace(.sRGB), t.hoverWash.usingColorSpace(.sRGB))
             }
         }
     }

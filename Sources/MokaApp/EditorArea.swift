@@ -12,95 +12,101 @@ final class TabItemView: NSView {
     private let close = NSButton()
     private let dirtyDot = NSView()
     var isActive = false { didSet { needsDisplay = true; applyLabelColor(); close.alphaValue = isActive ? 1 : 0 } }
-    /// Roast look: ui 13 pt text, the selected tab on `fill` with a 1-px `rim`, radius 10, and a taller tab.
-    var roast = false { didSet { if roast != oldValue { applyRoast() } } }
-    static let roastRadius: CGFloat = 10
-    static let roastHeight: CGFloat = 36
+    /// Kept for callers from before Folio II; every theme now draws the one Folio tab.
+    var roast = true
+    /// Folio II tab: a 32 pt pill, radius 9, inside a 44 pt strip.
+    static let roastRadius: CGFloat = 9
+    static let roastHeight: CGFloat = 44
+    static let pillHeight: CGFloat = 32
     private var heightConstraint: NSLayoutConstraint!
     var isDirty = false { didSet { dirtyDot.isHidden = !isDirty } }
     private var tracking: NSTrackingArea?
     private var hovering = false { didSet { close.alphaValue = (hovering || isActive) ? 1 : 0.0; needsDisplay = true } }
+    private let kindTag = NSTextField(labelWithString: "")
+    private let icon = NSImageView()
 
     init(path: String, title: String) {
         self.path = path
         super.init(frame: .zero)
         label.stringValue = title
-        label.font = UI.Font.ui(UI.Font.base)
+        label.font = UI.Font.ui(14, .medium)
         label.lineBreakMode = .byTruncatingMiddle
         label.toolTip = path
-        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
-            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        close.image = FolioIcons.image("close", size: 13)
         close.isBordered = false
+        close.imageScaling = .scaleNone
         close.target = self
         close.action = #selector(closeTapped)
         close.alphaValue = 0
+        close.setAccessibilityLabel("Close \(title)")
         dirtyDot.wantsLayer = true
-        dirtyDot.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        dirtyDot.layer?.cornerRadius = UI.Radius.small
+        dirtyDot.layer?.cornerRadius = 3
         dirtyDot.isHidden = true
-        for v in [label, close, dirtyDot] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
-        heightConstraint = heightAnchor.constraint(equalToConstant: UI.Control.regular)
-        let icon = NSImageView()
-        icon.image = Self.icon(for: path)
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(icon)
+        // The file kind: a short italic mono tag ("php", "ts") in the accent, or the Folio document glyph.
+        let short = Self.shortTag(for: path)
+        kindTag.stringValue = short ?? ""
+        kindTag.isHidden = short == nil
+        icon.image = FolioIcons.image("doc", size: 15)
+        icon.isHidden = short != nil
+        let leadingMark = NSStackView(views: [kindTag, icon])
+        for v in [leadingMark, label, close, dirtyDot] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        heightConstraint = heightAnchor.constraint(equalToConstant: Self.roastHeight)
         NSLayoutConstraint.activate([
             heightConstraint,
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 14),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5),
+            leadingMark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            leadingMark.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingMark.trailingAnchor, constant: 7),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
-            label.widthAnchor.constraint(lessThanOrEqualToConstant: 200),
-            dirtyDot.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 5),
+            label.widthAnchor.constraint(lessThanOrEqualToConstant: 220),
+            dirtyDot.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 6),
             dirtyDot.centerYAnchor.constraint(equalTo: centerYAnchor),
             dirtyDot.widthAnchor.constraint(equalToConstant: 6), dirtyDot.heightAnchor.constraint(equalToConstant: 6),
             close.leadingAnchor.constraint(equalTo: dirtyDot.trailingAnchor, constant: 4),
             close.centerYAnchor.constraint(equalTo: centerYAnchor),
-            close.widthAnchor.constraint(equalToConstant: 14),
-            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            close.widthAnchor.constraint(equalToConstant: 16),
+            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
         ])
+        applyLabelColor()
     }
     required init?(coder: NSCoder) { fatalError() }
 
     private func applyLabelColor() {
-        if roast { let t = ChromeTheme.current(for: self); label.textColor = isActive ? t.text : t.secondaryText }
-        else { label.textColor = isActive ? .labelColor : .secondaryLabelColor }
-    }
-
-    private func applyRoast() {
-        label.font = roast ? UI.Font.ui(13) : UI.Font.ui(UI.Font.base)
-        heightConstraint.constant = roast ? Self.roastHeight : UI.Control.regular
-        applyLabelColor()
-        invalidateIntrinsicContentSize()
-        needsDisplay = true
+        let t = ChromeTheme.current(for: self)
+        label.textColor = isActive ? t.text : t.secondaryText
+        kindTag.font = NSFontManager.shared.convert(UI.Font.monoUI(11), toHaveTrait: .italicFontMask)
+        kindTag.textColor = t.accent
+        icon.contentTintColor = t.secondaryText
+        close.contentTintColor = t.secondaryText
+        dirtyDot.layer?.backgroundColor = t.accent.cgColor
     }
 
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); applyLabelColor(); needsDisplay = true }
 
     var labelFontForTesting: NSFont { label.font ?? UI.Font.ui(UI.Font.base) }
-    var cornerRadiusForTesting: CGFloat { roast ? Self.roastRadius : UI.Radius.small }
-    var drawsRimForTesting: Bool { roast && isActive }
+    var cornerRadiusForTesting: CGFloat { Self.roastRadius }
+    var drawsRimForTesting: Bool { false }
     var closeButtonForTesting: NSButton { close }
     var dirtyDotVisibleForTesting: Bool { !dirtyDot.isHidden }
 
-    static func icon(for path: String) -> NSImage? {
-        let (symbol, color): (String, NSColor) = {
-            switch Language.detect(path: path) {
-            case .php: return ("p.square.fill", .systemIndigo)
-            case .blade, .twig, .html: return ("chevron.left.forwardslash.chevron.right", UI.Status.warning)
-            case .javascript: return ("j.square.fill", .systemYellow)
-            case .typescript: return ("t.square.fill", UI.Status.info)
-            case .python: return ("p.circle.fill", .systemTeal)
-            case .swift: return ("swift", UI.Status.warning)
-            case .css: return ("number.square.fill", .systemPurple)
-            case .sql: return ("cylinder", UI.Status.neutral)
-            default: return ("doc", .secondaryLabelColor)
-            }
-        }()
-        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .regular).applying(.init(paletteColors: [color])))
+    /// The short language tag Folio II prints before a file name, nil for kinds without one.
+    static func shortTag(for path: String) -> String? {
+        switch Language.detect(path: path) {
+        case .php: return "php"
+        case .blade: return "blade"
+        case .twig: return "twig"
+        case .html: return "html"
+        case .javascript: return "js"
+        case .typescript: return "ts"
+        case .python: return "py"
+        case .swift: return "swift"
+        case .css: return "css"
+        case .sql: return "sql"
+        default: return nil
+        }
     }
+
+    /// Kept for the file tree and menus: the Folio document glyph.
+    static func icon(for path: String) -> NSImage? { FolioIcons.image("doc", size: 14) }
 
     @objc private func closeTapped() { onClose?() }
 
@@ -119,23 +125,13 @@ final class TabItemView: NSView {
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
 
-    // New UI tabs: no separators, hover background, accent underline on the selected tab.
+    /// Folio II: the selected tab sits on the navigation colour as a 32 pt pill; hover shows the 4 % wash.
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        if roast {
-            let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.5, dy: 3.5), xRadius: Self.roastRadius, yRadius: Self.roastRadius)
-            if isActive { t.fill.setFill(); pill.fill(); t.rim.setStroke(); pill.lineWidth = 1; pill.stroke() }
-            else if hovering { t.fill.withAlphaComponent(0.6).setFill(); pill.fill() }
-            return
-        }
-        if hovering && !isActive {
-            t.hover.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 4), xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
-        }
-        if isActive {
-            t.accent.setFill()
-            NSRect(x: 4, y: 0, width: bounds.width - 8, height: 2).fill()
-        }
+        let inset = (bounds.height - Self.pillHeight) / 2
+        let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: inset), xRadius: Self.roastRadius, yRadius: Self.roastRadius)
+        if isActive { t.panel.setFill(); pill.fill() }
+        else if hovering { t.hoverWash.setFill(); pill.fill() }
     }
 }
 
@@ -163,6 +159,13 @@ final class EditorArea: ThemedView {
     let conflictBar = DiskConflictBar()
     private var conflictHeight: NSLayoutConstraint!
     private var roastObserver: RoastAppearanceObserver?
+    /// The folder paths are shown relative to (the worktree); nil shows them from the home folder.
+    var pathRoot: String? { didSet { if pathRoot != oldValue { setPath(shownPath) } } }
+    private var shownPath: String?
+    /// Folio II path bar under the tabs: the active file's folders and name, Inter 13.
+    let pathBar = NSTextField(labelWithString: "")
+    private var pathHeight: NSLayoutConstraint!
+    static let pathBarHeight: CGFloat = 37
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -180,18 +183,47 @@ final class EditorArea: ThemedView {
         tabScroll.verticalScrollElasticity = .none
         tabScroll.translatesAutoresizingMaskIntoConstraints = false
         container.translatesAutoresizingMaskIntoConstraints = false
-        let sep = NSBox(); sep.boxType = .separator; sep.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(tabScroll); addSubview(sep); addSubview(container)
+        let sep = ThemedView(); sep.fill = { $0.hairline }; sep.translatesAutoresizingMaskIntoConstraints = false
+        sep.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        pathBar.translatesAutoresizingMaskIntoConstraints = false
+        pathBar.lineBreakMode = .byTruncatingHead
+        pathBar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let pathHolder = NSView(); pathHolder.translatesAutoresizingMaskIntoConstraints = false
+        pathHolder.addSubview(pathBar)
+        addSubview(tabScroll); addSubview(sep); addSubview(pathHolder); addSubview(container)
+        pathHeight = pathHolder.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            pathHeight,
+            pathHolder.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            pathHolder.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pathHolder.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pathBar.leadingAnchor.constraint(equalTo: pathHolder.leadingAnchor, constant: 20),
+            pathBar.trailingAnchor.constraint(lessThanOrEqualTo: pathHolder.trailingAnchor, constant: -20),
+            pathBar.centerYAnchor.constraint(equalTo: pathHolder.centerYAnchor),
+        ])
+        pathHolder.clipsToBounds = true
 
         emptyState.orientation = .vertical
         emptyState.alignment = .centerX
-        emptyState.spacing = 8
+        emptyState.spacing = 9
         emptyState.translatesAutoresizingMaskIntoConstraints = false
+        // Folio II empty state: the cup, a Inter semibold line and the shortcuts as quiet label / mono key pairs.
+        let cup = NSImageView(image: FolioIcons.image("cup", size: 34) ?? NSImage())
+        cup.contentTintColor = ChromeTheme.current().mutedText
+        emptyState.addArrangedSubview(cup)
+        let title = NSTextField(labelWithString: "Nothing brewing yet")
+        title.font = UI.Font.heading(22)
+        title.textColor = ChromeTheme.current().text
+        emptyState.addArrangedSubview(title)
+        emptyState.setCustomSpacing(18, after: title)
         for (t, k) in [("Search Everywhere", "Double ⇧"), ("Go to File", "⇧⌘O"), ("Go to Class", "⌘O"),
                        ("Find in Project", "⇧⌘F"), ("Switch Worktree", "⌃⌘T"), ("Terminal", "⌥F12")] {
-            let l = NSTextField(labelWithString: "\(t)   \(k)")
-            l.font = UI.Font.ui(UI.Font.base)
-            l.textColor = .tertiaryLabelColor
+            let l = NSTextField(labelWithString: "")
+            l.attributedStringValue = {
+                let s = NSMutableAttributedString(string: t + "   ", attributes: [.font: UI.Font.ui(14), .foregroundColor: UI.dynamic { $0.secondaryText }])
+                s.append(NSAttributedString(string: k, attributes: [.font: UI.Font.monoUI(12), .foregroundColor: UI.dynamic { $0.mutedText }]))
+                return s
+            }()
             emptyState.addArrangedSubview(l)
         }
         container.addSubview(emptyState)
@@ -210,12 +242,12 @@ final class EditorArea: ThemedView {
         NSLayoutConstraint.activate([
             stripHeight,
             tabScroll.topAnchor.constraint(equalTo: topAnchor),
-            tabScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tabScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
             tabScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             sep.topAnchor.constraint(equalTo: tabScroll.bottomAnchor),
             sep.leadingAnchor.constraint(equalTo: leadingAnchor),
             sep.trailingAnchor.constraint(equalTo: trailingAnchor),
-            container.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            container.topAnchor.constraint(equalTo: pathHolder.bottomAnchor),
             container.leadingAnchor.constraint(equalTo: leadingAnchor),
             container.trailingAnchor.constraint(equalTo: trailingAnchor),
             container.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -226,16 +258,13 @@ final class EditorArea: ThemedView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private var isRoast: Bool { IconCatalog.isRoast(for: self) }
-    private var tabHeight: CGFloat { isRoast ? TabItemView.roastHeight : 30 }
+    private var tabHeight: CGFloat { TabItemView.roastHeight }
 
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
 
     /// Applies the Roast tab look (or today's) to every tab and the strip after a theme flip. The editor text is untouched.
     func refreshRoast() {
-        let r = isRoast
-        stripHeight.constant = r ? TabItemView.roastHeight : UI.Control.regular
-        for t in tabs { t.roast = r }
+        stripHeight.constant = TabItemView.roastHeight
         layoutTabs()
         needsLayout = true
     }
@@ -249,7 +278,6 @@ final class EditorArea: ThemedView {
         tabs = []
         for (i, d) in documents.enumerated() {
             let t = TabItemView(path: d.path, title: disambiguatedName(d, in: documents))
-            t.roast = isRoast
             t.isActive = i == active
             t.isDirty = d.isDirty
             t.onSelect = { [weak self] in self?.onSelect?(i) }
@@ -299,12 +327,35 @@ final class EditorArea: ThemedView {
             current = next
         }
         emptyState.isHidden = next != nil
-        stripHeight.constant = isRoast ? TabItemView.roastHeight : UI.Control.regular
+        setPath(documents.indices.contains(active) ? documents[active].path : nil)
+        stripHeight.constant = TabItemView.roastHeight
         layoutTabs()
         if tabs.indices.contains(active) {
             tabs[active].scrollToVisible(tabs[active].bounds)
         }
     }
+
+    /// Shows the folders and name of `path` in the path bar (nil hides the bar).
+    func setPath(_ path: String?) {
+        shownPath = path
+        guard let path else { pathBar.stringValue = ""; pathHeight.constant = 0; return }
+        let rel: String = {
+            if let root = pathRoot, path.hasPrefix(root + "/") { return String(path.dropFirst(root.count + 1)) }
+            return (path as NSString).abbreviatingWithTildeInPath
+        }()
+        let parts = rel.split(separator: "/").map(String.init)
+        let t = ChromeTheme.current(for: self)
+        let s = NSMutableAttributedString()
+        for (i, p) in parts.enumerated() {
+            if i > 0 { s.append(NSAttributedString(string: "   ›   ", attributes: [.font: UI.Font.ui(11), .foregroundColor: t.mutedText])) }
+            let last = i == parts.count - 1
+            s.append(NSAttributedString(string: p, attributes: [.font: UI.Font.ui(13, last ? .medium : .regular),
+                                                                .foregroundColor: last ? t.text : t.secondaryText]))
+        }
+        pathBar.attributedStringValue = s
+        pathHeight.constant = Self.pathBarHeight
+    }
+    var pathForTesting: String { pathBar.stringValue }
 
     /// Shows the bar for the active document's conflict (nil hides it).
     func setConflict(_ writer: String?) {

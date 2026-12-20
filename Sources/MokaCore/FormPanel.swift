@@ -211,11 +211,10 @@ public struct FormResult: Equatable {
     public var result: FormResult { FormResult(values: readers.map { $0() }) }
 
     func refreshRoast() {
-        let isRoast = IconCatalog.isRoast(for: root)
-        confirmTwin?.apply(isRoast: isRoast)
-        cancelTwin?.apply(isRoast: isRoast)
-        alternateTwin?.apply(isRoast: isRoast)
-        heading.font = isRoast ? UI.Font.heading(20) : UI.Font.ui(16, .semibold)
+        confirmTwin?.apply(isRoast: true)
+        cancelTwin?.apply(isRoast: true)
+        alternateTwin?.apply(isRoast: true)
+        heading.font = UI.Font.heading(20)
         root.needsLayout = true
     }
 
@@ -367,7 +366,7 @@ public final class FieldTextArea: NSView {
         textView.isRichText = false
         textView.drawsBackground = false
         textView.font = mono ? UI.Font.monoUI(12) : UI.Font.ui(13)
-        textView.textContainerInset = NSSize(width: 8, height: 8)
+        textView.textContainerInset = NSSize(width: 3, height: 8)   // text lines up with the single-line fields
         textView.isAutomaticQuoteSubstitutionEnabled = false
         // The text view is the scroll view's document: it grows downwards only, and its lines wrap at its own width,
         // which `fitTextViewToViewport` keeps at the viewport's.

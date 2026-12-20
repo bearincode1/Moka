@@ -3,7 +3,7 @@ import AppKit
 @testable import MokaCore
 @testable import MokaDatabase
 
-/// The database dialogs use the shared kit: the Roast button row, the kit's search box and the sheet title face.
+/// The database dialogs use the shared kit: the Folio button row, the kit's search box and the Fraunces sheet title.
 @MainActor final class DialogKitTests: XCTestCase {
     private func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
         view.subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + all(type, in: $0) }
@@ -16,7 +16,7 @@ import AppKit
             XCTAssertEqual(sheet.buttons.visibleButtons.map(\.title), ["Cancel", "OK"])
             XCTAssertTrue(all(NSSearchField.self, in: sheet.rootForTesting).isEmpty)
             XCTAssertEqual(all(FieldTextBox.self, in: sheet.rootForTesting).count, 1)
-            XCTAssertEqual(sheet.headingFontForTesting.familyName, "JetBrains Mono")
+            XCTAssertEqual(sheet.headingFontForTesting.familyName, "Inter Variable", "Folio sheet titles")
         }
     }
 
@@ -30,7 +30,7 @@ import AppKit
             XCTAssertFalse(view.buttons.confirm.isEnabled)
         }
         RoastTestTheme.with(dark: true, roast: false) {
-            XCTAssertTrue(DataSourceChooserView().buttons.visibleButtons.allSatisfy { $0 is FlatButton })
+            XCTAssertTrue(DataSourceChooserView().buttons.visibleButtons.allSatisfy { $0 is RoastButton }, "one look in every theme")
         }
     }
 

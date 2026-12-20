@@ -11,7 +11,7 @@ import MokaGit
     public var onShowDiff: ((GitDiffRequest) -> Void)? { didSet { ctx.onShowDiff = onShowDiff } }
 
     private let ctx: GitContext
-    private let tabBar = FlatTabBar(titles: ["Commit", "Log", "Branches"])
+    private let tabBar = FolioTabStrip(titles: ["Commit", "Log", "Branches"])
     private let commitPanel: CommitPanel
     private let logPanel: LogPanel
     private let branchesPanel: BranchesPanel
@@ -19,7 +19,7 @@ import MokaGit
     private let spinner = MokaLoadingView()
     private let statusLabel = ThemedLabel("", size: 12, role: .secondary)
     private let detailsLink = LinkButton(title: "Details…", target: nil, action: nil)
-    private let dismissButton = ToolbarIconButton(symbol: "xmark", tip: "Dismiss", target: nil, action: nil)
+    private let dismissButton = FolioIconButton(symbol: "xmark", tip: "Dismiss", target: nil, action: nil)
     private var statusHeight: NSLayoutConstraint!
     private var errorTitle = "", errorText = ""
     private var currentTab = 0

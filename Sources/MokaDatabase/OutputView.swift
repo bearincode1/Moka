@@ -7,7 +7,7 @@ import MokaCore
 final class OutputView: ThemedView {
     private let scroll = NSScrollView()
     private let textView = OutputTextView()
-    private lazy var clearButton = FlatButton(title: "Clear", style: .secondary, size: .small, target: self, action: #selector(clearTapped))
+    private lazy var clearButton = RoastButton.folio("Clear", .secondary, compact: true, target: self, action: #selector(clearTapped))
     private let strip = ThemedView()
     /// Length in the text view's string of each shown entry's line, for hit-testing clicks.
     private var lineLengths: [Int] = []
@@ -91,7 +91,7 @@ final class OutputView: ThemedView {
         dirty = false
         guard let storage = textView.textStorage else { return }
         let follow = isAtBottom
-        let font = UI.Font.mono(UI.Font.body)
+        let font = UI.Font.monoUI(12)
         if log.generation != shownGeneration || log.total < shownTotal {
             storage.setAttributedString(NSAttributedString())
             lineLengths = []; statements = []
@@ -127,8 +127,8 @@ final class OutputView: ThemedView {
         let symbol: String
         switch e.severity {
         case .info: colour = DBChrome.secondary; symbol = "info.circle"
-        case .warning: colour = UI.Status.warning; symbol = "exclamationmark.triangle"
-        case .error: colour = UI.Status.danger; symbol = "xmark.octagon"
+        case .warning: colour = DBChrome.gold; symbol = "exclamationmark.triangle"
+        case .error: colour = DBChrome.poppy; symbol = "xmark.octagon"
         }
         out.append(NSAttributedString(string: Self.timeFormat.string(from: e.date) + "  ", attributes: [.font: font, .foregroundColor: DBChrome.secondary]))
         let att = NSTextAttachment()

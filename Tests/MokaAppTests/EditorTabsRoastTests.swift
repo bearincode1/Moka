@@ -14,31 +14,23 @@ final class EditorTabsRoastTests: XCTestCase {
         return (a, docs)
     }
 
-    func testRoastTabsUseUiFontAndRimmedSelectedPill() {
-        RoastTestTheme.with(dark: true, roast: true) {
-            let (a, _) = area()
-            a.refreshRoast()
-            XCTAssertEqual(a.tabViewsForTesting.count, 3)
-            for t in a.tabViewsForTesting {
-                XCTAssertEqual(t.labelFontForTesting.familyName, UITokens.current.uiFamily)
-                XCTAssertTrue([12.0, 13.0].contains(t.labelFontForTesting.pointSize))
-                XCTAssertEqual(t.cornerRadiusForTesting, 10)
+    /// Folio II tabs in every theme: Instrument Sans 14, radius 9 pills on a 44 pt strip, no rim; a path bar below.
+    func testFolioTabsInEveryTheme() {
+        for roast in [true, false] {
+            RoastTestTheme.with(dark: roast, roast: roast) {
+                let (a, docs) = area()
+                a.refreshRoast()
+                XCTAssertEqual(a.tabViewsForTesting.count, 3)
+                for t in a.tabViewsForTesting {
+                    XCTAssertEqual(t.labelFontForTesting.familyName, UITokens.current.uiFamily)
+                    XCTAssertEqual(t.labelFontForTesting.pointSize, 14)
+                    XCTAssertEqual(t.cornerRadiusForTesting, 9)
+                    XCTAssertFalse(t.drawsRimForTesting)
+                }
+                XCTAssertEqual(a.stripHeightForTesting, 44)
+                XCTAssertTrue(a.pathForTesting.hasSuffix("EditorArea.swift"), a.pathForTesting)
+                _ = docs
             }
-            XCTAssertTrue(a.tabViewsForTesting[1].drawsRimForTesting)
-            XCTAssertFalse(a.tabViewsForTesting[0].drawsRimForTesting)
-            XCTAssertEqual(a.stripHeightForTesting, 36)
-        }
-    }
-
-    func testNonRoastKeepsTodaysTabs() {
-        RoastTestTheme.with(dark: false, roast: false) {
-            let (a, _) = area()
-            a.refreshRoast()
-            for t in a.tabViewsForTesting {
-                XCTAssertEqual(t.labelFontForTesting, UI.Font.ui(UI.Font.base))
-                XCTAssertFalse(t.drawsRimForTesting)
-            }
-            XCTAssertEqual(a.stripHeightForTesting, UI.Control.regular)
         }
     }
 
@@ -57,21 +49,21 @@ final class EditorTabsRoastTests: XCTestCase {
         }
     }
 
-    func testFlipBothWays() {
+    /// Switching palettes changes colours only: the strip and tab type stay put.
+    func testPaletteFlipKeepsTheTabs() {
         var a: EditorArea!
         RoastTestTheme.with(dark: true, roast: false) { (a, _) = area(); a.refreshRoast() }
-        RoastTestTheme.with(dark: true, roast: true) {
-            a.refreshRoast()
-            XCTAssertEqual(a.stripHeightForTesting, 36)
-            XCTAssertTrue(a.tabViewsForTesting[1].drawsRimForTesting)
-            XCTAssertEqual(a.tabViewsForTesting[1].labelFontForTesting.familyName, UITokens.current.uiFamily)
+        var seen: [String] = []
+        for (dark, roast) in [(true, true), (false, false), (false, true)] {
+            RoastTestTheme.with(dark: dark, roast: roast) {
+                a.refreshRoast()
+                XCTAssertEqual(a.stripHeightForTesting, 44)
+                XCTAssertFalse(a.tabViewsForTesting[1].drawsRimForTesting)
+                let f = a.tabViewsForTesting[1].labelFontForTesting
+                seen.append("\(f.familyName ?? "") \(f.pointSize)")
+            }
         }
-        RoastTestTheme.with(dark: false, roast: false) {
-            a.refreshRoast()
-            XCTAssertEqual(a.stripHeightForTesting, UI.Control.regular)
-            XCTAssertFalse(a.tabViewsForTesting[1].drawsRimForTesting)
-            XCTAssertEqual(a.tabViewsForTesting[1].labelFontForTesting, UI.Font.ui(UI.Font.base))
-        }
+        XCTAssertEqual(Set(seen).count, 1, "\(seen)")
     }
 
     func testSnapshots() {

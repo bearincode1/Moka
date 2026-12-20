@@ -1,42 +1,68 @@
 import AppKit
 
-/// The tool icons of the enamel icon set used by the Roast themes. Stage 2 added review, structure, tests and find;
-/// the Workflows plugin added workflows. `newSession` (a coffee bean with a plus) and `beans` replaced the portafilter.
+/// The tool icons. Folio II draws them as tinted line icons (see `IconCatalog.folioSource`). The enamel SVGs below
+/// are the pre-Folio Roast set, kept as data for reference and no longer served.
 public enum ToolIcon: String, CaseIterable, Sendable {
     case agents, project, tasks, git, terminal, problems, database, details, run, debug, stop, search, settings, compose, filter,
     review, structure, tests, find, workflows, newSession, beans, containers
 }
 
 public enum IconCatalog {
-    private static let iconSize = NSSize(width: 20, height: 20)
+    private static let iconSize: CGFloat = 20
 
-    private struct Key: Hashable { let icon: ToolIcon; let isDark: Bool }
-    @MainActor private static var cache: [Key: NSImage] = [:]
-
-    /// The enamel image (20x20 pt, not a template) for the built-in Roast themes, else nil.
-    /// Each call returns a fresh copy, so callers may change its size or template flag.
-    @MainActor public static func image(_ icon: ToolIcon, for theme: Theme) -> NSImage? {
-        guard RoastStyle.for(theme) != nil else { return nil }
-        let key = Key(icon: icon, isDark: theme.isDark)
-        if let hit = cache[key] { return hit.copy() as? NSImage }
-        guard let svg = svg["\(theme.isDark ? "dark" : "light")/\(icon.rawValue)"],
-              let img = NSImage(data: Data(svg.utf8)) else { return nil }
-        img.size = iconSize
-        img.isTemplate = false
-        cache[key] = img
-        return img.copy() as? NSImage
+    /// Folio II drawing for each tool: a line icon from `FolioIcons`, or an SF Symbol of matching weight where the set
+    /// has no drawing. One repertoire for every theme and appearance.
+    public static func folioSource(_ icon: ToolIcon) -> (folio: String?, symbol: String) {
+        switch icon {
+        case .agents: return ("agents", "cup.and.saucer")
+        case .project: return ("folder", "folder")
+        case .tasks: return ("tasks", "checklist")
+        case .git: return ("branch", "arrow.triangle.branch")
+        case .review: return ("git", "arrow.triangle.pull")
+        case .terminal: return ("terminal", "apple.terminal")
+        case .database: return ("db", "cylinder")
+        case .details: return ("panel", "sidebar.right")
+        case .run: return ("play", "play")
+        case .search, .find: return ("search", "magnifyingglass")
+        case .settings: return ("settings", "gearshape")
+        case .workflows: return ("recipes", "book.closed")
+        case .newSession, .compose: return ("plus", "plus")
+        case .beans: return ("cup", "cup.and.saucer")
+        case .tests: return ("done", "checkmark.circle")
+        case .problems: return (nil, "exclamationmark.circle")
+        case .debug: return (nil, "ladybug")
+        case .stop: return (nil, "stop")
+        case .filter: return (nil, "line.3.horizontal.decrease")
+        case .structure: return (nil, "list.bullet.indent")
+        case .containers: return (nil, "shippingbox")
+        }
     }
 
-    /// The enamel image when the theme in effect (per `NSApp.effectiveAppearance`) is a Roast theme, else the SF Symbol.
+    /// The Folio II icon (20 x 20 pt template image) for any theme: callers tint it through `contentTintColor` or
+    /// the template rendering of the view that shows it. Each call returns a fresh copy, so callers may resize it.
+    /// `theme` no longer changes the drawing; it is kept so every call site reads the same.
+    @MainActor public static func image(_ icon: ToolIcon, for theme: Theme) -> NSImage? {
+        image(icon, size: iconSize)
+    }
+
+    @MainActor public static func image(_ icon: ToolIcon, size: CGFloat) -> NSImage? {
+        let source = folioSource(icon)
+        if let name = source.folio, let img = FolioIcons.image(name, size: size) { return img }
+        let config = NSImage.SymbolConfiguration(pointSize: (size * 0.75).rounded(), weight: .regular)
+        guard let img = NSImage(systemSymbolName: source.symbol, accessibilityDescription: icon.rawValue)?
+            .withSymbolConfiguration(config) else { return nil }
+        img.isTemplate = true
+        return img
+    }
+
+    /// The Folio II icon for the theme in effect (per `NSApp.effectiveAppearance`); `fallbackSymbol` is used only
+    /// when neither a line icon nor the mapped symbol exists.
     @MainActor public static func image(_ icon: ToolIcon, fallbackSymbol: String) -> NSImage? {
-        var dark = false
-        if let app = NSApp { dark = app.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
-        return image(icon, fallbackSymbol: fallbackSymbol, theme: ThemeRegistry.shared.resolvedTheme(dark: dark))
+        image(icon, size: iconSize) ?? NSImage(systemSymbolName: fallbackSymbol, accessibilityDescription: nil)
     }
 
     @MainActor static func image(_ icon: ToolIcon, fallbackSymbol: String, theme: Theme) -> NSImage? {
-        if let enamel = image(icon, for: theme) { return enamel }
-        return NSImage(systemSymbolName: fallbackSymbol, accessibilityDescription: nil)
+        image(icon, fallbackSymbol: fallbackSymbol)
     }
 
     // BEGIN enamel tool icons, generated from the Roast theme SVGs

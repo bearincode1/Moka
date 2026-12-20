@@ -243,6 +243,33 @@ final class ContainersPanelTests: XCTestCase {
 
     /// Seen in the app: the pod column stayed at its default width, so pod names collapsed to nothing
     /// and group names were cut short in a 320-pt-wide panel.
+    /// Folio II: Fraunces section titles in sentence case, pod and container names in IBM Plex Mono.
+    func testFolioLookAndSnapshots() async throws {
+        RoastTestTheme.registerRepoFonts()
+        for dark in [true, false] {
+            let m = ContainersMemory(projectID: "p1", defaults: defaults)
+            m.context = "c1"
+            m.setNamespace("my-feature", for: "c1")
+            let p = panel(try runner(), memory: m)
+            var titles: [NSTextField] = []
+            p.frame = NSRect(x: 0, y: 0, width: 380, height: 560)
+            await p.reload()
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let host = ThemedView(frame: p.frame)
+                host.fill = { $0.panel }
+                p.autoresizingMask = [.width, .height]
+                host.addSubview(p)
+                host.layoutSubtreeIfNeeded()
+                titles = Self.all(NSTextField.self, in: p).filter { $0.font?.fontName == FolioTool.sectionTitleFont().fontName }
+                ViewSnapshot.write(host, size: host.frame.size, dark: dark, name: "screen-containers-\(dark ? "dark" : "light")-roast")
+            }
+            XCTAssertEqual(Set(titles.map(\.stringValue)), ["Kubernetes", "Docker · orbstack"])
+        }
+    }
+    private static func all<T: NSView>(_ type: T.Type, in v: NSView) -> [T] {
+        ((v as? T).map { [$0] } ?? []) + v.subviews.flatMap { all(type, in: $0) }
+    }
+
     func testPodNamesGetTheFullWidth() async throws {
         let m = ContainersMemory(projectID: "p1", defaults: defaults)
         m.context = "c1"

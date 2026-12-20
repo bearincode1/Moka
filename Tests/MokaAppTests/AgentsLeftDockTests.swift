@@ -38,12 +38,13 @@ final class AgentsLeftDockTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: root)
     }
 
-    private func controller(_ seed: [AgentSessionRecord] = []) throws -> ProjectWindowController {
+    private func controller(_ seed: [AgentSessionRecord] = [], transcripts: [UUID: [TranscriptEvent]] = [:]) throws -> ProjectWindowController {
         let c = ProjectWindowController(project: record)
         controllers.append(c)
         try XCTSkipUnless(c.agentsEnabled, "the agents plugin is switched off in Settings")
         let store = SessionStore(directory: URL(fileURLWithPath: root + "/store-\(controllers.count)"))
         store.save(seed)
+        for (id, events) in transcripts { for e in events { store.appendTranscript(e.data(), session: id) } }
         let m = SessionManager(projectRoot: root, store: store, settings: AppSettings(), projectSettings: ProjectSettings(), profiles: [])
         managers.append(m)
         c.agentManager = m
@@ -58,8 +59,9 @@ final class AgentsLeftDockTests: XCTestCase {
         XCTAssertEqual(StatusBar.Tool.agents.anchor, .left)
         XCTAssertEqual(StatusBar.Tool.agents.shortcutHint, "⌘9")
         let c = try controller()
-        XCTAssertEqual(c.leftStripe.topTools.first, .agents)
-        XCTAssertEqual(c.rightStripe.topTools, [.database, .containers])
+        // Folio II column: Recipes (hidden until its plugin is on), then Agents, at the top.
+        XCTAssertEqual(Array(c.leftStripe.topTools.prefix(2)), [.workflows, .agents])
+        XCTAssertEqual(Array(c.leftStripe.bottomTools.prefix(2)), [.database, .containers])
     }
 
     func testSavedToolsMigrate() throws {
@@ -99,10 +101,9 @@ final class AgentsLeftDockTests: XCTestCase {
         let busy = session("Busy")
         let c = try controller([busy])
         c.focusAgentSession(busy.id)
-        let toolbar = try XCTUnwrap(c.window?.toolbar)
-        let item = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier.rawValue == "leftPanel" })
-        // The toggle sits in a holder that keeps it apart from the project widget.
-        let button = try XCTUnwrap(item.view as? NSButton ?? item.view?.subviews.compactMap { $0 as? NSButton }.first)
+        // The toggle sits in the Folio top bar, after back and forward.
+        let button: NSButton = c.leftPanelButton
+        XCTAssertNotNil(button.window, "the toggle is on screen in the top bar")
         XCTAssertEqual(button.toolTip, "Hide Left Panel")
 
         button.performClick(nil)
@@ -177,6 +178,66 @@ final class AgentsLeftDockTests: XCTestCase {
         review.onClose?()
         XCTAssertNil(c.agentReview)
         XCTAssertNotNil(c.sessionInspector?.superview)
+    }
+
+    func testAgentBesideEditorKeepsProjectAndReturnsToCentre() throws {
+        let record = session("Invoice rounding")
+        let c = try controller([record])
+        c.focusAgentSession(record.id)
+        c.showTool(.project)
+        c.showConversationBesideEditor()
+        let detail = try XCTUnwrap(c.agentsPanel?.detailPane)
+        XCTAssertEqual(c.leftTool, .project)
+        XCTAssertFalse(c.editorSplit.isHiddenOrHasHiddenAncestor)
+        XCTAssertFalse(detail.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(c.agentsPanel?.selectedSessionID, record.id)
+        c.focusAgentSession(record.id)
+        XCTAssertTrue(c.conversationVisible)
+        XCTAssertTrue(c.editorSplit.isHidden)
+    }
+
+    /// Beside the editor: one column 326 wide to the right of the editor, one copy of the conversation, the draft kept;
+    /// opening a file keeps it there, the header button and a review bring it back to the centre.
+    func testBesideColumnIsOneResizableCopyThatLeavesForReviewAndRecipes() throws {
+        let s = session("Busy")
+        let c = try controller([s])
+        c.window?.setContentSize(NSSize(width: 1400, height: 860))
+        c.focusAgentSession(s.id)
+        let detail = try XCTUnwrap(c.agentsPanel?.detailView)
+        detail.composerText = "half a thought"
+        c.showConversationBesideEditor()
+        c.window?.contentView?.layoutSubtreeIfNeeded()
+        let host = try XCTUnwrap(c.conversationBesideHost)
+        XCTAssertEqual(host.frame.width, 326, accuracy: 1)
+        XCTAssertFalse(c.conversationVisible, "centre semantics: the editor is in the centre")
+        XCTAssertTrue(c.conversationBesideShown)
+        XCTAssertGreaterThanOrEqual(c.rightSplit.frame.maxX, host.frame.minX - 0.5)
+        XCTAssertEqual(c.window?.contentView?.descendants(ofType: SessionDetailView.self).count, 1)
+        XCTAssertTrue(detail.besideShown)
+        // Selecting the session in the list keeps it beside the editor.
+        c.agentsPanel?.select(s.id)
+        XCTAssertNotNil(c.conversationBesideHost)
+        // A review brings it back to the centre, and the draft is still there.
+        c.showAgentReview(s.id)
+        XCTAssertNil(c.conversationBesideHost)
+        XCTAssertTrue(c.conversationVisible)
+        XCTAssertEqual(detail.composerText, "half a thought")
+        XCTAssertFalse(detail.besideShown)
+        // The header button goes beside and back.
+        c.showTool(.project)
+        detail.besideButtonForTesting.performClick(nil)
+        XCTAssertNotNil(c.conversationBesideHost)
+        detail.besideButtonForTesting.performClick(nil)
+        XCTAssertNil(c.conversationBesideHost)
+        XCTAssertTrue(c.conversationVisible)
+        XCTAssertEqual(c.leftTool, .agents)
+        // Leaving for good: the plugin closing takes the column away with it.
+        c.showTool(.project)
+        c.showConversationBesideEditor()
+        c.leaveConversationBeside()
+        XCTAssertNil(c.conversationBesideHost)
+        XCTAssertFalse(c.editorSplit.isHidden)
+        XCTAssertTrue(detail.superview?.isDescendant(of: c.workspace) ?? false)
     }
 
     func testReviewFromAnotherToolOpensAgents() throws {
@@ -361,8 +422,8 @@ final class AgentsLeftDockTests: XCTestCase {
         c.syncNewSessionToolbarItem()
         c.window?.makeKeyAndOrderFront(nil)
         try await Task.sleep(nanoseconds: 50_000_000)
-        let item = try XCTUnwrap(c.window?.toolbar?.items.first { $0.itemIdentifier == ProjectWindowController.newSessionItemID })
-        return (c, try XCTUnwrap((item.view as? NSStackView)?.arrangedSubviews.first as? NSButton))
+        let view = try XCTUnwrap(c.topBar.view(for: ProjectWindowController.newSessionItemID))
+        return (c, try XCTUnwrap((view as? NSStackView)?.arrangedSubviews.first as? NSButton))
     }
 
     /// A popover closes with an animation and reports `isShown` until it ends: wait for it (2 s at most).
@@ -500,10 +561,62 @@ final class AgentsLeftDockTests: XCTestCase {
         }
     }
 
+    /// Writes the editor with the conversation beside it (the Folio II reference scene) under Light and Dark Roast
+    /// when MOKA_SNAPSHOT_DIR is set.
+    func testSnapshotsBesideEditor() throws {
+        guard ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"] != nil else { return }
+        for dark in [false, true] {
+            try RoastTestTheme.with(dark: dark, roast: true) {
+                var r = AgentSessionRecord(title: "Fix invoice rounding", profileID: "codex", worktreePath: root + "/wt", branch: "agent/fix-invoice-rounding",
+                                           baseBranch: "main", status: .idle)
+                r.lastActivity = Date().addingTimeInterval(-120)
+                let wt = root + "/wt"
+                func tool(_ id: String, _ title: String, _ kind: String, diff: (String, String?, String)? = nil, text: String? = nil) -> TranscriptEvent {
+                    var u: [String: Any] = ["sessionUpdate": "tool_call", "toolCallId": id, "title": title, "kind": kind, "status": "completed"]
+                    if let d = diff { var x: [String: Any] = ["type": "diff", "path": wt + "/" + d.0, "newText": d.2]; if let o = d.1 { x["oldText"] = o }; u["content"] = [x] }
+                    if let text { u["content"] = [["type": "content", "content": ["type": "text", "text": text]]] }
+                    return .update(u)
+                }
+                let old = (1...6).map { "line \($0)" }.joined(separator: "\n") + "\n"
+                let new = (1...2).map { "line \($0)" }.joined(separator: "\n") + "\n" + (1...8).map { "new \($0)" }.joined(separator: "\n") + "\n"
+                let events: [TranscriptEvent] = [
+                    .user(text: "Fix invoice rounding and check that credit notes still balance.", attachments: []),
+                    tool("e1", "Edit app/Billing/InvoiceTotals.php", "edit", diff: ("app/Billing/InvoiceTotals.php", old, new)),
+                    tool("e2", "Edit tests/InvoiceTest.php", "edit", diff: ("tests/InvoiceTest.php", "", (1...23).map { "t\($0)" }.joined(separator: "\n") + "\n")),
+                    tool("b1", "php artisan test --filter=InvoiceTest", "execute", text: "12 passed · 28 assertions"),
+                    .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text":
+                        "I moved rounding to the final sum. The 37-line invoice now matches the tax return, and its credit note cancels it out exactly."]]),
+                ]
+                let c = try controller([r], transcripts: [r.id: events])
+                let content = try XCTUnwrap(c.window?.contentView)
+                let size = NSSize(width: 1280, height: 716)
+                c.window?.setContentSize(size)
+                let php = "<?php\n\nnamespace App\\Billing;\n\nfinal class InvoiceTotals\n{\n    public function total(array $lines): Money\n    {\n        $sum = array_sum(array_map(fn ($l) => $l->net(), $lines));\n        return Money::of($sum)->rounded();\n    }\n}\n"
+                try php.write(toFile: root + "/InvoiceTotals.php", atomically: true, encoding: .utf8)
+                c.focusAgentSession(r.id)
+                c.switchToWorktree(path: root)
+                c.showTool(.project)
+                c.openFile(root + "/InvoiceTotals.php")
+                c.showConversationBesideEditor()
+                settle(content)
+                ViewSnapshot.write(content, size: size, dark: dark, name: "agents-beside-\(dark ? "dark" : "light")")
+                c.focusAgentSession(r.id)
+                settle(content)
+                ViewSnapshot.write(content, size: size, dark: dark, name: "agents-centre-\(dark ? "dark" : "light")")
+            }
+        }
+    }
+
     private func settle(_ v: NSView) {
         for _ in 0..<4 {
             v.layoutSubtreeIfNeeded()
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
+    }
+}
+
+private extension NSView {
+    func descendants<T: NSView>(ofType: T.Type) -> [T] {
+        subviews.flatMap { v -> [T] in ((v as? T).map { [$0] } ?? []) + v.descendants(ofType: T.self) }
     }
 }

@@ -39,7 +39,7 @@ final class PanelTests: XCTestCase {
     func testListOpensOnTheRequestsAskingForYourReview() {
         let p = panel()
         XCTAssertEqual(p.listFilter, .reviewRequested)
-        XCTAssertEqual(p.shownFilterTitles, ["Review requested", "Review requested"], "the popup and the Roast tabs agree")
+        XCTAssertEqual(p.shownFilterTitle, "Review requested")
     }
 
     func testMissingWorktreeFolderIsReported() {
@@ -54,17 +54,16 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(p.automationState().contains("selected=none"))
     }
 
-    func testRequestRowTextShowsNumberDraftAndBranches() {
+    func testRequestCardShowsNumberDraftAndBranches() {
         let request = PullRequestSummary(number: 7, title: "Add filter", author: "dev", sourceBranch: "feature",
                                          targetBranch: "main", state: "open", isDraft: true, url: "https://example.com",
                                          reviewDecision: "approved", checksStatus: "success")
-        let title = CodeReviewPanel.requestTitle(request)
-        let subtitle = CodeReviewPanel.requestSubtitle(request)
-        XCTAssertTrue(title.string.contains("#7"))
-        XCTAssertTrue(title.string.contains("DRAFT"))
-        XCTAssertTrue(title.string.contains("Add filter"))
-        XCTAssertTrue(subtitle.string.contains("approved"))
-        XCTAssertTrue(subtitle.string.contains("feature → main"))
+        let card = RequestCardView(request: request, badge: nil)
+        XCTAssertEqual(card.titleLabel.stringValue, "Add filter")
+        XCTAssertTrue(card.metaLabel.stringValue.contains("#7"))
+        XCTAssertTrue(card.metaLabel.stringValue.contains("Draft"))
+        XCTAssertTrue(card.metaLabel.stringValue.contains("Approved"))
+        XCTAssertEqual(card.branchLabel.stringValue, "feature → main")
     }
 
     func testCommentsTextLinksPaths() {
@@ -437,7 +436,7 @@ final class PanelTests: XCTestCase {
                                    batchCount: 1, contextMode: "x", inputCharacters: 1),
             ciStatus: nil)
         func titles(_ overview: ReviewOverviewView) -> [String] {
-            func buttons(_ v: NSView) -> [FlatButton] { ((v as? FlatButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons) }
+            func buttons(_ v: NSView) -> [RoastButton] { ((v as? RoastButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons) }
             return overview.findingCards.flatMap(buttons).map(\.title)
         }
         let overview = ReviewOverviewView(frame: .zero)

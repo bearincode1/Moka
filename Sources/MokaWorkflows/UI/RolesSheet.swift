@@ -440,11 +440,10 @@ import MokaCore
     var dialogButtonsForTesting: [NSButton] { _ = view; return [doneTwin.visible, createTwin.visible, cancelTwin.visible] }
     var headingFontsForTesting: [NSFont] { _ = view; return [titleLabel.font, draftTitle.font].compactMap { $0 } }
 
-    /// Under a Roast theme the headings take the heading face and the sheet's own buttons the Roast look.
+    /// Folio II (every theme): the headings take the heading face and the sheet's own buttons the Folio look.
     private func refreshRoast() {
-        let isRoast = IconCatalog.isRoast(for: view)
-        for twin in [doneTwin, createTwin, cancelTwin] { twin?.apply(isRoast: isRoast) }
-        for label in [titleLabel, draftTitle] { label.font = isRoast ? UI.Font.heading(20) : RV.sans(UI.Font.title, .semibold) }
+        for twin in [doneTwin, createTwin, cancelTwin] { twin?.apply(isRoast: true) }
+        for label in [titleLabel, draftTitle] { label.font = UI.Font.heading(20) }
     }
 
     // MARK: Building

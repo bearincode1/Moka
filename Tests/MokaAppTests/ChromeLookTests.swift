@@ -10,13 +10,13 @@ import SwiftUI
         view.subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + all(type, in: $0) }
     }
 
-    /// Every tool window's title is in the heading face under a Roast theme, like the Project tree's.
-    func testToolWindowTitleUsesTheHeadingFaceUnderRoast() {
-        RoastTestTheme.with(dark: true, roast: true) {
-            XCTAssertEqual(ToolDock(anchor: .bottom).titleFontForTesting.familyName, "JetBrains Mono")
-        }
-        RoastTestTheme.with(dark: true, roast: false) {
-            XCTAssertEqual(ToolDock(anchor: .bottom).titleFontForTesting.familyName, "JetBrains Mono")
+    /// Every tool window's title is in the Fraunces heading face, in every theme.
+    func testToolWindowTitleUsesTheHeadingFace() {
+        RoastTestTheme.registerRepoFonts()
+        for roast in [true, false] {
+            RoastTestTheme.with(dark: true, roast: roast) {
+                XCTAssertEqual(ToolDock(anchor: .bottom).titleFontForTesting.familyName, "Inter Variable")
+            }
         }
     }
 
@@ -33,5 +33,14 @@ import SwiftUI
             XCTAssertEqual(boxes.first?.field.placeholderAttributedString?.string, "Search projects")
             win.close()
         }
+    }
+
+    /// The terminal draws its own Folio header (Terminal / Tests / Problems): the dock's title steps aside, other tools keep it.
+    func testTerminalDockShowsOneHeader() {
+        let dock = ToolDock(anchor: .bottom)
+        dock.show(.terminal, view: NSView())
+        XCTAssertTrue(dock.headerHiddenForTesting)
+        dock.show(.problems, view: NSView())
+        XCTAssertFalse(dock.headerHiddenForTesting)
     }
 }

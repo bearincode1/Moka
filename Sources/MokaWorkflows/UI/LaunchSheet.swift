@@ -523,12 +523,11 @@ public struct LaunchCarry: Equatable, Sendable {
         return col
     }
 
-    /// The Roast themes get the heading face and the Roast buttons; the others keep the Workflows buttons.
+    /// Folio II (every theme): the heading face and the Folio buttons.
     private func refreshRoast() {
-        let isRoast = IconCatalog.isRoast(for: root)
-        startTwin?.apply(isRoast: isRoast)
-        cancelTwin?.apply(isRoast: isRoast)
-        heading.font = isRoast ? UI.Font.heading(20) : UI.Font.ui(16, .semibold)
+        startTwin?.apply(isRoast: true)
+        cancelTwin?.apply(isRoast: true)
+        heading.font = UI.Font.heading(20)
         fitToContent()
     }
 

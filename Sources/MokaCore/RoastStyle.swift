@@ -57,26 +57,28 @@ public struct RoastBackdrop: Equatable, Sendable {
         arcBands: bands, arcOpacity: 0.38)
 }
 
+/// The Folio II type families: Inter for headings and the interface, JetBrains Mono for code and technical names.
+/// Both are bundled in Resources/Fonts.
 public struct RoastFonts: Equatable, Sendable {
-    public var heading = UITokens.appFamily
-    public var ui = UITokens.appFamily
-    public var mono = UITokens.appFamily
+    public var heading = UITokens.headingFamily
+    public var ui = UITokens.interfaceDefaultFamily
+    public var mono = UITokens.monoFamily
     public init() {}
 }
 
-/// Code-only extras of the built-in Roast themes. User theme files never get one (see `for(_:)`).
+/// The Folio II presentation: one design (layout, type, icons, artwork, wording) shared by every theme, built-in or
+/// imported. Themes only change colours. The type keeps its historical name because every surface already branches
+/// on it; the "Roast" layout those branches select is now the only one.
 public struct RoastStyle: Equatable, Sendable {
     public let isDark: Bool
+    /// Kept for the painted backdrop renderer and its tests. Folio II draws a matte frame, so the window no longer
+    /// installs it (see `WindowVibrancy`).
     public let backdrop: RoastBackdrop
     public let fonts: RoastFonts
 
-    /// Non-nil only for the built-in Roast themes: a user file with the same id decodes with its own `source`.
+    /// Every theme gets the Folio presentation, so this never returns nil. It stays optional so the call sites that
+    /// read it keep compiling while they are folded into the single layout.
     public static func `for`(_ theme: Theme) -> RoastStyle? {
-        guard theme.source == BuiltInThemes.roastSource else { return nil }
-        switch theme.id {
-        case BuiltInThemes.darkRoastID: return RoastStyle(isDark: true, backdrop: .dark, fonts: RoastFonts())
-        case BuiltInThemes.lightRoastID: return RoastStyle(isDark: false, backdrop: .light, fonts: RoastFonts())
-        default: return nil
-        }
+        RoastStyle(isDark: theme.isDark, backdrop: theme.isDark ? .dark : .light, fonts: RoastFonts())
     }
 }

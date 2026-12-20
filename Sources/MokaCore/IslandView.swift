@@ -33,9 +33,11 @@ public final class IslandLayout {
         for v in chrome { originalBorders[ObjectIdentifier(v)] = [v.topBorder, v.bottomBorder, v.leftBorder, v.rightBorder] }
     }
 
-    /// The colour of tool-window islands: the editor colour, 3% lighter (dark) or darker (light) when `distinct`.
-    public static func toolColor(editor: NSColor, dark: Bool, distinct: Bool) -> NSColor {
+    /// The colour of tool-window islands. Folio II: the theme's navigation surface (`chrome.panel`) when `distinct`
+    /// and the theme sets one apart from the editor; otherwise the editor colour, 3% lighter (dark) or darker (light).
+    public static func toolColor(editor: NSColor, panel: NSColor? = nil, dark: Bool, distinct: Bool) -> NSColor {
         guard distinct else { return editor }
+        if let panel, panel != editor { return panel }
         let e = editor.usingColorSpace(.sRGB) ?? editor
         return e.blended(withFraction: 0.03, of: dark ? .white : .black) ?? e
     }
@@ -47,7 +49,7 @@ public final class IslandLayout {
         gap = CGFloat(style.gap)
         let chromeTheme = theme.chromeTheme
         let backdropColor = style.windowBackground.flatMap(ThemeColor.parse) ?? chromeTheme.panel
-        let tool = Self.toolColor(editor: chromeTheme.editor, dark: theme.isDark, distinct: style.distinctToolWindowBackground)
+        let tool = Self.toolColor(editor: chromeTheme.editor, panel: chromeTheme.panel, dark: theme.isDark, distinct: style.distinctToolWindowBackground)
         let radius = CGFloat(style.cornerRadius)
         backdrop.fill = { _ in backdropColor }
         for v in chrome {

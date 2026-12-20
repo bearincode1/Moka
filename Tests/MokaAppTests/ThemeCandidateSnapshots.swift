@@ -84,6 +84,46 @@ final class ThemeCandidateSnapshots: XCTestCase {
             ThemeApplier.reapplyAll()
             for _ in 0..<10 { content.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
             ViewSnapshot.write(content, size: size, dark: theme.isDark, name: "theme-\(theme.id)")
+            if let window = c.window {
+                window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 716), display: true)
+                for _ in 0..<5 { window.contentView?.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+                ViewSnapshot.writeWindow(window, dark: theme.isDark, name: "window-\(theme.id)")
+            }
+        }
+    }
+
+    /// The same window at its minimum size and at interface sizes 11 and 16, light and dark Roast.
+    func testSizes() async throws {
+        let registry = ThemeRegistry.shared
+        let saved = registry.selection, savedAppearance = NSApplication.shared.appearance, savedInterface = UITokens.interface
+        defer {
+            var s = AppSettings(); s.lightThemeID = saved.light; s.darkThemeID = saved.dark
+            registry.apply(settings: s)
+            NSApp.appearance = savedAppearance
+            UITokens.interface = savedInterface
+        }
+        RoastTestTheme.registerRepoFonts()
+        let cases: [(String, Double, NSSize)] = [("min", 13, NSSize(width: 700, height: 420)), ("ui11", 11, NSSize(width: 1280, height: 716)),
+                                                 ("ui16", 16, NSSize(width: 1280, height: 716)), ("wide", 13, NSSize(width: 1440, height: 900))]
+        for theme in [BuiltInThemes.lightRoast, BuiltInThemes.darkRoast] {
+            for (label, ui, size) in cases {
+                var s = AppSettings()
+                if theme.isDark { s.darkThemeID = theme.id } else { s.lightThemeID = theme.id }
+                registry.apply(settings: s)
+                UITokens.interface = UITokens.Interface(settingsFamily: s.interfaceFontFamily, size: ui)
+                NSApp.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+                let c = ProjectWindowController(project: record)
+                controllers.append(c)
+                await c.bootstrapTask?.value
+                c.showTool(.project)
+                c.openFile(root + "/src/Cart.php")
+                ThemeApplier.reapplyAll()
+                guard let window = c.window else { continue }
+                window.setFrame(NSRect(origin: .zero, size: size), display: true)
+                for _ in 0..<6 { window.contentView?.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+                ViewSnapshot.writeWindow(window, dark: theme.isDark, name: "size-\(label)-\(theme.id)")
+                c.close()
+            }
         }
     }
 }

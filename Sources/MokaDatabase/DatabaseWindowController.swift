@@ -193,7 +193,7 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
         let item = NSToolbarItem(itemIdentifier: id)
         item.label = "New Data Source"
         item.toolTip = "New Data Source"
-        item.view = ToolbarIconButton(symbol: "plus", tip: "New Data Source", target: panel, action: #selector(DatabasePanel.newDataSource))
+        item.view = FolioIconButton(symbol: "plus", tip: "New Data Source", target: panel, action: #selector(DatabasePanel.newDataSource))
         return item
     }
 }

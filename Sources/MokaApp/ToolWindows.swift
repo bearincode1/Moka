@@ -79,23 +79,22 @@ final class StripeButton: NSButton {
     private var hovering = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
     private var themeObserver: NSObjectProtocol?
-    /// Whether the icon currently shown is the enamel one (drawing then skips the tint).
-    private var showsEnamel = false
 
-    /// The hit area is 34x34 when the button is created while a Roast theme is active (and stays so until rebuilt),
-    /// otherwise 30 wide as before.
+    /// Folio II tool target: 35 x 35 pt around a 20 pt line icon.
+    static let side: CGFloat = 35
+
     init(tool: StatusBar.Tool) {
         self.tool = tool
-        let roast = IconCatalog.isRoast(for: NSView())
-        super.init(frame: NSRect(x: 0, y: 0, width: roast ? 34 : 30, height: roast ? 34 : 30))
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
         isBordered = false
         title = ""
         imagePosition = .imageOnly
+        imageScaling = .scaleNone
         toolTip = "\(tool.rawValue)  \(tool.shortcutHint)"
         setAccessibilityLabel(tool.rawValue)
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: roast ? 34 : 30).isActive = true
-        heightAnchor.constraint(equalToConstant: roast ? 34 : UI.Control.regular).isActive = true
+        widthAnchor.constraint(equalToConstant: Self.side).isActive = true
+        heightAnchor.constraint(equalToConstant: Self.side).isActive = true
         refreshImage()
         themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshImage() }
@@ -104,14 +103,12 @@ final class StripeButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
 
-    /// Sets the enamel icon under a Roast theme, else today's SF Symbol (15 pt, regular).
+    /// SF Symbol fallbacks carry alignment insets that would grow the frame past the 35 pt square.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
+    /// The tool's Folio line icon, a template tinted in `draw`.
     func refreshImage() {
-        let enamel = IconCatalog.isRoast(for: self)
-        showsEnamel = enamel
-        let img = IconCatalog.image(tool.icon, fallbackSymbol: tool.symbol, for: self, pointSize: 15)
-        if enamel { img?.isTemplate = false }
-        image = img
-        if enamel { contentTintColor = nil }
+        image = IconCatalog.image(tool.icon, size: 20)
         needsDisplay = true
     }
 
@@ -128,35 +125,28 @@ final class StripeButton: NSButton {
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
 
+    /// Active: solid action fill with the glyph inverted. Hover: the 4 % ink wash. Rest: the quiet ink.
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        let enamel = IconCatalog.isRoast(for: self)
-        if enamel != showsEnamel { refreshImage() }
-        if enamel {
-            if isActiveTool || hovering {
-                let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-                let path = NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12)
-                (isActiveTool ? t.selected : t.fill).setFill()
-                path.fill()
-                if isActiveTool { t.rim.setStroke(); path.lineWidth = 1; path.stroke() }
-            }
-            contentTintColor = nil
+        let path = NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium + 1, yRadius: UI.Radius.medium + 1)
+        if isActiveTool {
+            t.action.setFill(); path.fill()
+            contentTintColor = t.actionText
         } else {
-            if isActiveTool || hovering {
-                (isActiveTool ? t.selected : t.hover).setFill()
-                NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
-            }
-            contentTintColor = isActiveTool ? t.text : t.secondaryText
+            if hovering { t.hoverWash.setFill(); path.fill() }
+            contentTintColor = hovering ? t.text : t.secondaryText
         }
         super.draw(dirtyRect)
         if badge > 0 {
             let text = badge > 9 ? "9+" : "\(badge)"
-            let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.caption, .bold), .foregroundColor: NSColor.white]
+            let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.caption - 1, .semibold), .foregroundColor: t.actionText]
             let size = (text as NSString).size(withAttributes: attrs)
-            let w = max(13, size.width + 7)
-            let r = NSRect(x: bounds.maxX - w - 1, y: bounds.maxY - 14, width: w, height: 13)
-            (enamel ? t.enamel(.poppy) : UI.Status.danger).setFill()
-            NSBezierPath(roundedRect: r, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
+            let w = max(14, size.width + 7)
+            let r = NSRect(x: bounds.maxX - w + 2, y: isFlipped ? -2 : bounds.maxY - 12, width: w, height: 14)
+            t.action.setFill()
+            NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7).fill()
+            (isActiveTool ? t.editor : t.panel).setStroke()
+            let ring = NSBezierPath(roundedRect: r.insetBy(dx: -0.5, dy: -0.5), xRadius: 7.5, yRadius: 7.5); ring.lineWidth = 1.5; ring.stroke()
             (text as NSString).draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), withAttributes: attrs)
         }
     }
@@ -164,21 +154,26 @@ final class StripeButton: NSButton {
 
 /// Vertical bar of tool-window buttons: top group (main tools) and bottom group (bottom-docked tools).
 final class ToolStripe: ThemedView {
+    /// Folio II tool column width.
+    static let width: CGFloat = 36
     var onToggle: ((StatusBar.Tool) -> Void)?
     private var buttons: [StatusBar.Tool: StripeButton] = [:]
     /// The tools of the top group, in order.
     let topTools: [StatusBar.Tool]
+    /// The tools of the bottom group, in order.
+    let bottomTools: [StatusBar.Tool]
 
     init(top: [StatusBar.Tool], bottom: [StatusBar.Tool], edge: NSRectEdge) {
         topTools = top
+        bottomTools = bottom
         super.init(frame: .zero)
         if edge == .minX { usesWindowBackdrop = true } else { leftBorder = true }
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: 40).isActive = true
+        widthAnchor.constraint(equalToConstant: Self.width).isActive = true
         let topStack = NSStackView(), bottomStack = NSStackView()
         for (stack, tools) in [(topStack, top), (bottomStack, bottom)] {
             stack.orientation = .vertical
-            stack.spacing = 4
+            stack.spacing = 9
             stack.translatesAutoresizingMaskIntoConstraints = false
             for t in tools {
                 let b = StripeButton(tool: t)
@@ -190,24 +185,99 @@ final class ToolStripe: ThemedView {
             addSubview(stack)
         }
         NSLayoutConstraint.activate([
-            topStack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            topStack.topAnchor.constraint(equalTo: topAnchor, constant: 3),
             topStack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            bottomStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            bottomStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
             bottomStack.centerXAnchor.constraint(equalTo: centerXAnchor),
         ])
+        needsUpdateConstraints = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func tapped(_ sender: StripeButton) { onToggle?(sender.tool) }
 
+    /// The groups' gap: 9 pt when there is room, closing to 2 pt so the two groups never overlap in a short window.
+    override func layout() {
+        let stacks = subviews.compactMap { $0 as? NSStackView }
+        let count = stacks.reduce(0) { $0 + $1.arrangedSubviews.filter { !$0.isHidden }.count }
+        let gaps = CGFloat(max(count - stacks.count, 1))
+        let spare = bounds.height - 6 - 9 - CGFloat(count) * StripeButton.side
+        let spacing = min(9, max(2, (spare / gaps).rounded(.down)))
+        for stack in stacks where stack.spacing != spacing { stack.spacing = spacing }
+        super.layout()
+    }
+
+    /// The least height that shows every visible button with the tightest gap.
+    var minimumHeight: CGFloat {
+        let stacks = subviews.compactMap { $0 as? NSStackView }
+        let count = stacks.reduce(0) { $0 + $1.arrangedSubviews.filter { !$0.isHidden }.count }
+        return CGFloat(count) * StripeButton.side + CGFloat(max(count - stacks.count, 0)) * 2 + 6 + 9
+    }
+
+    private var bottomStack: NSStackView? { subviews.compactMap { $0 as? NSStackView }.last }
+
+    /// Adds the Settings target at the foot of the column, styled like the tool buttons.
+    func addSettingsButton(target: AnyObject?, action: Selector) {
+        let b = StripeActionButton(icon: .settings, tip: "Settings (⌘,)")
+        b.target = target
+        b.action = action
+        bottomStack?.addArrangedSubview(b)
+        needsUpdateConstraints = true
+    }
+
     func setActive(_ active: Set<StatusBar.Tool>) {
         for (t, b) in buttons { b.isActiveTool = active.contains(t) }
     }
 
-    func setHidden(_ tool: StatusBar.Tool, _ hidden: Bool) { buttons[tool]?.isHidden = hidden }
+    func setHidden(_ tool: StatusBar.Tool, _ hidden: Bool) {
+        buttons[tool]?.isHidden = hidden
+        needsUpdateConstraints = true
+    }
+
+    /// Keeps the window tall enough for every visible button: the window's minimum height follows the column.
+    private lazy var minimumHeightConstraint: NSLayoutConstraint = {
+        let c = heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        c.isActive = true
+        return c
+    }()
+    override func updateConstraints() {
+        minimumHeightConstraint.constant = minimumHeight
+        super.updateConstraints()
+    }
     func isToolHidden(_ tool: StatusBar.Tool) -> Bool { buttons[tool]?.isHidden ?? true }
     func setBadge(_ tool: StatusBar.Tool, _ n: Int) { buttons[tool]?.badge = n }
     func badge(_ tool: StatusBar.Tool) -> Int { buttons[tool]?.badge ?? 0 }
+}
+
+/// A column button that runs an action instead of toggling a tool (Settings).
+final class StripeActionButton: NSButton {
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+    init(icon: ToolIcon, tip: String) {
+        super.init(frame: NSRect(x: 0, y: 0, width: StripeButton.side, height: StripeButton.side))
+        isBordered = false; title = ""; imagePosition = .imageOnly; imageScaling = .scaleNone
+        image = IconCatalog.image(icon, size: 20)
+        toolTip = tip
+        setAccessibilityLabel(tip)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: StripeButton.side).isActive = true
+        heightAnchor.constraint(equalToConstant: StripeButton.side).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+    override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        if hovering { t.hoverWash.setFill(); NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium + 1, yRadius: UI.Radius.medium + 1).fill() }
+        contentTintColor = hovering ? t.text : t.secondaryText
+        super.draw(dirtyRect)
+    }
 }
 
 // MARK: - Dock (tool window frame with header)
@@ -218,13 +288,22 @@ final class ToolDock: ThemedView {
     private let content = NSView()
     private(set) var tool: StatusBar.Tool?
     private let header = ThemedView()
+    /// Folio II navigation panel: the project header above the tool title and the branch footer below the content.
+    /// Empty (zero height) on the right and bottom docks.
+    private let accessoryTop = NSView(), accessoryBottom = NSView()
     private var themeToken: NSObjectProtocol?
     var titleFontForTesting: NSFont { titleLabel.font ?? UI.Font.ui(UI.Font.base) }
+    private let anchor: ToolAnchor
+    private lazy var headerHeight = header.heightAnchor.constraint(equalToConstant: anchor == .left ? 36 : UI.Control.header)
+    /// Tools that draw their own Folio header (the terminal's Terminal / Tests / Problems tabs): the dock's title steps aside.
+    static let ownHeaderTools: Set<StatusBar.Tool> = [.terminal]
+    var headerHiddenForTesting: Bool { header.isHidden }
 
     init(anchor: ToolAnchor) {
+        self.anchor = anchor
         super.init(frame: .zero)
         switch anchor {
-        case .left: usesWindowBackdrop = true
+        case .left: usesWindowBackdrop = false   // Folio II: the navigation panel is its own island
         case .right: leftBorder = false
         case .bottom: topBorder = false
         }
@@ -232,7 +311,7 @@ final class ToolDock: ThemedView {
         themeToken = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshRoastHeader() }
         }
-        for v in [header, content] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [accessoryTop, header, content, accessoryBottom] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(titleLabel)
         if anchor != .left {
@@ -250,17 +329,28 @@ final class ToolDock: ThemedView {
             ])
         }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor),
+            accessoryTop.topAnchor.constraint(equalTo: topAnchor),
+            accessoryTop.leadingAnchor.constraint(equalTo: leadingAnchor),
+            accessoryTop.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.topAnchor.constraint(equalTo: accessoryTop.bottomAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: UI.Control.header),
-            titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 12),
+            headerHeight,
+            titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: anchor == .left ? 23 : 12),
             titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             content.topAnchor.constraint(equalTo: header.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.bottomAnchor.constraint(equalTo: accessoryBottom.topAnchor),
+            accessoryBottom.leadingAnchor.constraint(equalTo: leadingAnchor),
+            accessoryBottom.trailingAnchor.constraint(equalTo: trailingAnchor),
+            accessoryBottom.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        for v in [accessoryTop, accessoryBottom] {
+            let empty = v.heightAnchor.constraint(equalToConstant: 0)
+            empty.priority = .defaultLow
+            empty.isActive = true
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let themeToken { NotificationCenter.default.removeObserver(themeToken) } }
@@ -269,9 +359,25 @@ final class ToolDock: ThemedView {
 
     /// The tool window's title: the heading face under a Roast theme (like the Project tree's), semibold UI font otherwise.
     private func refreshRoastHeader() {
-        let roast = IconCatalog.isRoast(for: self)
-        titleLabel.font = roast ? UI.Font.heading(17) : UI.Font.ui(UI.Font.base, .semibold)
-        titleLabel.textColor = roast ? ChromeTheme.current(for: self).text : .labelColor
+        titleLabel.font = UI.Font.heading(anchor == .left ? 19 : 17)
+        titleLabel.textColor = ChromeTheme.current(for: self).text
+    }
+
+    /// Installs the project header above the title and the footer below the content (Folio II navigation panel).
+    func setAccessories(top: NSView?, bottom: NSView?) {
+        for (holder, view, insets) in [(accessoryTop, top, NSEdgeInsets(top: 12, left: 12, bottom: 6, right: 12)),
+                                       (accessoryBottom, bottom, NSEdgeInsets(top: 6, left: 12, bottom: 10, right: 12))] {
+            holder.subviews.forEach { $0.removeFromSuperview() }
+            guard let view else { continue }
+            view.translatesAutoresizingMaskIntoConstraints = false
+            holder.addSubview(view)
+            NSLayoutConstraint.activate([
+                view.topAnchor.constraint(equalTo: holder.topAnchor, constant: insets.top),
+                view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: insets.left),
+                view.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -insets.right),
+                view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -insets.bottom),
+            ])
+        }
     }
 
     @objc private func hideTapped() { onHide?() }
@@ -279,6 +385,9 @@ final class ToolDock: ThemedView {
     func show(_ tool: StatusBar.Tool, view: NSView) {
         self.tool = tool
         titleLabel.stringValue = tool.rawValue
+        let own = Self.ownHeaderTools.contains(tool)
+        header.isHidden = own
+        headerHeight.constant = own ? 0 : (anchor == .left ? 36 : UI.Control.header)
         if view.superview !== content {
             content.subviews.forEach { $0.removeFromSuperview() }
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -359,33 +468,33 @@ final class StructurePanel: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
 
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? Node else { return nil }
+        // Folio II: an italic mono kind mark in the theme's inks, no filled badge.
+        let t = ChromeTheme.current(for: o)
         let (letter, color): (String, NSColor) = {
             switch n.sym.kind {
-            case .class: return ("C", ChromeTheme.hex(0x3574F0))
-            case .interface: return ("I", ChromeTheme.hex(0x5FB865))
-            case .trait: return ("T", ChromeTheme.hex(0xE5A04C))
-            case .enum: return ("E", ChromeTheme.hex(0x9B73E0))
-            case .method, .function: return ("m", ChromeTheme.hex(0xE5534B))
-            case .property: return ("f", ChromeTheme.hex(0xE5A04C))
-            case .constant: return ("c", ChromeTheme.hex(0x9B73E0))
-            default: return ("•", .secondaryLabelColor)
+            case .class: return ("C", t.accent)
+            case .interface: return ("I", t.lagoon)
+            case .trait: return ("T", t.tangerine)
+            case .enum: return ("E", t.plum)
+            case .method, .function: return ("fn", t.lagoon)
+            case .property: return ("$", t.secondaryText)
+            case .constant: return ("K", t.marigold)
+            default: return ("•", t.mutedText)
             }
         }()
         let badge = NSTextField(labelWithString: letter)
-        badge.font = UI.Font.ui(UI.Font.caption, .bold)
+        badge.font = NSFontManager.shared.convert(UI.Font.monoUI(11, .semibold), toHaveTrait: .italicFontMask)
         badge.alignment = .center
-        badge.textColor = .white
-        badge.wantsLayer = true
-        badge.layer?.backgroundColor = color.cgColor
-        badge.layer?.cornerRadius = UI.Radius.medium
+        badge.textColor = color
         let name = NSTextField(labelWithString: n.sym.name.trimmingCharacters(in: .whitespaces))
-        name.font = UI.Font.ui(UI.Font.base)
+        name.font = UI.Font.ui(14)
+        name.textColor = t.text
         name.lineBreakMode = .byTruncatingTail
         let v = NSTableCellView()
         for x in [badge, name] as [NSView] { x.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(x) }
         NSLayoutConstraint.activate([
             badge.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 2), badge.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            badge.widthAnchor.constraint(equalToConstant: 14), badge.heightAnchor.constraint(equalToConstant: 14),
+            badge.widthAnchor.constraint(equalToConstant: 18),
             name.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 6), name.centerYAnchor.constraint(equalTo: v.centerYAnchor),
             name.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -4),
         ])

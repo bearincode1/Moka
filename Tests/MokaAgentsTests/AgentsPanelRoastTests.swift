@@ -86,20 +86,12 @@ final class AgentsPanelRoastTests: XCTestCase {
         }
     }
 
-    func testHeightsFollowTheThemeBothWaysEvenWhenBuiltUnderRoast() {
+    func testHeightsAreTheSameInEveryTheme() {
         RoastTestTheme.with(dark: true, roast: true) {
             let panel = makePanel(seed())
-            XCTAssertEqual(sessionHeights(panel), [SessionRowView.roastBaseHeight], "built under roast")
+            XCTAssertEqual(sessionHeights(panel), [SessionRowView.baseHeight])
             setTheme(roast: false, panel)
-            XCTAssertEqual(sessionHeights(panel), [SessionRowView.baseHeight], "roast -> plain, with no row change in between")
-            setTheme(roast: true, panel)
-            XCTAssertEqual(sessionHeights(panel), [SessionRowView.roastBaseHeight], "plain -> roast")
-        }
-        RoastTestTheme.with(dark: true, roast: false) {
-            let panel = makePanel(seed())
-            XCTAssertEqual(sessionHeights(panel), [SessionRowView.baseHeight], "built plain")
-            setTheme(roast: true, panel)
-            XCTAssertEqual(sessionHeights(panel), [SessionRowView.roastBaseHeight])
+            XCTAssertEqual(sessionHeights(panel), [SessionRowView.baseHeight], "every theme shares the Folio row")
         }
     }
 
@@ -114,7 +106,7 @@ final class AgentsPanelRoastTests: XCTestCase {
     }
 
     private func hasCard(_ v: PillRowView?) -> Bool {
-        v?.layer?.sublayers?.contains { $0.borderWidth == 1 && $0.cornerRadius == 16 } == true
+        v?.selectionFillForTesting != nil && v?.selectionBarWidthForTesting == 3
     }
 
     func testRowsFadeAndSelectedCardDrawsRimAndSelectionSurvivesAFlip() throws {
@@ -131,14 +123,14 @@ final class AgentsPanelRoastTests: XCTestCase {
             panel.select(recs[8].id)
             settle(panel)
             XCTAssertEqual(try alpha("idle7"), 1, "selected rows never fade")
-            XCTAssertTrue(hasCard(panel.pillRowForTesting("idle7")), "selected card: fill + 1-px rim, radius 16")
+            XCTAssertTrue(hasCard(panel.pillRowForTesting("idle7")), "selected row: the selection wash and its accent bar")
             XCTAssertFalse(hasCard(panel.pillRowForTesting("idle6")), "only the selected row has the card")
-            // Flip to plain and back: the selection stays, the card goes and returns.
+            // Flip to another theme and back: the selection, its wash and the fades stay (every theme is Folio).
             setTheme(roast: false, panel)
             XCTAssertEqual(panel.selectedSessionID, recs[8].id)
             XCTAssertGreaterThanOrEqual(panel.selectedTableRowForTesting, 0, "table selection re-synced after the reload")
-            XCTAssertFalse(hasCard(panel.pillRowForTesting("idle7")))
-            XCTAssertEqual(try alpha("idle6"), 1, "no fade outside the roasts")
+            XCTAssertTrue(hasCard(panel.pillRowForTesting("idle7")))
+            XCTAssertEqual(try alpha("idle6"), 0.40, accuracy: 0.001)
             setTheme(roast: true, panel)
             XCTAssertGreaterThanOrEqual(panel.selectedTableRowForTesting, 0)
             XCTAssertTrue(hasCard(panel.pillRowForTesting("idle7")))
@@ -198,30 +190,28 @@ final class AgentsPanelRoastTests: XCTestCase {
         }
     }
 
-    func testRoastHeaderCollapsesWhenTheDockShowsTheTitle() throws {
-        try RoastTestTheme.with(dark: true, roast: true) {
-            let panel = makePanel(seed())
-            XCTAssertEqual(panel.headerBox.frame.height, 44)
-            panel.showsTitle = false
-            settle(panel)
-            XCTAssertEqual(panel.headerBox.frame.height, 0, "no row left holding only the filter")
-            setTheme(roast: false, panel)
-            settle(panel)
-            XCTAssertGreaterThan(panel.headerBox.frame.height, 0, "today's header keeps its + button")
+    func testHeaderCollapsesWhenTheDockShowsTheTitleInEveryTheme() throws {
+        for roast in [true, false] {
+            try RoastTestTheme.with(dark: true, roast: roast) {
+                let panel = makePanel(seed())
+                XCTAssertEqual(panel.headerBox.frame.height, 44)
+                panel.showsTitle = false
+                settle(panel)
+                XCTAssertEqual(panel.headerBox.frame.height, 0, "no row left holding only the filter")
+            }
         }
     }
 
-    func testNonRoastKeepsTodaysHeader() throws {
+    /// Folio II: plain themes get the same header, bottom bar and filter as Roast.
+    func testEveryThemeUsesTheFolioHeader() throws {
         try RoastTestTheme.with(dark: true, roast: false) {
             let panel = makePanel(seed())
-            XCTAssertFalse(panel.searchFieldForTesting.isHiddenOrHasHiddenAncestor)
-            XCTAssertTrue(panel.bottomBarForTesting.isHidden)
-            XCTAssertEqual(panel.titleFontForTesting.pointSize, 13)
-            XCTAssertEqual(panel.titleFontForTesting, UI.Font.ui(13, .semibold))
-            XCTAssertFalse(panel.headerPlusForTesting.isHidden)
-            XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton, "today's sources filter")
+            XCTAssertFalse(panel.bottomBarForTesting.isHidden)
+            XCTAssertEqual(panel.titleFontForTesting, UI.Font.heading(19))
+            XCTAssertTrue(panel.headerPlusForTesting.isHidden, "new session lives in the bottom bar")
+            XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton)
             showOutside(panel)
-            XCTAssertEqual(panel.groupHeaderForTesting("Outside Moka")?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, UI.Font.ui(11, .medium))
+            XCTAssertEqual(panel.groupHeaderForTesting("Outside Moka")?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, UI.Font.ui(12, .medium))
         }
     }
 
@@ -248,39 +238,31 @@ final class AgentsPanelRoastTests: XCTestCase {
         }
     }
 
-    func testEmptyStateRoastAndPlain() throws {
-        try RoastTestTheme.with(dark: true, roast: true) {
-            let panel = makePanel([])
-            XCTAssertEqual(panel.emptyTitleForTesting, RoastWording.emptyAgents)
-            XCTAssertFalse(panel.roastEmptyHiddenForTesting)
-            XCTAssertTrue(panel.plainEmptyHiddenForTesting)
-            XCTAssertEqual(panel.roastEmptyFontForTesting, UI.Font.ui(13, .medium))
-            XCTAssertEqual(panel.roastEmptyImageSizeForTesting, NSSize(width: 32, height: 32))
-            XCTAssertEqual(panel.roastEmptyImageAlphaForTesting, 0.55, accuracy: 0.001)
-            setTheme(roast: false, panel)
-            XCTAssertEqual(panel.plainEmptyTextForTesting, "No agent sessions yet.\nClick + to start one.")
-            XCTAssertFalse(panel.plainEmptyHiddenForTesting)
-            XCTAssertTrue(panel.roastEmptyHiddenForTesting)
+    func testEmptyStateIsTheFolioOneInEveryTheme() throws {
+        for roast in [true, false] {
+            try RoastTestTheme.with(dark: true, roast: roast) {
+                let panel = makePanel([])
+                XCTAssertEqual(panel.emptyTitleForTesting, RoastWording.emptyAgents)
+                XCTAssertFalse(panel.roastEmptyHiddenForTesting)
+                XCTAssertTrue(panel.plainEmptyHiddenForTesting)
+                XCTAssertEqual(panel.roastEmptyImageSizeForTesting, NSSize(width: 32, height: 32))
+            }
         }
     }
 
-    func testFlipBothWaysSwapsChromeAndKeepsSources() throws {
+    func testPaletteFlipKeepsSourcesAndTheFolioChrome() throws {
         try RoastTestTheme.with(dark: true, roast: true) {
             let panel = makePanel(seed() + [doneRecord()])
             panel.sources = [.mine, .workflows]
-            setTheme(roast: false, panel)
-            XCTAssertEqual(panel.sources, [.mine, .workflows])
-            XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend ▾")
-            XCTAssertTrue(panel.visibleSourcesButtonForTesting is FlatButton)
-            XCTAssertTrue(panel.bottomBarForTesting.isHidden)
-            XCTAssertEqual(panel.titleFontForTesting, UI.Font.ui(13, .semibold))
-            XCTAssertFalse(panel.headerPlusForTesting.isHidden)
-            panel.listMode = .history
-            setTheme(roast: true, panel)
-            XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend ▾")
-            XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton)
-            XCTAssertFalse(panel.bottomBarForTesting.isHidden)
-            XCTAssertEqual(panel.titleFontForTesting, UI.Font.heading(19))
+            for roast in [false, true] {
+                setTheme(roast: roast, panel)
+                XCTAssertEqual(panel.sources, [.mine, .workflows])
+                XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend ▾")
+                XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton)
+                XCTAssertFalse(panel.bottomBarForTesting.isHidden)
+                XCTAssertEqual(panel.titleFontForTesting, UI.Font.heading(19))
+                panel.listMode = .history
+            }
         }
     }
 
@@ -313,21 +295,24 @@ final class AgentsPanelRoastTests: XCTestCase {
     }
 }
 
-@MainActor final class NeedsYouPillShapeTests: XCTestCase {
-    func testPillRadiusIsHalfItsHeightUnderRoastAndUnchangedOtherwise() {
-        for roast in [true, false] {
-            RoastTestTheme.with(dark: true, roast: roast) {
-                let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
-                let host = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
-                win.contentView = host
-                let pill = BadgeView(text: "Needs you")
-                host.addSubview(pill)
-                pill.leadingAnchor.constraint(equalTo: host.leadingAnchor).isActive = true
-                pill.topAnchor.constraint(equalTo: host.topAnchor).isActive = true
-                host.layoutSubtreeIfNeeded()
-                XCTAssertEqual(pill.frame.height, 16)
-                XCTAssertEqual(pill.layer?.cornerRadius, roast ? 8 : UI.Radius.large, "roast=\(roast)")
-            }
+@MainActor final class NeedsYouStampTests: XCTestCase {
+    /// "Needs you" is a Folio stamp: mono capitals in the accent, framed by a 1-pt accent rim with radius 4.
+    func testNeedsYouIsAnAccentStamp() {
+        RoastTestTheme.with(dark: true, roast: true) {
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+            let host = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
+            win.contentView = host
+            let stamp = StatusStamp(text: "Needs you")
+            host.addSubview(stamp)
+            stamp.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 10).isActive = true
+            stamp.topAnchor.constraint(equalTo: host.topAnchor, constant: 10).isActive = true
+            host.layoutSubtreeIfNeeded()
+            let t = ChromeTheme.current(for: stamp)
+            XCTAssertEqual(stamp.label.stringValue, "NEEDS YOU")
+            XCTAssertEqual(stamp.label.font?.fontName, UI.Font.monoUI(12).fontName)
+            XCTAssertEqual(stamp.label.textColor?.usingColorSpace(.sRGB), t.accent.usingColorSpace(.sRGB))
+            XCTAssertEqual(stamp.layer?.cornerRadius, UI.Radius.small)
+            XCTAssertEqual(stamp.layer?.borderWidth, 1)
         }
     }
 }

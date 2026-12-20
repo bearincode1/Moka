@@ -2,12 +2,14 @@ import XCTest
 @testable import MokaCore
 
 final class RoastStyleTests: XCTestCase {
-    func testOnlyBuiltInRoastsHaveRoastStyle() {
+    /// Folio II: every theme, built-in or a user's file, gets the one presentation.
+    func testEveryThemeHasTheFolioPresentation() {
         XCTAssertNotNil(RoastStyle.for(BuiltInThemes.darkRoast))
         XCTAssertEqual(RoastStyle.for(BuiltInThemes.lightRoast)?.isDark, false)
-        XCTAssertNil(RoastStyle.for(BuiltInThemes.glassDark))
+        XCTAssertEqual(RoastStyle.for(BuiltInThemes.glassDark)?.isDark, true)
         var shadow = BuiltInThemes.darkRoast; shadow.source = nil          // as a user file would decode
-        XCTAssertNil(RoastStyle.for(shadow))
+        XCTAssertNotNil(RoastStyle.for(shadow))
+        XCTAssertEqual(RoastStyle.for(shadow)?.fonts.heading, "Inter Variable")
     }
 
     func testBackdropRecipe() {
@@ -46,7 +48,7 @@ final class RoastStyleTests: XCTestCase {
         plain.islandsOverride = nil; plain.cornerRadiusOverride = nil; plain.gapOverride = nil
         plain.materialOverride = nil; plain.chromeOpacityOverride = nil; plain.editorOpacityOverride = nil
         r.apply(settings: plain)
-        XCTAssertEqual(r.resolvedStyle(dark: true, settings: plain).cornerRadius, 22)     // not clamped to 16
-        XCTAssertEqual(r.resolvedStyle(dark: true, settings: plain).chromeOpacity, 0.55, accuracy: 0.001)
+        XCTAssertEqual(r.resolvedStyle(dark: true, settings: plain).cornerRadius, 17)     // the Folio island radius
+        XCTAssertEqual(r.resolvedStyle(dark: true, settings: plain).chromeOpacity, 1, accuracy: 0.001)
     }
 }

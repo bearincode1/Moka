@@ -315,12 +315,13 @@ extension RolesSheetTests {
         RoastTestTheme.with(dark: true, roast: true) {
             let s = sheet()
             XCTAssertTrue(s.dialogButtonsForTesting.allSatisfy { $0 is RoastButton })
-            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName == "JetBrains Mono" })
+            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName == "Inter Variable" })
         }
+        // Folio II: every theme has the same buttons and heading face.
         RoastTestTheme.with(dark: true, roast: false) {
             let s = sheet()
-            XCTAssertTrue(s.dialogButtonsForTesting.allSatisfy { !($0 is RoastButton) })
-            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName == "JetBrains Mono" })
+            XCTAssertTrue(s.dialogButtonsForTesting.allSatisfy { $0 is RoastButton })
+            XCTAssertTrue(s.headingFontsForTesting.allSatisfy { $0.familyName == "Inter Variable" })
         }
     }
 }

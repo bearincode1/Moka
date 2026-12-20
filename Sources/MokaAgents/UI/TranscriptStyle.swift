@@ -25,34 +25,25 @@ enum TX {
     static let accent = chrome { $0.accent }
     static let hover = chrome { $0.hover }
     static let border = chrome { $0.selected }
-    static let quoteBar = chrome { $0.secondaryText.withAlphaComponent(0.5) }
+    static let quoteBar = chrome { $0.accent }
     static let panel = chrome { $0.panel }
-    /// Inline `code` pill and fenced block panel.
-    /// Under a Roast theme `selected` is a ~7 % wash, so forcing 75 % alpha onto it would make a cream pill under light
-    /// text; the Roast chip is the faint `fill` instead.
-    static let codePill = NSColor(name: nil) { ap in
-        let dark = ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let t = ThemeRegistry.shared.resolvedChrome(dark: dark)
-        if RoastStyle.for(ThemeRegistry.shared.resolvedTheme(dark: dark)) != nil { return t.fill }
-        return t.isDark ? t.selected.withAlphaComponent(0.75) : t.hover.blended(withFraction: 0.35, of: t.selected) ?? t.hover
-    }
-    static let codeBlock = chrome { $0.isDark ? $0.panel : $0.panel }
+    /// Inline `code` pill and fenced block panel: the faint control fill.
+    static let codePill = chrome { $0.fill }
+    static let codeBlock = chrome { $0.fill }
 
     static let added = FileChangeStyle.color(.added)
     static let modified = FileChangeStyle.color(.modified)
     static let deleted = FileChangeStyle.color(.deleted)
 }
 
-/// What a transcript line looks like under the current theme. Under a Roast theme: mono 12 tool lines with a coloured
-/// bullet, `└` result lines in secondary text, `ui(14)` prose. Under any other theme every value is what the
-/// transcript used before the Roast themes existed.
+/// What a transcript line looks like (Folio II, every theme): activity lines in the interface face with a status
+/// icon, `└` results in mono, prose at 15 pt, the user's prompt as a Inter semibold quote.
 @MainActor struct TranscriptStyle {
     let chrome: ChromeTheme
-    let roast: RoastStyle?
 
     /// The kinds of line the transcript draws. Tool kinds map as: read and search → `.read`; edit, delete and move →
     /// `.edit`; execute → `.bash`; fetch, switch_mode and other → `.toolUse`; think → `.thinking`; any failed call →
-    /// `.error`. `.thinking`, `.system` and `.result` take a secondary-text bullet under a Roast.
+    /// `.error`.
     enum LineKind: Equatable { case toolUse, read, edit, bash, error, thinking, system, result, prose }
 
     static func lineKind(_ kind: ToolKind, _ status: ToolStatus) -> LineKind {
@@ -70,62 +61,47 @@ enum TX {
     static func resolve(for view: NSView?) -> TranscriptStyle {
         let app = view?.effectiveAppearance ?? NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing()
         let dark = app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return TranscriptStyle(chrome: ThemeRegistry.shared.resolvedChrome(dark: dark),
-                               roast: RoastStyle.for(ThemeRegistry.shared.resolvedTheme(dark: dark)))
+        return TranscriptStyle(chrome: ThemeRegistry.shared.resolvedChrome(dark: dark))
     }
 
-    /// Changes whenever a rendered transcript has to be rebuilt: roast or not, and which appearance of the roast.
-    var renderKey: String { roast == nil ? "plain" : (chrome.isDark ? "roast-dark" : "roast-light") }
+    /// Changes whenever a rendered transcript has to be rebuilt: the theme's colours or type changed.
+    var renderKey: String { "\(chrome.isDark ? "dark" : "light")|\(chrome.text)|\(chrome.accent)|\(UI.Font.ui(13).fontName)" }
+
+    /// The user's prompt: Inter semibold 17 beside a 3-pt accent bar.
+    var quoteFont: NSFont { UI.Font.heading(17) }
+    static let quoteBarWidth: CGFloat = 3
+    /// The agent's name at the head of its turn.
+    var agentNameFont: NSFont { UI.Font.heading(19) }
 
     /// Font and colour of the line's text.
     func attributes(for line: LineKind) -> [NSAttributedString.Key: Any] {
-        if roast != nil {
-            switch line {
-            case .toolUse, .read, .edit, .bash, .error: return [.font: UI.Font.monoUI(12), .foregroundColor: chrome.text]
-            case .thinking, .system: return [.font: UI.Font.monoUI(12), .foregroundColor: chrome.secondaryText]
-            case .result: return [.font: UI.Font.monoUI(11), .foregroundColor: chrome.secondaryText]
-            case .prose: return [.font: UI.Font.ui(14), .foregroundColor: chrome.text]
-            }
-        }
         switch line {
-        case .toolUse, .read, .edit, .bash: return [.font: UI.Font.ui(12), .foregroundColor: TX.secondary]
-        case .error: return [.font: UI.Font.ui(12), .foregroundColor: TX.deleted]
-        case .thinking, .system: return [.font: UI.Font.ui(UI.Font.body).italic(), .foregroundColor: TX.dim]
-        case .result: return [.font: UI.Font.ui(11), .foregroundColor: TX.dim]
-        case .prose: return [.font: UI.Font.ui(UI.Font.base), .foregroundColor: TX.text]
+        case .toolUse, .read, .edit, .bash: return [.font: UI.Font.ui(13), .foregroundColor: chrome.secondaryText]
+        case .error: return [.font: UI.Font.ui(13), .foregroundColor: chrome.poppy]
+        case .thinking, .system: return [.font: UI.Font.ui(13), .foregroundColor: chrome.secondaryText]
+        case .result: return [.font: UI.Font.monoUI(12), .foregroundColor: chrome.mutedText]
+        case .prose: return [.font: UI.Font.ui(15), .foregroundColor: chrome.text]
         }
     }
 
-    /// The `●` colour of a line; `pending` calls are quieter.
+    /// The status icon's colour of a line: a finished command (tests, builds) in meadow, failures in poppy, the
+    /// rest quiet; `pending` calls are dimmer.
     func bulletColor(for line: LineKind, pending: Bool = false) -> NSColor {
-        if roast != nil {
-            let c: NSColor
-            switch line {
-            case .toolUse: c = chrome.enamel(.tangerine)
-            case .read: c = chrome.enamel(.lagoon)
-            case .edit: c = chrome.enamel(.plum)
-            case .bash: c = chrome.enamel(.meadow)
-            case .error: c = chrome.enamel(.poppy)
-            case .thinking, .system, .result, .prose: c = chrome.secondaryText
-            }
-            return pending ? c.withAlphaComponent(0.5) : c
-        }
+        let c: NSColor
         switch line {
-        case .error: return TX.deleted
-        case .thinking, .system: return TX.dim
-        default: return pending ? TX.dim : TX.secondary
+        case .bash: c = chrome.meadow
+        case .error: c = chrome.poppy
+        default: c = chrome.secondaryText
         }
+        return pending ? chrome.mutedText : c
     }
 
-    var bulletFont: NSFont { roast != nil ? UI.Font.monoUI(10) : UI.Font.ui(8) }
-    /// `⎿` today, `└` under a Roast.
-    var resultMarker: String { roast != nil ? "└" : "⎿" }
+    /// `└` before a tool's result line.
+    var resultMarker: String { "└" }
     /// Added and deleted line colours of a diff.
-    var diffColours: (added: NSColor, deleted: NSColor) {
-        roast != nil ? (chrome.enamel(.meadow), chrome.enamel(.poppy)) : (TX.added, TX.deleted)
-    }
-    /// Mono font of tool output and diffs under a Roast; nil keeps the caller's (the editor font).
-    var bodyFont: NSFont? { roast != nil ? UI.Font.monoUI(11.5) : nil }
+    var diffColours: (added: NSColor, deleted: NSColor) { (chrome.meadow, chrome.poppy) }
+    /// Mono font of tool output and diffs.
+    var bodyFont: NSFont { UI.Font.monoUI(12) }
 }
 
 extension NSFont {

@@ -16,18 +16,17 @@ final class ScreensRoastTests: XCTestCase {
         return (tree, dir)
     }
 
-    func testProjectHeaderIsJetBrainsMonoInEveryTheme() {
+    /// The tree's root line is a quiet Instrument Sans 12 caption in every theme (the panel header names the project).
+    func testProjectRootLineIsQuietInEveryTheme() {
         let (tree, dir) = makeTree()
         defer { try? FileManager.default.removeItem(atPath: dir) }
-        RoastTestTheme.with(dark: true, roast: true) {
-            tree.refreshRoastHeader()
-            XCTAssertEqual(tree.headerFontForTesting.familyName, "JetBrains Mono")
-            XCTAssertEqual(tree.headerFontForTesting.pointSize, 17)
-        }
-        RoastTestTheme.with(dark: true, roast: false) {
-            tree.refreshRoastHeader()   // runtime flip back
-            XCTAssertEqual(tree.headerFontForTesting.familyName, "JetBrains Mono")
-            XCTAssertEqual(tree.headerFontForTesting, UI.Font.ui(UI.Font.base, .semibold))
+        RoastTestTheme.registerRepoFonts()
+        for roast in [true, false] {
+            RoastTestTheme.with(dark: true, roast: roast) {
+                tree.refreshRoastHeader()
+                XCTAssertEqual(tree.headerFontForTesting.familyName, "Inter Variable")
+                XCTAssertEqual(tree.headerFontForTesting.pointSize, 12)
+            }
         }
     }
 

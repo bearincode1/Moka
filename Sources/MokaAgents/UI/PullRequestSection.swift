@@ -36,15 +36,14 @@ import MokaReview
         super.init(frame: .zero)
         orientation = .vertical; alignment = .leading; spacing = UI.Space.xs
         guard let pr = r.pr else { return }
-        let roast = style.roast != nil
         let s = pr.status
 
         let title = NSButton(title: "", target: self, action: #selector(openTapped))
         title.isBordered = false
         title.alignment = .left
         title.attributedTitle = NSAttributedString(string: "#\(pr.number)" + (s.map { " " + $0.title } ?? ""), attributes: [
-            .font: roast ? UI.Font.ui(13, .medium) : UI.Font.ui(UI.Font.body, .medium),
-            .foregroundColor: roast ? style.chrome.text : TX.accent])
+            .font: UI.Font.ui(13, .medium),
+            .foregroundColor: style.chrome.text])
         title.cell?.lineBreakMode = .byTruncatingTail
         title.toolTip = pr.url
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -72,7 +71,7 @@ import MokaReview
         if !checked.isEmpty { addArrangedSubview(caption(checked, style)) }
         if let e = pr.lastError, !e.isEmpty {
             let l = caption(e, style)
-            l.textColor = roast ? style.chrome.enamel(.poppy) : UI.Status.danger
+            l.textColor = style.chrome.poppy
             addArrangedSubview(l)
         }
 
@@ -129,7 +128,6 @@ import MokaReview
     }
 
     private func addFixes(_ pr: SessionPullRequest, _ style: TranscriptStyle) {
-        let roast = style.roast != nil
         let popup = FieldPopUpButton()
         for m in FixMode.allCases { popup.addItem(withTitle: Self.fixModeLabels[m] ?? m.rawValue) }
         popup.selectItem(at: FixMode.allCases.firstIndex(of: pr.mode) ?? 1)
@@ -143,7 +141,7 @@ import MokaReview
         if let a = pr.attention, !a.isEmpty {
             attentionText = a
             let l = caption(a, style)
-            l.textColor = roast ? style.chrome.enamel(.poppy) : UI.Status.danger
+            l.textColor = style.chrome.poppy
             addArrangedSubview(l)
         }
         if let round = pr.round {
@@ -164,7 +162,7 @@ import MokaReview
                 for (item, text) in zip(inbox, inboxRowTexts) {
                     let box = NSButton(checkboxWithTitle: text, target: self, action: #selector(itemToggled))
                     box.state = .on
-                    box.font = roast ? UI.Font.ui(12) : UI.Font.ui(UI.Font.caption)
+                    box.font = UI.Font.ui(12)
                     box.lineBreakMode = .byTruncatingTail
                     box.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                     itemBoxes.append((item.id, box))
@@ -186,8 +184,8 @@ import MokaReview
             replyTexts.append(title)
             addArrangedSubview(caption(title, style))
             let body = NSTextField(wrappingLabelWithString: r.body)
-            body.font = roast ? UI.Font.ui(12) : UI.Font.ui(UI.Font.caption)
-            if roast { body.textColor = style.chrome.text }
+            body.font = UI.Font.ui(12)
+            body.textColor = style.chrome.text
             addArrangedSubview(body)
             let send = link("Send", #selector(replyAction(_:)), style)
             let edit = link("Edit…", #selector(replyAction(_:)), style)
@@ -260,23 +258,20 @@ import MokaReview
     }
 
     private static func attrs(_ problem: Bool, _ style: TranscriptStyle) -> [NSAttributedString.Key: Any] {
-        let roast = style.roast != nil
-        let color: NSColor = problem ? (roast ? style.chrome.enamel(.poppy) : UI.Status.danger) : (roast ? style.chrome.secondaryText : TX.secondary)
-        return [.font: roast ? UI.Font.ui(12) : UI.Font.ui(UI.Font.caption), .foregroundColor: color]
+        let color: NSColor = problem ? style.chrome.poppy : style.chrome.secondaryText
+        return [.font: UI.Font.ui(12), .foregroundColor: color]
     }
 
     private func caption(_ text: String, _ style: TranscriptStyle) -> NSTextField {
         let l = NSTextField(wrappingLabelWithString: text)
-        if style.roast != nil { l.font = UI.Font.ui(12); l.textColor = style.chrome.secondaryText }
-        else { l.font = UI.Font.ui(UI.Font.caption); l.textColor = TX.secondary }
+        l.font = UI.Font.ui(12); l.textColor = style.chrome.secondaryText
         return l
     }
 
     private func link(_ title: String, _ action: Selector, _ style: TranscriptStyle) -> NSButton {
         let b = NSButton(title: title, target: self, action: action)
         b.isBordered = false
-        let attrs: [NSAttributedString.Key: Any] = style.roast != nil ? [.font: UI.Font.ui(12, .medium), .foregroundColor: style.chrome.text]
-                                                                      : [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: TX.accent]
+        let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(12.5, .medium), .foregroundColor: style.chrome.accent]
         b.attributedTitle = NSAttributedString(string: title, attributes: attrs)
         return b
     }

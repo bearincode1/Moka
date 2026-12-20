@@ -88,7 +88,6 @@ final class InspectorRoastTests: XCTestCase {
         RoastTestTheme.with(dark: true, roast: true) {
             let chrome = ChromeTheme.current(for: nil)
             let (i, _) = makeInspector(dark: true)
-            XCTAssertTrue(i.isRoastLook)
             XCTAssertEqual(i.sectionTitles, ["Status", "Flow steps", "Agent", "Workspace", "Changes"])
             XCTAssertEqual(i.titleText, "Details")
             XCTAssertEqual(i.titleFont.fontName, UI.Font.heading(17).fontName)
@@ -127,44 +126,14 @@ final class InspectorRoastTests: XCTestCase {
         }
     }
 
-    func testNonRoastInspectorIsUnchanged() {
-        RoastTestTheme.with(dark: false, roast: false) {
-            let (i, _) = makeInspector(status: .working)
-            XCTAssertFalse(i.isRoastLook)
-            XCTAssertEqual(i.sectionTitles, ["Status", "Plan", "Agent", "Workspace", "Changes"])
-            XCTAssertEqual(i.titleFont.pointSize, UI.Font.base)
-            XCTAssertEqual(i.titleFont.fontName, UI.Font.ui(UI.Font.base, .semibold).fontName)
-            XCTAssertEqual(i.sectionHeaderStrings.first, "STATUS", "today's capitals")
-            XCTAssertEqual(i.sectionHeaderFont?.pointSize, UI.Font.caption)
-            XCTAssertEqual(i.statusLabel, SessionFormat.statusText(.working))
-            XCTAssertNil(i.statusDotSpec)
-            XCTAssertEqual(i.progressBars.first?.height, 4)
-            XCTAssertNil(i.changesBar)
-        }
-    }
-
-    func testFlipsBothWays() {
+    /// Every theme shows the same Folio inspector; only the colours change.
+    func testEveryThemeSharesTheFolioInspector() {
         RoastTestTheme.with(dark: false, roast: false) {
             let (i, _) = makeInspector()
-            XCTAssertFalse(i.isRoastLook)
-            var s = AppSettings()
-            s.lightThemeID = BuiltInThemes.lightRoastID; s.darkThemeID = BuiltInThemes.darkRoastID
-            ThemeRegistry.shared.apply(settings: s)
-            RoastTestTheme.registerRepoFonts()
-            i.update()
-            settle(i)
-            XCTAssertTrue(i.isRoastLook)
             XCTAssertEqual(i.titleFont.pointSize, 17)
             XCTAssertEqual(i.sectionHeaderStrings.first, "Status")
             XCTAssertEqual(i.statusLabel, "Brewing…")
-            s.lightThemeID = BuiltInThemes.lightID; s.darkThemeID = BuiltInThemes.darkID
-            ThemeRegistry.shared.apply(settings: s)
-            i.update()
-            settle(i)
-            XCTAssertFalse(i.isRoastLook)
-            XCTAssertEqual(i.titleFont.pointSize, UI.Font.base)
-            XCTAssertEqual(i.sectionHeaderStrings.first, "STATUS")
-            XCTAssertEqual(i.statusLabel, SessionFormat.statusText(.working))
+            XCTAssertEqual(i.progressBars.first?.height, 3)
         }
     }
 

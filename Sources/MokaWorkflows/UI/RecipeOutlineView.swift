@@ -30,6 +30,39 @@ struct OutlineRowContent: Equatable {
     var rail = TimelineRail()
     /// A container: the row shows a chevron that folds its children.
     var isContainer = false
+    /// In a run: the step's number ("01", nested "3.1"), the execution's state, its time as "4m 12s", and whether it
+    /// waits for the user. Drawn by `RunStepCell`; not part of `text`.
+    var numeral = ""
+    var state: NodeState?
+    var shortDuration = ""
+    var waiting: Bool { state == .needsUser }
+
+    /// What VoiceOver reads for a run's step: its number, title, role and state.
+    var accessibilityText: String {
+        ([numeral, title, role, state.map(OutlineRowContent.stateWord) ?? "", verdict, shortDuration]
+            .filter { !$0.isEmpty }).joined(separator: ", ")
+    }
+
+    static func stateWord(_ state: NodeState) -> String {
+        switch state {
+        case .pending: return "Not started"
+        case .running: return "Running"
+        case .needsUser: return "Waiting for you"
+        case .done: return "Done"
+        case .failed: return "Failed"
+        case .skipped: return "Skipped"
+        case .cancelled: return "Cancelled"
+        case .interrupted: return "Interrupted"
+        }
+    }
+
+    /// "45s", "4m 12s", "1h 5m".
+    static func shortDuration(_ t: TimeInterval) -> String {
+        let s = max(0, Int(t))
+        if s < 60 { return "\(s)s" }
+        if s < 3600 { return "\(s / 60)m \(String(format: "%02d", s % 60))s" }
+        return "\(s / 3600)h \((s % 3600) / 60)m"
+    }
 
     /// `glyph title  role  badges  progress  note  verdict  duration`, without the empty parts.
     var text: String {
@@ -162,6 +195,12 @@ struct TimelineRail: Equatable {
 
     /// The execution key a node shows, with the pass shown of each repeat around it.
     func executionKey(of nodeID: String) -> String? { item(forNode: nodeID)?.key }
+
+    /// A run's leaf steps done (or skipped) and in all, as the shown passes have them ("2 of 6").
+    var progress: (done: Int, total: Int) {
+        let leaves = OutlineItem.flatten(items).filter { !$0.node.isContainer }
+        return (leaves.filter { $0.content.state == .done || $0.content.state == .skipped }.count, leaves.count)
+    }
 
     /// The repeat's pass popup titles; empty while it has run at most once.
     func passChoices(forRepeat id: String) -> [String] { item(forNode: id)?.content.passTitles ?? [] }
@@ -307,9 +346,11 @@ struct TimelineRail: Equatable {
     }
 
     private func makeItems(_ nodes: [WorkflowNode], parentPath: String?, prefix: String?,
-                           reusing existing: [String: OutlineItem], through: [Bool?] = []) -> [OutlineItem] {
+                           reusing existing: [String: OutlineItem], through: [Bool?] = [],
+                           number: String? = nil) -> [OutlineItem] {
         var previousDone: Bool?
         return nodes.enumerated().map { index, node in
+            let numeral = number.map { "\($0).\(index + 1)" } ?? String(format: "%02d", index + 1)
             let path = parentPath.map { "\($0)/\(node.id)" } ?? node.id
             let key = prefix.map { "\($0)/\(node.id)" } ?? node.id
             let item = existing[path] ?? OutlineItem(path: path, node: node)
@@ -349,6 +390,11 @@ struct TimelineRail: Equatable {
                     content.duration = WorkflowStyle.duration((execution?.endedAt ?? Date()).timeIntervalSince(start))
                 }
                 content.tooltip = execution?.error
+                content.numeral = numeral
+                content.state = state
+                if node.children.isEmpty, let start = execution?.startedAt {
+                    content.shortDuration = OutlineRowContent.shortDuration((execution?.endedAt ?? Date()).timeIntervalSince(start))
+                }
             } else {
                 let found = issues[node.id] ?? []
                 if found.contains(where: { $0.severity == .error }) {
@@ -370,7 +416,8 @@ struct TimelineRail: Equatable {
             previousDone = done
             item.content = content
             item.children = makeItems(node.children, parentPath: path, prefix: childPrefix, reusing: existing,
-                                      through: through + [below])
+                                      through: through + [below],
+                                      number: number.map { "\($0).\(index + 1)" } ?? "\(index + 1)")
             return item
         }
     }
@@ -446,10 +493,32 @@ struct TimelineRail: Equatable {
 
     // MARK: NSOutlineViewDelegate
 
-    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { TimelineRowView() }
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        run != nil ? StepRowView() : TimelineRowView()
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        run != nil ? RunStepCell.height : OutlineRowCell.height
+    }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let item = item as? OutlineItem else { return nil }
+        if run != nil {
+            let id = NSUserInterfaceItemIdentifier("RunStepCell")
+            let cell = outlineView.makeView(withIdentifier: id, owner: nil) as? RunStepCell ?? {
+                let c = RunStepCell(frame: .zero)
+                c.identifier = id
+                return c
+            }()
+            cell.show(item.content, expanded: outlineView.isItemExpanded(item))
+            let nodeID = item.node.id
+            cell.onPass = { [weak self] pass in self?.choosePass(pass, forRepeat: nodeID) }
+            cell.onToggle = { [weak self, weak item] in
+                guard let self, let item else { return }
+                if self.outline.isItemExpanded(item) { self.outline.collapseItem(item) } else { self.outline.expandItem(item) }
+            }
+            return cell
+        }
         let id = NSUserInterfaceItemIdentifier("OutlineRowCell")
         let cell = outlineView.makeView(withIdentifier: id, owner: nil) as? OutlineRowCell ?? {
             let c = OutlineRowCell(frame: .zero)
@@ -483,6 +552,8 @@ struct TimelineRail: Equatable {
         if let item = notification.userInfo?["NSObject"] as? OutlineItem {
             let row = outline.row(forItem: item)
             if row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? OutlineRowCell {
+                cell.show(item.content, expanded: expanded)
+            } else if row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? RunStepCell {
                 cell.show(item.content, expanded: expanded)
             }
         }
@@ -524,7 +595,7 @@ struct TimelineRail: Equatable {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
-        scroll.contentInsets = NSEdgeInsets(top: 6, left: 0, bottom: 10, right: 0)
+        scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 10, right: 0)
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
         NSLayoutConstraint.activate([
@@ -559,19 +630,203 @@ private final class KeyedOutlineView: NSOutlineView {
 
 // MARK: - Row
 
-/// The selected row: a rounded, softly filled highlight with a hairline rim.
+/// The selected row of the recipe editor's outline: the selection wash, radius 7 (Folio II).
 @MainActor final class TimelineRowView: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         let r = bounds.insetBy(dx: 8, dy: 2)
-        let path = NSBezierPath(roundedRect: r, xRadius: WF.controlRadius + 2, yRadius: WF.controlRadius + 2)
-        WF.resolve(WF.selection, for: self).setFill()
-        path.fill()
-        WF.resolve(WF.rim, for: self).setStroke()
-        path.lineWidth = 1
-        path.stroke()
+        ChromeTheme.current(for: self).selectionWash.setFill()
+        NSBezierPath(roundedRect: r, xRadius: WF.controlRadius, yRadius: WF.controlRadius).fill()
     }
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}
+
+/// A run's step row (Folio II): a hairline under it; selected, the selection wash with a 3 pt accent bar on the
+/// leading edge.
+@MainActor final class StepRowView: NSTableRowView {
+    override var isSelected: Bool { didSet { for case let cell as RunStepCell in subviews { cell.isRowSelected = isSelected } } }
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        (subview as? RunStepCell)?.isRowSelected = isSelected
+    }
+    override func drawBackground(in dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        t.hairline.setFill()
+        NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill()
+    }
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let t = ChromeTheme.current(for: self)
+        t.selectionWash.setFill()
+        bounds.fill()
+        t.accent.setFill()
+        NSRect(x: 0, y: 0, width: 3, height: bounds.height).fill()
+    }
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}
+
+/// A step of a run (Folio II): its Inter semibold numeral (accent once reached), the title over its role — "Waiting for you"
+/// in accent while it waits — then the badges, the pass popup and the fold chevron of a container, and on the right its
+/// time, a mark for a step at work (the coffee cup), failed (✗) or waiting (›). The numeral and the marks are read out
+/// with the state (`OutlineRowContent.accessibilityText`).
+@MainActor final class RunStepCell: NSTableCellView {
+    static let height: CGFloat = 61
+    static let inset: CGFloat = 11
+    static let step: CGFloat = 22
+
+    var onPass: ((Int) -> Void)?
+    var onToggle: (() -> Void)?
+    var isRowSelected = false { didSet { if isRowSelected != oldValue { refreshColors() } } }
+    private let numeral = lineLabel(font: UI.Font.display(18, weight: 420), color: RV.secondary)
+    private let title = lineLabel(font: UI.Font.ui(15, .semibold), color: RV.text)
+    private let subtitle = lineLabel(font: UI.Font.ui(13), color: RV.secondary)
+    private let chevron = NSButton()
+    private let badges = NSStackView()
+    private let progress = lineLabel(font: WF.text(12, .medium), color: RV.secondary)
+    private let passPopup = FlatPopUpButton()
+    private let verdict = lineLabel(font: UI.Font.ui(12.5, .semibold), color: RV.dim)
+    private let note = lineLabel(font: UI.Font.ui(12.5), color: RV.secondary)
+    private let duration = lineLabel(font: UI.Font.ui(12.5), color: RV.secondary)
+    private let cup = MokaLoadingView()
+    private let mark = NSImageView()
+    private var leading: NSLayoutConstraint!
+    private var content = OutlineRowContent()
+    private var expanded = true
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        badges.orientation = .horizontal
+        badges.spacing = 4
+        passPopup.target = self
+        passPopup.action = #selector(passChosen)
+        chevron.isBordered = false
+        chevron.imagePosition = .imageOnly
+        chevron.target = self
+        chevron.action = #selector(toggleTapped)
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        chevron.setAccessibilityLabel("Show or hide the steps inside")
+        numeral.alignment = .left
+        numeral.setAccessibilityElement(false)
+        for v in [title, subtitle] { v.lineBreakMode = .byTruncatingTail }
+        title.setContentCompressionResistancePriority(.init(740), for: .horizontal)
+        subtitle.setContentCompressionResistancePriority(.init(400), for: .horizontal)
+        passPopup.setContentCompressionResistancePriority(.init(600), for: .horizontal)
+        for v in [duration, verdict] as [NSView] { v.setContentCompressionResistancePriority(.init(760), for: .horizontal) }
+        let topSpacer = NSView()
+        topSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let top = NSStackView(views: [title, chevron, badges, progress, passPopup, topSpacer])
+        top.orientation = .horizontal
+        top.alignment = .centerY
+        top.spacing = 6
+        top.setCustomSpacing(2, after: title)
+        let bottomSpacer = NSView()
+        bottomSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let bottom = NSStackView(views: [subtitle, verdict, note, bottomSpacer])
+        bottom.orientation = .horizontal
+        bottom.alignment = .firstBaseline
+        bottom.spacing = 8
+        let text = NSStackView(views: [top, bottom])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 1
+        for v in [top, bottom] { v.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true }
+        cup.translatesAutoresizingMaskIntoConstraints = false
+        cup.isHidden = true
+        mark.translatesAutoresizingMaskIntoConstraints = false
+        let trailing = NSStackView(views: [duration, cup, mark])
+        trailing.orientation = .horizontal
+        trailing.alignment = .centerY
+        trailing.spacing = 8
+        trailing.setHuggingPriority(.required, for: .horizontal)
+        for v in [numeral, text, trailing] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        textField = title
+        leading = numeral.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset)
+        NSLayoutConstraint.activate([
+            leading, numeral.centerYAnchor.constraint(equalTo: centerYAnchor),
+            numeral.widthAnchor.constraint(equalToConstant: 26),
+            text.leadingAnchor.constraint(equalTo: numeral.trailingAnchor, constant: 10),
+            text.centerYAnchor.constraint(equalTo: centerYAnchor),
+            trailing.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 8),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
+            trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
+            text.trailingAnchor.constraint(equalTo: trailing.leadingAnchor, constant: -8).withPriority(.init(200)),
+            cup.widthAnchor.constraint(equalToConstant: 16), cup.heightAnchor.constraint(equalToConstant: 16),
+            mark.widthAnchor.constraint(equalToConstant: 14), mark.heightAnchor.constraint(equalToConstant: 14),
+        ])
+        setAccessibilityRole(.row)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ c: OutlineRowContent, expanded: Bool = true) {
+        content = c
+        self.expanded = expanded
+        leading.constant = Self.inset + CGFloat(c.depth) * Self.step
+        numeral.stringValue = c.numeral
+        numeral.font = c.depth == 0 ? UI.Font.display(18, weight: 420) : UI.Font.display(15, weight: 420)
+        title.stringValue = c.title
+        chevron.isHidden = !c.isContainer
+        chevron.image = WF.symbol(expanded ? "down" : "next", size: 11, weight: .bold, color: RV.secondary, for: self)
+        badges.setViews(c.badges.map {
+            let tag = TagView($0, color: RV.secondary, filled: true, font: WF.text(11, .medium))
+            tag.setContentCompressionResistancePriority(.init(650), for: .horizontal)
+            return tag
+        }, in: .leading)
+        badges.isHidden = c.badges.isEmpty
+        progress.stringValue = c.progress
+        progress.isHidden = c.progress.isEmpty || !c.passTitles.isEmpty
+        passPopup.removeAllItems()
+        for (i, t) in c.passTitles.enumerated() {
+            passPopup.addItem(withTitle: t)
+            passPopup.lastItem?.tag = i + 1
+        }
+        passPopup.selectItem(withTag: c.pass)
+        passPopup.isHidden = c.passTitles.isEmpty
+        subtitle.stringValue = c.waiting ? "Waiting for you" : Self.humanRole(c.role)
+        subtitle.isHidden = subtitle.stringValue.isEmpty
+        note.stringValue = c.note
+        note.isHidden = c.note.isEmpty
+        verdict.stringValue = c.verdict
+        verdict.textColor = c.verdictColor
+        verdict.isHidden = c.verdict.isEmpty
+        duration.stringValue = c.waiting ? "" : c.shortDuration
+        duration.isHidden = duration.stringValue.isEmpty
+        let running = c.state == .running && !c.isContainer
+        cup.isHidden = !running
+        if running { cup.startAnimation(nil) } else { cup.stopAnimation(nil) }
+        toolTip = c.tooltip
+        setAccessibilityLabel(c.accessibilityText)
+        refreshColors()
+    }
+
+    private func refreshColors() {
+        let c = content
+        let reached = c.state.map { $0 != .pending && $0 != .skipped && $0 != .cancelled } ?? false
+        numeral.textColor = c.state == .failed ? RV.red : reached ? RV.accent : RV.secondary
+        title.textColor = c.waiting || isRowSelected ? RV.accent : RV.text
+        subtitle.textColor = c.waiting ? RV.accent : RV.secondary
+        let symbol: String? = c.waiting ? "next" : c.state == .failed ? "xmark.circle" : nil
+        mark.isHidden = symbol == nil
+        mark.image = symbol.flatMap { WF.symbol($0, size: 11, weight: .regular, color: c.waiting ? RV.accent : RV.red, for: self) }
+        mark.setAccessibilityElement(false)
+    }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); show(content, expanded: expanded) }
+
+    /// "spec-writer · Opus" → "Spec writer · Opus".
+    static func humanRole(_ role: String) -> String {
+        var parts = role.components(separatedBy: " · ")
+        guard let first = parts.first, !first.isEmpty else { return role }
+        let words = first.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+        parts[0] = words.prefix(1).uppercased() + words.dropFirst()
+        return parts.joined(separator: " · ")
+    }
+
+    @objc private func passChosen() { onPass?(passPopup.selectedTag()) }
+    @objc private func toggleTapped() { onToggle?() }
 }
 
 /// A node on the timeline: its badge on the line, then **title** · badges · pass, and under it role · verdict ·

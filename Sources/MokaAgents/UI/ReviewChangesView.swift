@@ -35,10 +35,10 @@ import MokaGitUI
     private var loaded = false
 
     // Header
-    private let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold, color: TX.text)
+    private let titleLabel = oneLineLabel(size: UI.Font.base, weight: .semibold, color: TX.text)   // heading face, set in build
     private let statLabel = oneLineLabel(size: UI.Font.body, color: TX.secondary)
     private let scopeLabel = oneLineLabel(size: UI.Font.caption, color: TX.secondary)
-    private var keepAllButton: FlatButton!
+    private var keepAllButton: RoastButton!
     private var maximizeButton: ToolbarIconButton!
     // File list
     private let listPane = ThemedView()
@@ -52,11 +52,11 @@ import MokaGitUI
     private var editButton: ToolbarIconButton!
     private var revertButton: ToolbarIconButton!
     private var modeButton: ToolbarIconButton!
-    private var keepButton: FlatButton!
+    private var keepButton: RoastButton!
     private let diff: FileDiffView
     // Feedback
     private let feedback = NSTextField()
-    private var feedbackSend: FlatButton!
+    private var feedbackSend: RoastButton!
     static let feedbackPlaceholder = "Ask the agent for a change (e.g. a.php:12 should validate input)…"
 
     public init(manager: SessionManager, sessionID: UUID, settings: AppSettings) {
@@ -129,12 +129,13 @@ import MokaGitUI
         scopeLabel.stringValue = record.map { "\($0.baseBranch)  →  \($0.branch)" } ?? ""
         scopeLabel.lineBreakMode = .byTruncatingMiddle
         let titles = NSStackView(views: [titleLabel, statLabel, scopeLabel]); titles.spacing = UI.Space.s; titles.alignment = .firstBaseline
-        keepAllButton = FlatButton(title: "Keep All", style: .secondary, size: .small, target: self, action: #selector(keepAllTapped))
+        titleLabel.font = UI.Font.heading(17)
+        keepAllButton = RoastButton.folio("Keep All", .secondary, compact: true, target: self, action: #selector(keepAllTapped))
         keepAllButton.toolTip = "Keep every pending file"
         let toggleList = icon("sidebar.left", "Show / Hide Changed Files", #selector(toggleFileList))
         maximizeButton = icon("arrow.up.left.and.arrow.down.right", "Maximize Review", #selector(toggleMaximized))
         let close = icon("xmark", "Close Review", #selector(closeTapped))
-        let header = bar([titles], [keepAllButton, separator(), toggleList, maximizeButton, close], height: 40, fill: { $0.panel })
+        let header = bar([titles], [keepAllButton, separator(), toggleList, maximizeButton, close], height: 44, fill: { $0.panel })
 
         // Changed files.
         let column = NSTableColumn(identifier: .init("file"))
@@ -172,11 +173,11 @@ import MokaGitUI
         modeButton = icon("rectangle.split.2x1", "Side-by-side / Unified Viewer", #selector(toggleMode))
         editButton = icon("pencil", "Edit File (double-click)", #selector(editSelected))
         revertButton = icon("arrow.uturn.backward", "Revert File…", #selector(revertSelected))
-        keepButton = FlatButton(title: "Keep", style: .primary, size: .small, target: self, action: #selector(keepSelected))
+        keepButton = RoastButton.folio("Keep", .primary, compact: true, target: self, action: #selector(keepSelected))
         keepButton.toolTip = "Accept this file and go to the next one"
         diffActions = [prev, next, modeButton, editButton, revertButton, keepButton]
         let diffBar = bar([prev, next, countLabel, separator(), pathIcon, pathLabel],
-                          [modeButton, editButton, revertButton, separator(), keepButton], height: 34, fill: { $0.editor })
+                          [modeButton, editButton, revertButton, separator(), keepButton], height: 37, fill: { $0.editor })
         countLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         placeholder.font = UI.Font.ui(UI.Font.base); placeholder.textColor = TX.secondary; placeholder.alignment = .center
         placeholder.setAccessibilityIdentifier("review-not-shown")
@@ -207,12 +208,12 @@ import MokaGitUI
         feedback.font = UI.Font.ui(UI.Font.base)
         feedback.target = self; feedback.action = #selector(feedbackEntered)
         let box = FeedbackBox(field: feedback)
-        let send = FlatButton(title: "Send", style: .secondary, size: .small, target: self, action: #selector(feedbackEntered))
+        let send = RoastButton.folio("Send", .secondary, compact: true, target: self, action: #selector(feedbackEntered))
         feedbackSend = send
         let feedbackBar = ThemedView(); feedbackBar.fill = { $0.panel }; feedbackBar.topBorder = true
         for v in [box, send] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; feedbackBar.addSubview(v) }
         NSLayoutConstraint.activate([
-            feedbackBar.heightAnchor.constraint(equalToConstant: 44),
+            feedbackBar.heightAnchor.constraint(equalToConstant: 52),
             box.leadingAnchor.constraint(equalTo: feedbackBar.leadingAnchor, constant: UI.Space.m), box.centerYAnchor.constraint(equalTo: feedbackBar.centerYAnchor),
             send.leadingAnchor.constraint(equalTo: box.trailingAnchor, constant: UI.Space.s), send.centerYAnchor.constraint(equalTo: feedbackBar.centerYAnchor),
             send.trailingAnchor.constraint(equalTo: feedbackBar.trailingAnchor, constant: -UI.Space.m),
@@ -586,7 +587,7 @@ import MokaGitUI
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// Rounded, editor-filled box around the feedback field; the border turns accent while typing.
+/// The feedback field as a Folio document box: paper fill, a hairline rim that turns accent while typing.
 @MainActor private final class FeedbackBox: NSView {
     let field: NSTextField
     init(field: NSTextField) {
@@ -595,9 +596,9 @@ import MokaGitUI
         field.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: UI.Control.regular),
-            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UI.Space.s),
-            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -UI.Space.s),
+            heightAnchor.constraint(equalToConstant: 36),
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             field.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -605,9 +606,9 @@ import MokaGitUI
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         let editing = field.currentEditor() != nil && window?.firstResponder === field.currentEditor()
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
-        t.inputFill.setFill(); path.fill()
-        (editing ? t.accent : t.inputRim).setStroke(); path.lineWidth = 1; path.stroke()
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.large, yRadius: UI.Radius.large)
+        t.document.setFill(); path.fill()
+        (editing ? t.accent : t.hairline).setStroke(); path.lineWidth = 1; path.stroke()
     }
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }

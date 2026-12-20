@@ -127,14 +127,15 @@ final class SessionHistoryUITests: SessionGitTestCase {
         row.onClick?()
         XCTAssertEqual(history, ["Sources/f0.swift"])
         XCTAssertEqual(opened, [])
-        let all = try XCTUnwrap(allViews(c).compactMap { $0 as? NSButton }.first { $0.title == "All Changes" })
+        let all = c.reviewButtonForTesting
+        XCTAssertEqual(all.title, "Review changes")
         XCTAssertFalse(all.isHidden)
         all.performClick(nil)
         XCTAssertEqual(reviewed, 1)
 
         let none = try card(removed: true, history: nil, reviewed: {}, opened: { opened.append($0) })
         XCTAssertNil(allViews(none).compactMap { $0 as? TurnFileRow }.first?.onClick)
-        XCTAssertTrue(try XCTUnwrap(allViews(none).compactMap { $0 as? NSButton }.first { $0.title == "All Changes" }).isHidden)
+        XCTAssertTrue(none.reviewButtonForTesting.isHidden, "nothing left to review")
         XCTAssertEqual(opened, [])
     }
 }

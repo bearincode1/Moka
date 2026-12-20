@@ -9,12 +9,12 @@ final class InterfaceTypographyTests: XCTestCase {
         super.tearDown()
     }
 
-    func testNewSettingsDefaultToInterAtElevenPoints() {
+    func testNewSettingsDefaultToFolioType() {
         let s = AppSettings()
         XCTAssertEqual(s.interfaceFontFamily, "Inter Variable")
         XCTAssertEqual(s.interfaceFontSize, 11)
         XCTAssertEqual(s.fontSize, 13)
-        XCTAssertEqual(s.fontName, "JetBrainsMono-Regular", "the editor keeps JetBrains Mono")
+        XCTAssertEqual(s.fontName, "JetBrainsMono-Regular", "code is JetBrains Mono")
     }
 
     func testAnOlderSettingsFileGetsTheDefaults() throws {
@@ -33,7 +33,7 @@ final class InterfaceTypographyTests: XCTestCase {
         XCTAssertEqual(UITokens.Interface(settingsFamily: "Inter Variable", size: 4).scale, 11.0 / 13.0, accuracy: 0.0001)
     }
 
-    func testTheInterfaceFamilyReplacesHeadingsAndTextInEveryThemeButNotMonospacedChrome() {
+    func testTheInterfaceFamilyReplacesTextInEveryThemeButNotFolioHeadingsOrMonospacedChrome() {
         UITokens.interface = .init(family: "Inter Variable", scale: 1)
         for theme in BuiltInThemes.all {
             let t = UITokens.tokens(for: theme)

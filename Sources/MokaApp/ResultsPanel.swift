@@ -48,7 +48,7 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
         outline.addTableColumn(col)
         outline.outlineTableColumn = col
         outline.headerView = nil
-        outline.rowHeight = UI.Control.row
+        outline.rowHeight = 30   // the file tree's row height
         outline.style = .plain
         outline.backgroundColor = .clear
         outline.indentationPerLevel = 14
@@ -149,7 +149,7 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
 
     /// Background of the matched text in a result line.
-    static func matchHighlight(_ t: ChromeTheme) -> NSColor { t.accent.withAlphaComponent(0.35) }
+    static func matchHighlight(_ t: ChromeTheme) -> NSColor { t.wash.withAlphaComponent(0.55) }
 
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let tf = NSTextField(labelWithString: "")
@@ -157,18 +157,21 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
         if let g = item as? Group {
             let p = groups[g.index].path
             let rel = p.hasPrefix(root + "/") ? String(p.dropFirst(root.count + 1)) : p
+            // Folio: the file name in ink, its folder and the match count in quiet mono.
             let s = NSMutableAttributedString(string: (rel as NSString).lastPathComponent,
-                                              attributes: [.font: UI.Font.ui(UI.Font.base, .medium)])
-            s.append(NSAttributedString(string: "  \((rel as NSString).deletingLastPathComponent)  (\(groups[g.index].lines.count))",
-                                        attributes: [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: UI.dynamic { $0.secondaryText }]))
+                                              attributes: [.font: UI.Font.ui(UI.Font.base, .medium), .foregroundColor: UI.dynamic { $0.text }])
+            let folder = (rel as NSString).deletingLastPathComponent
+            s.append(NSAttributedString(string: "   \(folder.isEmpty ? "" : folder + "   ")\(groups[g.index].lines.count)",
+                                        attributes: [.font: UI.Font.monoUI(11), .foregroundColor: UI.dynamic { $0.mutedText }]))
             tf.attributedStringValue = s
         } else if let l = item as? Line {
             let r = groups[l.g].lines[l.i]
             let trimmed = r.text.trimmingCharacters(in: .whitespaces)
             let lead = (r.text as NSString).length - (trimmed as NSString).length
-            let s = NSMutableAttributedString(string: "\(r.line + 1)  ", attributes: [
-                .font: UI.Font.monoUI(11), .foregroundColor: UI.dynamic { $0.secondaryText }])
-            let body = NSMutableAttributedString(string: String(trimmed.prefix(300)), attributes: [.font: NSFont(name: "JetBrainsMono-Regular", size: 12) ?? UI.Font.monoUI(UI.Font.body)])
+            let s = NSMutableAttributedString(string: "\(r.line + 1)   ", attributes: [
+                .font: UI.Font.monoUI(11), .foregroundColor: UI.dynamic { $0.mutedText }])
+            let body = NSMutableAttributedString(string: String(trimmed.prefix(300)),
+                                                 attributes: [.font: UI.Font.monoUI(12), .foregroundColor: UI.dynamic { $0.text }])
             let hl = NSRange(location: r.column - lead, length: r.length)
             if hl.location >= 0, NSMaxRange(hl) <= body.length {
                 body.addAttributes([.backgroundColor: Self.matchHighlight(ChromeTheme.current(for: o))], range: hl)

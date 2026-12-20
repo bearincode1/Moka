@@ -3,7 +3,8 @@ import XCTest
 @testable import MokaCodeReview
 import MokaCore
 
-/// The review brief under the Roast themes: enamel status colours, the app typeface, soft shapes.
+/// The review brief in Folio II (every theme): status colours from the theme's roles, Instrument Sans labels, IBM Plex
+/// Mono code, Fraunces titles, raised document cards with radius 12.
 @MainActor
 final class ReviewRoastTests: XCTestCase {
     private func sample() -> (StoredReview, ReviewScorecard) {
@@ -41,21 +42,22 @@ final class ReviewRoastTests: XCTestCase {
     }
     private func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
 
-    func testRoastUsesEnamelsAndTheAppTypeface() {
+    func testFolioRolesAndType() {
         for dark in [false, true] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let chrome = ThemeRegistry.shared.resolvedChrome(dark: dark)
                 var green = RV.green
                 NSApp.effectiveAppearance.performAsCurrentDrawingAppearance { green = RV.green.usingColorSpace(.sRGB)! }
-                XCTAssertEqual(green, chrome.enamel(.meadow).usingColorSpace(.sRGB))
-                XCTAssertEqual(RV.label(12).familyName, "JetBrains Mono", "labels use the app typeface")
+                XCTAssertEqual(green, chrome.meadow.usingColorSpace(.sRGB))
+                XCTAssertEqual(RV.label(12), UI.Font.ui(13), "labels in Instrument Sans")
+                XCTAssertEqual(RV.mono(12), UI.Font.monoUI(12), "code in IBM Plex Mono")
                 let v = overview()
                 let views = all(v)
                 let word = views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Looks good" }
-                XCTAssertEqual(word?.font?.familyName, "JetBrains Mono")
+                XCTAssertEqual(word?.font, UI.Font.heading(24))
                 let tag = views.compactMap { $0 as? TagView }.first { $0.text == "Needs attention" }
                 XCTAssertNotNil(tag, "the verdict tag is in sentence case")
-                XCTAssertEqual(views.compactMap { $0 as? ReviewIsland }.first?.layer?.cornerRadius, 16)
+                XCTAssertEqual(views.compactMap { $0 as? ReviewIsland }.first?.layer?.cornerRadius, UI.Radius.large)
                 ViewSnapshot.write(v, size: v.bounds.size, dark: dark, name: "review-overview-\(dark ? "dark" : "light")-roast")
             }
         }
@@ -92,11 +94,12 @@ final class ReviewRoastTests: XCTestCase {
         }
     }
 
-    func testNonRoastKeepsTheTerminalLook() {
+    /// Another theme only changes colours: same fonts and shapes.
+    func testOtherThemesKeepTheSameType() {
         RoastTestTheme.with(dark: true, roast: false) {
-            XCTAssertEqual(RV.label(12).fontName, RV.mono(12).fontName)
+            XCTAssertEqual(RV.label(12), UI.Font.ui(13))
             let v = overview()
-            XCTAssertNotNil(all(v).compactMap { $0 as? TagView }.first { $0.text == "NEEDS ATTENTION" })
+            XCTAssertNotNil(all(v).compactMap { $0 as? TagView }.first { $0.text == "Needs attention" })
             ViewSnapshot.write(v, size: v.bounds.size, dark: true, name: "review-overview-dark")
         }
     }

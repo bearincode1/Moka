@@ -106,7 +106,7 @@ final class AgentsPanelWorkflowTests: XCTestCase {
 
         panel.select(direct.id)
         settle(panel)
-        XCTAssertTrue(visibleButton(panel.detailPane, "Finish…") is RoastButton, "the Roast Finish is the one shown")
+        XCTAssertTrue(visibleButton(panel.detailPane, "Finish…") is FolioButton, "the Folio Finish is the one shown")
         panel.select(step.id)
         settle(panel)
         XCTAssertNil(visibleButton(panel.detailPane, "Finish…"), "the run's Finish owns the branch and worktree")
@@ -116,7 +116,7 @@ final class AgentsPanelWorkflowTests: XCTestCase {
         owned = false
         panel.refreshComposerLock()
         settle(panel)
-        XCTAssertTrue(visibleButton(panel.detailPane, "Finish…") is RoastButton, "no run owns it any more")
+        XCTAssertTrue(visibleButton(panel.detailPane, "Finish…") is FolioButton, "no run owns it any more")
     }
 
     func testWorkflowSessionNoRunOwnsShowsFinishAndDelete() throws {

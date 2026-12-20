@@ -39,12 +39,13 @@ struct RefLabel: Equatable {
         }
     }
 
-    func color(dark: Bool) -> NSColor {
+    /// The pill's ink from the theme: HEAD the accent, local branches meadow, remotes plum, tags marigold.
+    func color(in t: ChromeTheme) -> NSColor {
         switch kind {
-        case .head: return ChromeTheme.hex(dark ? 0x548AF7 : 0x3574F0)
-        case .local: return ChromeTheme.hex(dark ? 0x5FB865 : 0x1F8A2E)
-        case .remote: return ChromeTheme.hex(dark ? 0xB68BEA : 0x7B3FC4)
-        case .tag: return ChromeTheme.hex(dark ? 0xE0B54C : 0x9A6B00)
+        case .head: return t.accent
+        case .local: return t.meadow
+        case .remote: return t.plum
+        case .tag: return t.marigold
         }
     }
 }
@@ -72,19 +73,19 @@ enum FileIcon {
         case .other: return "doc"
         }
     }
-    static func color(for c: Category, dark: Bool) -> NSColor {
+    /// The glyph's tint from the theme's code roles: PHP plum, scripts marigold, styles lagoon, the rest muted.
+    static func color(for c: Category, in t: ChromeTheme) -> NSColor {
         switch c {
-        case .php: return ChromeTheme.hex(dark ? 0xA07CD0 : 0x7B4FB8)
-        case .js: return ChromeTheme.hex(dark ? 0xE5C24A : 0xB58900)
-        case .css: return ChromeTheme.hex(dark ? 0xB57EDC : 0x8A3FC0)
-        case .data, .markdown: return ChromeTheme.hex(dark ? 0x868A91 : 0x6C707E)
-        case .other: return ChromeTheme.hex(dark ? 0x9DA0A8 : 0x6C707E)
+        case .php: return t.plum
+        case .js: return t.marigold
+        case .css: return t.lagoon
+        case .data, .markdown, .other: return t.mutedText
         }
     }
-    @MainActor static func image(for path: String, dark: Bool) -> NSImage? {
+    @MainActor static func image(for path: String, in view: NSView) -> NSImage? {
         let c = category(for: path)
         let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-            .applying(.init(paletteColors: [color(for: c, dark: dark)]))
+            .applying(.init(paletteColors: [color(for: c, in: ChromeTheme.current(for: view))]))
         return NSImage(systemSymbolName: symbol(for: c), accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
     }
 }
@@ -118,12 +119,12 @@ enum GitStyle {
     @MainActor static func fileString(path: String, code: String, in view: NSView, showDir: Bool = true) -> NSAttributedString {
         let t = ChromeTheme.current(for: view)
         let name = (path as NSString).lastPathComponent, dir = (path as NSString).deletingLastPathComponent
-        var attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.base),
+        var attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(13),
                                                     .foregroundColor: UIStyle.statusColor(code, in: t)]
         if code == "D" { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         let s = NSMutableAttributedString(string: name, attributes: attrs)
         if showDir, !dir.isEmpty {
-            s.append(NSAttributedString(string: "  " + dir, attributes: [.font: UI.Font.ui(UI.Font.caption), .foregroundColor: t.secondaryText]))
+            s.append(NSAttributedString(string: "  " + dir, attributes: [.font: UI.Font.monoUI(11), .foregroundColor: t.mutedText]))
         }
         return s
     }
@@ -131,11 +132,12 @@ enum GitStyle {
 
 // MARK: - Shared views
 
-/// Panel-coloured row with a bottom border holding toolbar items (left) and trailing items (right).
+/// Panel-coloured row holding toolbar items (left) and trailing items (right); a hairline below when `border`.
 final class ToolbarRow: ThemedView {
-    init(left: [NSView], right: [NSView] = [], height: CGFloat = 34, border: Bool = false) {
+    private let hairline: Bool
+    init(left: [NSView], right: [NSView] = [], height: CGFloat = 36, border: Bool = false) {
+        hairline = border
         super.init(frame: .zero)
-        bottomBorder = border
         let l = NSStackView(views: left), r = NSStackView(views: right)
         for s in [l, r] { s.orientation = .horizontal; s.spacing = 2; s.alignment = .centerY; s.translatesAutoresizingMaskIntoConstraints = false; addSubview(s) }
         r.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -149,6 +151,12 @@ final class ToolbarRow: ThemedView {
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard hairline else { return }
+        ChromeTheme.current(for: self).hairline.setFill()
+        NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill(using: .sourceOver)
+    }
 }
 
 /// Plain clickable text ("Details…") in the accent colour.
@@ -162,17 +170,17 @@ final class LinkButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: UI.Font.ui(UI.Font.body), .foregroundColor: ChromeTheme.current(for: self).accent,
+            .font: UI.Font.ui(13), .foregroundColor: ChromeTheme.current(for: self).accent,
             .underlineStyle: NSUnderlineStyle.single.rawValue])
         super.draw(dirtyRect)
     }
 }
 
-/// 1x16 vertical separator used between toolbar groups.
+/// 1x16 vertical hairline used between toolbar groups.
 final class ToolbarSeparator: ThemedView {
     init() {
         super.init(frame: .zero)
-        fill = { $0.selected }
+        fill = { $0.hairline }
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: 1).isActive = true
         heightAnchor.constraint(equalToConstant: 16).isActive = true
@@ -193,13 +201,13 @@ final class PlaceholderTextView: NSTextView {
     override func didChangeText() { super.didChangeText(); needsDisplay = true }
 }
 
-/// Rounded 1px bordered editor-coloured box (commit message).
+/// The commit message's raised document card: `document` fill, hairline rim, radius 12.
 final class BorderedBox: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
-        t.inputFill.setFill(); p.fill()
-        t.inputRim.setStroke(); p.lineWidth = 1; p.stroke()
+        let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.large, yRadius: UI.Radius.large)
+        t.document.setFill(); p.fill()
+        t.hairline.setStroke(); p.lineWidth = 1; p.stroke()
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
@@ -223,7 +231,7 @@ final class ThemedLabel: NSTextField {
         switch role {
         case .primary: textColor = t.text
         case .secondary: textColor = t.secondaryText
-        case .error: textColor = GitStyle.isDark(self) ? ChromeTheme.hex(0xF0716F) : ChromeTheme.hex(0xC7222D)
+        case .error: textColor = t.poppy
         }
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); applyColor() }

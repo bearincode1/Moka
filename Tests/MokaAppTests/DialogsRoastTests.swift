@@ -25,7 +25,7 @@ final class DialogsRoastTests: XCTestCase {
                 let p = palette()
                 p.refreshRoast()
                 XCTAssertTrue(p.isRoastBackdropVisibleForTesting)
-                XCTAssertEqual(p.backdropRadiusForTesting, 16)
+                XCTAssertEqual(p.backdropRadiusForTesting, 17)
                 XCTAssertTrue(p.rowViewForTesting(0) is PaletteRoastRowView)
                 XCTAssertTrue(p.rowViewForTesting(1) is PaletteRoastRowView)
                 XCTAssertEqual(p.selectedRowForTesting, 0)
@@ -33,31 +33,17 @@ final class DialogsRoastTests: XCTestCase {
         }
     }
 
-    func testPaletteNonRoastIsUnchanged() {
-        RoastTestTheme.with(dark: true, roast: false) {
-            let p = palette()
-            p.refreshRoast()
-            XCTAssertFalse(p.isRoastBackdropVisibleForTesting)
-            XCTAssertEqual(p.backdropRadiusForTesting, 0)
-            XCTAssertFalse(p.rowViewForTesting(0) is PaletteRoastRowView)
-            XCTAssertEqual(p.panel.contentView?.layer?.masksToBounds ?? false, false)
-        }
-    }
-
-    func testPaletteFlipsOnABuiltInstance() {
+    /// Folio II: the same palette in every theme, and a palette flip keeps it.
+    func testPaletteIsFolioInEveryThemeAndAcrossFlips() {
         var p: PaletteController!
         RoastTestTheme.with(dark: true, roast: false) { p = palette(); p.refreshRoast() }
-        RoastTestTheme.with(dark: true, roast: true) {
-            p.refreshRoast()
-            XCTAssertTrue(p.isRoastBackdropVisibleForTesting)
-            XCTAssertEqual(p.backdropRadiusForTesting, 16)
-            XCTAssertTrue(p.rowViewForTesting(0) is PaletteRoastRowView)
-        }
-        RoastTestTheme.with(dark: true, roast: false) {
-            p.refreshRoast()
-            XCTAssertFalse(p.isRoastBackdropVisibleForTesting)
-            XCTAssertEqual(p.backdropRadiusForTesting, 0)
-            XCTAssertFalse(p.rowViewForTesting(0) is PaletteRoastRowView)
+        for roast in [false, true, false] {
+            RoastTestTheme.with(dark: true, roast: roast) {
+                p.refreshRoast()
+                XCTAssertTrue(p.isRoastBackdropVisibleForTesting)
+                XCTAssertEqual(p.backdropRadiusForTesting, 17)
+                XCTAssertTrue(p.rowViewForTesting(0) is PaletteRoastRowView)
+            }
         }
     }
 
@@ -135,42 +121,28 @@ final class DialogsRoastTests: XCTestCase {
         }
     }
 
-    func testTaskEditorNonRoastHasNoRoastButtons() {
-        RoastTestTheme.with(dark: false, roast: false) {
-            let (sheet, win) = presentTaskEditor()
-            defer { dismiss(sheet, win) }
-            XCTAssertTrue(dialogButtons(in: sheet.hostForTesting!).allSatisfy { !($0 is RoastButton) })
-        }
-    }
-
-    func testTaskEditorFlipsOnABuiltInstance() {
+    /// Folio buttons in every theme, before and after a palette flip, with one owner for Return.
+    func testTaskEditorIsFolioInEveryTheme() {
         var made: (TaskEditorSheet, NSWindow)!
-        RoastTestTheme.with(dark: true, roast: false) {
-            made = presentTaskEditor()
-            XCTAssertTrue(dialogButtons(in: made.0.hostForTesting!).allSatisfy { !($0 is RoastButton) })
-        }
+        RoastTestTheme.with(dark: true, roast: false) { made = presentTaskEditor() }
         defer { dismiss(made.0, made.1) }
-        RoastTestTheme.with(dark: true, roast: true) {
-            NotificationCenter.default.post(name: ThemeRegistry.didChange, object: nil)
-            settle(made.0.hostForTesting)
-            let all = dialogButtons(in: made.0.hostForTesting!)
-            XCTAssertEqual(all.compactMap { $0 as? RoastButton }.count, 2)
-            XCTAssertEqual(keyOwners(all, "\r"), 1)
-        }
-        RoastTestTheme.with(dark: true, roast: false) {
-            NotificationCenter.default.post(name: ThemeRegistry.didChange, object: nil)
-            settle(made.0.hostForTesting)
-            XCTAssertTrue(dialogButtons(in: made.0.hostForTesting!).allSatisfy { !($0 is RoastButton) })
+        for roast in [false, true, false] {
+            RoastTestTheme.with(dark: true, roast: roast) {
+                NotificationCenter.default.post(name: ThemeRegistry.didChange, object: nil)
+                settle(made.0.hostForTesting)
+                let all = dialogButtons(in: made.0.hostForTesting!)
+                XCTAssertEqual(all.compactMap { $0 as? RoastButton }.count, 2)
+                XCTAssertEqual(keyOwners(all, "\r"), 1)
+            }
         }
     }
 
-    func testRoastHeadingFontHelper() {
-        RoastTestTheme.with(dark: true, roast: true) {
-            XCTAssertEqual(DialogRoast.headingNSFont(dark: true, size: 17)?.familyName, "JetBrains Mono")
-            XCTAssertEqual(DialogRoast.headingNSFont(dark: true, size: 21)?.pointSize, 21)
-        }
-        RoastTestTheme.with(dark: true, roast: false) {
-            XCTAssertNil(DialogRoast.headingNSFont(dark: true, size: 17))
+    func testHeadingFontHelperIsInterInEveryTheme() {
+        for roast in [true, false] {
+            RoastTestTheme.with(dark: true, roast: roast) {
+                XCTAssertEqual(DialogRoast.headingNSFont(dark: true, size: 17)?.familyName, "Inter Variable")
+                XCTAssertEqual(DialogRoast.headingNSFont(dark: true, size: 21)?.pointSize, 21)
+            }
         }
     }
 
@@ -214,29 +186,18 @@ final class DialogsRoastTests: XCTestCase {
         }
     }
 
-    func testWelcomeNonRoastHasNoRoastButtons() {
-        RoastTestTheme.with(dark: false, roast: false) {
-            let (host, win) = welcome()
-            defer { win.close() }
-            XCTAssertTrue(dialogButtons(in: host).allSatisfy { !($0 is RoastButton) })
-            XCTAssertEqual(keyOwners(dialogButtons(in: host), "o"), 0, "today's ⌘O is SwiftUI's shortcut, not an AppKit key equivalent")
-        }
-    }
-
-    func testWelcomeFlipsOnABuiltInstance() {
+    /// The welcome window keeps its Folio buttons and the single ⌘O owner in every theme and across flips.
+    func testWelcomeIsFolioInEveryTheme() {
         var made: (NSHostingView<WelcomeView>, NSWindow)!
         RoastTestTheme.with(dark: true, roast: false) { made = welcome() }
         defer { made.1.close() }
-        RoastTestTheme.with(dark: true, roast: true) {
-            NotificationCenter.default.post(name: ThemeRegistry.didChange, object: nil)
-            settle(made.0)
-            XCTAssertEqual(dialogButtons(in: made.0).compactMap { $0 as? RoastButton }.count, 3)
-            XCTAssertEqual(keyOwners(dialogButtons(in: made.0), "o"), 1)
-        }
-        RoastTestTheme.with(dark: true, roast: false) {
-            NotificationCenter.default.post(name: ThemeRegistry.didChange, object: nil)
-            settle(made.0)
-            XCTAssertTrue(dialogButtons(in: made.0).allSatisfy { !($0 is RoastButton) })
+        for roast in [false, true, false] {
+            RoastTestTheme.with(dark: true, roast: roast) {
+                NotificationCenter.default.post(name: ThemeRegistry.didChange, object: nil)
+                settle(made.0)
+                XCTAssertEqual(dialogButtons(in: made.0).compactMap { $0 as? RoastButton }.count, 3)
+                XCTAssertEqual(keyOwners(dialogButtons(in: made.0), "o"), 1)
+            }
         }
     }
 

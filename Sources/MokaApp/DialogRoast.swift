@@ -4,10 +4,8 @@ import MokaCore
 
 /// Roast helpers shared by the SwiftUI dialogs (task editor, welcome window).
 @MainActor enum DialogRoast {
-    static func isRoast(dark: Bool) -> Bool { RoastStyle.for(ThemeRegistry.shared.resolvedTheme(dark: dark)) != nil }
-
-    /// The heading font under a Roast theme, else nil (the caller keeps today's font).
-    static func headingNSFont(dark: Bool, size: CGFloat) -> NSFont? { isRoast(dark: dark) ? UI.Font.heading(size) : nil }
+    /// The heading font of the dialogs (kept optional for the SwiftUI call sites).
+    static func headingNSFont(dark: Bool, size: CGFloat) -> NSFont? { UI.Font.heading(size) }
 
     /// The enamel image for `icon` under a Roast theme, else nil.
     static func enamel(_ icon: ToolIcon, dark: Bool) -> NSImage? { IconCatalog.image(icon, for: ThemeRegistry.shared.resolvedTheme(dark: dark)) }
@@ -56,33 +54,20 @@ struct RoastButtonView: NSViewRepresentable {
     return found
 }
 
-/// The foot of a SwiftUI sheet: Cancel as text and the confirm button, as Roast buttons under a Roast theme and as the
-/// system ones otherwise, so exactly one pair owns Return and Escape.
+/// The foot of a SwiftUI sheet: Cancel as text and the confirm button as Folio buttons, owning Escape and Return.
 struct DialogFooter: View {
     let confirm: String
     var canConfirm = true
     let onConfirm: () -> Void
     let onCancel: () -> Void
     @Environment(\.colorScheme) private var scheme
-    @State private var themeTick = 0
-    private var isRoast: Bool { _ = themeTick; return DialogRoast.isRoast(dark: scheme == .dark) }
-
     var body: some View {
         HStack(spacing: UI.Space.s) {
             Spacer()
-            if isRoast {
-                RoastButtonView(kind: .text(quiet: false), title: "Cancel", key: "\u{1b}") { onCancel() }
-                RoastButtonView(kind: .primary(shortcut: "↩"), title: confirm, key: "\r") { onConfirm() }
-                    .disabled(!canConfirm)
-            } else {
-                Button("Cancel") { onCancel() }.keyboardShortcut(.cancelAction)
-                Button(confirm) { onConfirm() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canConfirm)
-            }
+            RoastButtonView(kind: .text(quiet: false), title: "Cancel", key: "\u{1b}") { onCancel() }
+            RoastButtonView(kind: .primary(shortcut: "↩"), title: confirm, key: "\r") { onConfirm() }
+                .disabled(!canConfirm)
         }
-        .onReceive(NotificationCenter.default.publisher(for: ThemeRegistry.didChange)) { _ in themeTick += 1 }
     }
 }
 

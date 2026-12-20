@@ -43,21 +43,21 @@ final class SheetsRoastTests: XCTestCase {
                 XCTAssertEqual(s.escapeOwnersForTesting, 1)
                 XCTAssertTrue(s.finishTwinForTesting.native.isHidden)
                 XCTAssertEqual(s.finishTwinForTesting.native.keyEquivalent, "")
-                XCTAssertEqual(s.headingFontForTesting.familyName, "JetBrains Mono")
+                XCTAssertEqual(s.headingFontForTesting.familyName, "Inter Variable")
                 XCTAssertEqual(s.headingFontForTesting.pointSize, 20)
             }
         }
     }
 
-    func testFinishNonRoastIsUnchanged() throws {
+    func testFinishInOtherThemesIsFolioToo() throws {
         try RoastTestTheme.with(dark: false, roast: false) {
             let s = try finishSheet()
             s.refreshRoast()
-            XCTAssertTrue(s.visibleButtonsForTesting.allSatisfy { $0 is FlatButton })
+            XCTAssertTrue(s.visibleButtonsForTesting.allSatisfy { $0 is RoastButton })
             XCTAssertEqual(s.finishKeyEquivalent, "")
             XCTAssertEqual(s.returnOwnersForTesting, 0)
             XCTAssertEqual(s.escapeOwnersForTesting, 1)
-            XCTAssertEqual(s.headingFontForTesting, UI.Font.ui(21, .semibold))
+            XCTAssertEqual(s.headingFontForTesting.familyName, "Inter Variable")
         }
     }
 
@@ -68,7 +68,7 @@ final class SheetsRoastTests: XCTestCase {
             s.refreshRoast()
             XCTAssertTrue(s.visibleButtonsForTesting.allSatisfy { $0 is RoastButton })
             XCTAssertEqual(s.escapeOwnersForTesting, 1)
-            XCTAssertEqual(s.headingFontForTesting.familyName, "JetBrains Mono")
+            XCTAssertEqual(s.headingFontForTesting.familyName, "Inter Variable")
             s.finishTwinForTesting.title = "Discard"
             s.finishTwinForTesting.isEnabled = false
             XCTAssertEqual((s.visibleButtonsForTesting[1] as? RoastButton)?.title, "Discard")
@@ -77,7 +77,7 @@ final class SheetsRoastTests: XCTestCase {
         }
         RoastTestTheme.with(dark: true, roast: false) {
             s.refreshRoast()
-            XCTAssertTrue(s.visibleButtonsForTesting.allSatisfy { $0 is FlatButton })
+            XCTAssertTrue(s.visibleButtonsForTesting.allSatisfy { $0 is RoastButton })
             XCTAssertEqual(s.visibleButtonsForTesting[1].title, "Discard")
             XCTAssertEqual(s.escapeOwnersForTesting, 1)
         }

@@ -30,6 +30,23 @@ public enum ViewSnapshot {
         }
     }
 
+    /// Saves the whole window, title bar and toolbar included, as `<MOKA_SNAPSHOT_DIR>/<name>.png` (2x).
+    @MainActor public static func writeWindow(_ window: NSWindow, dark: Bool, name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"], !dir.isEmpty,
+              let frameView = window.contentView?.superview else { return }
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        frameView.layoutSubtreeIfNeeded()
+        let size = frameView.bounds.size
+        guard let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { return }
+        frameView.cacheDisplay(in: frameView.bounds, to: rep)
+        _ = size
+        do {
+            let url = URL(fileURLWithPath: dir, isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try rep.representation(using: .png, properties: [:])?.write(to: url.appendingPathComponent("\(name).png"))
+        } catch { warn("window snapshot '\(name)' failed: \(error)") }
+    }
+
     static func warn(_ message: String) {
         FileHandle.standardError.write(Data("ViewSnapshot: \(message)\n".utf8))
     }

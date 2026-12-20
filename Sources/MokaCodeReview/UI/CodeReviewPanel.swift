@@ -48,10 +48,8 @@ import MokaReview
     /// request first is slower on busy repositories.
     private var filter: ReviewListFilter = .reviewRequested
     var listFilter: ReviewListFilter { filter }
-    /// The filter the popup and the Roast tabs show (tests).
-    var shownFilterTitles: [String] {
-        [filterControl.titleOfSelectedItem ?? "", ReviewListFilter.allCases[roastTabs.selectedSegment].title]
-    }
+    /// The filter the sidebar's tabs show (tests).
+    var shownFilterTitle: String { ReviewListFilter.allCases[roastTabs.selectedSegment].title }
     private var loadToken = 0, detailToken = 0
     private var busyCount = 0
     private var stored: StoredReview?
@@ -75,21 +73,18 @@ import MokaReview
     private var selectionToken = 0
     private var tab = 0
 
-    private let filterControl = FlatPopUpButton(pullsDown: false)
-    // Roast sidebar: the heading with counts, the quiet filter tabs and a rounded search box. Today's filter row and
-    // search field stay in the stack and swap with them when the theme changes.
+    // The sidebar: the heading with counts (and the coffee cup while loading), the quiet filter tabs and a rounded
+    // search box, above the request cards.
     private let roastSpinner = MokaLoadingView()
-    private lazy var roastRefresh = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
+    private lazy var roastRefresh = FolioIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
     private lazy var roastHeader = SidebarHeader(title: "Reviews", accessories: [roastSpinner, roastRefresh])
     private let roastTabs = QuietSegmentedControl(titles: ReviewListFilter.allCases.map(CodeReviewPanel.shortTitle))
     private let roastSearch = FieldTextBox(placeholder: "Search or #number", height: 34, leadingSymbol: "magnifyingglass")
     private var roastTop: NSStackView!
-    private var plainTop: [NSView] = []
     private var themeObserver: NSObjectProtocol?
-    private(set) var sidebarIsRoast = false
-    /// The look the list rows were built for: Roast cards carry their theme's colours, so a light/dark flip rebuilds them.
-    private var sidebarLook: (roast: Bool, dark: Bool)?
-    private let searchField = ChromeSearchField()
+    /// The theme generation and appearance the cards were built for: they carry their theme's colours, so a theme or
+    /// light/dark change rebuilds them.
+    private var sidebarLook: (generation: Int, dark: Bool)?
     private var searchText = ""
     private let split = ThemedSplitView()
     private var listPane: NSView!
@@ -130,14 +125,13 @@ import MokaReview
     private var listHeightPref: NSLayoutConstraint!
     private let listRows = ReviewRowsList()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
-    private let spinner = MokaLoadingView()
     private let numberLabel = lineLabel(font: RV.mono(15, bold: true), color: RV.dim)
     private let titleLabel = NSTextField(wrappingLabelWithString: "Select a request")
     /// The request's state, branches, author, checks and decision, as tags.
     private let metaRow = FlowRow()
     /// Plain text of the meta line, for the harness and tests.
     private(set) var metaText = ""
-    private let tabs = FlatTabBar(titles: ["Overview", "Changes", "Discussion"])
+    private let tabs = FolioTabStrip(titles: ["Overview", "Changes", "Discussion"])
     private let discussion = ThemedSplitView()
     private let overview = ReviewOverviewView(frame: .zero)
     private let changes = ReviewChangesListView(frame: .zero)
@@ -146,7 +140,7 @@ import MokaReview
     private let descView = NSTextView()
     private let descScroll = NSScrollView()
     private let descContainer = NSView()
-    private var browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn, refreshBtn: NSButton!
+    private var browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn: NSButton!
 
     public init(worktreePath: String, projectID: String, settings: AppSettings, storeDirectory: URL) {
         self.worktree = worktreePath
@@ -169,7 +163,7 @@ import MokaReview
         applySidebarLook()
     }
 
-    /// The filter's title in the Roast tabs, short enough for four segments in a sidebar.
+    /// The filter's title in the sidebar tabs, short enough for four segments.
     nonisolated static func shortTitle(_ f: ReviewListFilter) -> String { f == .reviewRequested ? "Requested" : f.title }
 
     private func buildRoastSidebar() {
@@ -180,11 +174,7 @@ import MokaReview
         roastTabs.heightAnchor.constraint(equalToConstant: QuietSegmentedControl.height).isActive = true
         roastTabs.setAccessibilityLabel("Request filter")
         roastTabs.select(ReviewListFilter.allCases.firstIndex(of: filter) ?? 0, notify: false)
-        roastTabs.onSelect = { [weak self] i in
-            guard let self else { return }
-            self.filterControl.selectItem(at: i)
-            self.filterChanged()
-        }
+        roastTabs.onSelect = { [weak self] i in self?.filterChanged(ReviewListFilter.allCases[i]) }
         roastSearch.field.target = self
         roastSearch.field.action = #selector(roastSearchChanged)
         (roastSearch.field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
@@ -203,29 +193,16 @@ import MokaReview
         pad.widthAnchor.constraint(equalTo: roastTop.widthAnchor).isActive = true
     }
 
-    @objc private func roastSearchChanged() {
-        searchField.stringValue = roastSearch.field.stringValue
-        searchChanged()
-    }
+    @objc private func roastSearchChanged() { searchChanged() }
 
-    /// Shows the Roast sidebar (heading, quiet tabs, rounded search, cards) under a Roast theme and today's otherwise.
+    /// Rebuilds the request cards when the theme or appearance changed since they were built.
     func applySidebarLook() {
-        let roast = IconCatalog.isRoast(for: self)
-        titleLabel.font = roast ? UI.Font.heading(19) : RV.sans(15, .semibold)
-        roastTop.isHidden = !roast
-        plainTop.forEach { $0.isHidden = roast }
+        titleLabel.font = UI.Font.heading(19)
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        if let look = sidebarLook, look.roast == roast, look.dark == dark { return }
-        let flipped = roast != sidebarIsRoast
-        sidebarLook = (roast, dark)
-        sidebarIsRoast = roast
-        guard flipped || roast else { return }
-        if roast {
-            roastSearch.field.stringValue = searchField.stringValue
-            roastTabs.select(ReviewListFilter.allCases.firstIndex(of: filter) ?? 0, notify: false)
-        } else {
-            searchField.stringValue = roastSearch.field.stringValue
-        }
+        let generation = ThemeRegistry.shared.generation
+        if let look = sidebarLook, look.generation == generation, look.dark == dark { return }
+        sidebarLook = (generation, dark)
+        roastTabs.select(ReviewListFilter.allCases.firstIndex(of: filter) ?? 0, notify: false)
         reloadListUI()
     }
 
@@ -354,42 +331,22 @@ import MokaReview
     // MARK: Layout
 
     private func build() {
-        filterControl.addItems(withTitles: ReviewListFilter.allCases.map(\.title))
-        filterControl.selectItem(at: ReviewListFilter.allCases.firstIndex(of: filter) ?? 0)
-        filterControl.target = self
-        filterControl.action = #selector(filterChanged)
-        filterControl.setContentHuggingPriority(.required, for: .horizontal)
-
-        searchField.placeholderString = "Search or #number"
-        searchField.target = self
-        searchField.action = #selector(searchChanged)
-
-        spinner.isDisplayedWhenStopped = false
-        spinner.widthAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
-        spinner.heightAnchor.constraint(equalToConstant: UI.Icon.regular).isActive = true
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-
         statusLabel.textColor = RV.secondary
-        statusLabel.font = RV.sans(UI.Font.body)
+        statusLabel.font = RV.sans(13)
         statusLabel.maximumNumberOfLines = 0
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         statusLabel.setContentHuggingPriority(.required, for: .vertical)
 
         listRows.onSelect = { [weak self] row in self?.selectRow(row) }
 
-        let filterSpacer = NSView(); filterSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        refreshBtn = ToolbarIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshPressed))
-        let filterRow = NSStackView(views: [filterControl, spinner, filterSpacer, refreshBtn])
-        filterRow.orientation = .horizontal
         buildRoastSidebar()
-        plainTop = [filterRow, searchField]
-        let left = NSStackView(views: [roastTop, filterRow, searchField, listRows, statusLabel])
+        let left = NSStackView(views: [roastTop, listRows, statusLabel])
         left.orientation = .vertical
         left.alignment = .leading
         left.distribution = .fill
         left.spacing = 6
         left.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-        for v in [filterRow, searchField, listRows, statusLabel] as [NSView] {
+        for v in [listRows, statusLabel] as [NSView] {
             v.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
         }
         roastTop.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -12).isActive = true
@@ -397,7 +354,7 @@ import MokaReview
         listRows.setContentHuggingPriority(.init(1), for: .vertical)
         left.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).withPriority(.init(300)).isActive = true
 
-        titleLabel.font = RV.isRoast ? UI.Font.heading(19) : RV.sans(15, .semibold)
+        titleLabel.font = UI.Font.heading(19)
         titleLabel.textColor = RV.text
         titleLabel.maximumNumberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -407,11 +364,11 @@ import MokaReview
         numberLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         numberLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        browserBtn = ToolbarIconButton(symbol: "safari", tip: "Open in Browser", target: self, action: #selector(openInBrowser))
-        checkoutBtn = ToolbarIconButton(symbol: "arrow.triangle.branch", tip: "Check Out in Worktree", target: self, action: #selector(checkoutInWorktree))
-        commentBtn = ToolbarIconButton(symbol: "text.bubble", tip: "Comment…", target: self, action: #selector(addComment))
-        approveBtn = ToolbarIconButton(symbol: "checkmark.seal", tip: "Approve", target: self, action: #selector(approve))
-        mergeBtn = ToolbarIconButton(symbol: "arrow.triangle.merge", tip: "Merge…", target: self, action: #selector(merge))
+        browserBtn = FolioIconButton(symbol: "safari", tip: "Open in Browser", target: self, action: #selector(openInBrowser))
+        checkoutBtn = FolioIconButton(symbol: "arrow.triangle.branch", tip: "Check Out in Worktree", target: self, action: #selector(checkoutInWorktree))
+        commentBtn = FolioIconButton(symbol: "text.bubble", tip: "Comment…", target: self, action: #selector(addComment))
+        approveBtn = FolioIconButton(symbol: "checkmark.seal", tip: "Approve", target: self, action: #selector(approve))
+        mergeBtn = FolioIconButton(symbol: "arrow.triangle.merge", tip: "Merge…", target: self, action: #selector(merge))
         let buttonRow = NSStackView(views: [browserBtn, checkoutBtn, commentBtn, approveBtn, mergeBtn])
         buttonRow.orientation = .horizontal
         buttonRow.spacing = 2
@@ -506,7 +463,7 @@ import MokaReview
             v.setContentCompressionResistancePriority(.required, for: .vertical)
         }
         right.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).withPriority(.init(300)).isActive = true
-        for st in [left, right, filterRow, titleRow] {
+        for st in [left, right, titleRow] {
             st.setHuggingPriority(.defaultLow, for: .horizontal); st.setClippingResistancePriority(.defaultLow, for: .horizontal)
             st.setHuggingPriority(.defaultLow, for: .vertical); st.setClippingResistancePriority(.defaultLow, for: .vertical)
         }
@@ -674,10 +631,10 @@ import MokaReview
 
     // MARK: Busy / status
 
-    private func begin() { busyCount += 1; spinner.startAnimation(nil); roastSpinner.startAnimation(nil); updateButtons() }
+    private func begin() { busyCount += 1; roastSpinner.startAnimation(nil); updateButtons() }
     private func end() {
         busyCount = max(0, busyCount - 1)
-        if busyCount == 0 { spinner.stopAnimation(nil); roastSpinner.stopAnimation(nil) }
+        if busyCount == 0 { roastSpinner.stopAnimation(nil) }
         updateButtons()
     }
     private func setStatus(_ s: String) { statusLabel.stringValue = s; statusLabel.isHidden = s.isEmpty }
@@ -692,7 +649,6 @@ import MokaReview
         commentBtn?.isEnabled = has && idle
         approveBtn?.isEnabled = has && idle && open
         mergeBtn?.isEnabled = has && idle && open
-        refreshBtn?.isEnabled = !reviewing
         roastRefresh.isEnabled = !reviewing
     }
 
@@ -712,13 +668,13 @@ import MokaReview
 
     // MARK: List
 
-    @objc private func filterChanged() {
-        filter = ReviewListFilter.allCases[max(0, filterControl.indexOfSelectedItem)]
+    private func filterChanged(_ f: ReviewListFilter) {
+        filter = f
         refresh()
     }
 
     @objc private func searchChanged() {
-        let text = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = roastSearch.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text != searchText else { return }
         searchText = text
         refresh()
@@ -746,14 +702,12 @@ import MokaReview
 
     private func reloadListUI() {
         storedByKey = store.load()
-        let roast = sidebarIsRoast
         roastHeader.counts = Self.countsText(requests.count, filter: filter)
         listRows.setRows(requests.map { request in
             let key = backend.map { StoredReview.key(provider: $0.provider.rawValue, number: request.number) }
             let running = key.map { runningTasks[$0] != nil } ?? false
             let badge = Self.scoreBadge(scorecard: scorecard(for: request), running: running)
-            if roast { return RequestCardView(request: request, badge: badge) }
-            return RequestRowView(title: Self.requestTitle(request), subtitle: Self.requestSubtitle(request), badge: badge)
+            return RequestCardView(request: request, badge: badge)
         })
         if let s = selected, let row = requests.firstIndex(where: { $0.number == s.number }) {
             listRows.select(row)
@@ -769,34 +723,6 @@ import MokaReview
         return ReviewScorecardBuilder.build(findings: review.findings, summary: review.summary,
                                             coverage: review.coverage, stats: review.stats,
                                             ciStatus: request.checksStatus ?? review.ciStatus)
-    }
-
-    static func requestTitle(_ p: PullRequestSummary) -> NSAttributedString {
-        let out = NSMutableAttributedString()
-        out.append(RV.attributed("#\(p.number)  ", RV.mono(11), RV.dim))
-        if p.isDraft { out.append(RV.attributed("DRAFT  ", RV.mono(10, bold: true), RV.secondary)) }
-        out.append(RV.attributed(p.title, RV.sans(UI.Font.base, .medium), RV.text))
-        return out
-    }
-
-    static func requestSubtitle(_ p: PullRequestSummary) -> NSAttributedString {
-        let out = NSMutableAttributedString()
-        func add(_ s: String, _ color: NSColor = RV.secondary) { out.append(RV.attributed(s, RV.mono(10), color)) }
-        switch p.checksStatus {
-        case "success": add("● ", RV.green)
-        case "failure": add("● ", RV.red)
-        case "pending": add("● ", RV.yellow)
-        default: break
-        }
-        switch p.reviewDecision {
-        case "approved": add("✓ approved  ", RV.green)
-        case "changes_requested": add("✗ changes requested  ", RV.red)
-        default: break
-        }
-        add("\(p.sourceBranch) → \(p.targetBranch)")
-        add("  ·  \(p.author)", RV.dim)
-        if p.state != "open" { add("  ·  \(p.state)", RV.dim) }
-        return out
     }
 
     /// The score pill in the request list: the score coloured by its numeric value, or nothing when there is no review.

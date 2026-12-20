@@ -130,14 +130,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Theme ids used in light and dark appearance (see ThemeRegistry).
     public var lightThemeID: String = BuiltInThemes.lightRoastID
     public var darkThemeID: String = BuiltInThemes.darkRoastID
-    /// Global overrides of the active theme's style (nil = use the theme's value). A new install starts with
-    /// islands on, 16 pt corners, a 5 pt gap, no background material and 50% opacities.
-    public var islandsOverride: Bool? = true
-    public var cornerRadiusOverride: Double? = 16
-    public var gapOverride: Double? = 5
-    public var materialOverride: String? = "none"
-    public var chromeOpacityOverride: Double? = 0.5
-    public var editorOpacityOverride: Double? = 0.5
+    /// Global overrides of the active theme's style (nil = use the theme's value). A new install inherits the
+    /// theme's Folio II style (islands, 17 pt corners, 9 pt gaps, matte, opaque).
+    public var islandsOverride: Bool? = nil
+    public var cornerRadiusOverride: Double? = nil
+    public var gapOverride: Double? = nil
+    public var materialOverride: String? = nil
+    public var chromeOpacityOverride: Double? = nil
+    public var editorOpacityOverride: Double? = nil
     public var showMinimapLikeOverview: Bool = false
     public var enabledPlugins: Set<PluginID> = PluginID.defaultEnabled
     public var phpServer: LanguageServerCommand = .intelephense
@@ -187,6 +187,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Set once OpenCode has been added to a profile list edited before it existed. (The name is the saved key's:
     /// the step once added Xal too.)
     public var opencodeXalProfilesMigrated: Bool = true
+    /// Set once a settings file from before Folio II has had its untouched appearance defaults moved to the new ones
+    /// (see `migrateToFolio`). Values the user chose are kept.
+    public var folioAppearanceMigrated: Bool = true
 
     /// Profiles in effect: the edited list, or the built-ins.
     public var effectiveAgentProfiles: [AgentProfile] {
@@ -253,6 +256,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
             let kept = saved.filter { !$0.isXal }.map(\.profile)
             agentProfiles = kept.isEmpty && !saved.isEmpty ? nil : kept
         }
+        folioAppearanceMigrated = (try? c.decode(Bool.self, forKey: .folioAppearanceMigrated)) ?? false
+        if !folioAppearanceMigrated { migrateToFolio() }
         opencodeXalProfilesMigrated = (try? c.decode(Bool.self, forKey: .opencodeXalProfilesMigrated)) ?? false
         if !opencodeXalProfilesMigrated {
             if var list = agentProfiles, !list.isEmpty {
@@ -278,6 +283,34 @@ public struct AppSettings: Codable, Equatable, Sendable {
         if !gitBlamePluginMigrated { enabledPlugins.insert(.gitBlame); gitBlamePluginMigrated = true }
     }
     private static func makeDefault() -> AppSettings { AppSettings() }
+
+    /// The appearance overrides every install wrote before Folio II, whether or not the user ever opened Settings.
+    static let preFolioStyleDefaults: (Bool?, Double?, Double?, String?, Double?, Double?) = (true, 16, 5, "none", 0.5, 0.5)
+
+    /// Moves a pre-Folio settings file onto the Folio II look, once, without touching anything the user chose:
+    /// the style overrides go back to the theme's values only when they are exactly the old factory set. Fonts are
+    /// the user's and are left alone.
+    mutating func migrateToFolio() {
+        let old = Self.preFolioStyleDefaults
+        if islandsOverride == old.0, cornerRadiusOverride == old.1, gapOverride == old.2, materialOverride == old.3,
+           chromeOpacityOverride == old.4, editorOpacityOverride == old.5 {
+            islandsOverride = nil; cornerRadiusOverride = nil; gapOverride = nil
+            materialOverride = nil; chromeOpacityOverride = nil; editorOpacityOverride = nil
+        }
+        folioAppearanceMigrated = true
+    }
+
+    /// True when any appearance override is set: Settings offers to return to the Folio II values.
+    public var hasAppearanceOverrides: Bool {
+        islandsOverride != nil || cornerRadiusOverride != nil || gapOverride != nil || materialOverride != nil
+            || chromeOpacityOverride != nil || editorOpacityOverride != nil
+    }
+
+    /// Clears the appearance overrides so the active theme's Folio II style applies.
+    public mutating func resetAppearanceOverrides() {
+        islandsOverride = nil; cornerRadiusOverride = nil; gapOverride = nil
+        materialOverride = nil; chromeOpacityOverride = nil; editorOpacityOverride = nil
+    }
 
     /// These settings with `other` added to the verified agent profiles.
     public func withVerified(_ other: Set<String>) -> AppSettings {

@@ -3,7 +3,7 @@ import AppKit
 import MokaCore
 @testable import MokaCodeReview
 
-/// The request-state pill takes its colour from the theme: merged is the plum enamel under Roast, never a system colour.
+/// The request-state pill takes its colour from the theme: merged is the theme's plum, never a system colour.
 @MainActor
 final class StateColourTests: XCTestCase {
     private func rgb(_ c: NSColor, dark: Bool) -> [Int] {
@@ -26,9 +26,11 @@ final class StateColourTests: XCTestCase {
         }
     }
 
-    func testMergedKeepsAPurpleOutsideRoast() {
+    /// Every theme: merged is the theme's own plum, never a fixed system purple.
+    func testMergedIsTheThemesPlumEverywhere() {
         RoastTestTheme.with(dark: true, roast: false) {
-            XCTAssertEqual(rgb(RV.stateColor("merged"), dark: true), [0xA3, 0x71, 0xF7])
+            let plum = ThemeRegistry.shared.resolvedChrome(dark: true).plum
+            XCTAssertEqual(rgb(RV.stateColor("merged"), dark: true), rgb(plum, dark: true))
         }
     }
 }

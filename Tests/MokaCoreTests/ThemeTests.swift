@@ -7,35 +7,13 @@ import MokaEditor
 final class ThemeTests: XCTestCase {
     private func h(_ c: NSColor) -> String { ThemeColor.hex(c) }
 
-    func testBuiltInsReproduceTodaysColours() {
+    /// Folio II: the Glass themes take the Folio porcelain palettes from the kit (no longer the old Darcula/Light).
+    func testGlassThemesUseTheFolioPalettes() {
         let reg = ThemeRegistry.shared
-        for (id, chrome, editor) in [("moka-glass-dark", ChromeTheme.dark, EditorTheme.darcula),
-                                     ("moka-glass-light", ChromeTheme.light, EditorTheme.light)] {
-            let theme = reg.theme(id: id)!
-            let c = theme.chromeTheme
-            XCTAssertEqual(c.isDark, chrome.isDark)
-            for (a, b) in [(c.panel, chrome.panel), (c.editor, chrome.editor), (c.border, chrome.border), (c.hover, chrome.hover),
-                           (c.selected, chrome.selected), (c.treeSelection, chrome.treeSelection), (c.accent, chrome.accent),
-                           (c.text, chrome.text), (c.secondaryText, chrome.secondaryText)] {
-                XCTAssertEqual(h(a), h(b), id)
-            }
-            let e = theme.editorTheme
-            XCTAssertEqual(e.isDark, editor.isDark)
-            for (a, b) in [(e.background, editor.background), (e.foreground, editor.foreground),
-                           (e.gutterBackground, editor.gutterBackground), (e.gutterText, editor.gutterText),
-                           (e.gutterCurrentText, editor.gutterCurrentText), (e.currentLine, editor.currentLine),
-                           (e.selection, editor.selection), (e.errorColor, editor.errorColor),
-                           (e.warningColor, editor.warningColor), (e.infoColor, editor.infoColor),
-                           (e.addedColor, editor.addedColor), (e.modifiedColor, editor.modifiedColor),
-                           (e.deletedColor, editor.deletedColor)] {
-                XCTAssertEqual(h(a), h(b), id)
-            }
-            XCTAssertEqual(TokenKind.allCases.count, editor.colors.count)
-            for k in TokenKind.allCases {
-                XCTAssertEqual(h(e.colors[k]!), h(editor.colors[k]!), "\(id) \(k)")
-                XCTAssertEqual(theme.tokens[k.themeKey], h(editor.colors[k]!), "\(id) \(k)")
-            }
-        }
+        let dark = reg.theme(id: "moka-glass-dark")!.chromeTheme, light = reg.theme(id: "moka-glass-light")!.chromeTheme
+        XCTAssertEqual(h(dark.panel), "#20211F"); XCTAssertEqual(h(dark.editor), "#242624"); XCTAssertEqual(h(dark.accent), "#9ECFC0")
+        XCTAssertEqual(h(light.panel), "#F0F1ED"); XCTAssertEqual(h(light.text), "#272B28"); XCTAssertEqual(h(light.accent), "#33645F")
+        XCTAssertTrue(dark.isDark); XCTAssertFalse(light.isDark)
     }
 
     func testParseColourForms() {
@@ -92,11 +70,12 @@ final class ThemeTests: XCTestCase {
 
     func testRoastChromeCarriesStripes() {
         let c = ChromeTheme(theme: BuiltInThemes.darkRoast)
-        XCTAssertEqual(ThemeColor.hex(c.tangerine), "#DDA078")
-        XCTAssertEqual(ThemeColor.hex(c.enamel(.tangerine)), "#D9874E")
-        XCTAssertEqual(ThemeColor.hex(ChromeTheme(theme: BuiltInThemes.lightRoast).lagoon), "#33668F")
-        XCTAssertEqual(ThemeColor.hex(c.rim), "#FFEED712")
-        XCTAssertEqual(ThemeColor.hex(ChromeTheme(theme: BuiltInThemes.lightRoast).enamel(.plum)), "#96638F")
+        // Folio II status inks come from the kit palettes; enamels are the same inks.
+        XCTAssertEqual(ThemeColor.hex(c.tangerine), "#FFCC83")
+        XCTAssertEqual(ThemeColor.hex(c.enamel(.tangerine)), ThemeColor.hex(c.tangerine))
+        XCTAssertEqual(ThemeColor.hex(ChromeTheme(theme: BuiltInThemes.lightRoast).lagoon), "#2E6866")
+        XCTAssertEqual(ThemeColor.hex(c.rim), "#F6EEDE26")
+        XCTAssertEqual(ThemeColor.hex(ChromeTheme(theme: BuiltInThemes.lightRoast).enamel(.plum)), "#A03E30")
     }
 
     func testOldThemesGetFallbackStripes() throws {
@@ -112,33 +91,29 @@ final class ThemeTests: XCTestCase {
     func testRoastTextContrastAgainstPanel() {
         for t in [BuiltInThemes.lightRoast, BuiltInThemes.darkRoast] {
             let c = ChromeTheme(theme: t)
-            for (n, col) in [("mutedText", c.mutedText), ("secondaryText", c.secondaryText), ("text", c.text)] {
-                XCTAssertGreaterThanOrEqual(ChromeTheme.contrast(col, c.panel), 4.5, "\(t.id) \(n)")
+            // Folio's "dim" ink is for hints and keys; the kit sets it at ≥ 4.3:1 on the side panel.
+            for (n, col, floor) in [("mutedText", c.mutedText, 4.3), ("secondaryText", c.secondaryText, 4.5), ("text", c.text, 4.5)] {
+                XCTAssertGreaterThanOrEqual(ChromeTheme.contrast(col, c.panel), floor, "\(t.id) \(n)")
             }
         }
     }
 
     func testStripeKeysSurviveReadableSecondaryAndDictionary() {
         let c = ChromeTheme(theme: BuiltInThemes.darkRoast).withReadableSecondary(minimum: 12)
-        XCTAssertEqual(ThemeColor.hex(c.poppy), "#D88E84")
-        XCTAssertEqual(ThemeColor.hex(c.enamel(.poppy)), "#C9675E")
-        XCTAssertEqual(c.dictionary["lagoon"], "#88B5D6")
+        XCTAssertEqual(ThemeColor.hex(c.poppy), "#FA9180")
+        XCTAssertEqual(ThemeColor.hex(c.enamel(.poppy)), "#FA9180", "Folio II: no separate enamel inks")
+        XCTAssertEqual(c.dictionary["lagoon"], "#84C4C0")
     }
 }
 
 final class DefaultLookTests: XCTestCase {
-    /// A new install: Roast themes following macOS, islands on with 16 pt corners and a 5 pt gap, no material, 50% opacities.
+    /// A new install: Roast themes following macOS and no overrides, so the themes' Folio II style applies.
     func testNewInstallLook() {
         let s = AppSettings()
         XCTAssertEqual(s.theme, "system")
         XCTAssertEqual(s.lightThemeID, BuiltInThemes.lightRoastID)
         XCTAssertEqual(s.darkThemeID, BuiltInThemes.darkRoastID)
-        XCTAssertEqual(s.islandsOverride, true)
-        XCTAssertEqual(s.cornerRadiusOverride, 16)
-        XCTAssertEqual(s.gapOverride, 5)
-        XCTAssertEqual(s.materialOverride, "none")
-        XCTAssertEqual(s.chromeOpacityOverride, 0.5)
-        XCTAssertEqual(s.editorOpacityOverride, 0.5)
+        XCTAssertFalse(s.hasAppearanceOverrides)
     }
 
     /// An existing file without override keys keeps "use the theme's value".

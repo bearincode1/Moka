@@ -6,12 +6,12 @@ import MokaCore
 enum FontChoices {
     typealias Option = (value: String, title: String)
 
-    /// Interface typefaces: Inter (bundled, the default), the system font, then every other installed family.
+    /// Interface typefaces: Inter (bundled, the default), the system font, then every other family.
     /// `current` is kept as an option even when it is not installed, so the pop-up never shows a wrong selection.
     static func interface(current: String, families: [String] = NSFontManager.shared.availableFontFamilies) -> [Option] {
-        let inter = UITokens.interfaceDefaultFamily, system = UITokens.systemFamily
-        var options: [Option] = [(inter, "Inter (default)"), (system, "System (SF Pro)")]
-        let others = families.filter { $0 != inter && !$0.hasPrefix(".") }
+        let folio = UITokens.interfaceDefaultFamily, system = UITokens.systemFamily
+        var options: [Option] = [(folio, "Inter (default)"), (system, "System (SF Pro)")]
+        let others = families.filter { $0 != folio && !$0.hasPrefix(".") }
             .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         options += others.map { ($0, $0) }
         if !options.contains(where: { $0.value == current }) { options.append((current, "\(current) (not installed)")) }
