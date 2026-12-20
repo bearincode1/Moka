@@ -1,7 +1,7 @@
 import AppKit
 import MokaCore
 
-/// Small New UI building blocks local to the Database tool.
+/// Small Folio II building blocks local to the Database tool.
 enum DBChrome {
     /// A colour that follows light/dark appearance using the ChromeTheme palette.
     static func dynamic(_ pick: @escaping (ChromeTheme) -> NSColor) -> NSColor {
@@ -9,13 +9,17 @@ enum DBChrome {
     }
     static let editor = dynamic { $0.editor }
     static let panel = dynamic { $0.panel }
-    static let border = dynamic { $0.border }
-    static let hover = dynamic { $0.hover }
-    static let gridLine = dynamic { $0.hover }
+    static let border = dynamic { $0.hairline }
+    static let hover = dynamic { $0.hoverWash }
+    static let gridLine = dynamic { $0.hairline }
     static let text = dynamic { $0.text }
     static let secondary = dynamic { $0.secondaryText }
-    static let green = dynamic { _ in ChromeTheme.hex(0x4CAF50) }
-    static let gold = dynamic { _ in ChromeTheme.hex(0xE5B94E) }
+    /// Connected / key colours: the theme's meadow and marigold.
+    static let green = dynamic { $0.meadow }
+    static let gold = dynamic { $0.marigold }
+    static let lagoon = dynamic { $0.lagoon }
+    static let poppy = dynamic { $0.poppy }
+    static let muted = dynamic { $0.mutedText }
 
     /// Palette-coloured (non-template) symbol, so the tint is not overridden by FolioIconButton.
     static func coloredSymbol(_ name: String, _ color: NSColor, tip: String, pointSize: CGFloat = 13) -> NSImage? {
@@ -32,7 +36,7 @@ final class FlatTextBox: NSView {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = UI.Font.ui(UI.Font.base)
+        field.font = UI.Font.ui(13)
         field.placeholderString = placeholder
         field.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
@@ -103,7 +107,7 @@ final class FlatMenuButton: NSButton {
     private var shownTitle: String { items.indices.contains(selectedIndex) ? items[selectedIndex].title : "" }
     private var attrs: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-        return [.font: UI.Font.ui(UI.Font.body), .foregroundColor: isEnabled ? DBChrome.text : DBChrome.secondary, .paragraphStyle: p]
+        return [.font: UI.Font.monoUI(12), .foregroundColor: isEnabled ? DBChrome.text : DBChrome.secondary, .paragraphStyle: p]
     }
     override var intrinsicContentSize: NSSize {
         let w = (shownTitle as NSString).size(withAttributes: attrs).width
@@ -118,7 +122,7 @@ final class FlatMenuButton: NSButton {
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        if hovering && isEnabled { t.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 1), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
+        if hovering && isEnabled { t.hoverWash.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 1), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
         let textRect = NSRect(x: 8, y: (bounds.height - 16) / 2, width: max(0, bounds.width - 28), height: 16)
         (shownTitle as NSString).draw(in: textRect, withAttributes: attrs)
         if let chev = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 8, weight: .semibold)) {
@@ -158,17 +162,17 @@ extension NSImage {
     }
 }
 
-/// Results grid header in the New UI panel colour.
+/// Results grid header: the navigation panel colour, hairlines, column names in IBM Plex Mono (they are SQL names).
 final class FlatHeaderCell: NSTableHeaderCell {
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
         let t = ChromeTheme.current(for: controlView)
         t.panel.setFill(); cellFrame.fill()
-        t.border.setFill()
+        t.hairline.setFill()
         let bottomY = controlView.isFlipped ? cellFrame.maxY - 1 : cellFrame.minY
-        NSRect(x: cellFrame.minX, y: bottomY, width: cellFrame.width, height: 1).fill()
-        NSRect(x: cellFrame.maxX - 1, y: cellFrame.minY + 4, width: 1, height: max(0, cellFrame.height - 8)).fill()
+        NSRect(x: cellFrame.minX, y: bottomY, width: cellFrame.width, height: 1).fill(using: .sourceOver)
+        NSRect(x: cellFrame.maxX - 1, y: cellFrame.minY + 4, width: 1, height: max(0, cellFrame.height - 8)).fill(using: .sourceOver)
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-        let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(UI.Font.caption, .medium), .foregroundColor: t.secondaryText, .paragraphStyle: p]
+        let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.monoUI(11.5, .medium), .foregroundColor: t.secondaryText, .paragraphStyle: p]
         let h: CGFloat = 14
         (stringValue as NSString).draw(in: NSRect(x: cellFrame.minX + 6, y: cellFrame.minY + (cellFrame.height - h) / 2, width: max(0, cellFrame.width - 12), height: h), withAttributes: attrs)
     }
@@ -178,13 +182,14 @@ final class FlatHeaderView: NSTableHeaderView {
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         t.panel.setFill(); bounds.fill()
-        t.border.setFill(); NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill()
+        t.hairline.setFill(); NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill(using: .sourceOver)
         super.draw(dirtyRect)
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
 
-/// Flat console tab strip with a close button per tab.
+/// Console tab strip with a close button per tab, like the editor's tabs: Instrument Sans 13, the selected tab a
+/// selection-wash pill (radius 7) with ink text, the others quiet.
 final class ConsoleTabBar: ThemedView {
     struct Tab { var id: UUID; var title: String }
     private(set) var tabs: [Tab] = []
@@ -193,33 +198,32 @@ final class ConsoleTabBar: ThemedView {
     var onClose: ((UUID) -> Void)?
     var onSplit: ((UUID, Bool, Bool) -> Void)?
     private var items: [UUID: TabItemView] = [:]
-    private var roastObserver: RoastAppearanceObserver?
     var trailingView: NSView? { didSet { oldValue?.removeFromSuperview(); if let v = trailingView { addSubview(v) }; needsLayout = true } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        bottomBorder = true
+        fill = { $0.editor }
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: UI.Control.header).isActive = true
-        roastObserver = RoastAppearanceObserver { [weak self] in self?.refreshRoast() }
+        heightAnchor.constraint(equalToConstant: FolioTool.tabHeaderHeight).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); roastObserver?.appearanceChanged() }
-
-    /// Redraws and re-measures every tab after a theme flip (Roast tabs use the interface font at 12/13 pt and a rimmed pill).
-    func refreshRoast() {
-        let roast = IconCatalog.isRoast(for: self)
-        for v in items.values { v.roast = roast }
-        needsLayout = true; needsDisplay = true
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        ChromeTheme.current(for: self).hairline.setFill()
+        NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill(using: .sourceOver)
     }
-    func tabFontForTesting(selected: Bool) -> NSFont { TabItemView.font(selected: selected, roast: IconCatalog.isRoast(for: self)) }
-    var tabRadiusForTesting: CGFloat { IconCatalog.isRoast(for: self) ? TabItemView.roastRadius : UI.Radius.medium }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        items.values.forEach { $0.needsDisplay = true }
+    }
+
+    func tabFontForTesting(selected: Bool) -> NSFont { TabItemView.font(selected: selected) }
+    var tabRadiusForTesting: CGFloat { TabItemView.radius }
 
     func add(_ tab: Tab) {
         tabs.append(tab)
         let v = TabItemView(title: tab.title)
-        v.roast = IconCatalog.isRoast(for: self)
         v.onSelect = { [weak self] in self?.select(tab.id, notify: true) }
         v.onClose = { [weak self] in self?.onClose?(tab.id) }
         v.onSplit = { [weak self] isVertical, move in self?.onSplit?(tab.id, isVertical, move) }
@@ -264,12 +268,8 @@ final class ConsoleTabBar: ThemedView {
 
 private final class TabItemView: NSView {
     var title: String { didSet { needsDisplay = true } }
-    /// Roast look: interface font at 12/13 pt, the selected tab on `fill` with a 1-px `rim`, radius 10.
-    var roast = false { didSet { if roast != oldValue { needsDisplay = true } } }
-    static let roastRadius: CGFloat = 10
-    static func font(selected: Bool, roast: Bool) -> NSFont {
-        roast ? UI.Font.ui(selected ? 13 : 12, selected ? .medium : .regular) : UI.Font.ui(UI.Font.body, selected ? .semibold : .regular)
-    }
+    static var radius: CGFloat { UI.Radius.medium }
+    static func font(selected: Bool) -> NSFont { UI.Font.ui(13, selected ? .semibold : .regular) }
     var isSelectedTab = false { didSet { needsDisplay = true } }
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
@@ -281,7 +281,7 @@ private final class TabItemView: NSView {
     init(title: String) { self.title = title; super.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError() }
 
-    var preferredWidth: CGFloat { ceil((title as NSString).size(withAttributes: [.font: roast ? Self.font(selected: true, roast: true) : UI.Font.ui(UI.Font.body, .semibold)]).width) + 52 }
+    var preferredWidth: CGFloat { ceil((title as NSString).size(withAttributes: [.font: Self.font(selected: true)]).width) + 52 }
     private var closeRect: NSRect { NSRect(x: bounds.width - 24, y: (bounds.height - 18) / 2, width: 18, height: 18) }
 
     override func updateTrackingAreas() {
@@ -312,23 +312,20 @@ private final class TabItemView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        if roast {
-            let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.5, dy: 4.5), xRadius: Self.roastRadius, yRadius: Self.roastRadius)
-            if isSelectedTab { t.fill.setFill(); pill.fill(); t.rim.setStroke(); pill.lineWidth = 1; pill.stroke() }
-            else if hovering { t.fill.withAlphaComponent(0.6).setFill(); pill.fill() }
-        } else if hovering && !isSelectedTab { t.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 3), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
+        let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.5, dy: 5.5), xRadius: Self.radius, yRadius: Self.radius)
+        if isSelectedTab { t.selectionWash.setFill(); pill.fill() }
+        else if hovering { t.hoverWash.setFill(); pill.fill() }
         let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: Self.font(selected: isSelectedTab, roast: roast),
+            .font: Self.font(selected: isSelectedTab),
             .foregroundColor: isSelectedTab ? t.text : t.secondaryText, .paragraphStyle: p]
         (title as NSString).draw(in: NSRect(x: 12, y: (bounds.height - 15) / 2, width: max(0, bounds.width - 40), height: 15), withAttributes: attrs)
         if isSelectedTab || hovering {
-            if overClose { t.selected.setFill(); NSBezierPath(roundedRect: closeRect, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill() }
+            if overClose { t.hoverWash.setFill(); NSBezierPath(roundedRect: closeRect, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill() }
             if let x = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?.withSymbolConfiguration(.init(pointSize: 8, weight: .bold)) {
                 let img = x.tinted(t.secondaryText)
                 img.draw(in: NSRect(x: closeRect.midX - 4, y: closeRect.midY - 4, width: 8, height: 8))
             }
         }
-        if isSelectedTab && !roast { t.accent.setFill(); NSRect(x: 6, y: 0, width: bounds.width - 12, height: 2).fill() }
     }
 }

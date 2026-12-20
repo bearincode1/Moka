@@ -144,9 +144,9 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         filter.action = #selector(filterChanged)
         filter.setContentHuggingPriority(.defaultLow, for: .horizontal)
         filter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        countLabel.font = UI.Font.ui(UI.Font.caption)
+        countLabel.font = UI.Font.monoUI(11.5)
         countLabel.textColor = DBChrome.secondary
-        transposeButton.font = UI.Font.ui(UI.Font.caption)
+        transposeButton.font = UI.Font.ui(12)
         transposeButton.contentTintColor = DBChrome.secondary
         copyFormatButton.setItems(ResultFormat.allCases.filter(\.isClipboard).map { ($0.title, $0) })
         syncCopyFormat()
@@ -307,7 +307,7 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             let n = m.changeCount
             noteLabel.stringValue = n == 0 ? "Editable: \(m.table.qualifiedName) · key (\(m.table.keyColumns.joined(separator: ", ")))"
                 : "\(n) pending change\(n == 1 ? "" : "s")"
-            noteLabel.textColor = n == 0 ? DBChrome.secondary : UI.Status.info
+            noteLabel.textColor = n == 0 ? DBChrome.secondary : DBChrome.lagoon
             submitButton.isEnabled = n > 0 && !submitting
             revertButton.isEnabled = n > 0 && !submitting
             previewButton.isEnabled = n > 0
@@ -343,25 +343,26 @@ final class ResultsGridView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             } else {
                 cell.stringValue = text
                 cell.font = font
-                cell.textColor = .labelColor
+                cell.textColor = DBChrome.text
             }
+        // Pending edits use the theme's diff roles: modified lagoon, added meadow, deleted poppy (low-alpha washes).
         case .modified:
             cell.stringValue = text
             cell.font = UI.Font.monoUI(font.pointSize, .bold)
-            cell.textColor = UI.Status.info
+            cell.textColor = DBChrome.lagoon
             cell.drawsBackground = true
-            cell.backgroundColor = UI.Status.info.withAlphaComponent(0.10)
+            cell.backgroundColor = DBChrome.lagoon.withAlphaComponent(0.10)
         case .added:
             cell.stringValue = text
             cell.font = font
-            cell.textColor = dim ? UI.Status.success.withAlphaComponent(0.6) : UI.Status.success
+            cell.textColor = dim ? DBChrome.green.withAlphaComponent(0.6) : DBChrome.green
             cell.drawsBackground = true
-            cell.backgroundColor = UI.Status.success.withAlphaComponent(0.12)
+            cell.backgroundColor = DBChrome.green.withAlphaComponent(0.12)
         case .deleted:
             cell.attributedStringValue = NSAttributedString(string: text, attributes: [
-                .font: font, .foregroundColor: UI.Status.danger, .strikethroughStyle: NSUnderlineStyle.single.rawValue])
+                .font: font, .foregroundColor: DBChrome.poppy, .strikethroughStyle: NSUnderlineStyle.single.rawValue])
             cell.drawsBackground = true
-            cell.backgroundColor = UI.Status.danger.withAlphaComponent(0.12)
+            cell.backgroundColor = DBChrome.poppy.withAlphaComponent(0.12)
         }
     }
 

@@ -46,17 +46,18 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     public var sidebarWidth: CGFloat = 240 { didSet { leftWidthPref?.constant = sidebarWidth } }
     private weak var leftPane: NSView?
     private let treeSearch = ChromeSearchField()
-    private let viewSwitch = NSSegmentedControl(labels: ["Connections", "Consoles"], trackingMode: .selectOne, target: nil, action: nil)
+    /// Connections / Consoles: a Folio tab strip (quiet text tabs, the active one in ink).
+    private let viewSwitch = FolioTabStrip(titles: ["Connections", "Consoles"])
     private var consolesList: ConsolesListView!
 
     @objc private func treeSearchChanged() {
         if consolesList.isHidden { tree.filterText = treeSearch.stringValue } else { consolesList.filterText = treeSearch.stringValue }
     }
-    @objc private func viewSwitchChanged() { showConsolesList(viewSwitch.selectedSegment == 1) }
+    var viewSwitchForTesting: FolioTabStrip { viewSwitch }
 
     /// Swaps the connections tree for the list of saved consoles (and back).
     func showConsolesList(_ show: Bool) {
-        viewSwitch.selectedSegment = show ? 1 : 0
+        viewSwitch.select(show ? 1 : 0, notify: false)
         consolesList.isHidden = !show
         tree.isHidden = show
         treeSearch.placeholderString = show ? "Filter consoles by name or SQL" : "Filter schemas and tables"
@@ -133,11 +134,8 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         treeSearch.translatesAutoresizingMaskIntoConstraints = false
         let schemasButton = FolioIconButton(symbol: "line.3.horizontal.decrease.circle", tip: "Choose schemas to show…", target: self, action: #selector(chooseSchemasTapped))
         toolbar.insertArrangedSubview(schemasButton, at: 5)
-        viewSwitch.target = self
-        viewSwitch.action = #selector(viewSwitchChanged)
-        viewSwitch.selectedSegment = 0
-        viewSwitch.controlSize = .small
-        viewSwitch.segmentStyle = .rounded
+        viewSwitch.onSelect = { [weak self] i in self?.showConsolesList(i == 1) }
+        viewSwitch.hairlineEdge = .none
         viewSwitch.translatesAutoresizingMaskIntoConstraints = false
         consolesList = ConsolesListView(files: consoleFiles, connections: { [weak self] in
             self?.store.connections.map { (id: $0.id, name: $0.name) } ?? []
@@ -153,9 +151,9 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
             toolbar.leadingAnchor.constraint(equalTo: toolbarBox.leadingAnchor), toolbar.trailingAnchor.constraint(equalTo: toolbarBox.trailingAnchor),
             toolbarBox.topAnchor.constraint(equalTo: left.topAnchor), toolbarBox.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             toolbarBox.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            viewSwitch.topAnchor.constraint(equalTo: toolbarBox.bottomAnchor, constant: 6),
-            viewSwitch.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
-            viewSwitch.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -8),
+            viewSwitch.topAnchor.constraint(equalTo: toolbarBox.bottomAnchor),
+            viewSwitch.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: -8),
+            viewSwitch.trailingAnchor.constraint(equalTo: left.trailingAnchor),
             consolesList.topAnchor.constraint(equalTo: treeSearch.bottomAnchor, constant: 4), consolesList.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             consolesList.trailingAnchor.constraint(equalTo: left.trailingAnchor), consolesList.bottomAnchor.constraint(equalTo: left.bottomAnchor),
             treeSearch.topAnchor.constraint(equalTo: viewSwitch.bottomAnchor, constant: 6),
