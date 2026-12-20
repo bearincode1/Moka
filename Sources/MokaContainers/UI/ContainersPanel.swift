@@ -58,7 +58,7 @@ public final class ContainersPanel: NSView {
     private let podScroll = NSScrollView()
     private let kubeMessageLabel = NSTextField(wrappingLabelWithString: "")
     private let noticeLabel = NSTextField(wrappingLabelWithString: "")
-    private let dockerTitle = NSTextField(labelWithString: "DOCKER")
+    private let dockerTitle = NSTextField(labelWithString: "Docker")
     private let dockerTable = ReturnTableView()
     private let dockerScroll = NSScrollView()
     private let dockerMessageLabel = NSTextField(wrappingLabelWithString: "")
@@ -258,7 +258,7 @@ public final class ContainersPanel: NSView {
     // MARK: Layout
 
     private func buildLayout() {
-        let kubeHeader = header("KUBERNETES", loader: kubeLoader, action: #selector(refreshKubeTapped))
+        let kubeHeader = header("Kubernetes", loader: kubeLoader, action: #selector(refreshKubeTapped))
         productionBar.wantsLayer = true
         productionBar.translatesAutoresizingMaskIntoConstraints = false
         productionBar.heightAnchor.constraint(equalToConstant: 2).isActive = true
@@ -266,12 +266,12 @@ public final class ContainersPanel: NSView {
         contextPopup.target = self
         contextPopup.action = #selector(contextPicked)
         contextPopup.controlSize = .small
-        contextPopup.font = UI.Font.ui(12)
+        contextPopup.font = UI.Font.monoUI(12)
         contextPopup.setAccessibilityLabel("Context")
 
         namespaceBox.completes = true
         namespaceBox.controlSize = .small
-        namespaceBox.font = UI.Font.ui(12)
+        namespaceBox.font = UI.Font.monoUI(12)
         namespaceBox.placeholderString = "Namespace"
         namespaceBox.target = self
         namespaceBox.action = #selector(namespacePicked)
@@ -303,7 +303,7 @@ public final class ContainersPanel: NSView {
         podScroll.hasVerticalScroller = true
         podScroll.drawsBackground = false
 
-        for l in [kubeMessageLabel, noticeLabel, dockerMessageLabel] { l.font = UI.Font.ui(12); l.isSelectable = true }
+        for l in [kubeMessageLabel, noticeLabel, dockerMessageLabel] { l.font = UI.Font.ui(13); l.isSelectable = true }
 
         let dockerHeader = header(nil, loader: dockerLoader, action: #selector(refreshDockerTapped), title: dockerTitle)
         let dcol = NSTableColumn(identifier: .init("container"))
@@ -350,29 +350,28 @@ public final class ContainersPanel: NSView {
 
     private func header(_ text: String?, loader: MokaLoadingView, action: Selector, title: NSTextField? = nil) -> NSView {
         let label = title ?? NSTextField(labelWithString: text ?? "")
-        label.font = UI.Font.ui(11, .semibold)
+        label.font = FolioTool.sectionTitleFont()   // Fraunces 17, like every Folio section
+        label.textColor = UI.dynamic { $0.text }
         label.lineBreakMode = .byTruncatingMiddle
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         loader.translatesAutoresizingMaskIntoConstraints = false
         loader.widthAnchor.constraint(equalToConstant: 16).isActive = true
         loader.heightAnchor.constraint(equalToConstant: 16).isActive = true
-        let refresh = NSButton(image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh")!,
-                               target: self, action: action)
-        refresh.isBordered = false
-        refresh.toolTip = "Refresh"
+        let refresh = FolioIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: action)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let h = NSStackView(views: [label, spacer, loader, refresh])
         h.orientation = .horizontal
         h.spacing = 6
-        h.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 0, right: 0)
+        h.edgeInsets = NSEdgeInsets(top: 12, left: 0, bottom: 2, right: 0)
         return h
     }
 
     private func row(_ title: String, _ control: NSControl) -> NSView {
         let label = NSTextField(labelWithString: title)
-        label.font = UI.Font.ui(12)
-        label.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        label.font = UI.Font.ui(13)
+        label.textColor = UI.dynamic { $0.secondaryText }
+        label.widthAnchor.constraint(equalToConstant: 80).isActive = true
         control.setContentHuggingPriority(.init(1), for: .horizontal)
         let h = NSStackView(views: [label, control])
         h.orientation = .horizontal
@@ -381,9 +380,7 @@ public final class ContainersPanel: NSView {
     }
 
     private func separator() -> NSView {
-        let s = NSBox()
-        s.boxType = .separator
-        return s
+        FolioHairline()
     }
 
     private func shellMenu(_ action: Selector) -> NSMenu {
@@ -400,7 +397,7 @@ public final class ContainersPanel: NSView {
         let theme = ChromeTheme.current(for: self)
         visibleGroups = KubeParse.group(podFilter.isEmpty ? pods : pods.filter { $0.name.localizedCaseInsensitiveContains(podFilter) })
 
-        productionBar.layer?.backgroundColor = UI.Status.danger.cgColor
+        productionBar.layer?.backgroundColor = UI.dynamic { $0.poppy }.cgColor
         productionBar.isHidden = !isProductionSelected
 
         contextPopup.removeAllItems()
@@ -408,7 +405,7 @@ public final class ContainersPanel: NSView {
             contextPopup.addItem(withTitle: c)
             if isProductionContext(c) {
                 contextPopup.lastItem?.attributedTitle = NSAttributedString(string: "● " + c, attributes: [
-                    .foregroundColor: UI.Status.danger, .font: UI.Font.ui(12),
+                    .foregroundColor: UI.dynamic { $0.poppy }, .font: UI.Font.ui(12),
                 ])
             }
         }
@@ -429,14 +426,14 @@ public final class ContainersPanel: NSView {
         podScroll.isHidden = kubeMessage != nil || selectedNamespace == nil
         filterField.isHidden = selectedNamespace == nil || kubeMessage != nil && pods.isEmpty
         noticeLabel.stringValue = notice ?? ""
-        noticeLabel.textColor = UI.Status.warning
+        noticeLabel.textColor = UI.dynamic { $0.marigold }
         noticeLabel.isHidden = notice == nil
 
         outlineItems = visibleGroups.map { GroupNode(group: $0) }
         podOutline.reloadData()
         for item in outlineItems { podOutline.expandItem(item) }
 
-        dockerTitle.stringValue = dockerContextName.map { "DOCKER · \($0)" } ?? "DOCKER"
+        dockerTitle.stringValue = dockerContextName.map { "Docker · \($0)" } ?? "Docker"
         dockerMessageLabel.stringValue = dockerMessage ?? ""
         dockerMessageLabel.textColor = theme.secondaryText
         dockerMessageLabel.isHidden = dockerMessage == nil
@@ -529,9 +526,9 @@ extension ContainersPanel: NSOutlineViewDataSource, NSOutlineViewDelegate {
             return RowView(dot: nil, title: g.group.name, detail: "\(g.children.count)", theme: theme, bold: true)
         }
         guard let p = (item as? PodNode)?.pod else { return nil }
-        let colour: NSColor = !p.isRunning ? (p.terminating || p.phase == "Pending" ? UI.Status.warning : UI.Status.danger)
+        let colour: NSColor = !p.isRunning ? (p.terminating || p.phase == "Pending" ? UI.dynamic { $0.marigold } : UI.dynamic { $0.poppy })
             : (p.statusText == "Running" && p.readyText.split(separator: "/").first == p.readyText.split(separator: "/").last
-               ? UI.Status.success : UI.Status.warning)
+               ? UI.dynamic { $0.meadow } : UI.dynamic { $0.marigold })
         let detail = [p.statusText, p.readyText, ageText(since: p.startTime)].filter { !$0.isEmpty }.joined(separator: "  ")
         let row = RowView(dot: colour, title: p.name, detail: detail, theme: theme, bold: false)
         row.toolTip = "\(p.name)\n\(detail)\nDouble-click to open a shell"
@@ -544,7 +541,7 @@ extension ContainersPanel: NSTableViewDataSource, NSTableViewDelegate {
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let c = dockerContainers[row]
-        let v = RowView(dot: UI.Status.success, title: c.name, detail: c.status, theme: ChromeTheme.current(for: self), bold: false)
+        let v = RowView(dot: UI.dynamic { $0.meadow }, title: c.name, detail: c.status, theme: ChromeTheme.current(for: self), bold: false)
         v.toolTip = "\(c.name)\n\(c.image)\n\(c.status)\nDouble-click to open a shell"
         return v
     }
@@ -555,13 +552,14 @@ private final class RowView: NSTableCellView {
     init(dot: NSColor?, title: String, detail: String, theme: ChromeTheme, bold: Bool) {
         super.init(frame: .zero)
         let name = NSTextField(labelWithString: title)
-        name.font = UI.Font.ui(12, bold ? .semibold : .regular)
+        // Pod and container names are identifiers: IBM Plex Mono; status and age in muted mono.
+        name.font = UI.Font.monoUI(12, bold ? .semibold : .regular)
         name.textColor = theme.text
         name.lineBreakMode = .byTruncatingMiddle
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let info = NSTextField(labelWithString: detail)
-        info.font = UI.Font.ui(11)
-        info.textColor = theme.secondaryText
+        info.font = UI.Font.monoUI(11)
+        info.textColor = theme.mutedText
         info.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         var views: [NSView] = []
         if let dot {
