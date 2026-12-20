@@ -159,6 +159,13 @@ final class EditorArea: ThemedView {
     let conflictBar = DiskConflictBar()
     private var conflictHeight: NSLayoutConstraint!
     private var roastObserver: RoastAppearanceObserver?
+    /// The folder paths are shown relative to (the worktree); nil shows them from the home folder.
+    var pathRoot: String? { didSet { if pathRoot != oldValue { setPath(shownPath) } } }
+    private var shownPath: String?
+    /// Folio II path bar under the tabs: the active file's folders and name, Instrument Sans 13.
+    let pathBar = NSTextField(labelWithString: "")
+    private var pathHeight: NSLayoutConstraint!
+    static let pathBarHeight: CGFloat = 37
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -178,7 +185,23 @@ final class EditorArea: ThemedView {
         container.translatesAutoresizingMaskIntoConstraints = false
         let sep = ThemedView(); sep.fill = { $0.hairline }; sep.translatesAutoresizingMaskIntoConstraints = false
         sep.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        addSubview(tabScroll); addSubview(sep); addSubview(container)
+        pathBar.translatesAutoresizingMaskIntoConstraints = false
+        pathBar.lineBreakMode = .byTruncatingHead
+        pathBar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let pathHolder = NSView(); pathHolder.translatesAutoresizingMaskIntoConstraints = false
+        pathHolder.addSubview(pathBar)
+        addSubview(tabScroll); addSubview(sep); addSubview(pathHolder); addSubview(container)
+        pathHeight = pathHolder.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            pathHeight,
+            pathHolder.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            pathHolder.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pathHolder.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pathBar.leadingAnchor.constraint(equalTo: pathHolder.leadingAnchor, constant: 20),
+            pathBar.trailingAnchor.constraint(lessThanOrEqualTo: pathHolder.trailingAnchor, constant: -20),
+            pathBar.centerYAnchor.constraint(equalTo: pathHolder.centerYAnchor),
+        ])
+        pathHolder.clipsToBounds = true
 
         emptyState.orientation = .vertical
         emptyState.alignment = .centerX
@@ -224,7 +247,7 @@ final class EditorArea: ThemedView {
             sep.topAnchor.constraint(equalTo: tabScroll.bottomAnchor),
             sep.leadingAnchor.constraint(equalTo: leadingAnchor),
             sep.trailingAnchor.constraint(equalTo: trailingAnchor),
-            container.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            container.topAnchor.constraint(equalTo: pathHolder.bottomAnchor),
             container.leadingAnchor.constraint(equalTo: leadingAnchor),
             container.trailingAnchor.constraint(equalTo: trailingAnchor),
             container.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -304,12 +327,35 @@ final class EditorArea: ThemedView {
             current = next
         }
         emptyState.isHidden = next != nil
+        setPath(documents.indices.contains(active) ? documents[active].path : nil)
         stripHeight.constant = TabItemView.roastHeight
         layoutTabs()
         if tabs.indices.contains(active) {
             tabs[active].scrollToVisible(tabs[active].bounds)
         }
     }
+
+    /// Shows the folders and name of `path` in the path bar (nil hides the bar).
+    func setPath(_ path: String?) {
+        shownPath = path
+        guard let path else { pathBar.stringValue = ""; pathHeight.constant = 0; return }
+        let rel: String = {
+            if let root = pathRoot, path.hasPrefix(root + "/") { return String(path.dropFirst(root.count + 1)) }
+            return (path as NSString).abbreviatingWithTildeInPath
+        }()
+        let parts = rel.split(separator: "/").map(String.init)
+        let t = ChromeTheme.current(for: self)
+        let s = NSMutableAttributedString()
+        for (i, p) in parts.enumerated() {
+            if i > 0 { s.append(NSAttributedString(string: "   ›   ", attributes: [.font: UI.Font.ui(11), .foregroundColor: t.mutedText])) }
+            let last = i == parts.count - 1
+            s.append(NSAttributedString(string: p, attributes: [.font: UI.Font.ui(13, last ? .medium : .regular),
+                                                                .foregroundColor: last ? t.text : t.secondaryText]))
+        }
+        pathBar.attributedStringValue = s
+        pathHeight.constant = Self.pathBarHeight
+    }
+    var pathForTesting: String { pathBar.stringValue }
 
     /// Shows the bar for the active document's conflict (nil hides it).
     func setConflict(_ writer: String?) {

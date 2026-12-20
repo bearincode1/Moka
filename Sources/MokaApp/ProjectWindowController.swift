@@ -1717,6 +1717,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func updateStatusBar() {
         updateToolbarCrumb()
         guard let current else { return }
+        for area in [editorArea, editorArea2] { area.pathRoot = current.path }
         if repository != nil {
             let st = current.gitStatus
             let others = worktrees.count > 1 ? "  (\(worktrees.count) worktrees)" : ""
@@ -2011,38 +2012,4 @@ extension ProjectWindowController: @MainActor ProjectActions {
     @objc func decreaseFontSize(_ sender: Any?) { environment.update { $0.fontSize = max(8, $0.fontSize - 1) } }
 
     @objc func reindexProject(_ sender: Any?) { startIndexing(current, force: true) }
-}
-
-/// A borderless toolbar button that shows the enamel icon under a Roast theme (untinted) and today's SF Symbol (with the
-/// optional tint) otherwise. The image follows appearance and theme changes.
-final class EnamelToolbarButton: NSButton {
-    private let icon: ToolIcon, symbol: String, tip: String, tint: NSColor?
-    private var themeObserver: NSObjectProtocol?
-
-    init(icon: ToolIcon, symbol: String, tip: String, tint: NSColor?) {
-        self.icon = icon; self.symbol = symbol; self.tip = tip; self.tint = tint
-        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
-        imagePosition = .imageOnly
-        setAccessibilityLabel(tip)
-        refreshImage()
-        themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshImage() }
-        }
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
-
-    func refreshImage() {
-        let enamel = IconCatalog.isRoast(for: self)
-        let img = IconCatalog.image(icon, fallbackSymbol: symbol, for: self, pointSize: 14)
-            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
-        if enamel { img?.isTemplate = false }
-        image = img
-        contentTintColor = enamel ? nil : tint
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        refreshImage()
-    }
 }

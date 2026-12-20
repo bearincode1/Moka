@@ -121,11 +121,19 @@ private struct SettingsSidebarRow: View {
     var body: some View {
         Button(action: select) {
             HStack(spacing: UI.Space.s) {
-                Image(systemName: item.symbol).frame(width: 20)
+                Group {
+                    if let folio = item.folioIcon, let img = FolioIcons.image(folio, size: 18) {
+                        Image(nsImage: img).renderingMode(.template)
+                    } else {
+                        Image(systemName: item.symbol)
+                    }
+                }
+                .frame(width: 20)
+                .foregroundStyle(Color(nsColor: selected ? chrome.accent : chrome.secondaryText))
                 Text(item.rawValue)
                 Spacer(minLength: 0)
             }
-            .font(Font(UI.Font.base(selected ? .semibold : .regular)))
+            .font(Font(UI.Font.ui(14, selected ? .semibold : .regular)))
             .foregroundStyle(Color(nsColor: SettingsSidebarStyle.text(selected: selected, chrome)))
             .padding(.horizontal, UI.Space.s)
             .frame(height: UI.Control.header)
@@ -152,6 +160,20 @@ enum SettingsDestination: String, CaseIterable {
     /// The categories listed: Recipes only while its plugin is enabled.
     static func visible(_ settings: AppSettings) -> [SettingsDestination] {
         allCases.filter { $0 != .workflows || settings.isEnabled(.workflows) }
+    }
+
+    /// The Folio line icon of the category, where the set has one.
+    var folioIcon: String? {
+        switch self {
+        case .appearance: nil
+        case .editor: "doc"
+        case .plugins: nil
+        case .servers: "terminal"
+        case .agents: "agents"
+        case .review: "git"
+        case .workflows: "recipes"
+        case .tasks: "tasks"
+        }
     }
 
     var symbol: String {

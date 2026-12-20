@@ -70,6 +70,7 @@ final class StatusBar: ThemedView {
         leftStack.orientation = .horizontal
         leftStack.spacing = 18
         for v in [branch, sync, breadcrumb] as [NSView] { leftStack.addArrangedSubview(v) }
+        breadcrumb.isHidden = true   // the editor's path bar shows the file's path; kept for automation
         breadcrumb.lineBreakMode = .byTruncatingHead
         breadcrumb.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for l in [progress, blame, problems, position, lineSeparator, encoding, language, indent] {

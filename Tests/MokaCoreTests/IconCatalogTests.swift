@@ -3,49 +3,38 @@ import AppKit
 @testable import MokaCore
 
 final class IconCatalogTests: XCTestCase {
-    @MainActor func testEveryIconExistsInBothRoasts() {
+    /// Folio II: every tool icon is a 20 pt line icon (template, tinted by state), the same in every theme.
+    @MainActor func testEveryIconIsAFolioLineIconInEveryTheme() {
         let added: [ToolIcon] = [.review, .structure, .tests, .find, .newSession, .beans]
         for i in added { XCTAssertTrue(ToolIcon.allCases.contains(i), "\(i)") }
-        for t in [BuiltInThemes.darkRoast, BuiltInThemes.lightRoast] {
+        for t in BuiltInThemes.all {
             for i in ToolIcon.allCases {
                 let img = IconCatalog.image(i, for: t)
                 XCTAssertNotNil(img, "\(t.id) \(i)")
                 XCTAssertEqual(img?.size, NSSize(width: 20, height: 20), "\(t.id) \(i)")
-                XCTAssertEqual(img?.isTemplate, false, "\(t.id) \(i)")
+                XCTAssertEqual(img?.isTemplate, true, "\(t.id) \(i)")
             }
         }
     }
 
-    @MainActor func testNonRoastThemesGetNil() {
-        XCTAssertNil(IconCatalog.image(.git, for: BuiltInThemes.glassDark))
-    }
-
-    @MainActor func testFallbackSymbol() {
-        let symbol = "arrow.triangle.branch"
-        let expected = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        let img = IconCatalog.image(.git, fallbackSymbol: symbol, theme: BuiltInThemes.glassDark)
-        XCTAssertNotNil(img)
-        XCTAssertEqual(img?.size, expected?.size)
-        XCTAssertEqual(img?.isTemplate, expected?.isTemplate)
-        XCTAssertEqual(img?.isTemplate, true)
-
-        let enamel = IconCatalog.image(.git, fallbackSymbol: symbol, theme: BuiltInThemes.darkRoast)
-        XCTAssertEqual(enamel?.size, NSSize(width: 20, height: 20))
-        XCTAssertEqual(enamel?.isTemplate, false)
-    }
-
-    @MainActor func testDarkAndLightSetsDiffer() {
+    @MainActor func testPalettesShareTheIcons() {
         let d = IconCatalog.image(.tasks, for: BuiltInThemes.darkRoast)?.tiffRepresentation
-        let l = IconCatalog.image(.tasks, for: BuiltInThemes.lightRoast)?.tiffRepresentation
-        XCTAssertNotNil(d); XCTAssertNotNil(l)
-        XCTAssertNotEqual(d, l)
+        let l = IconCatalog.image(.tasks, for: BuiltInThemes.glassLight)?.tiffRepresentation
+        XCTAssertNotNil(d)
+        XCTAssertEqual(d, l)
     }
 
-    func testCatalogCoversAllIconsInBothSets() {
-        for i in ToolIcon.allCases {
-            XCTAssertNotNil(IconCatalog.svg["dark/\(i.rawValue)"])
-            XCTAssertNotNil(IconCatalog.svg["light/\(i.rawValue)"])
-        }
+    @MainActor func testFallbackSymbolOnlyWhenTheSetHasNoIcon() {
+        let folio = IconCatalog.image(.git, fallbackSymbol: "arrow.triangle.branch", theme: BuiltInThemes.glassDark)
+        XCTAssertEqual(folio?.size, NSSize(width: 20, height: 20))
+        XCTAssertEqual(folio?.isTemplate, true)
+    }
+
+    func testEveryFolioIconFromTheKitIsBundled() {
+        let kit = ["agents", "arrow", "back", "bell", "both", "branch", "check", "close", "cup", "db", "doc", "done", "down",
+                   "folder", "git", "live", "lock", "map", "more", "next", "open", "panel", "pause", "play", "plus", "pulse",
+                   "recipes", "refresh", "right", "search", "settings", "steps", "tasks", "terminal"]
+        XCTAssertEqual(FolioIcons.names, kit)
     }
 
     @MainActor func testImageIsACopy() throws {
@@ -53,10 +42,8 @@ final class IconCatalogTests: XCTestCase {
         let b = try XCTUnwrap(IconCatalog.image(.newSession, for: BuiltInThemes.darkRoast))
         XCTAssertFalse(a === b)
         a.size = NSSize(width: 13, height: 13)
-        a.isTemplate = true
         let c = try XCTUnwrap(IconCatalog.image(.newSession, for: BuiltInThemes.darkRoast))
         XCTAssertEqual(c.size, NSSize(width: 20, height: 20))
-        XCTAssertEqual(c.isTemplate, false)
     }
 
     /// Contact sheet of every enamel icon in both sets, at 20 pt and 2x, on the panel colours.

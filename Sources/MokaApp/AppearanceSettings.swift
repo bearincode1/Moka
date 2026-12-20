@@ -242,9 +242,9 @@ final class AppearanceModel: ObservableObject {
         }
     }
 
-    /// Panel, editor, accent and five token colours, for the list's swatch strip.
+    /// Folio palette strip: side panel, paper, action (else accent), then five token colours.
     static func swatches(_ t: Theme) -> [Color] {
-        let hexes = [t.chrome["panel"], t.editor["background"], t.chrome["accent"]]
+        let hexes = [t.chrome["panel"], t.editor["background"], t.chrome["action"] ?? t.chrome["accent"]]
             + ["keyword", "string", "number", "function", "comment"].map { t.tokens[$0] }
         return hexes.map { $0.flatMap(ThemeColor.parse).map(Color.init(nsColor:)) ?? .clear }
     }
